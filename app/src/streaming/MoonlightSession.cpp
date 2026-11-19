@@ -304,6 +304,16 @@ void MoonlightSession::handle_connection_terminated(int error_code) {
     if (error_code)
         DebugMode::instance().event("error", m_debug_end);
 
+    // No video packet ever arrived, so a reconnect would only wait again.
+    // Usually the PC's firewall is dropping the video port.
+    if (error_code == ML_ERROR_NO_VIDEO_TRAFFIC) {
+        brls::Logger::info("MoonlightSession: No video traffic from the host");
+        m_termination_error = error_code;
+        m_is_active = false;
+        m_is_terminated = true;
+        return;
+    }
+
     // A capacity-test stage must report the drop, not hide it by reconnecting.
     if (error_code != 0 && !m_config_override) {
         brls::Logger::info("MoonlightSession: Reconnection attempt");
@@ -478,6 +488,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
         m_latency_session.clear();
     }
     input_latency().reset();
+    m_termination_error = 0;
 
     LiInitializeStreamConfiguration(&m_config);
 

@@ -111,6 +111,7 @@
         "dialog_header": "Erro",
         "host_not_found": "PC não encontrado…",
         "ip_not_obtained": "Não foi possível obter o endereço IP...",
+        "no_video": "O PC não enviou vídeo\nVerifique se o firewall dele libera a porta de vídeo e tente novamente",
         "stream_start": "Não deu para iniciar o jogo. Confira se o PC está ligado, com o Solstice aberto, e tente de novo.",
         "unknown_error": "A busca na rede falhou. Tente de novo ou digite o endereço IP do PC.",
         "stream_start_stage": "Não foi possível iniciar o stream: falha em {} (erro {})",

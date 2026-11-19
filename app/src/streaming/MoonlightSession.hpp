@@ -75,6 +75,7 @@ class MoonlightSession {
     bool has_shown() const { return m_has_shown; }
     // The PC opened or resumed the game in the last start().
     bool launched() const { return m_launched; }
+    int termination_error() const { return m_termination_error; }
 
     bool connection_status_is_poor() const {
         return m_connection_status_is_poor;
@@ -178,6 +179,7 @@ class MoonlightSession {
     std::shared_ptr<DownloadHold> m_download_hold;
     std::unique_ptr<BitrateAdapter> m_bitrate;
     uint64_t m_generation = 0;
+    int m_termination_error = 0;
     bool m_connection_status_is_poor = false;
     bool m_suspended = false;
     bool m_invalidate_renderer_pending = false;
