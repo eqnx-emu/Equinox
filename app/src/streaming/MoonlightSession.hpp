@@ -123,6 +123,7 @@ class MoonlightSession {
     static void connection_started();
     static void connection_terminated(int);
     void handle_connection_terminated(int error_code);
+    void follow_display_size();
     static void connection_log_message(const char* format, ...);
     static void connection_rumble(unsigned short, unsigned short,
                                   unsigned short);
@@ -194,4 +195,5 @@ class MoonlightSession {
     std::mutex m_latency_session_lock;  // log_stream also runs on the connection thread
     bool m_debug_started = false;  // debug mode has a session for this stream
     std::string m_debug_end = "stopped";
+    uint64_t m_display_size_changed_ms = 0;  // when the native size last changed
 };
