@@ -61,7 +61,7 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
     void updateTouchScreenPanDelta(brls::PanGestureStatus panStatus);
     void reloadButtonMappingLayout();
     static uint8_t controllerType();
-    void setInputEnabled(bool enabled) { inputEnabled = enabled; }
+    void setInputEnabled(bool enabled);
 
     // Gamepads are polled on a dedicated thread while streaming so a button
     // press is sent within a few ms instead of waiting for the next UI frame.
@@ -95,6 +95,7 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
 
     RumbleValues rumbleCache[GAMEPADS_MAX];
     GamepadState lastGamepadStates[GAMEPADS_MAX];
+    uint32_t heldWhileDisabled[GAMEPADS_MAX] = {};
     brls::ControllerButton mappingButtons[brls::_BUTTON_MAX];
     std::optional<brls::PanGestureStatus> panStatus;
     std::map<uint32_t, bool> activeTouchIDs;
@@ -124,6 +125,7 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
     void sendDesktopMouseScroll(brls::Point scroll);
 
     GamepadState getControllerState(int controllerNum, bool specialKey);
+    void holdBackHeldWhileDisabled(int controllerNum, brls::ControllerState& controller);
     void handleControllers(bool specialKey, bool fromPollThread = false);
     void controllerPollLoop();
 
