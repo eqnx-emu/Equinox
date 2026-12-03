@@ -4,8 +4,10 @@
 #include "MoonlightSessionDecoderAndRenderProvider.hpp"
 #include "StreamCapacity.hpp"
 #include <nanovg.h>
+#include <atomic>
 #include <memory>
 #include <optional>
+#include <string>
 
 struct SessionStats {
     VideoDecodeStats video_decode_stats;
@@ -78,6 +80,9 @@ class MoonlightSession {
 
   private:
     void release_downloads();
+    // Adds the connection that is ending to stream.log, once. UI thread, before
+    // LiStopConnection clears the counters.
+    void log_stream(const std::string& end);
 
     static void connection_stage_starting(int);
     static void connection_stage_complete(int);
@@ -133,4 +138,6 @@ class MoonlightSession {
 
     SessionStats m_session_stats = {};
     uint64_t m_last_stats_update_ms = 0;
+    std::atomic<bool> m_log_due{false};  // connected and not in stream.log yet
+    uint32_t m_rtt_ms = 0, m_rtt_max_ms = 0;
 };

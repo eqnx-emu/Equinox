@@ -68,6 +68,16 @@ set(USE_MBEDTLS_CRYPTO ON)
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 add_subdirectory(extern)
 
+# Makes moonlight-common-c log the receive buffer the console really gave the
+# video socket, for stream.log. Only this file: in the others LC_DEBUG also turns
+# on test modes that drop packets on purpose.
+if (PLATFORM_SWITCH)
+    set_source_files_properties(
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/moonlight-common-c/src/PlatformSockets.c
+        TARGET_DIRECTORY moonlight-common-c
+        PROPERTIES COMPILE_DEFINITIONS LC_DEBUG)
+endif ()
+
 # setting src and include
 file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/*.cpp

@@ -37,6 +37,11 @@ struct VideoDecodeStats {
     float session_decoding_time;
     float session_decoder_delay;
 
+    // Since the connection started.
+    uint64_t session_received_bytes;
+    uint64_t session_ms;
+    float session_peak_bitrate_kbps;
+
     uint64_t measurement_start_timestamp;
 };
 

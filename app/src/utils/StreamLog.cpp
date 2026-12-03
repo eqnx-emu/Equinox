@@ -1,0 +1,71 @@
+#include "StreamLog.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+
+std::string formatStreamSummary(const StreamSummary& s) {
+    const uint64_t frames = uint64_t{s.received_frames} + s.lost_frames;
+    const double lostPercent = frames ? 100.0 * s.lost_frames / frames : 0.0;
+    const std::string buffer = s.receive_buffer > 0 ? std::to_string(s.receive_buffer) : "?";
+    char line[512];
+    std::snprintf(line, sizeof line,
+                  "%s v%s %s %dx%d@%d %s time=%llus asked=%.1fMbps got=%.1fMbps peak=%.1fMbps "
+                  "frames=%u lost=%u(%.2f%%) idr=%u rfi=%u decoder_overflow=%u dropped=%zu "
+                  "decode=%.2fms rtt=%ums rtt_max=%ums upscaling=%s rcvbuf=%s end=%s\n",
+                  s.date.c_str(), s.version.c_str(), s.handheld ? "handheld" : "docked", s.width,
+                  s.height, s.fps, s.codec.c_str(), static_cast<unsigned long long>(s.seconds),
+                  s.asked_kbps / 1000, s.average_kbps / 1000, s.peak_kbps / 1000,
+                  static_cast<unsigned>(s.received_frames), static_cast<unsigned>(s.lost_frames),
+                  lostPercent, static_cast<unsigned>(s.idr_requests),
+                  static_cast<unsigned>(s.rfi_requests),
+                  static_cast<unsigned>(s.decoder_overflows), s.dropped_frames, s.decode_ms,
+                  static_cast<unsigned>(s.rtt_ms), static_cast<unsigned>(s.rtt_max_ms),
+                  s.upscaling ? "on" : "off", buffer.c_str(), s.end.c_str());
+    return line;
+}
+
+void StreamEvents::note(std::string_view message) {
+    constexpr std::string_view kBuffer = "Actual receive buffer size: ";
+    if (message.starts_with("IDR frame request sent"))
+        idr_requests++;
+    else if (message.starts_with("Invalidate reference frame request sent"))
+        rfi_requests++;
+    else if (message.starts_with("Video decode unit queue overflow"))
+        decoder_overflows++;
+    else if (message.starts_with(kBuffer))
+        receive_buffer = std::atoi(std::string(message.substr(kBuffer.size())).c_str());
+}
+
+void StreamEvents::reset() {
+    idr_requests = 0;
+    rfi_requests = 0;
+    decoder_overflows = 0;
+    receive_buffer = 0;
+}
+
+bool appendCapped(const std::string& path, const std::string& entry, size_t maxBytes) {
+    std::string old;
+    if (std::FILE* in = std::fopen(path.c_str(), "rb")) {
+        char buffer[4096];
+        while (const size_t n = std::fread(buffer, 1, sizeof buffer, in))
+            old.append(buffer, n);
+        std::fclose(in);
+    }
+
+    const bool full = old.size() + entry.size() > maxBytes;
+    if (full) {
+        // Down to half, so the file is not rewritten at every stream.
+        const size_t keep = maxBytes / 2 > entry.size() ? maxBytes / 2 - entry.size() : 0;
+        const size_t from = old.size() > keep ? old.size() - keep : 0;
+        const size_t lineEnd = from > 0 ? old.find('\n', from - 1) : std::string::npos;
+        old = from == 0 ? old : lineEnd == std::string::npos ? "" : old.substr(lineEnd + 1);
+        old += entry;
+    }
+
+    std::FILE* out = std::fopen(path.c_str(), full ? "wb" : "ab");
+    if (!out)
+        return false;
+    const std::string& text = full ? old : entry;
+    const bool written = std::fwrite(text.data(), 1, text.size(), out) == text.size();
+    return std::fclose(out) == 0 && written;
+}

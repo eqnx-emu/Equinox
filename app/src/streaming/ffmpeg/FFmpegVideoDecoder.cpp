@@ -209,6 +209,13 @@ int FFmpegVideoDecoder::finalize_decoder_setup() {
 int FFmpegVideoDecoder::setup(int video_format, int width, int height,
                               int redraw_rate, void* context, int dr_flags) {
     m_stream_fps = redraw_rate;
+    // A reconnect numbers its frames from the start again: counting from the old
+    // last frame would report billions of lost ones.
+    m_last_frame = 0;
+    m_video_decode_stats_progress = {};
+    m_video_decode_stats_cache = {};
+    m_stats_window_start = 0;
+    m_session_start = 0;
 #if defined(_WIN32) && defined(USE_D3D11_RENDERER)
     ffmpeg::decoder::resetD3D11State(m_d3d11);
 #endif
@@ -427,6 +434,9 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
             m_video_decode_stats_progress.measurement_start_timestamp = LiGetMillis();
         }
 
+        if (m_session_start == 0)
+            m_session_start = LiGetMillis();
+
         if (!m_last_frame) {
             m_last_frame = decode_unit->frameNumber;
         } else {
@@ -508,6 +518,8 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_video_decode_stats_progress.total_decoder_delay_time = m_video_decode_stats_cache.total_decoder_delay_time + m_video_decode_stats_cache.current_decoder_delay_time;
 
                 m_video_decode_stats_progress.network_dropped_frames = m_video_decode_stats_cache.network_dropped_frames;
+                m_video_decode_stats_cache.session_received_bytes += m_video_decode_stats_cache.current_received_bytes;
+                m_video_decode_stats_progress.session_received_bytes = m_video_decode_stats_cache.session_received_bytes;
 
                 uint64_t now = LiGetMillis();
                 m_video_decode_stats_cache.current_host_fps =
@@ -529,6 +541,12 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_video_decode_stats_cache.current_bitrate_kbps =
                     (float)m_video_decode_stats_cache.current_received_bytes * 8.0f /
                     (float)windowMs;
+                m_video_decode_stats_cache.session_ms = now - m_session_start;
+                m_video_decode_stats_cache.session_peak_bitrate_kbps =
+                    std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
+                             m_video_decode_stats_cache.current_bitrate_kbps);
+                m_video_decode_stats_progress.session_peak_bitrate_kbps =
+                    m_video_decode_stats_cache.session_peak_bitrate_kbps;
                 m_video_decode_stats_cache.current_loss_percent =
                     m_video_decode_stats_cache.total_frames > 0
                         ? 100.0f * (float)m_video_decode_stats_cache.current_dropped_frames /
