@@ -52,16 +52,17 @@ FetchResult fetchFrom(UrlOf urlOf, const Console& console, ThumbKind kind,
 FetchResult fetchPart(const Console& console, ThumbKind kind, const std::vector<std::string>& names,
                       const std::string& part, DataTransport& transport, ThumbSources& sources) {
     const std::vector<std::string> known{knownThumb(console)};
+    const ThumbSources::Key key{console.slug, kind};
 
-    const auto up = sources.libretro.find(console.slug);
+    const auto up = sources.libretro.find(key);
     if (up == sources.libretro.end() || up->second) {
         FetchResult result = fetchFrom(thumbUrl, console, kind, names, part, transport);
         if (result == FetchResult::NotFound) {
             if (up != sources.libretro.end()) return result;
             const FetchResult probe =
-                fetchFrom(thumbUrl, console, ThumbKind::Snap, known, part, transport);
+                fetchFrom(thumbUrl, console, kind, known, part, transport);
             if (probe == FetchResult::Ok || probe == FetchResult::NotFound)
-                sources.libretro[console.slug] = probe == FetchResult::Ok;
+                sources.libretro[key] = probe == FetchResult::Ok;
             if (probe == FetchResult::Ok) return FetchResult::NotFound;
             result = probe == FetchResult::NotFound ? FetchResult::Transient : probe;
         }
@@ -69,14 +70,14 @@ FetchResult fetchPart(const Console& console, ThumbKind kind, const std::vector<
     }
 
     const FetchResult result = fetchFrom(mirrorUrl, console, kind, names, part, transport);
-    if (result != FetchResult::NotFound || sources.mirror.count(console.slug)) return result;
-    const FetchResult probe = fetchFrom(mirrorUrl, console, ThumbKind::Snap, known, part, transport);
+    if (result != FetchResult::NotFound || sources.mirror.count(key)) return result;
+    const FetchResult probe = fetchFrom(mirrorUrl, console, kind, known, part, transport);
     if (probe == FetchResult::Ok) {
-        sources.mirror[console.slug] = true;
+        sources.mirror[key] = true;
         return FetchResult::NotFound;
     }
     // Neither can tell: libretro may be back by the next try.
-    sources.libretro.erase(console.slug);
+    sources.libretro.erase(key);
     return probe == FetchResult::NotFound ? FetchResult::Transient : probe;
 }
 
