@@ -2,6 +2,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "emu/Console.hpp"
@@ -10,16 +11,17 @@
 
 namespace emu {
 
-// What this session found out about the thumbnail servers, by console. One
-// thread at a time.
+// What this session found out about the thumbnail servers, by console and kind
+// of image. One thread at a time.
 struct ThumbSources {
-    std::map<std::string, bool> libretro;  // has the known image, or is empty
-    std::map<std::string, bool> mirror;    // set once it has shown the known image
+    using Key = std::pair<std::string, ThumbKind>;
+    std::map<Key, bool> libretro;  // has the known image, or is empty
+    std::map<Key, bool> mirror;    // set once it has shown the known image
 };
 
 // The same image in the GitHub repos libretro's server is filled from.
 std::string mirrorUrl(const Console& console, ThumbKind kind, const std::string& candidate);
-// A game whose Snap every healthy server has.
+// A game whose images every healthy server has.
 std::string knownThumb(const Console& console);
 // GitHub serves a symlink as a text with the target's file name. The name
 // without ".png", or empty when it is not a file of the same folder.

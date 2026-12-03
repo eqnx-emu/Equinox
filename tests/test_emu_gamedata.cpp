@@ -64,6 +64,7 @@ struct Fixture {
     GameDb db;
     FakeTransport net;
     ThumbSources sources;
+    static constexpr ThumbKind kKinds[] = {ThumbKind::Boxart, ThumbKind::Snap, ThumbKind::Title};
 
     explicit Fixture(const char* name, const std::string& title = "Test Game",
                      const char* slug = "snes", const char* ext = ".sfc")
@@ -82,13 +83,18 @@ struct Fixture {
         req.db = &db;
         req.ss = {"dev", "pass", "Equinox", "me", "secret", "pt"};
         req.sources = &sources;
-        serve(ThumbKind::Snap, knownThumb(*console));  // libretro is up
+        for (ThumbKind kind : kKinds) serve(kind, knownThumb(*console));  // libretro is up
     }
 
     void serve(ThumbKind kind, const std::string& name) {
         net.files[thumbUrl(*console, kind, name)] = {FetchResult::Ok, kPng};
     }
-    void libretroEmpty() { net.files.erase(thumbUrl(*console, ThumbKind::Snap, knownThumb(*console))); }
+    void libretroEmpty() {
+        for (ThumbKind kind : kKinds) net.files.erase(thumbUrl(*console, kind, knownThumb(*console)));
+    }
+    void mirrorUp() {
+        for (ThumbKind kind : kKinds) mirror(kind, knownThumb(*console));
+    }
     void mirror(ThumbKind kind, const std::string& name, const std::string& content = kPng) {
         net.files[mirrorUrl(*console, kind, name)] = {FetchResult::Ok, content};
     }
@@ -425,8 +431,15 @@ TEST_CASE("missing is only believed from a server that has its known image") {
     CHECK_FALSE(g.exists(metaPath(g.req.paths, "Test Game")));
     CHECK_FALSE(g.partLeft());
 
-    g.mirror(ThumbKind::Snap, knownThumb(*g.console));
+    g.mirrorUp();
     CHECK(g.cover() == FetchResult::NotFound);  // the mirror is up and has none
+}
+
+TEST_CASE("libretro with snaps but no covers does not say a game has no cover") {
+    Fixture f("equinox_mirror_kinds");
+    f.net.files.erase(thumbUrl(*f.console, ThumbKind::Boxart, knownThumb(*f.console)));
+    f.mirror(ThumbKind::Boxart, "Test Game (USA)");
+    CHECK(f.cover() == FetchResult::Ok);
 }
 
 TEST_CASE("the mirror answering 429 is transient, and a cancel ends the search") {
@@ -436,7 +449,7 @@ TEST_CASE("the mirror answering 429 is transient, and a cancel ends the search")
     CHECK(f.cover() == FetchResult::Transient);
     f.net.files[mirrorUrl(*f.console, ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Cancelled};
     CHECK(f.cover() == FetchResult::Cancelled);
-    f.net.files[thumbUrl(*f.console, ThumbKind::Snap, knownThumb(*f.console))] = {FetchResult::Cancelled};
+    f.net.files[thumbUrl(*f.console, ThumbKind::Boxart, knownThumb(*f.console))] = {FetchResult::Cancelled};
     f.sources = {};
     CHECK(f.cover() == FetchResult::Cancelled);
 }
@@ -444,7 +457,7 @@ TEST_CASE("the mirror answering 429 is transient, and a cancel ends the search")
 TEST_CASE("a mirror link is followed once, in the same folder") {
     Fixture f("equinox_mirror_link");
     f.libretroEmpty();
-    f.mirror(ThumbKind::Snap, knownThumb(*f.console));
+    f.mirrorUp();
     f.mirror(ThumbKind::Boxart, "Test Game (USA)", "Test Game (Europe).png");
     f.mirror(ThumbKind::Boxart, "Test Game (Europe)");
     CHECK(f.cover() == FetchResult::Ok);
