@@ -217,6 +217,12 @@ void SettingsView::video() {
                [](int i) { Settings::instance().set_native_resolution_scale(scales[i]); },
                about("resolution_scale"));
 
+    choice("virtual_display", "settings/virtual_display"_i18n,
+           {"settings/virtual_display_default"_i18n, "hints/on"_i18n, "hints/off"_i18n}, s.virtual_display(),
+           [](int i) { Settings::instance().set_virtual_display((VirtualDisplay)i); }, about("virtual_display"));
+    toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
+           about("usops"));
+
     static const std::vector<int> codecs{H264, H265};
     choice("codec", "settings/video_codec"_i18n, {getVideoCodecName(H264), getVideoCodecName(H265)},
            placeOf(codecs, s.video_codec()),
@@ -274,7 +280,6 @@ void SettingsView::audio() {
     choice("backend", "settings/audio_backend"_i18n, {"SDL2"}, 0,
            [](int i) { Settings::instance().set_audio_backend((AudioBackend)i); });
 #endif
-    toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); });
     toggle("pc_audio", "settings/paop"_i18n, s.play_audio(), [](bool on) { Settings::instance().set_play_audio(on); });
     toggle("amplify", "settings/volume_amplification"_i18n, s.get_volume_amplification(), [](bool on) {
         Settings::instance().set_volume_amplification(on);

@@ -532,7 +532,8 @@ int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out) {
 }
 
 int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
-                 bool sops, bool localaudio, int gamepad_mask) {
+                 bool sops, bool localaudio, int gamepad_mask,
+                 VirtualDisplay virtualDisplay) {
     int ret = GS_OK;
     std::string result;
 
@@ -549,6 +550,9 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
 
     Data data;
 
+    // GeForce Experience falls back to 720p60 above 60 fps with sops; Sunshine does not.
+    const int fps = sops && config->fps > 60 && !server->isSunshine() ? 60 : config->fps;
+
     if (server->currentGame == 0) {
         int channelCounnt =
             config->audioConfiguration == AUDIO_CONFIGURATION_STEREO
@@ -557,20 +561,24 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
         int mask = config->audioConfiguration == AUDIO_CONFIGURATION_STEREO
                        ? CHANNEL_MASK_STEREO
                        : CHANNEL_MASK_51_SURROUND;
-        int fps = sops && config->fps > 60 ? 60 : config->fps;
+        const char* display = virtualDisplay == VIRTUAL_DISPLAY_ON    ? "&virtualDisplay=1"
+                              : virtualDisplay == VIRTUAL_DISPLAY_OFF ? "&virtualDisplay=0"
+                                                                      : "";
         snprintf(url, sizeof(url),
                  "https://%s:%u/"
                  "launch?uniqueid=%s&appid=%d&mode=%dx%dx%d&additionalStates=1&"
                  "sops=%d&rikey=%s&rikeyid=%d&localAudioPlayMode=%d&"
-                 "surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d%s",
+                 "surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d%s%s",
                  server->serverInfo.address, server->httpsPort, unique_id.c_str(), appId,
                  config->width, config->height, fps, sops, rand.hex().bytes(),
                  rikeyid, localaudio, (mask << 16) + channelCounnt,
-                 gamepad_mask, gamepad_mask, LiGetLaunchUrlQueryParameters());
+                 gamepad_mask, gamepad_mask, display, LiGetLaunchUrlQueryParameters());
     } else {
         snprintf(url, sizeof(url),
-                 "https://%s:%u/resume?uniqueid=%s&rikey=%s&rikeyid=%d%s",
+                 "https://%s:%u/resume?uniqueid=%s&mode=%dx%dx%d&sops=%d&"
+                 "rikey=%s&rikeyid=%d%s",
                  server->serverInfo.address, server->httpsPort, unique_id.c_str(),
+                 config->width, config->height, fps, sops,
                  rand.hex().bytes(), rikeyid, LiGetLaunchUrlQueryParameters());
     }
 

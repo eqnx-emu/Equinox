@@ -646,7 +646,8 @@ void GameStreamClient::start(const std::string& address,
             STREAM_CONFIGURATION started = config;
             int status = gs_start_app(&server, &started, app_id,
                                       Settings::instance().sops(),
-                                      Settings::instance().play_audio(), 0x1);
+                                      Settings::instance().play_audio(), 0x1,
+                                      Settings::instance().virtual_display());
             const std::string error = status == GS_OK ? "" : gs_error();
             if (status == GS_OK)
                 cache_server_data(cachedAddress, server);
