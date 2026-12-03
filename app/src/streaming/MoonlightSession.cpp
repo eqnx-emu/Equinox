@@ -80,6 +80,7 @@ void MoonlightSession::log_stream(const std::string& end) {
     s.lost_frames = ds.network_dropped_frames;
     s.idr_requests = s_stream_events.idr_requests;
     s.rfi_requests = s_stream_events.rfi_requests;
+    s.rfi_recoveries = s_stream_events.rfi_recoveries;
     s.decoder_overflows = s_stream_events.decoder_overflows;
     s.dropped_frames = AVFrameHolder::instance().getFrameDropStat();
     const uint32_t decoded = ds.total_decoded_frames + ds.current_decoded_frames;

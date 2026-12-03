@@ -214,7 +214,6 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
     m_last_frame = 0;
     m_video_decode_stats_progress = {};
     m_video_decode_stats_cache = {};
-    m_stats_window_start = 0;
     m_session_start = 0;
 #if defined(_WIN32) && defined(USE_D3D11_RENDERER)
     ffmpeg::decoder::resetD3D11State(m_d3d11);
@@ -542,9 +541,12 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                     (float)m_video_decode_stats_cache.current_received_bytes * 8.0f /
                     (float)windowMs;
                 m_video_decode_stats_cache.session_ms = now - m_session_start;
-                m_video_decode_stats_cache.session_peak_bitrate_kbps =
-                    std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
-                             m_video_decode_stats_cache.current_bitrate_kbps);
+                // The first frame after a pause closes a window of its own, a
+                // millisecond long: its bitrate means nothing.
+                if (windowMs >= 250)
+                    m_video_decode_stats_cache.session_peak_bitrate_kbps =
+                        std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
+                                 m_video_decode_stats_cache.current_bitrate_kbps);
                 m_video_decode_stats_progress.session_peak_bitrate_kbps =
                     m_video_decode_stats_cache.session_peak_bitrate_kbps;
                 m_video_decode_stats_cache.current_loss_percent =

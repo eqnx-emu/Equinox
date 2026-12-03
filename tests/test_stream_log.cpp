@@ -40,6 +40,7 @@ TEST_CASE("the summary is one line with every field") {
     s.lost_frames = 10;
     s.idr_requests = 3;
     s.rfi_requests = 2;
+    s.rfi_recoveries = 1;
     s.decoder_overflows = 1;
     s.dropped_frames = 40;
     s.decode_ms = 1.25f;
@@ -51,7 +52,7 @@ TEST_CASE("the summary is one line with every field") {
     CHECK(formatStreamSummary(s) ==
           "2026-12-02 19:20:11 v1.12.1 handheld 1280x720@60 HEVC time=125s "
           "asked=20.0Mbps got=18.2Mbps peak=25.1Mbps frames=7490 lost=10(0.13%) "
-          "idr=3 rfi=2 decoder_overflow=1 dropped=40 decode=1.25ms rtt=4ms rtt_max=31ms "
+          "idr=3 rfi=2 rfi_recovered=1 decoder_overflow=1 dropped=40 decode=1.25ms rtt=4ms rtt_max=31ms "
           "upscaling=on rcvbuf=1048576 end=stopped\n");
 }
 
@@ -69,11 +70,14 @@ TEST_CASE("events are counted from the library's own messages") {
     e.note("IDR frame request sent");
     e.note("Requesting IDR frame on behalf of DR");  // the request itself follows
     e.note("Invalidate reference frame request sent (10 to 12)");
+    e.note("Next post-invalidation frame is: 13 (P-frame)");
+    e.note("Next post-invalidation frame is: 40 (I-frame)");  // the host sent a keyframe anyway
     e.note("Video decode unit queue overflow");
     e.note("Selected receive buffer size: 2000000");
     e.note("Actual receive buffer size: 1048576");
     CHECK(e.idr_requests == 2);
     CHECK(e.rfi_requests == 1);
+    CHECK(e.rfi_recoveries == 1);
     CHECK(e.decoder_overflows == 1);
     CHECK(e.receive_buffer == 1048576);
     e.reset();

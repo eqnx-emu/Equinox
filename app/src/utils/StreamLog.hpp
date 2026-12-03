@@ -18,6 +18,7 @@ struct StreamSummary {
     uint32_t received_frames = 0;
     uint32_t lost_frames = 0;        // never reached the decoder
     uint32_t idr_requests = 0, rfi_requests = 0;
+    uint32_t rfi_recoveries = 0;     // losses recovered without a keyframe
     uint32_t decoder_overflows = 0;  // the decoder fell behind: these frames count as lost too
     size_t dropped_frames = 0;       // decoded, but late or early for the screen
     float decode_ms = 0;
@@ -30,7 +31,8 @@ std::string formatStreamSummary(const StreamSummary& s);
 
 // What moonlight-common-c only tells through its log. Written by its threads.
 struct StreamEvents {
-    std::atomic<uint32_t> idr_requests{0}, rfi_requests{0}, decoder_overflows{0};
+    std::atomic<uint32_t> idr_requests{0}, rfi_requests{0}, rfi_recoveries{0},
+        decoder_overflows{0};
     std::atomic<int> receive_buffer{0};
 
     void note(std::string_view message);
