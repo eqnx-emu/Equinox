@@ -363,6 +363,11 @@ std::vector<std::string> wrapped(NVGcontext* vg, const std::string& s, float siz
     return out;
 }
 
+void shape(NVGcontext* vg, const std::string& s, float x, float y, float size, NVGcolor color) {
+    nvgFillColor(vg, color);
+    wallLetters().fill(vg, s, x - wallLetters().width(s, size) / 2, y, size);
+}
+
 void drawRoom(NVGcontext* vg, const std::string& id, float x, float y, float shift) {
     const Colors c = colorsOf(id);
     rect(vg, x, y, kWidth + 1, kHeight, c.wall);

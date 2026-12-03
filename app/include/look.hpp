@@ -56,6 +56,9 @@ std::string elided(NVGcontext* vg, const std::string& s, float size, int font, f
 std::vector<std::string> wrapped(NVGcontext* vg, const std::string& s, float size, int font,
                                  float width, size_t lines);
 
+// Centred, as a shape: for letters too big for the glyph atlas.
+void shape(NVGcontext* vg, const std::string& s, float x, float y, float size, NVGcolor color);
+
 // The room itself: wall, name and floor. shift moves the name slower than the
 // wall while the camera goes by.
 void drawRoom(NVGcontext* vg, const std::string& room, float x, float y, float shift = 0);

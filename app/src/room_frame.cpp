@@ -138,6 +138,10 @@ View* RoomHints::focusHere() {
 
 void RoomHints::fill() {
     View* focus = focusHere();
+    focused |= focus != nullptr;
+    // Under the intro: the hints are there when it ends.
+    if (!focused && getParentActivity())
+        focus = getParentActivity()->getDefaultFocus();
     if (!focus)
         return;
     stale = false;

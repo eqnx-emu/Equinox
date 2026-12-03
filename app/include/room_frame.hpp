@@ -21,7 +21,7 @@ class RoomHints : public brls::Box {
 
   private:
     brls::VoidEvent::Subscription hintsChanged, runLoop;
-    bool stale = true;
+    bool stale = true, focused = false;
 
     void fill();
     brls::View* focusHere();
