@@ -5,7 +5,6 @@
 
 #include "room_list.hpp"
 
-#include "Settings.hpp"
 #include "look.hpp"
 
 #include <algorithm>
@@ -21,8 +20,17 @@ constexpr float kCompactBig = 44, kCompactSmall = 27;
 constexpr float kPanStep = 46;
 // How far from the selected row the others reach.
 constexpr float kAbove = 236, kBelow = 224;
+// A long title: seconds still at each end, and pixels a second between them.
+constexpr float kSlideWait = 1.2f, kSlideSpeed = 110;
 
 float clamp01(float x) { return std::clamp(x, 0.0f, 1.0f); }
+
+// To the end of the title and back, once.
+float slideAt(float seconds, float distance) {
+    const float way = distance / kSlideSpeed, t = seconds - kSlideWait;
+    const float k = clamp01(std::min(t, 2 * way + kSlideWait - t) / way);
+    return k * k * (3 - 2 * k);
+}
 } // namespace
 
 RoomList::RoomList() {
@@ -102,8 +110,8 @@ bool RoomList::step(int direction) {
 
 float RoomList::rowY(float d, bool value) const {
     if (compact)
-        return anchor + d * 36 + clamp01(d) * 24 - clamp01(-d) * (8 + lift);
-    return anchor + d * 50 + clamp01(d) * (value ? 46 : 40) - clamp01(-d) * (28 + lift);
+        return anchor + d * 36 + clamp01(d) * 24 - clamp01(-d) * 8;
+    return anchor + d * 50 + clamp01(d) * (value ? 46 : 40) - clamp01(-d) * 28;
 }
 
 void RoomList::tap(float x, float y) {
@@ -135,8 +143,20 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
     if (!row)
         return;
 
+    const std::string selected = at < total ? row(at).title : "";
+    if (position == at && slidRow == at && slidTitle == selected) {
+        rested += dt;
+    } else {
+        rested = 0;
+        slide *= std::exp(-dt * 14);
+        if (slide < 0.002f) {
+            slide = 0;
+            slidRow = at;
+            slidTitle = selected;
+        }
+    }
+
     const NVGcolor ink = look::colorsOf(look::current()).ink;
-    float liftTo = 0;
     const float reach = compact ? 7.5f : 4.6f;
     const size_t first = (size_t)std::max(0.0f, std::ceil(position - reach));
     for (size_t i = first; i < total && i <= position + reach; i++) {
@@ -149,17 +169,12 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const float alpha = look::mix(item.off ? 0.45f : 0.74f, item.off ? 0.6f : 1, big) * clamp01(reach - far) * room;
         const float small = compact ? kCompactSmall : kSmall, large = compact ? kCompactBig : kBig;
 
-        // The selected title shrinks to fit, then takes a second line above.
+        // The selected title grows as far as it fits.
         float target = large;
-        std::vector<std::string> lines{item.title};
         if (big > 0) {
             const float full = look::measure(vg, item.title, large, look::titleFont());
             if (full > textWidth)
                 target = std::max(compact ? 30 : kBigMin, std::floor(large * textWidth / full));
-            if (full * target / large > textWidth + 1)
-                lines = look::wrapped(vg, item.title, target, look::titleFont(), textWidth, 2);
-            if (i == at && lines.size() > 1)
-                liftTo = target * 0.92f;
         }
         const float size = look::mix(small, target, big);
         // The thin title turns into the bold one with no jump in its width.
@@ -171,31 +186,41 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
                                 std::max(1.0f, look::measure(vg, item.title, large, look::titleThinFont()));
             stretch = heavy ? look::mix(1 / ratio, 1, big) : look::mix(1, ratio, big);
         }
-        auto title = [&](const std::string& line, float right, float up, float opacity) {
-            nvgSave(vg);
-            nvgTranslate(vg, x + kLeft + right, base - up);
-            nvgScale(vg, stretch, 1);
-            const float w = look::text(vg, line, 0, 0, size, font, a(look::fade(ink, alpha * opacity)),
-                                       NVG_ALIGN_LEFT, big > 0 ? large : small);
-            nvgRestore(vg);
-            return w * stretch;
+        const float space = (textWidth * (1 + 0.05f * big) - (item.value.empty() ? 0 : 130 * (1 - big))) / stretch;
+        auto title = [&](const std::string& s, float right, float opacity) {
+            return look::text(vg, s, right, 0, size, font, a(look::fade(ink, alpha * opacity)), NVG_ALIGN_LEFT,
+                              big > 0 ? large : small);
         };
-        const float space = textWidth * (1 + 0.05f * big) - (item.value.empty() ? 0 : 130 * (1 - big));
-        const float two = lines.size() > 1 ? clamp01((big - 0.34f) * 2) : 0;
-        if (two > 0) {
-            // The first line rises, then the rest goes from its right to under it.
-            const float w = title(lines[0], 0, size * 0.92f * std::min(1.0f, two * 2), 1);
-            if (two < 0.5f) {
-                title(look::elided(vg, " " + lines[1], size, font, (space - w) / stretch), w, 0, 1 - two * 2);
-            } else {
-                title(lines[1], 0, 0, two * 2 - 1);
-            }
-        } else {
-            const float w = title(look::elided(vg, item.title, size, font, space / stretch), 0, 0, 1);
-            if (!item.value.empty() && big < 0.34f)
-                look::text(vg, look::elided(vg, item.value, 21, look::textFont(), 150), x + kLeft + w + 14, base,
-                           21, look::textFont(), a(look::fade(ink, alpha * (1 - big * 3))));
+        const std::string fits = look::elided(vg, item.title, size, font, space);
+        nvgSave(vg);
+        nvgTranslate(vg, x + kLeft, base);
+        nvgScale(vg, stretch, 1);
+        float w = space * stretch, hidden = 0;
+        if (i == slidRow && fits != item.title) {
+            hidden = look::measure(vg, item.title, size, font) - space;
+            if (rested > 0)
+                slide = slideAt(rested, hidden);
         }
+        if (hidden * slide > 0) {
+            // What the "…" stood for comes in as it leaves.
+            const float moved = hidden * slide, in = clamp01(moved / 12);
+            const float cut = look::measure(vg, fits, size, font) - look::measure(vg, "…", size, font);
+            auto part = [&](float from, float to, float opacity) {
+                nvgSave(vg);
+                nvgIntersectScissor(vg, from, -size, to - from, size * 1.4f);
+                title(item.title, -moved, opacity);
+                nvgRestore(vg);
+            };
+            part(-2, cut, 1);
+            part(cut, space, in);
+            title("…", cut, 1 - in);
+        } else {
+            w = title(fits, 0, 1) * stretch;
+        }
+        nvgRestore(vg);
+        if (!item.value.empty() && big < 0.34f)
+            look::text(vg, look::elided(vg, item.value, 21, look::textFont(), 150), x + kLeft + w + 14, base, 21,
+                       look::textFont(), a(look::fade(ink, alpha * (1 - big * 3))));
 
         // One row's fades out while the next one's fades in. The upper one goes
         // first: the title below it comes up over it.
@@ -229,5 +254,4 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
                        look::textFont(), soft);
         }
     }
-    lift = Settings::instance().reduce_motion() ? liftTo : look::mix(lift, liftTo, 1 - std::exp(-dt * 16));
 }
