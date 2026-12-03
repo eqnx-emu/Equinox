@@ -552,9 +552,6 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
 
     // GeForce Experience falls back to 720p60 above 60 fps with sops; Sunshine does not.
     const int fps = sops && config->fps > 60 && !server->isSunshine() ? 60 : config->fps;
-    const char* display = virtualDisplay == VIRTUAL_DISPLAY_ON    ? "&virtualDisplay=1"
-                          : virtualDisplay == VIRTUAL_DISPLAY_OFF ? "&virtualDisplay=0"
-                                                                  : "";
 
     if (server->currentGame == 0) {
         int channelCounnt =
@@ -564,6 +561,9 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
         int mask = config->audioConfiguration == AUDIO_CONFIGURATION_STEREO
                        ? CHANNEL_MASK_STEREO
                        : CHANNEL_MASK_51_SURROUND;
+        const char* display = virtualDisplay == VIRTUAL_DISPLAY_ON    ? "&virtualDisplay=1"
+                              : virtualDisplay == VIRTUAL_DISPLAY_OFF ? "&virtualDisplay=0"
+                                                                      : "";
         snprintf(url, sizeof(url),
                  "https://%s:%u/"
                  "launch?uniqueid=%s&appid=%d&mode=%dx%dx%d&additionalStates=1&"
@@ -576,10 +576,10 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
     } else {
         snprintf(url, sizeof(url),
                  "https://%s:%u/resume?uniqueid=%s&mode=%dx%dx%d&sops=%d&"
-                 "rikey=%s&rikeyid=%d%s%s",
+                 "rikey=%s&rikeyid=%d%s",
                  server->serverInfo.address, server->httpsPort, unique_id.c_str(),
                  config->width, config->height, fps, sops,
-                 rand.hex().bytes(), rikeyid, display, LiGetLaunchUrlQueryParameters());
+                 rand.hex().bytes(), rikeyid, LiGetLaunchUrlQueryParameters());
     }
 
     if ((ret = http_request(url, &data, HTTPRequestTimeoutLong)) == GS_OK) {
