@@ -59,7 +59,6 @@ class CapacityTestView : public brls::Box {
     AppInfo testApp{};
     bool usedFallbackApp = false;
     bool launchedByTest = false;
-    bool handheldWhenTested = false;
     StageConfig requested{};
     // Configured height, set when the user accepted a lower test resolution.
     std::optional<int> downgradedFrom;

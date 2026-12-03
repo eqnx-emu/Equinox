@@ -7,12 +7,12 @@
 
 #include <borealis.hpp>
 
-// Opening animation, shown once over the home when the app starts. The logo
-// glows, then its sun and moon halves slide apart like doors, each taking half
-// of the screen with it. Any button or a tap skips it.
+// Opening animation, shown once over the home when the app starts. Seven strips
+// in the rooms' colours spell the name, then slide away and leave the home. Any
+// button or a tap skips it.
 class SplashView : public brls::Box {
   public:
-    SplashView();
+    explicit SplashView(brls::View* home);
 
     // Pushes the splash over whatever activity is on top.
     static void show();
@@ -23,6 +23,7 @@ class SplashView : public brls::Box {
               brls::Style style, brls::FrameContext* ctx) override;
 
   private:
+    brls::View* home; // under this, all through the animation
     brls::Time start = 0;
     bool closing = false;
 

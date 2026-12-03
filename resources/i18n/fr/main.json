@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch est une App de streaming pour Nintendo Switch basée sur Moonlight-Common-C",
         "link_github": "Page GitHub",
-        "links": "Liens",
         "thanks": "Remerciements spéciaux",
         "thanks_1": " Rock88 et son Moonlight-NX, beaucoup de code a été réutilisé ici",
         "thanks_2": " Natinusala pour avoir créé Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman pour son aide sur un problème avec LibNX",
         "thanks_5": " Tous ceux qui développent des Apps",
         "thanks_6": " Vous, pour utiliser cet homebrew !",
-        "title": "À propos",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "Se connecter",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "Recharger",
         "run_current": "Exécuter l'application",
-        "running": "En cours d'exécution",
         "star": "Favori",
         "terminate": "Fermer",
-        "terminate_current_app": "Fermer l'application en cours",
         "terminate_postfix": "\n\nToute progression non sauvegardée sera perdue",
         "terminate_prefix": "Fermer ",
         "unstar": "Supprimer le favori",
@@ -87,7 +81,6 @@
         "remove_message": "Êtes-vous sûr de vouloir supprimer cet hôte ?",
         "status": "Statut ",
         "unable": "Injoignable",
-        "wake_up": "Réveiller",
         "wake_up_error": "L'hôte n'a pas pu être réveillé",
         "wake_up_message": "Réveil en cours...",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -129,10 +122,6 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
         "fps": "FPS",
         "guide_key": "Bouton Guide (s'ouvre immédiatement)",
         "guide_key_buttons": "Combinaison de boutons",
@@ -191,26 +180,19 @@
     "streaming": {
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "Connexion",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "Infos de Debug",
         "disconnect": "Déconnecter",
         "esc": "Esc",
-        "input": "Modes de saisie",
         "keys": "Touches",
-        "logout": "Déconnexion",
         "mouse_input": "Utiliser le mode souris",
-        "mouse_speed": "Vitesse de la souris",
         "options": "Options",
         "show_logs": "Voir les logs",
         "terminate": "Fermer l'application",
         "volume": "Volume"
     },
     "tabs": {
-        "about": "À propos",
-        "add_host": "Ajouter un hôte",
-        "favorites": "Favoris",
-        "settings": "Paramètres"
+        "favorites": "Favoris"
     },
     "title": "Equinox",
     "hosts": {

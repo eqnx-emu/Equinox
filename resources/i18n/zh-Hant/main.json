@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch是Nintendo Switch平台的一個基於Moonlight-Common-C的第三方遊戲串流用戶端",
         "link_github": "GitHub頁面",
-        "links": "連結",
         "thanks": "特別感謝",
         "thanks_1": " Rock88和他的Moonlight-NX，很多程式碼在這個應用程式中被重用",
         "thanks_2": " Natinusala，創造了Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman，幫助解決了LibNX的問題",
         "thanks_5": " 參與應用程式開發的每個人",
         "thanks_6": " 你，感謝使用我的自製軟體！",
-        "title": "關於",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "連接",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "重新載入",
         "run_current": "啟動目前應用程式",
-        "running": "啟動中",
         "star": "收藏",
         "terminate": "終止",
-        "terminate_current_app": "終止目前應用程式",
         "terminate_postfix": "\n\n所有未儲存的進度都有可能遺失",
         "terminate_prefix": "終止 ",
         "unstar": "取消收藏",
@@ -87,7 +81,6 @@
         "remove_message": "確定想要移除目前主機嗎？",
         "status": "狀態",
         "unable": "不可用",
-        "wake_up": "喚醒",
         "wake_up_error": "無法喚醒主機",
         "wake_up_message": "發送喚醒請求",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -129,10 +122,6 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
         "fps": "FPS",
         "guide_key": "嚮導鍵（立即按下）",
         "guide_key_buttons": "按鍵組合",
@@ -191,26 +180,19 @@
     "streaming": {
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "連接選項",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "除錯訊息",
         "disconnect": "斷開連接",
         "esc": "ESC按鍵",
-        "input": "輸入",
         "keys": "按鍵",
-        "logout": "登出",
         "mouse_input": "進入滑鼠輸入模式",
-        "mouse_speed": "滑鼠速度",
         "options": "選項",
         "show_logs": "顯示日誌",
         "terminate": "終止應用程式",
         "volume": "音量"
     },
     "tabs": {
-        "about": "關於",
-        "add_host": "添加主機",
-        "favorites": "最愛",
-        "settings": "設定"
+        "favorites": "最愛"
     },
     "title": "Equinox",
     "hosts": {

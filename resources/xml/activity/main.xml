@@ -1,8 +1,7 @@
-<BackdropFrame
-    iconInterpolation="linear"
-    footerHidden="false">
+<RoomFrame
+    iconInterpolation="linear">
     <HomeView
         id="home"
         title="@i18n/title"
         icon="@res/img/moonlight_96.png" />
-</BackdropFrame>
+</RoomFrame>

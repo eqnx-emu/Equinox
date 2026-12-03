@@ -15,6 +15,7 @@
 #include "AVFrameHolder.hpp"
 #include "StageRetry.hpp"
 #include "helper.hpp"
+#include "room_frame.hpp"
 #include <Limelight.h>
 #include <algorithm>
 #include <cmath>
@@ -76,25 +77,30 @@ Label* makeLabel(float fontSize, NVGcolor color, bool singleLine = true) {
 } // namespace
 
 namespace {
-// While a stage streams, the frame paints the theme background itself with
-// a hole at the preview rectangle, so only that rectangle shows the video
-// (drawn under the UI layer) and the rest of the screen keeps its colour.
-class PreviewFrame : public AppletFrame {
+// While a stage streams, the room has a hole at the preview rectangle, where
+// the video shows (drawn under the UI layer).
+class PreviewFrame : public RoomFrame {
   public:
-    PreviewFrame(CapacityTestView* view) : AppletFrame(view), view(view) {}
+    PreviewFrame(CapacityTestView* view) : RoomFrame(view), view(view) {}
 
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              Style style, FrameContext* ctx) override {
+  protected:
+    void drawWall(NVGcontext* vg, float x, float y) override {
         float px = 0, py = 0, pw = 0, ph = 0;
-        if (view->streamingHole(px, py, pw, ph)) {
-            nvgBeginPath(vg);
-            nvgRect(vg, x, y, width, height);
-            nvgRoundedRect(vg, px, py, pw, ph, 6);
-            nvgPathWinding(vg, NVG_HOLE);
-            nvgFillColor(vg, Application::getTheme()["brls/background"]);
-            nvgFill(vg);
+        if (!view->streamingHole(px, py, pw, ph)) {
+            RoomFrame::drawWall(vg, x, y);
+            return;
         }
-        AppletFrame::draw(vg, x, y, width, height, style, ctx);
+        const float right = x + look::kWidth, bottom = y + look::kHeight;
+        const float around[][4] = {{x, y, look::kWidth, py - y},
+                                   {x, py, px - x, ph},
+                                   {px + pw, py, right - px - pw, ph},
+                                   {x, py + ph, look::kWidth, bottom - py - ph}};
+        for (const auto& part : around) {
+            nvgSave(vg);
+            nvgIntersectScissor(vg, part[0], part[1], part[2], part[3]);
+            RoomFrame::drawWall(vg, x, y);
+            nvgRestore(vg);
+        }
     }
 
   private:
@@ -170,11 +176,10 @@ Box* CapacityTestView::makeCard(const std::string& title, Label** value,
     auto* card = new Box(Axis::COLUMN);
     card->setGrow(1);
     card->setPadding(14, 18, 14, 18);
-    card->setCornerRadius(8);
-    card->setBackgroundColor(nvgRGBA(128, 128, 128, 40));
+    card->setBackgroundColor(Application::getTheme()["equinox/card_inner"]);
 
     auto* titleLabel =
-        makeLabel(18, Application::getTheme()["brls/text_disabled"]);
+        makeLabel(18, Application::getTheme()["brls/header/subtitle"]);
     titleLabel->setText(title);
     card->addView(titleLabel);
 
@@ -184,7 +189,7 @@ Box* CapacityTestView::makeCard(const std::string& title, Label** value,
     card->addView(*value);
 
     if (detail) {
-        *detail = makeLabel(15, Application::getTheme()["brls/text_disabled"]);
+        *detail = makeLabel(15, Application::getTheme()["brls/header/subtitle"]);
         (*detail)->setText(" ");
         (*detail)->setMarginTop(4);
         card->addView(*detail);
@@ -195,12 +200,12 @@ Box* CapacityTestView::makeCard(const std::string& title, Label** value,
 void CapacityTestView::buildLayout() {
     setAxis(Axis::COLUMN);
     setAlignItems(AlignItems::STRETCH);
-    setPadding(24, 40, 16, 40);
+    setPadding(8, 64, 0, 64);
     setGrow(1);
 
     const NVGcolor text = Application::getTheme()["brls/text"];
 
-    introLabel = makeLabel(18, Application::getTheme()["brls/text_disabled"],
+    introLabel = makeLabel(18, Application::getTheme()["brls/header/subtitle"],
                            false);
     introLabel->setText("capacity/intro"_i18n);
     addView(introLabel);
@@ -250,7 +255,7 @@ void CapacityTestView::buildLayout() {
     verdictLabel->setVisibility(Visibility::GONE);
     log->addView(verdictLabel);
 
-    warningLabel = makeLabel(18, nvgRGB(255, 167, 38), false);
+    warningLabel = makeLabel(18, text, false);
     warningLabel->setMarginTop(4);
     warningLabel->setVisibility(Visibility::GONE);
     log->addView(warningLabel);
@@ -263,10 +268,9 @@ void CapacityTestView::buildLayout() {
 
     recoBox = new Box(Axis::COLUMN);
     recoBox->setPadding(14, 18, 14, 18);
-    recoBox->setCornerRadius(8);
-    recoBox->setBackgroundColor(nvgRGBA(128, 128, 128, 40));
+    recoBox->setBackgroundColor(Application::getTheme()["equinox/card_inner"]);
     recoBox->setVisibility(Visibility::GONE);
-    auto* recoTitle = makeLabel(18, Application::getTheme()["brls/text_disabled"]);
+    auto* recoTitle = makeLabel(18, Application::getTheme()["brls/header/subtitle"]);
     recoTitle->setText("capacity/reco_title"_i18n);
     recoBox->addView(recoTitle);
     recoRows = new Box(Axis::COLUMN);
@@ -316,15 +320,8 @@ void CapacityTestView::buildLayout() {
 
 void CapacityTestView::setStreamingBackdrop(bool streaming) {
     // Video is drawn under the UI layer, into the preview rectangle only.
-    // While streaming, PreviewFrame paints the background around it.
+    // While streaming, PreviewFrame paints the room around it.
     streamingBackdrop = streaming;
-    if (frame) {
-        if (streaming)
-            frame->setBackground(ViewBackground::NONE);
-        else
-            frame->setBackgroundColor(
-                Application::getTheme()["brls/background"]);
-    }
 }
 
 void CapacityTestView::previewRect(float& x, float& y, float& w,
@@ -415,9 +412,7 @@ void CapacityTestView::loadHost() {
 
 void CapacityTestView::computeRequestedConfig() {
     auto& settings = Settings::instance();
-    handheldWhenTested = settings.use_handheld_profile();
-    const int resolution = handheldWhenTested ? settings.handheld_resolution()
-                                              : settings.resolution();
+    const int resolution = settings.resolution();
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeW = Application::windowWidth;
@@ -864,7 +859,7 @@ void CapacityTestView::draw(NVGcontext* vg, float x, float y, float width,
         // Frame around the preview (NanoVG draws after the video).
         nvgBeginPath(vg);
         nvgRoundedRect(vg, px - 1, py - 1, pw + 2, ph + 2, 6);
-        nvgStrokeColor(vg, Application::getTheme()["brls/text_disabled"]);
+        nvgStrokeColor(vg, Application::getTheme()["brls/header/subtitle"]);
         nvgStrokeWidth(vg, 2);
         nvgStroke(vg);
     }
@@ -974,7 +969,7 @@ void CapacityTestView::closeSession(bool terminateApp) {
 
 void CapacityTestView::refreshTable() {
     table->clearViews();
-    const NVGcolor dim = Application::getTheme()["brls/text_disabled"];
+    const NVGcolor dim = Application::getTheme()["brls/header/subtitle"];
     const NVGcolor text = Application::getTheme()["brls/text"];
 
     auto addRow = [&](const std::vector<std::string>& cells, NVGcolor color,
@@ -1005,7 +1000,7 @@ void CapacityTestView::refreshTable() {
                 dec(r.drop_pct) + "%",
                 // Material icons: check / close.
                 r.passed ? "" : ""},
-               text, r.passed ? nvgRGB(76, 175, 80) : nvgRGB(229, 57, 53));
+               text, r.passed ? text : dim);
     }
 }
 
@@ -1100,10 +1095,7 @@ void CapacityTestView::showRecommendation() {
         return;
     const auto& rec = *recommendation;
     auto& settings = Settings::instance();
-    const bool handheld =
-        apply_target(settings.mode_profiles(), handheldWhenTested) ==
-        ProfileTarget::Handheld;
-    const NVGcolor dim = Application::getTheme()["brls/text_disabled"];
+    const NVGcolor dim = Application::getTheme()["brls/header/subtitle"];
     const NVGcolor text = Application::getTheme()["brls/text"];
     const NVGcolor accent = Application::getTheme()["brls/accent"];
 
@@ -1125,14 +1117,11 @@ void CapacityTestView::showRecommendation() {
         recoRows->addView(row);
     };
 
-    const int currentKbps =
-        handheld ? settings.handheld_bitrate() : settings.bitrate();
     addRow("capacity/reco_bitrate"_i18n,
-           brls::getStr("capacity/mbps", mbps(currentKbps)),
+           brls::getStr("capacity/mbps", mbps(settings.bitrate())),
            brls::getStr("capacity/mbps", mbps(rec.bitrate_kbps)));
 
-    const int currentHeight =
-        handheld ? settings.handheld_resolution() : settings.resolution();
+    const int currentHeight = settings.resolution();
     addRow("capacity/reco_resolution"_i18n, resolutionName(currentHeight),
            resolutionName(rec.resolution.value_or(currentHeight)));
 
@@ -1149,18 +1138,10 @@ void CapacityTestView::applyRecommendation() {
         return;
     auto& settings = Settings::instance();
     const auto& rec = *recommendation;
-    // Bitrate and resolution: only the profile the test ran with.
-    if (apply_target(settings.mode_profiles(), handheldWhenTested) ==
-        ProfileTarget::Handheld) {
-        settings.set_handheld_bitrate(rec.bitrate_kbps);
-        if (rec.resolution)
-            settings.set_handheld_resolution(*rec.resolution);
-    } else {
-        settings.set_bitrate(rec.bitrate_kbps);
-        if (rec.resolution)
-            settings.set_resolution(*rec.resolution);
-    }
-    // Frame pacing is a single setting for both profiles.
+    settings.set_bitrate(rec.bitrate_kbps);
+    // Empty when the tested resolution fits: Native stays Native.
+    if (rec.resolution)
+        settings.set_resolution(*rec.resolution);
     if (rec.frame_pacing)
         settings.set_frames_queue_size(*rec.frame_pacing);
     settings.save();

@@ -326,12 +326,12 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     if (Settings::instance().frames_queue_size() <= 1)
         latchBeforeVsync();
 
-    // Resolution/bitrate are negotiated at connect time, so a dock change
-    // mid-stream can only take effect on the next connection.
+    // A Native stream takes the screen's resolution at connect time, so a dock
+    // change mid-stream can only take effect on the next connection.
     const int handheldMode = Settings::is_handheld() ? 1 : 0;
     if (lastHandheldMode != -1 && handheldMode != lastHandheldMode &&
-        Settings::instance().mode_profiles() &&
-        (handheldMode == 1) != session->handheld_profile()) {
+        Settings::instance().resolution() == -1 &&
+        (handheldMode == 1) != session->started_handheld()) {
         brls::Application::notify("streaming/profile_reconnect_hint"_i18n);
     }
     lastHandheldMode = handheldMode;
@@ -467,12 +467,6 @@ std::string StreamingView::buildStatsText() {
         session->stream_fps(), codecName,
         (videoFormat & VIDEO_FORMAT_MASK_10BIT) ? " 10-bit" : "",
         session->bitrate() / 1000.0f);
-#ifdef __SWITCH__
-    statistics += Settings::instance().mode_profiles()
-                      ? (session->handheld_profile() ? " | Handheld profile"
-                                                     : " | Docked profile")
-                      : "";
-#endif
     statistics += "\n";
 
     uint32_t rtt = 0, rttVariance = 0;

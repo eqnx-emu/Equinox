@@ -23,11 +23,6 @@ target_include_directories(test_host_edit PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
-add_executable(test_focus_rule test_focus_rule.cpp)
-target_include_directories(test_focus_rule PRIVATE
-    "${MOONLIGHT_ROOT}/app/src/utils"
-    "${MOONLIGHT_ROOT}/extern")
-
 add_executable(test_stage_retry test_stage_retry.cpp)
 target_include_directories(test_stage_retry PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
@@ -56,6 +51,12 @@ target_include_directories(test_emu_manifest PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_emu_manifest PRIVATE ${JANSSON_LIB} ${MBEDCRYPTO_LIB})
+
+add_executable(test_stream_profile test_stream_profile.cpp)
+target_include_directories(test_stream_profile PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_stream_profile PRIVATE ${JANSSON_LIB})
 
 add_executable(test_emu_roms
     test_emu_roms.cpp

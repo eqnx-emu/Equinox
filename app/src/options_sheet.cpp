@@ -5,17 +5,15 @@
 
 #include "options_sheet.hpp"
 
-#include "bold_label.hpp"
-
-#include <borealis/views/bottom_bar.hpp>
+#include "look.hpp"
+#include "room_frame.hpp"
+#include "room_list.hpp"
 
 using namespace brls;
 using namespace brls::literals;
 
 namespace {
-constexpr float kPanelWidth = 440;
-
-NVGcolor themeColor(const char* name) { return Application::getTheme()[name]; }
+constexpr float kPanelWidth = 590, kTopHeight = 92;
 
 void closeThen(std::function<void()> action) {
     if (!action)
@@ -24,56 +22,24 @@ void closeThen(std::function<void()> action) {
 }
 } // namespace
 
-void OptionsSheet::open(const std::string& title, std::vector<Item> items) {
-    Application::pushActivity(new Activity(new OptionsSheet(title, std::move(items))),
+void OptionsSheet::open(const std::string& title, std::vector<Item> items, size_t selected) {
+    Application::pushActivity(new Activity(new OptionsSheet(title, std::move(items), selected)),
                               TransitionAnimation::FADE);
 }
 
-OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> items)
-    : Box(Axis::COLUMN) {
+OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, size_t selected)
+    : Box(Axis::ROW), title(title), items(std::move(options)) {
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
 
-    auto* area = new Box(Axis::ROW);
-    area->setGrow(1);
-    area->setBackgroundColor(themeColor("brls/backdrop"));
-    addView(area);
-
-    panel = new Box(Axis::COLUMN);
-    panel->setWidth(kPanelWidth);
-    panel->setPadding(40, 24, 24, 24);
-    panel->setBackgroundColor(themeColor("brls/background"));
-    area->addView(panel);
-
-    auto* heading = new BoldLabel();
-    heading->setFontSize(26);
-    heading->setMarginLeft(16);
-    heading->setMarginBottom(20);
-    heading->setText(title);
-    panel->addView(heading);
-
-    for (Item& item : items) {
-        auto* row = new Box(Axis::ROW);
-        row->setHeight(60);
-        row->setPadding(0, 16, 0, 16);
-        row->setAlignItems(AlignItems::CENTER);
-        row->setCornerRadius(10);
-        row->setHighlightCornerRadius(12);
-        row->setFocusable(true);
-        row->addGestureRecognizer(new TapGestureRecognizer(row));
-        row->registerClickAction([action = std::move(item.action)](View*) {
-            closeThen(action);
-            return true;
-        });
-
-        auto* label = new Label();
-        label->setFontSize(20);
-        label->setSingleLine(true);
-        label->setGrow(1);
-        label->setText(item.label);
-        row->addView(label);
-        panel->addView(row);
-    }
+    auto* list = new RoomList();
+    list->setWidth(kPanelWidth);
+    list->row = [this](size_t i) { return RoomRow{items[i].label, items[i].sub, "", items[i].off}; };
+    list->onPick = [this](size_t i) { closeThen(items[i].action); };
+    list->updateActionHint(BUTTON_A, "hints/ok"_i18n);
+    list->setCount(items.size());
+    list->select(selected, false);
+    addView(list);
 
     auto* outside = new Box();
     outside->setGrow(1);
@@ -81,27 +47,29 @@ OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> items)
         if (status.state == GestureState::END)
             closeThen(nullptr);
     }));
-    area->addView(outside);
+    addView(outside);
+    addView(new RoomHints());
 
-    auto* bar = new BottomBar();
-    bar->setBackgroundColor(themeColor("brls/background"));
-    addView(bar);
-
-    registerAction("brls/hints/back"_i18n, BUTTON_B, [](View*) {
+    registerAction("hints/back"_i18n, BUTTON_B, [](View*) {
         closeThen(nullptr);
         return true;
-    });
+    }, false, false, SOUND_BACK);
 }
 
-void OptionsSheet::show(std::function<void(void)> cb, bool animate,
-                        float animationDuration) {
-    if (animate) {
-        panel->setTranslationX(-kPanelWidth);
-        slide.stop();
-        slide.reset(-kPanelWidth);
-        slide.addStep(0.0f, 220, EasingFunction::cubicOut);
-        slide.setTickCallback([this] { panel->setTranslationX(slide); });
-        slide.start();
+void OptionsSheet::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
+                        FrameContext* ctx) {
+    // The room again, over its own list, its tabs and its hints.
+    const Rect parts[] = {{x, y, kPanelWidth, height},
+                          {x, y, width, kTopHeight},
+                          {x, y + look::kFloor, width, height - look::kFloor}};
+    for (const Rect& part : parts) {
+        nvgSave(vg);
+        nvgIntersectScissor(vg, part.getMinX(), part.getMinY(), part.getWidth(), part.getHeight());
+        nvgGlobalAlpha(vg, getAlpha());
+        look::drawRoom(vg, look::current(), x, y);
+        nvgRestore(vg);
     }
-    Box::show(std::move(cb), animate, animationDuration);
+    look::text(vg, look::elided(vg, title, 36, look::titleFont(), 900), x + 64, y + 66, 36, look::titleFont(),
+               a(look::colorsOf(look::current()).ink));
+    Box::draw(vg, x, y, width, height, style, ctx);
 }

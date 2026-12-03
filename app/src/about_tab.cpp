@@ -1,58 +1,42 @@
+//
+//  about_tab.cpp
+//  Equinox
+//
+
 #include "about_tab.hpp"
-#include <fmt/core.h>
-
-#include <utility>
-
-#ifdef __SWITCH__
-#include <switch.h>
-#endif
 
 using namespace brls;
+using namespace brls::literals;
 
-void openWebpage(std::string url) {
-    Application::getPlatform()->openBrowser(std::move(url));
-}
+AboutTab::AboutTab() : RoomMenu(true) {
+    auto item = [](const std::string& title, const std::string& sub, const RoomInfo& info,
+                   const std::string& link = "") {
+        RoomItem row{title, {title, sub}, "home/open"_i18n, nullptr, nullptr, [info] { return info; }};
+        if (!link.empty())
+            row.pick = [link] { Application::getPlatform()->openBrowser(link); };
+        return row;
+    };
+    auto text = [](const std::string& body) {
+        RoomInfo info;
+        info.text = body;
+        return info;
+    };
 
-AboutTab::AboutTab() {
-    this->inflateFromXMLRes("xml/tabs/about.xml");
+    RoomInfo version = text("about/about"_i18n + "\n\n" + "about/gamedb_credit"_i18n);
+    version.big = APP_VERSION;
+    RoomInfo coffee = text("about/support_text"_i18n);
+    coffee.cover = std::string(BRLS_RESOURCES) + "img/links/buymeacoffee_qr.png";
+    std::string thanks;
+    for (int i = 1; i <= 6; i++)
+        thanks += getStr("about/thanks_" + std::to_string(i)) + "\n";
 
-    ThemeVariant variant = Application::getThemeVariant();
-    std::string themePart =
-        variant == brls::ThemeVariant::DARK ? "_dark" : "_light";
-    logo->setImageFromRes("img/equinox_logo" + themePart + ".png");
-
-    std::string subtitle = fmt::format(fmt::runtime("about/version"_i18n), APP_VERSION);
-    versionLabel->setSubtitle(subtitle);
-
-    std::string githubLink = "https://github.com/eqnx-emu/Equinox";
-    github->addGestureRecognizer(new TapGestureRecognizer(github));
-    github->title->setText("about/link_github"_i18n);
-    github->subtitle->setText(githubLink);
-    github->image->setImageFromRes("img/links/github" + themePart + ".png");
-    github->registerClickAction([githubLink](View* view) {
-        openWebpage(githubLink);
-        return true;
-    });
-
-    std::string coffeeLink = "https://buymeacoffee.com/luizfbalves";
-    coffee->addGestureRecognizer(new TapGestureRecognizer(coffee));
-    coffee->title->setText("about/link_coffee"_i18n);
-    coffee->subtitle->setText("buymeacoffee.com/luizfbalves");
-    coffee->image->setImageFromRes("img/links/buymeacoffee.png");
-    coffee->registerClickAction([coffeeLink](View* view) {
-        openWebpage(coffeeLink);
-        return true;
-    });
-
-    std::string originalLink = "https://github.com/XITRIX/Moonlight-Switch";
-    original->addGestureRecognizer(new TapGestureRecognizer(original));
-    original->title->setText("about/link_original"_i18n);
-    original->subtitle->setText(originalLink);
-    original->image->setImageFromRes("img/links/github" + themePart + ".png");
-    original->registerClickAction([originalLink](View* view) {
-        openWebpage(originalLink);
-        return true;
+    setItems({
+        item("about/link_github"_i18n, "github.com/eqnx-emu/Equinox", version,
+             "https://github.com/eqnx-emu/Equinox"),
+        item("about/link_coffee"_i18n, "buymeacoffee.com/luizfbalves", coffee,
+             "https://buymeacoffee.com/luizfbalves"),
+        item("about/fork_title"_i18n, "github.com/XITRIX/Moonlight-Switch", text("about/fork_text"_i18n),
+             "https://github.com/XITRIX/Moonlight-Switch"),
+        item("about/thanks"_i18n, "", text(thanks)),
     });
 }
-
-brls::View* AboutTab::create() { return new AboutTab(); }

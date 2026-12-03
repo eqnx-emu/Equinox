@@ -2,7 +2,6 @@
     "about": {
         "about": "Equinox é um cliente de streaming de jogos para Nintendo Switch, feito para funcionar com o host Solstice. Também funciona com Sunshine.",
         "link_github": "Equinox no GitHub",
-        "links": "Links",
         "thanks": "Agradecimentos Especiais",
         "thanks_1": " Rock88 e seu Moonlight-NX, muitos códigos foram reutilizados nesse aplicativo",
         "thanks_2": " Natinusala por ter criado Borealis",
@@ -10,12 +9,8 @@
         "thanks_4": " Cameron Gutman por ajudar a resolver um problema com LibNX",
         "thanks_5": " Todos envolvidos com o desenvolvimento do aplicativo",
         "thanks_6": " Você, por usar meu homebrew!",
-        "title": "Sobre",
-        "version": "Equinox v{}",
         "fork_title": "Baseado no Moonlight-Switch",
         "fork_text": "Equinox é um fork não oficial do Moonlight-Switch, de XITRIX. A maior parte do cliente de streaming vem desse projeto e do Moonlight. O Equinox não tem vínculo com os autores originais nem é endossado por eles.",
-        "link_original": "Projeto original: Moonlight-Switch",
-        "support_title": "Apoie o Equinox",
         "support_text": "O Equinox é gratuito. Se ele te ajuda, você pode pagar um café para quem desenvolve: aponte a câmera do celular para o código ou abra o link.",
         "link_coffee": "Me pague um café",
         "gamedb_credit": "Dados dos jogos: libretro-database (CC BY-SA 4.0)"
@@ -35,10 +30,8 @@
     "app_list": {
         "reload_app_list": "Recarregar",
         "run_current": "Executar aplicativo atual",
-        "running": "Em execução",
         "star": "Favoritar",
         "terminate": "Encerrar",
-        "terminate_current_app": "Encerrar aplicativo atual",
         "terminate_postfix": "\n\nTodo progresso não salvo será perdido",
         "terminate_prefix": "Encerrar ",
         "unstar": "Desfavoritar",
@@ -156,7 +149,6 @@
         "edit_gone": "Este PC não está mais salvo.",
         "status": "Status",
         "unable": "Impossível",
-        "wake_up": "Despertar",
         "wake_up_error": "Não foi possível despertar o host",
         "wake_up_message": "Despertando",
         "wake_up_waiting": "Esperando o PC acordar ({}/{})"
@@ -219,7 +211,7 @@
             "dark": "Escuro"
         },
         "reduce_motion": "Reduzir animações",
-        "reduce_motion_note": "Desliga a fita flutuante e as transições da biblioteca.",
+        "reduce_motion_note": "Desliga as transições entre salas, jogos e telas.",
         "screenscraper": "ScreenScraper",
         "screenscraper_user": "Usuário",
         "screenscraper_password": "Senha",
@@ -262,10 +254,6 @@
         "frame_pacing_balanced": "Equilibrado",
         "frame_pacing_latency": "Menor latência",
         "frame_pacing_smooth": "Mais suave",
-        "handheld_profile": "Modo portátil",
-        "mode_profiles": "Perfil separado no modo portátil",
-        "handheld_resolution": "Resolução no portátil",
-        "handheld_bitrate": "Bitrate no portátil",
         "fps": "FPS",
         "guide_key": "Tecla Guia (Clique imediato)",
         "guide_key_buttons": "Combinação de botões",
@@ -325,10 +313,6 @@
                 "title": "Vídeo",
                 "summary": "Resolução, FPS, codec e bitrate"
             },
-            "handheld": {
-                "title": "Modo portátil",
-                "summary": "Resolução e bitrate próprios fora da base"
-            },
             "audio": {
                 "title": "Áudio",
                 "summary": "Driver de áudio, som do PC e volume"
@@ -347,34 +331,27 @@
             },
             "system": {
                 "title": "Sistema",
-                "summary": "Log de depuração e atualizações"
+                "summary": "Tema, contas, métricas da transmissão e atualizações"
             }
         }
     },
     "streaming": {
         "bad_connection": "Conexão ruim...",
         "decoder_overloaded": "Decodificador sobrecarregado...",
-        "profile_reconnect_hint": "Modo do console mudou: reconecte para aplicar o outro perfil",
-        "connection": "Conexão",
+        "profile_reconnect_hint": "Modo do console mudou: reconecte para usar a resolução da tela",
         "metrics_loss": "perda",
         "debug_info": "Informações de debug",
         "disconnect": "Desconectar",
         "esc": "Botão ESC",
-        "input": "Entrada",
         "keys": "Teclas",
-        "logout": "Deslogar",
         "mouse_input": "Entrar no modo de mouse",
-        "mouse_speed": "Aceleração do mouse",
         "options": "Opções",
         "show_logs": "Mostrar logs",
         "terminate": "Encerrar aplicativo",
         "volume": "Volume"
     },
     "tabs": {
-        "about": "Sobre",
-        "add_host": "Adicionar host",
         "favorites": "Favoritos",
-        "settings": "Configurações",
         "hosts": "Seus PCs"
     },
     "update": {
@@ -427,35 +404,13 @@
         "quitting": "Encerrando o jogo..."
     },
     "home": {
-        "crumb": "INÍCIO",
-        "pcs": "Dispositivos",
         "favorites": "Favoritos",
         "settings": "Configurações",
         "about": "Sobre",
-        "enter": "Entrar",
         "open": "Abrir",
-        "pcs_count": "{} PCs",
-        "pcs_one": "1 PC",
-        "pcs_none": "Nenhum PC ainda",
-        "pcs_running": "{} rodando",
-        "pcs_info": "{} PCs pareados",
-        "pcs_info_one": "1 PC pareado",
-        "pcs_detail": "Escolha um dispositivo para ver os jogos",
-        "pcs_detail_running": "{} está rodando {}",
-        "pcs_detail_empty": "Pareie um PC para começar a jogar",
-        "fav_status": "{} em {}",
-        "fav_info": "{} jogos favoritos",
-        "fav_info_one": "1 jogo favorito",
-        "fav_from": "De {}",
-        "fav_and": " e ",
         "fav_empty": "Nenhum favorito ainda",
         "fav_empty_detail": "Marque jogos com Y na biblioteca",
-        "fav_all": "Todos os favoritos",
-        "downloads_detail": "Capas, dados dos jogos, emuladores e atualizações",
-        "settings_detail": "Qualidade do stream, controles e sistema",
         "about_status": "Versão {}",
-        "about_detail": "Cliente de streaming para o host Solstice",
-        "about_more": "Sobre e agradecimentos",
         "host_favorites": "Favoritos deste PC",
         "host_resume": "Continuar {}",
         "host_quit": "Encerrar jogo",
@@ -463,34 +418,24 @@
         "back": "Voltar",
         "exit": "Sair",
         "exit_message": "Fechar o Equinox?",
-        "consoles_one": "1 console",
-        "consoles_count": "{} consoles",
-        "add_title": "Adicionar",
-        "add_body": "PC ou console"
+        "add_title": "Adicionar"
     },
     "favorites": {
         "all": "Todos",
-        "change_pc": "Trocar PC",
         "change_filter": "Trocar filtro",
-        "empty": "Nenhum favorito ainda. Marque jogos com Y na biblioteca.",
         "rom_gone": "não está no cartão SD"
     },
     "emu": {
-        "on_switch": "Neste Switch  ·  {}",
         "update_available": "Atualização disponível",
         "needs_newer_short": "Atualize o Equinox",
         "roms_folder": "ROMs em {}",
-        "games": "Jogos",
         "update": "Atualizar emulador",
         "check_update": "Procurar atualização",
         "rescan": "Procurar jogos de novo",
         "more_options": "Mais opções",
         "remove": "Remover console",
         "remove_message": "Remover o {}? Seus jogos, saves e capas continuam no cartão SD.",
-        "add_pc": "PC para stream",
-        "add_pc_hint": "Encontre um na sua rede",
         "add_console_hint": "baixa o emulador ({})",
-        "more_soon": "Mais consoles em breve",
         "installing": "Instalando {}",
         "updating": "Atualizando {}",
         "needs_newer": "Atualize o Equinox para instalar este emulador",
@@ -510,7 +455,6 @@
         "error_installed": "Não deu para gravar a versão do emulador. Confira o cartão SD.",
         "play": "Jogar",
         "scanning": "Procurando jogos…",
-        "searching_new": "Buscando novos jogos",
         "scan_done": "Busca concluída: {}",
         "scan_none": "Nenhum jogo encontrado",
         "rescan_short": "Procurar de novo",
@@ -522,8 +466,6 @@
         "cannot_launch": "Não deu para abrir o jogo daqui. Abra o Equinox pelo Homebrew Menu e tente de novo.",
         "opening": "Abrindo o jogo…",
         "try_again": "Tente de novo em instantes.",
-        "fetching_cover": "Buscando capa…",
-        "queued": "na fila",
         "no_data": "Sem dados",
         "no_return": "Não achei o Equinox.nro no cartão SD, e o jogo não teria como voltar para o Equinox. Coloque-o em sdmc:/switch/Equinox/ e tente de novo.",
         "never_played": "nunca jogado",
@@ -561,7 +503,6 @@
             "count_one": "1 jogo",
             "count_many": "{} jogos",
             "count_filtered": "{} de {}",
-            "page": "Página {} de {}",
             "page_prev": "Página anterior",
             "page_next": "Próxima página",
             "search": "Buscar por nome",
@@ -582,12 +523,9 @@
             "genre": "Gênero"
         },
         "details": {
-            "download": "Baixar dados deste jogo",
             "update": "Atualizar",
             "retry": "Tentar de novo",
-            "waiting": "Aguardando os outros downloads",
             "queued": "Na fila",
-            "ready": "Dados baixados",
             "failed": "Falhou: {} O que já foi baixado ficou salvo.",
             "not_identified": "Arquivo {}. Jogo não reconhecido no banco do libretro.",
             "step_identify": "Identificando o jogo",
@@ -595,15 +533,8 @@
             "step_title": "Baixando a tela de título",
             "step_synopsis": "Baixando a sinopse e a ficha",
             "step_done": "Concluindo",
-            "snap_placeholder": "Captura de gameplay",
-            "snap_missing": "Sem captura no libretro",
-            "title_missing": "Sem tela de título no libretro",
-            "title_caption": "Tela de título",
             "facts_pending": "Gênero, jogadores, desenvolvedora e ano aparecem depois de baixar os dados.",
-            "facts_none": "Sem ficha para este jogo no libretro-database.",
-            "synopsis": "Sinopse",
             "synopsis_empty": "Sem sinopse para este jogo.",
-            "synopsis_none": "Sem sinopse ainda. Baixe os dados deste jogo para ver a sinopse, a ficha e as imagens.",
             "no_data": "Nada baixado deste jogo ainda. As imagens, a ficha e a sinopse aparecem depois de baixar os dados.",
             "players_one": "1 jogador",
             "players_many": "{} jogadores",
@@ -613,11 +544,7 @@
         "fact": {
             "genre": "Gênero",
             "players": "Jogadores",
-            "developer": "Desenvolvedora",
-            "publisher": "Publicadora",
-            "released": "Lançamento",
-            "region": "Região",
-            "franchise": "Franquia"
+            "released": "Lançamento"
         },
         "stop": {
             "offline": "Sem conexão.",
@@ -643,8 +570,6 @@
     },
     "downloads": {
         "title": "Downloads",
-        "open": "Abrir downloads",
-        "select": "Selecionar",
         "row": "{} · {}",
         "kind": {
             "cover": "Capas",

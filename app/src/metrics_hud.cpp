@@ -193,4 +193,3 @@ void MetricsPreview::draw(NVGcontext* vg, float x, float y, float width,
     nvgStroke(vg);
 }
 
-brls::View* MetricsPreview::create() { return new MetricsPreview(); }

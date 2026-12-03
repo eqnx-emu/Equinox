@@ -16,6 +16,8 @@ namespace {
 
 #ifdef __SWITCH__
 const char* const CA_BUNDLE = "romfs:/certs/cacert.pem";
+#elif defined(_WIN32)
+const char* const CA_BUNDLE = "./resources/certs/cacert.pem";
 #endif
 
 size_t writeToString(char* data, size_t size, size_t count, void* user) {
@@ -56,7 +58,7 @@ void applyCommon(CURL* curl, const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Equinox/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(_WIN32)
     curl_easy_setopt(curl, CURLOPT_CAINFO, CA_BUNDLE);
 #endif
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
