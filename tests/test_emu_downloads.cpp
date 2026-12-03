@@ -1086,10 +1086,6 @@ TEST_CASE("a ScreenScraper block does not hold back what libretro has") {
     CHECK(running->closed.empty());
 }
 
-TEST_CASE("a card with room is not full") {
-    CHECK_FALSE(cardFull(fs::temp_directory_path().string()));
-}
-
 TEST_CASE("a SteamGridDB backoff does not hold back the other covers") {
     DownloadQueue q;
     for (const char* id : {"first", "second"}) {

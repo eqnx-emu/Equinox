@@ -712,10 +712,6 @@ void DownloadService::runTask(const emu::DlTask& task, std::unique_lock<std::mut
     } else {
         result = emu::DlResult::Cancelled;
     }
-    // With room on the card only this file could not be written: the others go on.
-    if (result == emu::DlResult::Disk &&
-        !emu::cardFull(emu::toUtf8(emu::fromUtf8(kQueueFile).parent_path())))
-        result = emu::DlResult::Invalid;
 
     lock.lock();
     const StopReason reason = stopReason_;

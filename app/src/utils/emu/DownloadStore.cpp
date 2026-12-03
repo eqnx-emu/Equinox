@@ -220,12 +220,6 @@ bool loadDownloads(const std::string& path, DownloadQueue& queue) {
     return true;
 }
 
-bool cardFull(const std::string& folder) {
-    std::error_code ec;
-    const fs::space_info info = fs::space(fromUtf8(folder), ec);
-    return ec || info.available < 64 * 1024 * 1024;
-}
-
 std::vector<std::string> orphanPartials(const std::vector<std::string>& found,
                                         const DownloadQueue& queue) {
     std::set<std::string> owned;
