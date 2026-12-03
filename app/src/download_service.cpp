@@ -640,6 +640,7 @@ void DownloadService::worker() {
     std::unique_lock<std::mutex> lock(mutex_);
     while (!quitting_) {
         if (!stoppedWaiters_.empty()) {
+            connection_.close();  // who waits may unmount romfs or start a game
             saveQueue(lock, true);
             if (quitting_) break;
             brls::sync([waiters = std::move(stoppedWaiters_)] {
@@ -658,6 +659,7 @@ void DownloadService::worker() {
             continue;
         }
 
+        connection_.close();
         bool waiting = false;
         if (suspended_ == 0)
             for (const emu::DlTask& task : queue_.tasks())
@@ -667,6 +669,7 @@ void DownloadService::worker() {
         if (dirty_ && nextSave_ < deadline) deadline = nextSave_;
         wake_.wait_until(lock, deadline);
     }
+    connection_.close();
 }
 
 // Entered and left with the lock held; unlocks around the transfer.
@@ -779,8 +782,10 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
                                        usesSs ? ssConfig() : emu::SsConfig{}, &thumbSources_,
                                        // Asked for by hand: everything again.
                                        task.priority != emu::DlPriority::Interactive,
-                                       closedTo(task, emu::kHostScreenScraper)};
-    emu::HttpDataTransport transport(context.stop);
+                                       closedTo(task, emu::kHostScreenScraper),
+                                       // needsAll: this request already has its images.
+                                       task.priority != emu::DlPriority::Interactive || task.needsAll};
+    emu::HttpDataTransport transport(context.stop, connection_);
     emu::DataOutcome outcome =
         emu::fetchGameData(request, transport, [&context](emu::DataStep step) {
             if (context.stop->load()) return false;
@@ -826,7 +831,7 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
 
     const Progress keepGoing = [&context](uint64_t, uint64_t) { return !context.stop->load(); };
     const std::string part = path + ".part";
-    emu::HttpDataTransport transport(context.stop);
+    emu::HttpDataTransport transport(context.stop, connection_);
     switch (emu::fetchThumbFile(*console, emu::ThumbKind::Boxart,
                                 emu::thumbNameCandidates(canonical, title), path, transport,
                                 thumbSources_)) {
@@ -856,14 +861,15 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
         const std::string term = emu::sgdbSearchTerm(canonical, title);
         std::string body, error;
         long status = 0;
-        httpGetToString(emu::sgdbSearchUrl(term), body, kCoverTimeout, keepGoing, error, status, auth);
+        httpGetToString(emu::sgdbSearchUrl(term), body, kCoverTimeout, keepGoing, error, status, auth,
+                        &connection_);
         if (context.stop->load()) return emu::DlResult::Cancelled;
         const emu::SgdbGame game = emu::sgdbParseSearch(status, body, term);
         emu::SgdbGrid grid;
         grid.status = game.status;
         if (game.status == emu::SgdbStatus::Ok) {
             httpGetToString(emu::sgdbGridsUrl(game.id), body, kCoverTimeout, keepGoing, error, status,
-                            auth);
+                            auth, &connection_);
             if (context.stop->load()) return emu::DlResult::Cancelled;
             grid = emu::sgdbParseGrids(status, body);
         }
@@ -873,7 +879,7 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
             // The image comes from the CDN, without the key.
             bool writeFailed = false;
             const bool ok = httpGetToFile(grid.url, part, kCoverTimeout, keepGoing, error, status,
-                                          writeFailed);
+                                          writeFailed, &connection_);
             if (ok && emu::looksLikeImage(part)) {
                 if (emu::replaceFile(part, path)) return emu::DlResult::Done;
                 fs::remove(emu::fromUtf8(part), ec);

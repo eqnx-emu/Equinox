@@ -549,3 +549,26 @@ TEST_CASE("with ScreenScraper closed the images come and the rest waits") {
     CHECK_FALSE(f.net.asked("screenscraper"));
     CHECK_FALSE(f.exists(metaPath(f.req.paths, "Test Game")));
 }
+
+TEST_CASE("a repeat keeps the images it already has; asked for by hand, all come again") {
+    Fixture f("equinox_gamedata_keep");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+    f.net.api.result = FetchResult::Transient;
+    REQUIRE(f.run().stop == DataStop::Offline);
+
+    f.net.api.result = FetchResult::Ok;
+    f.net.requested.clear();
+    f.req.keepImages = true;
+    DataOutcome out = f.run();
+    CHECK(out.complete);
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK_FALSE(f.net.asked("Named_"));
+
+    f.net.requested.clear();
+    f.req.keepImages = false;
+    CHECK(f.run().complete);
+    CHECK(f.net.asked("Named_Snaps"));
+    CHECK(f.net.asked("Named_Titles"));
+}

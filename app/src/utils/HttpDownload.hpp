@@ -13,6 +13,23 @@
 // UI updates must be marshalled with brls::sync.
 using Progress = std::function<bool(uint64_t done, uint64_t total)>;
 
+// Kept between the requests it is passed to, so that they reuse the open
+// connection to a server. Nothing else goes from one request to the next. One
+// thread at a time, and closed before romfs goes away.
+class HttpConnection {
+  public:
+    HttpConnection() = default;
+    ~HttpConnection() { close(); }
+    HttpConnection(const HttpConnection&) = delete;
+    HttpConnection& operator=(const HttpConnection&) = delete;
+
+    void close();
+    void* handle();  // the curl handle, made on first use
+
+  private:
+    void* curl_ = nullptr;
+};
+
 bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
                      std::string& error);
 
@@ -25,7 +42,7 @@ bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
 // redirect leaves the host, so a key sent to an API does not reach a CDN.
 bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
                      const Progress& progress, std::string& error, long& httpStatus,
-                     const std::vector<std::string>& headers);
+                     const std::vector<std::string>& headers, HttpConnection* connection = nullptr);
 
 // Writes the body to `path`. On failure the partial file is left for the
 // caller to remove.
@@ -41,7 +58,7 @@ bool httpGetToFile(const std::string& url, const std::string& path, long timeout
 // written (full card, read-only), as opposed to a network failure.
 bool httpGetToFile(const std::string& url, const std::string& path, long timeoutSec,
                    const Progress& progress, std::string& error, long& httpStatus,
-                   bool& writeFailed);
+                   bool& writeFailed, HttpConnection* connection = nullptr);
 
 struct ResumableResult {
     bool ok;

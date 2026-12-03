@@ -21,6 +21,11 @@ void removeFile(const std::string& path) {
     fs::remove(fromUtf8(path), ec);
 }
 
+bool fileExists(const std::string& path) {
+    std::error_code ec;
+    return fs::is_regular_file(fromUtf8(path), ec);
+}
+
 DataStop stopFor(FetchResult result) {
     switch (result) {
         case FetchResult::Cancelled: return DataStop::Cancelled;
@@ -37,9 +42,11 @@ bool failed(FetchResult result) {
 // `stop` is set only when the job must end.
 PartState fetchThumb(const GameDataRequest& req, DataTransport& transport, ThumbKind kind,
                      const std::string& canonical, DataStop& stop) {
+    const std::string dest = thumbPath(req.paths, kind, req.rom.title);
+    if (req.keepImages && fileExists(dest)) return PartState::Ok;
     const FetchResult result =
-        fetchThumbFile(*req.console, kind, thumbNameCandidates(canonical, req.rom.title),
-                       thumbPath(req.paths, kind, req.rom.title), transport, *req.sources);
+        fetchThumbFile(*req.console, kind, thumbNameCandidates(canonical, req.rom.title), dest,
+                       transport, *req.sources);
     if (result == FetchResult::Ok) return PartState::Ok;
     if (result == FetchResult::NotFound) return PartState::Missing;
     stop = stopFor(result);
@@ -65,11 +72,6 @@ PartState fetchMedia(DataTransport& transport, const std::string& url, const std
     }
     removeFile(part);
     return PartState::Missing;
-}
-
-bool fileExists(const std::string& path) {
-    std::error_code ec;
-    return fs::is_regular_file(fromUtf8(path), ec);
 }
 
 }  // namespace
