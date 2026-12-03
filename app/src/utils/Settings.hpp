@@ -27,6 +27,9 @@ enum AudioBackend : int {
 #endif
 };
 
+// What the PC streams from; the default leaves it to the PC's own settings.
+enum VirtualDisplay : int { VIRTUAL_DISPLAY_DEFAULT, VIRTUAL_DISPLAY_ON, VIRTUAL_DISPLAY_OFF };
+
 enum KeyboardType : int { COMPACT, FULLSIZED };
 
 enum class ButtonOverrideType : int { NONE, SCREENSHOT, HOME };
@@ -259,6 +262,9 @@ class Settings : public Singleton<Settings> {
     void set_sops(bool sops) { m_sops = sops; }
     [[nodiscard]] bool sops() const { return m_sops; }
 
+    void set_virtual_display(VirtualDisplay virtual_display) { m_virtual_display = virtual_display; }
+    [[nodiscard]] VirtualDisplay virtual_display() const { return m_virtual_display; }
+
     void set_play_audio(bool play_audio) { m_play_audio = play_audio; }
     [[nodiscard]] bool play_audio() const { return m_play_audio; }
 
@@ -388,6 +394,7 @@ class Settings : public Singleton<Settings> {
     int m_decoder_threads = 4;
     int m_frames_queue_size = 1;
     bool m_sops = false;
+    VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;
     bool m_play_audio = false;
     bool m_write_log = false;
     bool m_show_metrics = false;

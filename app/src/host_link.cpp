@@ -5,6 +5,7 @@
 
 #include "host_link.hpp"
 
+#include "PcGames.hpp"
 #include "capacity_test_view.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
@@ -17,15 +18,28 @@
 using namespace brls;
 using namespace brls::literals;
 
-std::shared_ptr<HostLink> HostLink::make(const Host& host) {
-    std::shared_ptr<HostLink> link(new HostLink(host));
-    if (!link->restoreSnapshot())
-        link->refresh();
-    return link;
-}
-
 namespace {
 constexpr int64_t SNAPSHOT_TTL_US = 15 * 1000 * 1000;
+
+PcGames& savedGames() {
+    static PcGames games(Settings::instance().working_dir() + "/pc-games.json");
+    return games;
+}
+
+void writeSavedGames() {
+    brls::async([] { savedGames().save(); });
+}
+} // namespace
+
+std::shared_ptr<HostLink> HostLink::make(const Host& host) {
+    std::shared_ptr<HostLink> link(new HostLink(host));
+    if (link->restoreSnapshot())
+        return link;
+    for (const App& game : savedGames().get(host))
+        link->apps.push_back({game.name, game.app_id});
+    link->known = link->remembered = !link->apps.empty();
+    link->refresh();
+    return link;
 }
 
 std::map<std::string, HostLink::Snapshot>& HostLink::snapshots() {
@@ -33,19 +47,15 @@ std::map<std::string, HostLink::Snapshot>& HostLink::snapshots() {
     return map;
 }
 
-std::string HostLink::snapshotKey(const Host& host) {
-    return !host.mac.empty() ? host.mac : host.address + "|" + host.hostname;
-}
-
-void HostLink::forgetSnapshot(const Host& host) { snapshots().erase(snapshotKey(host)); }
+void HostLink::forgetSnapshot(const Host& host) { snapshots().erase(PcGames::keyOf(host)); }
 
 void HostLink::saveSnapshot() {
-    snapshots()[snapshotKey(host)] = Snapshot{state, runningApp, apps, known, supports4K,
+    snapshots()[PcGames::keyOf(host)] = Snapshot{state, runningApp, apps, known, supports4K,
                                               (int64_t)getCPUTimeUsec()};
 }
 
 bool HostLink::restoreSnapshot() {
-    auto it = snapshots().find(snapshotKey(host));
+    auto it = snapshots().find(PcGames::keyOf(host));
     if (it == snapshots().end() ||
         (int64_t)getCPUTimeUsec() - it->second.takenAt > SNAPSHOT_TTL_US)
         return false;
@@ -80,6 +90,7 @@ void HostLink::refresh() {
             requestInFlight = false;
 
             if (!result.isSuccess()) {
+                remembered = false;
                 applyState(GameStreamClient::can_wake_up_host(this->host)
                                ? HostState::ASLEEP
                                : HostState::UNREACHABLE);
@@ -106,17 +117,28 @@ void HostLink::refresh() {
                     if (generation != this->refreshGeneration)
                         return;
 
+                    remembered = false;
                     if (result.isSuccess()) {
                         apps.clear();
                         for (const AppInfo& app : result.value())
                             if (!isHiddenApp(app.name))
                                 apps.push_back(app);
                         known = true;
+                        std::vector<App> games;
+                        for (const AppInfo& app : apps)
+                            games.push_back({app.name, app.app_id});
+                        if (savedGames().set(this->host, games))
+                            writeSavedGames();
+                    } else {
+                        known = false;
                     }
                     error = result.isSuccess() ? "" : result.error();
 
                     if (currentGame == 0 || state != HostState::RUNNING) {
-                        saveSnapshot();
+                        if (known)
+                            saveSnapshot();
+                        else
+                            forgetSnapshot(this->host);
                         changed();
                         return;
                     }
@@ -126,7 +148,10 @@ void HostLink::refresh() {
                         if (app.app_id == currentGame)
                             appName = app.name;
                     runningApp.name = appName;
-                    saveSnapshot();
+                    if (known)
+                        saveSnapshot();
+                    else
+                        forgetSnapshot(this->host);
                     changed();
                 });
         });
@@ -188,8 +213,8 @@ class StreamActivity : public Activity {
 };
 } // namespace
 
-void HostLink::play(const Host& host, const AppInfo& app) {
-    auto* frame = new AppletFrame(new StreamingView(host, app));
+void HostLink::play(const Host& host, const AppInfo& app, bool onlyThis) {
+    auto* frame = new AppletFrame(new StreamingView(host, app, onlyThis));
     frame->setBackground(ViewBackground::NONE);
     frame->setHeaderVisibility(brls::Visibility::GONE);
     frame->setFooterVisibility(brls::Visibility::GONE);
@@ -200,7 +225,7 @@ void HostLink::resumeRunningApp() {
     if (runningApp.app_id == 0)
         return;
 
-    play(runningApp);
+    play(host, runningApp);
 }
 
 void HostLink::wake() {
@@ -377,6 +402,11 @@ void saveAddresses(const Host& host, const std::string& address,
     }
     GameStreamClient::instance().forget_active_address(host);
     HostLink::forgetSnapshot(host);
+    Host moved = host;
+    moved.address = address;
+    moved.remoteAddress = remoteAddress;
+    if (savedGames().move(host, moved))
+        writeSavedGames();
     HomeView::hostsChanged();
 }
 
@@ -454,6 +484,9 @@ void HostLink::remove() {
     confirm->addButton("common/cancel"_i18n, [] {});
     confirm->addButton("common/remove"_i18n, [hostCopy] {
         Settings::instance().remove_host(hostCopy);
+        forgetSnapshot(hostCopy);
+        if (savedGames().forget(hostCopy))
+            writeSavedGames();
         HomeView::hostsChanged();
     });
     confirm->open();

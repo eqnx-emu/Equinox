@@ -20,6 +20,7 @@
 #pragma once
 
 #include "Data.hpp"
+#include "Settings.hpp"
 #include "http.h"
 #include "xml.h"
 #include <Limelight.h>
@@ -61,7 +62,7 @@ std::string gs_error();
 
 int gs_init(PSERVER_DATA server, const std::string address);
 int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out);
-int gs_start_app(PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool sops, bool localaudio, int gamepad_mask);
+int gs_start_app(PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool sops, bool localaudio, int gamepad_mask, VirtualDisplay virtualDisplay);
 int gs_applist(PSERVER_DATA server, PAPP_LIST* app_list);
 int gs_unpair(PSERVER_DATA server);
 int gs_pair(PSERVER_DATA server, char* pin);

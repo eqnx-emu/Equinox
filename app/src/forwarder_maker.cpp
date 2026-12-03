@@ -1407,7 +1407,7 @@ std::vector<u8> resolveForwarderIcon(const Host& host, const App& app,
 
     icon = readFileBytes("romfs:/forwarder/control/icon_AmericanEnglish.dat");
     if (!icon.empty()) {
-        return normalizeForwarderIcon(icon, add_moonlight_logo);
+        return normalizeForwarderIcon(icon, false);
     }
 
     return {};

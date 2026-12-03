@@ -21,7 +21,7 @@
 
 class StreamingView : public brls::Box {
   public:
-    StreamingView(const Host& host, const AppInfo& app);
+    StreamingView(const Host& host, const AppInfo& app, bool onlyThis = false);
     ~StreamingView();
 
     void draw(NVGcontext* vg, float x, float y, float width, float height,
