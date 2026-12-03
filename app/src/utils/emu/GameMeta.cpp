@@ -48,8 +48,21 @@ json_int_t integerField(const json_t* object, const char* key) {
     return value && json_is_integer(value) ? json_integer_value(value) : 0;
 }
 
+// An image's "missing" is from an older version and not to be trusted (see
+// imagesPending): it is written as "none" now.
+PartState imageFrom(const json_t* object, const char* key) {
+    const PartState state = partFrom(object, key);
+    if (state == PartState::Missing) return PartState::Unknown;
+    return stringField(object, key) == "none" ? PartState::Missing : state;
+}
+
 void setPart(json_t* object, const char* key, PartState state) {
     if (const char* name = partName(state)) json_object_set_new(object, key, json_string(name));
+}
+
+void setImage(json_t* object, const char* key, PartState state) {
+    if (state == PartState::Missing) json_object_set_new(object, key, json_string("none"));
+    else setPart(object, key, state);
 }
 
 }  // namespace
@@ -81,8 +94,8 @@ bool metaFromJson(const json_t* object, GameMeta& out) {
     meta.identified = identified && json_is_true(identified);
     meta.crc = static_cast<uint32_t>(std::strtoul(stringField(object, "crc").c_str(), nullptr, 16));
     meta.canonical = stringField(object, "canonical");
-    meta.snap = partFrom(object, "snap");
-    meta.title = partFrom(object, "title");
+    meta.snap = imageFrom(object, "snap");
+    meta.title = imageFrom(object, "title");
     meta.synopsis = partFrom(object, "synopsis");
     meta.synopsisText = stringField(object, "synopsisText");
     meta.synopsisLang = stringField(object, "synopsisLang");
@@ -107,8 +120,8 @@ json_t* metaToJson(const GameMeta& meta) {
     std::snprintf(crc, sizeof(crc), "%08x", meta.crc);
     json_object_set_new(root, "crc", json_string(crc));
     json_object_set_new(root, "canonical", json_string(meta.canonical.c_str()));
-    setPart(root, "snap", meta.snap);
-    setPart(root, "title", meta.title);
+    setImage(root, "snap", meta.snap);
+    setImage(root, "title", meta.title);
     setPart(root, "synopsis", meta.synopsis);
     json_object_set_new(root, "synopsisText", json_string(meta.synopsisText.c_str()));
     json_object_set_new(root, "synopsisLang", json_string(meta.synopsisLang.c_str()));
@@ -153,6 +166,10 @@ bool saveMeta(const std::string& path, const GameMeta& meta) {
         return false;
     }
     return true;
+}
+
+bool imagesPending(const GameMeta& meta) {
+    return meta.snap == PartState::Unknown || meta.title == PartState::Unknown;
 }
 
 bool romStat(const std::string& romPath, uint64_t& size, int64_t& mtime) {
