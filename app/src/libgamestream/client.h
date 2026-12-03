@@ -62,6 +62,8 @@ std::string gs_error();
 
 int gs_init(PSERVER_DATA server, const std::string address);
 int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out);
+// Solstice only: other hosts fail or answer with something that is no image.
+int gs_user_picture(PSERVER_DATA server, Data* out);
 int gs_start_app(PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool sops, bool localaudio, int gamepad_mask, VirtualDisplay virtualDisplay);
 int gs_applist(PSERVER_DATA server, PAPP_LIST* app_list);
 int gs_unpair(PSERVER_DATA server);

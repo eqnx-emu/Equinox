@@ -48,6 +48,8 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     std::string statusText() const;
     std::string infoText() const;
     std::string address() const;
+    // The file with the picture of the PC's user, or empty.
+    std::string picture() const;
 
     // onlyThis: an error, not the running game, when the PC runs another one.
     static void play(const Host& host, const AppInfo& app, bool onlyThis = false);

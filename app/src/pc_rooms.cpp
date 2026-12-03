@@ -282,6 +282,8 @@ void HostsView::fill() {
             RoomInfo info;
             if (link->getState() == HostState::RUNNING && !link->getRunningApp().name.empty())
                 info = gameInfo(*link, link->getRunningApp());
+            else if (const std::string picture = link->picture(); !picture.empty())
+                info.cover = picture;
             else if (link->appsKnown())
                 info.big = std::to_string(link->getApps().size());
             else

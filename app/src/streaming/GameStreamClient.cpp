@@ -635,6 +635,23 @@ void GameStreamClient::app_boxart(const Host& host, int app_id,
     app_boxart(active_address(host), app_id, callback);
 }
 
+void GameStreamClient::user_picture(const Host& host,
+                                    ServerCallback<Data>& callback) {
+    with_cached_server_data<Data>(
+        active_address(host), "Firstly call connect() & pair()...", callback,
+        [](const std::string& cachedAddress, SERVER_DATA& server,
+           ServerCallback<Data>& callback) {
+            Data data;
+            const int status = gs_user_picture(&server, &data);
+            const std::string error = status == GS_OK ? "" : gs_error();
+
+            brls::sync([callback, data, status, error] {
+                callback(status == GS_OK ? GSResult<Data>::success(data)
+                                         : GSResult<Data>::failure(error));
+            });
+        });
+}
+
 void GameStreamClient::start(const std::string& address,
                              STREAM_CONFIGURATION config, int app_id,
                              ServerCallback<STREAM_CONFIGURATION>& callback) {
