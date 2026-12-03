@@ -166,7 +166,7 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const bool heavy = big > 0.5f;
         const int font = heavy ? look::titleFont() : look::titleThinFont();
         float stretch = 1;
-        if (big > 0 && big < 1) {
+        if (big > 0 && big < 1 && !item.title.empty()) {
             const float ratio = look::measure(vg, item.title, large, look::titleFont()) /
                                 std::max(1.0f, look::measure(vg, item.title, large, look::titleThinFont()));
             stretch = heavy ? look::mix(1 / ratio, 1, big) : look::mix(1, ratio, big);
