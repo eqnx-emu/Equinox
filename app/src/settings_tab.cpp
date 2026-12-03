@@ -171,10 +171,6 @@ std::vector<std::string> audio_backends;
 void SettingsTab::updateBitrateHints() {
     applyBitrateHint(header, Settings::instance().bitrate(),
                      minRecommendedFor(Settings::instance().resolution()));
-#if defined(PLATFORM_SWITCH)
-    applyBitrateHint(handheldBitrateHeader, Settings::instance().handheld_bitrate(),
-                     minRecommendedFor(Settings::instance().handheld_resolution()));
-#endif
 }
 
 namespace {
@@ -508,64 +504,6 @@ SettingsTab::SettingsTab(const std::string& group) {
     });
     slider->setProgress(progress);
     updateBitrateHints();
-
-#if defined(PLATFORM_SWITCH)
-    // Handheld profile: when enabled, the values above apply while docked and
-    // these apply while undocked. The mode is sampled when a stream starts.
-    const std::vector<int> handheldResolutionValues = {480, 540, 720, 1080};
-    std::vector<std::string> handheldResolutionNames;
-    for (int value : handheldResolutionValues)
-        handheldResolutionNames.push_back(std::to_string(value) + "p");
-
-    auto handheldIt = std::find(handheldResolutionValues.begin(),
-                                handheldResolutionValues.end(),
-                                Settings::instance().handheld_resolution());
-    int handheldSelection =
-        handheldIt != handheldResolutionValues.end()
-            ? (int) (handheldIt - handheldResolutionValues.begin())
-            : 2;
-
-    handheldResolution->init(
-        "settings/handheld_resolution"_i18n, handheldResolutionNames,
-        handheldSelection, [this, handheldResolutionValues](int selected) {
-            Settings::instance().set_handheld_resolution(
-                handheldResolutionValues[selected]);
-            updateBitrateHints();
-        });
-
-    auto updateHandheldControls = [this](bool enabled) {
-        handheldResolution->setVisibility(enabled ? brls::Visibility::VISIBLE
-                                                  : brls::Visibility::GONE);
-        handheldBitrateHeader->setVisibility(
-            enabled ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        handheldBitrateSlider->setVisibility(
-            enabled ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-    };
-
-    modeProfiles->init("settings/mode_profiles"_i18n,
-                       Settings::instance().mode_profiles(),
-                       [this, updateHandheldControls](bool value) {
-                           Settings::instance().set_mode_profiles(value);
-                           updateHandheldControls(value);
-                           updateBitrateHints();
-                       });
-    updateHandheldControls(Settings::instance().mode_profiles());
-
-    handheldBitrateSlider->getProgressEvent()->subscribe(
-        [this, limitOffset, limit](float progress) {
-            int bitrate = progress * limit + limitOffset;
-            Settings::instance().set_handheld_bitrate(bitrate);
-            updateBitrateHints();
-        });
-    handheldBitrateSlider->setProgress(
-        (Settings::instance().handheld_bitrate() - limitOffset) / limit);
-#else
-    handheldHeader->removeFromSuperView(true);
-    modeProfiles->removeFromSuperView(true);
-    handheldResolution->removeFromSuperView(true);
-    handheldBitrateHeader->removeFromSuperView(true);
-    handheldBitrateSlider->removeFromSuperView(true);
-#endif
 
 #if defined(__SWITCH__)
     audioBackend->init("settings/audio_backend"_i18n, audio_backends, 0,
@@ -1135,7 +1073,6 @@ void SettingsTab::setupGroups() {
     // Material Icons code points.
     static const std::pair<const char*, const char*> ids[] = {
         {"video", "\ue04b"},     // videocam
-        {"handheld", "\ue0d3"},  // stay_current_landscape
         {"audio", "\ue050"},     // volume_up
         {"controls", "\ue338"},  // videogame_asset
         {"shortcuts", "\ue3e7"}, // flash_on

@@ -308,12 +308,6 @@ bool needs_confirmation(int running_app_id, int test_app_id) {
     return running_app_id != 0 && running_app_id != test_app_id;
 }
 
-// With per-mode profiles off there is a single profile; Docked stands for it.
-ProfileTarget apply_target(bool mode_profiles, bool handheld_when_tested) {
-    return (mode_profiles && handheld_when_tested) ? ProfileTarget::Handheld
-                                                   : ProfileTarget::Docked;
-}
-
 std::string format_decimal(double value, int max_decimals, char decimal_sep) {
     if (max_decimals < 0) max_decimals = 0;
     char buf[64];

@@ -262,10 +262,6 @@
         "frame_pacing_balanced": "Equilibrado",
         "frame_pacing_latency": "Menor latência",
         "frame_pacing_smooth": "Mais suave",
-        "handheld_profile": "Modo portátil",
-        "mode_profiles": "Perfil separado no modo portátil",
-        "handheld_resolution": "Resolução no portátil",
-        "handheld_bitrate": "Bitrate no portátil",
         "fps": "FPS",
         "guide_key": "Tecla Guia (Clique imediato)",
         "guide_key_buttons": "Combinação de botões",
@@ -325,10 +321,6 @@
                 "title": "Vídeo",
                 "summary": "Resolução, FPS, codec e bitrate"
             },
-            "handheld": {
-                "title": "Modo portátil",
-                "summary": "Resolução e bitrate próprios fora da base"
-            },
             "audio": {
                 "title": "Áudio",
                 "summary": "Driver de áudio, som do PC e volume"
@@ -354,7 +346,7 @@
     "streaming": {
         "bad_connection": "Conexão ruim...",
         "decoder_overloaded": "Decodificador sobrecarregado...",
-        "profile_reconnect_hint": "Modo do console mudou: reconecte para aplicar o outro perfil",
+        "profile_reconnect_hint": "Modo do console mudou: reconecte para usar a resolução da tela",
         "connection": "Conexão",
         "metrics_loss": "perda",
         "debug_info": "Informações de debug",

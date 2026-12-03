@@ -3,6 +3,7 @@
 #endif
 
 #include "Settings.hpp"
+#include "StreamProfile.hpp"
 #include <jansson.h>
 #include <algorithm>
 #include <cstring>
@@ -305,7 +306,13 @@ void Settings::load() {
         m_local_favorites =
             emu::parseLocalFavorites(json_object_get(root, "local_favorites"));
 
+        bool merged = false;
         if (json_t* settings = json_object_get(root, "settings")) {
+#ifdef __SWITCH__
+            merged = merge_stream_profiles(settings, true);
+#else
+            merged = merge_stream_profiles(settings, false);
+#endif
             if (json_t* played = json_object_get(settings, "local_played")) {
                 if (json_typeof(played) == JSON_OBJECT) {
                     const char* console;
@@ -360,22 +367,6 @@ void Settings::load() {
             if (json_t* bitrate = json_object_get(settings, "bitrate")) {
                 if (json_typeof(bitrate) == JSON_INTEGER) {
                     m_bitrate = (int)json_integer_value(bitrate);
-                }
-            }
-
-            if (json_t* mode_profiles = json_object_get(settings, "mode_profiles")) {
-                m_mode_profiles = json_typeof(mode_profiles) == JSON_TRUE;
-            }
-
-            if (json_t* handheld_resolution = json_object_get(settings, "handheld_resolution")) {
-                if (json_typeof(handheld_resolution) == JSON_INTEGER) {
-                    m_handheld_resolution = (int)json_integer_value(handheld_resolution);
-                }
-            }
-
-            if (json_t* handheld_bitrate = json_object_get(settings, "handheld_bitrate")) {
-                if (json_typeof(handheld_bitrate) == JSON_INTEGER) {
-                    m_handheld_bitrate = (int)json_integer_value(handheld_bitrate);
                 }
             }
 
@@ -703,6 +694,9 @@ void Settings::load() {
         }
         
         json_decref(root);
+
+        if (merged)
+            save();
     }
 }
 
@@ -743,9 +737,7 @@ void Settings::save() {
             json_object_set_new(settings, "video_codec", json_integer(m_video_codec));
             json_object_set_new(settings, "audio_backend", json_integer(m_audio_backend));
             json_object_set_new(settings, "bitrate", json_integer(m_bitrate));
-            json_object_set_new(settings, "mode_profiles", m_mode_profiles ? json_true() : json_false());
-            json_object_set_new(settings, "handheld_resolution", json_integer(m_handheld_resolution));
-            json_object_set_new(settings, "handheld_bitrate", json_integer(m_handheld_bitrate));
+            json_object_set_new(settings, "single_profile", json_true());
             json_object_set_new(settings, "decoder_threads", json_integer(m_decoder_threads));
             json_object_set_new(settings, "frames_queue_size", json_integer(m_frames_queue_size));
             json_object_set_new(settings, "enable_hdr", m_enable_hdr ? json_true() : json_false());

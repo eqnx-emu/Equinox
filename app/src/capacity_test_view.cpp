@@ -415,9 +415,7 @@ void CapacityTestView::loadHost() {
 
 void CapacityTestView::computeRequestedConfig() {
     auto& settings = Settings::instance();
-    handheldWhenTested = settings.use_handheld_profile();
-    const int resolution = handheldWhenTested ? settings.handheld_resolution()
-                                              : settings.resolution();
+    const int resolution = settings.resolution();
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeW = Application::windowWidth;
@@ -1100,9 +1098,6 @@ void CapacityTestView::showRecommendation() {
         return;
     const auto& rec = *recommendation;
     auto& settings = Settings::instance();
-    const bool handheld =
-        apply_target(settings.mode_profiles(), handheldWhenTested) ==
-        ProfileTarget::Handheld;
     const NVGcolor dim = Application::getTheme()["brls/text_disabled"];
     const NVGcolor text = Application::getTheme()["brls/text"];
     const NVGcolor accent = Application::getTheme()["brls/accent"];
@@ -1125,14 +1120,11 @@ void CapacityTestView::showRecommendation() {
         recoRows->addView(row);
     };
 
-    const int currentKbps =
-        handheld ? settings.handheld_bitrate() : settings.bitrate();
     addRow("capacity/reco_bitrate"_i18n,
-           brls::getStr("capacity/mbps", mbps(currentKbps)),
+           brls::getStr("capacity/mbps", mbps(settings.bitrate())),
            brls::getStr("capacity/mbps", mbps(rec.bitrate_kbps)));
 
-    const int currentHeight =
-        handheld ? settings.handheld_resolution() : settings.resolution();
+    const int currentHeight = settings.resolution();
     addRow("capacity/reco_resolution"_i18n, resolutionName(currentHeight),
            resolutionName(rec.resolution.value_or(currentHeight)));
 
@@ -1149,18 +1141,10 @@ void CapacityTestView::applyRecommendation() {
         return;
     auto& settings = Settings::instance();
     const auto& rec = *recommendation;
-    // Bitrate and resolution: only the profile the test ran with.
-    if (apply_target(settings.mode_profiles(), handheldWhenTested) ==
-        ProfileTarget::Handheld) {
-        settings.set_handheld_bitrate(rec.bitrate_kbps);
-        if (rec.resolution)
-            settings.set_handheld_resolution(*rec.resolution);
-    } else {
-        settings.set_bitrate(rec.bitrate_kbps);
-        if (rec.resolution)
-            settings.set_resolution(*rec.resolution);
-    }
-    // Frame pacing is a single setting for both profiles.
+    settings.set_bitrate(rec.bitrate_kbps);
+    // Empty when the tested resolution fits: Native stays Native.
+    if (rec.resolution)
+        settings.set_resolution(*rec.resolution);
     if (rec.frame_pacing)
         settings.set_frames_queue_size(*rec.frame_pacing);
     settings.save();

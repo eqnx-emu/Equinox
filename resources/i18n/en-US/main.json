@@ -262,10 +262,6 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
         "fps": "FPS",
         "guide_key": "Guide key (clicks immediately)",
         "guide_key_buttons": "Buttons combination",
@@ -325,10 +321,6 @@
                 "title": "Video",
                 "summary": "Resolution, frame rate, codec and bitrate"
             },
-            "handheld": {
-                "title": "Handheld mode",
-                "summary": "Separate resolution and bitrate when undocked"
-            },
             "audio": {
                 "title": "Audio",
                 "summary": "Audio driver, PC sound and volume"
@@ -354,7 +346,7 @@
     "streaming": {
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "connection": "Connection",
         "metrics_loss": "loss",
         "debug_info": "Debug info",

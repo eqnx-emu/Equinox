@@ -101,38 +101,6 @@
             </brls:Box>
 
             <brls:Box
-                id="group_handheld"
-                width="auto"
-                height="auto"
-                axis="column"
-                alignItems="stretch"
-                visibility="gone">
-
-                <brls:Header
-                    id="handheld_header"
-                    title="@i18n/settings/handheld_profile"/>
-
-                <brls:BooleanCell
-                    id="mode_profiles"/>
-
-                <brls:SelectorCell
-                    id="handheld_resolution"/>
-
-                <brls:Header
-                    id="handheld_bitrate_header"
-                    title="@i18n/settings/handheld_bitrate"
-                    subtitle="10.0 Mbps"
-                    paddingTop="40"/>
-
-                <brls:Slider
-                    id="handheld_bitrate_slider"
-                    width="auto"
-                    height="84"
-                    grow="1"/>
-
-            </brls:Box>
-
-            <brls:Box
                 id="group_audio"
                 width="auto"
                 height="auto"
