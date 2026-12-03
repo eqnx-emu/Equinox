@@ -198,6 +198,8 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     const float in = Settings::instance().reduce_motion() ? 1 : look::easeOut((now - shownAt) / 1e6f / kEnterSeconds);
     const float slide = (1 - in) * 26;
     auto ink = [&](float alpha) { return a(look::fade(c.ink, alpha * in)); };
+    // The words do not fade in: they would blink at every step.
+    auto still = [&](float alpha) { return a(look::fade(c.ink, alpha)); };
     auto picture = [&](const Picture& p, const Frame& f) {
         look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
         fill(vg, p.texture, p.width, p.height, f, getAlpha() * in);
@@ -250,7 +252,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
 
     const std::vector<std::string> facts = factLines(vg, info.facts);
     for (size_t i = 0; i < facts.size(); i++)
-        look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), ink(1));
+        look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), still(1));
 
     if (!info.text.empty()) {
         const bool alone = info.big.empty() && info.cover.empty() && info.shots.empty() && info.placeholder.empty();
@@ -268,7 +270,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         scroll = std::clamp(scroll, 0.0f, hidden);
         nvgSave(vg);
         nvgIntersectScissor(vg, kLeft - 4, top, kRight - kLeft + 8, kTextBottom - top);
-        nvgFillColor(vg, ink(0.92f));
+        nvgFillColor(vg, still(0.92f));
         nvgTextBox(vg, kLeft, top - scroll, kRight - kLeft - 16, info.text.c_str(), nullptr);
         nvgRestore(vg);
         if (hidden > 0) {
@@ -280,7 +282,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
 
     if (!info.note.empty())
         look::text(vg, look::elided(vg, info.note, 20, look::textFont(), 480), kRight, kNote, 20, look::textFont(),
-                   ink(0.9f), NVG_ALIGN_RIGHT);
+                   still(0.9f), NVG_ALIGN_RIGHT);
 
     nvgRestore(vg);
 }

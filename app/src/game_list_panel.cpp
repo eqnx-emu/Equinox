@@ -45,7 +45,7 @@ GameListPanel::GameListPanel() {
     list->setCompact(Settings::instance().library_view() == 1);
     list->row = [this](size_t place) {
         const size_t index = shown[place];
-        return RoomRow{items[index].name, place == list->index() && subtitle ? subtitle(index) : ""};
+        return RoomRow{items[index].name, list->isBig(place) && subtitle ? subtitle(index) : ""};
     };
     list->onMove = [this](size_t place) { setCurrent(shown[place]); };
     list->onPick = [this](size_t place) {

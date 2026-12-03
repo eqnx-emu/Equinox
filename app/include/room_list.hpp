@@ -10,12 +10,13 @@
 
 #include <borealis.hpp>
 
+#include <cmath>
 #include <functional>
 #include <string>
 
 struct RoomRow {
     std::string title;
-    std::string sub;      // under the title, only while it is selected
+    std::string sub;      // under the title, while isBig
     std::string value;    // a setting's value: under the title, between arrows
     bool off = false;     // cannot be picked
     bool fixed = false;   // the value changes only by picking it
@@ -39,6 +40,8 @@ class RoomList : public brls::Box {
     void setCount(size_t count);
     size_t count() const { return total; }
     size_t index() const { return at; }
+    // Selected, or still shrinking after it was: its sub shows.
+    bool isBig(size_t i) const { return std::fabs(i - position) < 1; }
     // animate: false lands there at once.
     void select(size_t index, bool animate = true);
     // Names only, more of them.

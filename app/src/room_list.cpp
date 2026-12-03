@@ -148,7 +148,6 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const float room = clamp01((down - anchor + kAbove) / 34) * clamp01((anchor + kBelow - down) / 34);
         const float alpha = look::mix(item.off ? 0.45f : 0.74f, item.off ? 0.6f : 1, big) * clamp01(reach - far) * room;
         const float small = compact ? kCompactSmall : kSmall, large = compact ? kCompactBig : kBig;
-        const int font = big > 0.5f ? look::titleFont() : look::titleThinFont();
 
         // The selected title shrinks to fit, then takes a second line above.
         float target = large;
@@ -163,23 +162,45 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
                 liftTo = target * 0.92f;
         }
         const float size = look::mix(small, target, big);
-        if (lines.size() > 1 && big > 0.6f) {
-            const float two = alpha * clamp01(big * 2.5f - 1.5f);
-            look::text(vg, lines[0], x + kLeft, base - size * 0.92f, size, font, a(look::fade(ink, two)),
-                       NVG_ALIGN_LEFT, large);
-            look::text(vg, lines[1], x + kLeft, base, size, font, a(look::fade(ink, two)), NVG_ALIGN_LEFT, large);
-        } else {
-            const std::string line =
-                look::elided(vg, item.title, size, font, textWidth * (1 + 0.05f * big) - (item.value.empty() ? 0 : 130 * (1 - big)));
-            const float w = look::text(vg, line, x + kLeft, base, size, font, a(look::fade(ink, alpha)),
+        // The thin title turns into the bold one with no jump in its width.
+        const bool heavy = big > 0.5f;
+        const int font = heavy ? look::titleFont() : look::titleThinFont();
+        float stretch = 1;
+        if (big > 0 && big < 1) {
+            const float ratio = look::measure(vg, item.title, large, look::titleFont()) /
+                                std::max(1.0f, look::measure(vg, item.title, large, look::titleThinFont()));
+            stretch = heavy ? look::mix(1 / ratio, 1, big) : look::mix(1, ratio, big);
+        }
+        auto title = [&](const std::string& line, float right, float up, float opacity) {
+            nvgSave(vg);
+            nvgTranslate(vg, x + kLeft + right, base - up);
+            nvgScale(vg, stretch, 1);
+            const float w = look::text(vg, line, 0, 0, size, font, a(look::fade(ink, alpha * opacity)),
                                        NVG_ALIGN_LEFT, big > 0 ? large : small);
+            nvgRestore(vg);
+            return w * stretch;
+        };
+        const float space = textWidth * (1 + 0.05f * big) - (item.value.empty() ? 0 : 130 * (1 - big));
+        const float two = lines.size() > 1 ? clamp01((big - 0.34f) * 2) : 0;
+        if (two > 0) {
+            // The first line rises, then the rest goes from its right to under it.
+            const float w = title(lines[0], 0, size * 0.92f * std::min(1.0f, two * 2), 1);
+            if (two < 0.5f) {
+                title(look::elided(vg, " " + lines[1], size, font, (space - w) / stretch), w, 0, 1 - two * 2);
+            } else {
+                title(lines[1], 0, 0, two * 2 - 1);
+            }
+        } else {
+            const float w = title(look::elided(vg, item.title, size, font, space / stretch), 0, 0, 1);
             if (!item.value.empty() && big < 0.34f)
                 look::text(vg, look::elided(vg, item.value, 21, look::textFont(), 150), x + kLeft + w + 14, base,
                            21, look::textFont(), a(look::fade(ink, alpha * (1 - big * 3))));
         }
 
-        const float under = clamp01(big * 3 - 2);
-        if (i != at || under <= 0)
+        // One row's fades out while the next one's fades in. The upper one goes
+        // first: the title below it comes up over it.
+        const float under = clamp01(big * 4 - (compact ? 2.4f : d < 0 ? 2 : 1.4f));
+        if (under <= 0)
             continue;
         const NVGcolor soft = a(look::fade(ink, under));
         const float line = base + (compact ? 27 : 35);
