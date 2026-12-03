@@ -55,14 +55,14 @@ GameListPanel::GameListPanel() {
     list->updateActionHint(BUTTON_A, "emu/play"_i18n);
     addView(list);
 
-    registerAction("library/list/page_prev"_i18n, BUTTON_LB, [this](View*) {
+    registerAction("", BUTTON_NAV_LEFT, [this](View*) {
         turnPage(-1);
         return true;
     }, true, true);
-    registerAction("library/list/page_next"_i18n, BUTTON_RB, [this](View*) {
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, [this](View*) {
         turnPage(1);
         return true;
-    }, true, true);
+    }, false, true);
     registerAction("library/list/hint_search"_i18n, BUTTON_BACK, [this](View*) {
         openSearch();
         return true;

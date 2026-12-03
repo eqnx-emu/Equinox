@@ -8,6 +8,7 @@
 #include "about_tab.hpp"
 #include "favorites_view.hpp"
 #include "look.hpp"
+#include "room_frame.hpp"
 #include "settings_view.hpp"
 
 #if defined(EQX_EMU_UI)
@@ -30,6 +31,7 @@ using namespace brls::literals;
 
 namespace {
 constexpr float kSide = 64, kTabBase = 66, kTabSize = 36, kTabGap = 30, kTopHeight = 92;
+constexpr float kTabButton = kHintSquare + kTabGap; // L and R, around the tabs
 constexpr float kSwipe = 90;
 
 bool isInside(View* view, View* ancestor) {
@@ -95,8 +97,11 @@ HomeView::HomeView() {
             return true;
         }, true, true, SOUND_FOCUS_CHANGE);
     };
-    side(BUTTON_NAV_LEFT, -1);
-    side(BUTTON_NAV_RIGHT, 1);
+    side(BUTTON_LB, -1);
+    side(BUTTON_RB, 1);
+    // Or the focus would go to the room next to this one.
+    for (ControllerButton button : {BUTTON_NAV_LEFT, BUTTON_NAV_RIGHT})
+        registerAction("", button, [](View*) { return true; }, true, true);
     registerAction("home/exit"_i18n, BUTTON_B, [this](View*) {
         if (below)
             setBelow(false);
@@ -124,6 +129,10 @@ HomeView::HomeView() {
         for (size_t i = 0; i < tabs.size(); i++)
             if (status.position.x >= tabs[i].first && status.position.x < tabs[i].second)
                 go(i, true);
+        if (status.position.x < tabs.front().first)
+            move(-1);
+        else if (status.position.x >= tabs.back().second && status.position.x < tabs.back().second + kTabButton)
+            move(1);
     }));
     addView(top);
 
@@ -310,7 +319,8 @@ void HomeView::drawTop(NVGcontext* vg, float x, float y) {
     downloads->tick();
 #endif
     const size_t near = (size_t)(((int)std::lround(cam) % (int)rooms.size() + (int)rooms.size()) % (int)rooms.size());
-    const NVGcolor ink = look::colorsOf(depth > 0.5f ? hosts.id : rooms[near].id).ink;
+    const look::Colors colors = look::colorsOf(depth > 0.5f ? hosts.id : rooms[near].id);
+    const NVGcolor ink = colors.ink;
     if (depth > 0)
         look::text(vg, "hosts/title"_i18n, x + kSide, y + kTabBase + (1 - depth) * look::kHeight, kTabSize,
                    look::titleFont(), a(look::colorsOf(hosts.id).ink));
@@ -324,9 +334,11 @@ void HomeView::drawTop(NVGcontext* vg, float x, float y) {
         names.push_back(look::wallName(room.id));
         total += look::measure(vg, names.back(), kTabSize, look::titleFont()) + kTabGap;
     }
-    const float scale = std::min(1.0f, (look::kWidth - 2 * kSide - clockWidth - 20) / total);
+    const float scale = std::min(1.0f, (look::kWidth - 2 * kSide - clockWidth - 20 - 2 * kTabButton) / total);
     const float base = y + kTabBase - depth * look::kHeight;
     float tx = x + kSide;
+    drawButton(vg, buttonName(BUTTON_LB), tx, base - 30, kHintSquare, a(ink), a(colors.floor));
+    tx += kTabButton;
     tabs.clear();
     for (size_t i = 0; i < rooms.size(); i++) {
         const bool on = i == at();
@@ -341,6 +353,7 @@ void HomeView::drawTop(NVGcontext* vg, float x, float y) {
         tabs.emplace_back(tx - kTabGap * scale / 2, tx + w + kTabGap * scale / 2);
         tx += w + kTabGap * scale;
     }
+    drawButton(vg, buttonName(BUTTON_RB), tx, base - 30, kHintSquare, a(ink), a(colors.floor));
 }
 
 View* HomeView::getDefaultFocus() {

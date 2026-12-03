@@ -280,15 +280,7 @@ DownloadsView::DownloadsView() : refresher([this] { fill(); }) {
         refresher.now();
         return true;
     });
-    // Part of a running group paused, or some of its downloads failed.
-    registerAction("downloads/action/resume"_i18n, BUTTON_RB, [this](View*) {
-        if (const emu::DlGroup* group = selectedGroup()) {
-            const emu::DlGroup target = *group;
-            DownloadService::instance().resumeGroup(target.group, target.kind);
-            refresher.now();
-        }
-        return true;
-    });
+    // Some downloads of a running group failed.
     registerAction("downloads/action/retry_one"_i18n, BUTTON_RT, [this](View*) {
         if (const emu::DlGroup* group = selectedGroup()) {
             const emu::DlGroup target = *group;
@@ -325,7 +317,6 @@ void DownloadsView::applyActions() {
     updateActionHint(BUTTON_Y, resumesAll() ? "downloads/resume_all"_i18n : "downloads/pause_all"_i18n);
     setActionAvailable(BUTTON_Y, resumesAll() || anyPausable);
     setActionAvailable(BUTTON_X, group != nullptr);
-    setActionAvailable(BUTTON_RB, group && pausable(*group) && group->paused > 0);
     if (group && group->failed > 1)
         updateActionHint(BUTTON_RT, brls::getStr("downloads/action/retry_failed", group->failed));
     else
@@ -366,7 +357,8 @@ void DownloadsView::fill() {
 
     for (const emu::DlGroup& group : shown.groups) {
         const std::string key = groupKey(group);
-        const bool pause = pausable(group), retry = !pause && group.paused == 0;
+        // Part of a running group may be paused: it resumes first.
+        const bool pause = pausable(group) && group.paused == 0, retry = !pausable(group) && group.paused == 0;
         rows.push_back({key,
                         {groupTitle(group), shortState(group, shown, refresher.progressOf(group))},
                         pause   ? "downloads/action/pause"_i18n

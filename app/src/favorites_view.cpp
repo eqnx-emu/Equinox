@@ -54,11 +54,11 @@ FavoritesView::FavoritesView() {
         unstar();
         return true;
     });
-    registerAction("favorites/change_filter"_i18n, BUTTON_RB, [this](View*) {
+    registerAction("favorites/change_filter"_i18n, BUTTON_NAV_RIGHT, [this](View*) {
         step(1);
         return true;
     });
-    registerAction("", BUTTON_LB, [this](View*) {
+    registerAction("", BUTTON_NAV_LEFT, [this](View*) {
         step(-1);
         return true;
     }, true);
@@ -157,8 +157,8 @@ void FavoritesView::fill() {
         rows.push_back({"none", {"home/fav_empty"_i18n, "home/fav_empty_detail"_i18n, "", true}});
     }
     setItems(std::move(rows));
-    setActionAvailable(BUTTON_RB, sources.size() > 1);
-    setActionAvailable(BUTTON_LB, sources.size() > 1);
+    setActionAvailable(BUTTON_NAV_RIGHT, sources.size() > 1);
+    setActionAvailable(BUTTON_NAV_LEFT, sources.size() > 1);
 }
 
 void FavoritesView::addPcGames(std::vector<RoomItem>& rows, int hostIndex) {
