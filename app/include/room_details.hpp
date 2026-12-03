@@ -1,0 +1,65 @@
+//
+//  room_details.hpp
+//  Equinox
+//
+//  The right side of a room: what is known about the selected row. Pictures,
+//  a line of facts, a text that the right stick scrolls, and what is going on.
+//
+
+#pragma once
+
+#include "image_decode.hpp"
+
+#include <borealis.hpp>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+struct RoomInfo {
+    std::string cover;               // a file, or empty
+    std::vector<std::string> shots;  // screenshots, one after the other
+    bool pixels = false;             // keep the shots' pixels sharp
+    std::string placeholder;         // on a plain card when there is no picture
+    std::string big;                 // a figure instead of pictures: "61%"
+    float progress = -1;             // a bar under the figure, or none
+    std::string facts;               // "1995  ·  RPG  ·  Square"
+    std::string text;
+    std::string note;                // on the floor: downloading, failed...
+};
+
+class RoomDetails : public brls::View {
+  public:
+    RoomDetails();
+    ~RoomDetails() override;
+
+    // fresh: another row, so it comes in again and the text goes to its top.
+    void show(const RoomInfo& info, bool fresh);
+    void clear() { show({}, true); }
+    // The picture grows until it fills the screen, then `done` runs. back()
+    // undoes it when nothing took the screen.
+    void dive(std::function<void()> done);
+    void back();
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
+
+  private:
+    struct Picture {
+        std::string path;
+        ImageTicket ticket = makeImageTicket();
+        int texture = 0, width = 0, height = 0;
+    };
+
+    RoomInfo info;
+    Picture cover, shot;
+    size_t shotAt = 0;
+    brls::Time shownAt = 0, shotSince = 0, diveAt = 0, lastFrame = 0;
+    float scroll = 0;
+    std::function<void()> afterDive;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+
+    void load(Picture& picture, const std::string& path, int flags);
+    void drop(Picture& picture);
+    void nextShot();
+};

@@ -1,0 +1,63 @@
+//
+//  look.hpp
+//  Equinox
+//
+//  The channels look: every part of the app is a room with its own flat
+//  colours and its name painted on the wall. Everything here is drawn in a
+//  1280x720 space.
+//
+
+#pragma once
+
+#include <borealis.hpp>
+
+#include <string>
+#include <vector>
+
+namespace look {
+
+constexpr float kWidth = 1280, kHeight = 720;
+constexpr float kFloor = 598; // where the wall ends
+
+struct Colors {
+    NVGcolor wall, letters, floor, ink;
+};
+
+// room: "pc", "hosts", a console's slug, "favorites", "downloads", "settings".
+Colors colorsOf(const std::string& room);
+
+// The room the user is in: the theme's colours become its own, so dialogs and
+// every view made from now on match it.
+void enter(const std::string& room);
+const std::string& current();
+// What is painted on the current room's wall.
+std::string wallName(const std::string& room);
+
+void loadFonts();
+int titleFont();      // Big Shoulders Black
+int titleThinFont();  // Big Shoulders Bold
+int textFont();       // Hanken Grotesk SemiBold
+int boldFont();       // Hanken Grotesk Bold
+
+NVGcolor fade(NVGcolor color, float alpha);
+float mix(float a, float b, float k);
+float easeOut(float x);
+void spring(float& x, float& speed, float target, float stiffness, float dt);
+
+void rect(NVGcontext* vg, float x, float y, float w, float h, NVGcolor color);
+// raster: the size the glyphs are made at; text that grows reuses them.
+// Returns the width.
+float text(NVGcontext* vg, const std::string& s, float x, float y, float size, int font,
+           NVGcolor color, int align = NVG_ALIGN_LEFT, float raster = 0);
+float measure(NVGcontext* vg, const std::string& s, float size, int font);
+// The text cut with "…" to fit the width.
+std::string elided(NVGcontext* vg, const std::string& s, float size, int font, float width);
+// Up to `lines` lines, the last one cut with "…".
+std::vector<std::string> wrapped(NVGcontext* vg, const std::string& s, float size, int font,
+                                 float width, size_t lines);
+
+// The room itself: wall, name and floor. shift moves the name slower than the
+// wall while the camera goes by.
+void drawRoom(NVGcontext* vg, const std::string& room, float x, float y, float shift = 0);
+
+} // namespace look

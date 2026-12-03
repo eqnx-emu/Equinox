@@ -2,9 +2,9 @@
 //  options_sheet.hpp
 //  Equinox
 //
-//  A list of actions in a panel that slides in from the left, over the
-//  dimmed screen. B or a touch outside closes it; picking a row closes it
-//  and then runs that row.
+//  A list of actions that takes the place of the room's own list, with the
+//  rest of the room still beside it. B or a touch outside closes it; picking
+//  a row closes it and then runs that row.
 //
 
 #pragma once
@@ -20,17 +20,19 @@ class OptionsSheet : public brls::Box {
     struct Item {
         std::string label;
         std::function<void()> action;
+        std::string sub;
+        bool off = false; // shown, but not to be picked
     };
 
-    static void open(const std::string& title, std::vector<Item> items);
+    static void open(const std::string& title, std::vector<Item> items, size_t selected = 0);
 
-    void show(std::function<void(void)> cb, bool animate,
-              float animationDuration) override;
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
     bool isTranslucent() override { return true; }
 
   private:
-    OptionsSheet(const std::string& title, std::vector<Item> items);
+    OptionsSheet(const std::string& title, std::vector<Item> items, size_t selected);
 
-    brls::Box* panel = nullptr;
-    brls::Animatable slide = 0.0f;
+    std::string title;
+    std::vector<Item> items;
 };

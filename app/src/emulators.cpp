@@ -1,0 +1,509 @@
+//
+//  emulators.cpp
+//  Equinox
+//
+
+#include "emulators.hpp"
+
+#if defined(EQX_EMU_UI)
+
+#include "download_service.hpp"
+#include "emu/CoverStore.hpp"
+#include "emu/PathUtf8.hpp"
+#include "emu/RunnerInstaller.hpp"
+#include "helper.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <ctime>
+#include <filesystem>
+#include <fmt/core.h>
+#include <map>
+#include <memory>
+
+using namespace brls;
+using namespace brls::literals;
+
+namespace {
+Emulators::Listener listener;
+
+void tell(const emu::Console& console, Emulators::Event event) {
+    if (listener)
+        listener(console, event);
+}
+
+// Latest manifest seen per console (update check or install), kept while
+// the app runs: the "Add" choice shows its size, the cards their update.
+std::map<std::string, emu::Manifest>& latestManifests() {
+    static std::map<std::string, emu::Manifest> manifests;
+    return manifests;
+}
+
+std::atomic<bool> checkingUpdates{false};
+
+// One install per console, from the manifest request to the end of its
+// task. The dialog is only a view of it: "Continue in background" closes
+// it while the task goes on, and the Add choice opens it again. UI thread
+// only.
+struct RunnerInstall {
+    const emu::Console* console = nullptr;
+    bool first = false;
+    bool submitted = false;
+    bool cancelled = false; // Cancel while the manifest was being fetched
+    std::string title, prefix, line;
+    Dialog* dialog = nullptr; // the open view, or null
+    Label* text = nullptr;
+};
+
+std::map<std::string, std::shared_ptr<RunnerInstall>>& runnerInstalls() {
+    static std::map<std::string, std::shared_ptr<RunnerInstall>> installs;
+    return installs;
+}
+
+// Translated reason for a failed install; curl's text only adds detail.
+std::string runnerErrorText(emu::RunnerError code, const std::string& detail) {
+    switch (code) {
+    case emu::RunnerError::Network:
+        return detail.empty() ? "emu/error_network"_i18n
+                              : "emu/error_network"_i18n + "\n(" + detail + ")";
+    case emu::RunnerError::Disk:
+        return "emu/error_disk"_i18n;
+    case emu::RunnerError::BadManifest:
+        return "emu/error_manifest"_i18n;
+    case emu::RunnerError::WrongConsole:
+        return "emu/error_console"_i18n;
+    case emu::RunnerError::Folders:
+        return "emu/error_folders"_i18n;
+    case emu::RunnerError::Mismatch:
+        return "emu/error_mismatch"_i18n;
+    case emu::RunnerError::Move:
+        return "emu/error_move"_i18n;
+    case emu::RunnerError::WriteInstalled:
+        return "emu/error_installed"_i18n;
+    default:
+        return detail;
+    }
+}
+
+bool isInstalled(const emu::Console& console) {
+    // A first install's files land before its task ends: the games wait.
+    auto install = runnerInstalls().find(console.slug);
+    if (install != runnerInstalls().end() && install->second->first &&
+        DownloadService::instance().active(emu::runnerId(console.slug)))
+        return false;
+    const emu::ConsolePaths paths = emu::pathsFor(console);
+    std::error_code ec;
+    return std::filesystem::is_regular_file(emu::fromUtf8(paths.runner), ec) &&
+           emu::readInstalled(paths.installed).has_value();
+}
+
+// The dialog is freed once closed: a pressed button only lets go of it in
+// its callback, after the fade-out, so isDialogClosing covers the fade.
+bool installDialogOpen(const RunnerInstall& install) {
+    return install.dialog && !isDialogClosing(install.dialog);
+}
+
+void setInstallLine(RunnerInstall& install, const std::string& line) {
+    install.line = line;
+    if (installDialogOpen(install))
+        install.text->setText(line);
+}
+
+// Closes the view if it is open, then runs `then` (an error, the shelf).
+void closeInstallDialog(RunnerInstall& install, std::function<void()> then) {
+    if (!then)
+        then = [] {};
+    Dialog* dialog = install.dialog;
+    const bool open = installDialogOpen(install);
+    install.dialog = nullptr;
+    install.text = nullptr;
+    if (open)
+        dialog->close(then);
+    else
+        then();
+}
+
+// The user's Cancel: drops the task and what it downloaded.
+void cancelInstall(const std::string& slug) {
+    auto found = runnerInstalls().find(slug);
+    if (found == runnerInstalls().end())
+        return; // it ended meanwhile
+    const std::shared_ptr<RunnerInstall> install = found->second;
+    runnerInstalls().erase(found);
+    if (!install->submitted) {
+        install->cancelled = true;
+        return;
+    }
+    DownloadService& service = DownloadService::instance();
+    const std::string id = emu::runnerId(slug);
+    service.cancel(id);
+    // While the worker still runs it, the runner removes the .part itself.
+    if (!service.active(id))
+        emu::discardRunnerDownload(*install->console);
+}
+
+void showInstallDialog(const std::shared_ptr<RunnerInstall>& install) {
+    const std::string slug = install->console->slug;
+    // Lets go of the view, unless another one replaced it meanwhile.
+    auto self = std::make_shared<Dialog*>(nullptr);
+    auto release = [slug, self] {
+        auto found = runnerInstalls().find(slug);
+        if (found != runnerInstalls().end() && found->second->dialog == *self) {
+            found->second->dialog = nullptr;
+            found->second->text = nullptr;
+        }
+    };
+    Label* text = nullptr;
+    Dialog* dialog = createLoadingDialog(
+        install->line,
+        [slug, release] {
+            release();
+            cancelInstall(slug);
+        },
+        &text, release);
+    *self = dialog;
+    install->dialog = dialog;
+    install->text = text;
+    dialog->open();
+}
+
+// The runner each console installs, as people know it.
+std::string runnerName(const std::string& id) {
+    if (id == "snes9x")
+        return "Snes9x";
+    if (id == "mgba")
+        return "mGBA";
+    if (id == "gambatte")
+        return "Gambatte";
+    if (id == "pcsx-rearmed")
+        return "PCSX ReARMed";
+    return id;
+}
+
+std::string runnerIdFor(const emu::Console& console) {
+    if (console.slug == "snes")
+        return "snes9x";
+    if (console.slug == "gba")
+        return "mgba";
+    if (console.slug == "gbc")
+        return "gambatte";
+    if (console.slug == "ps1")
+        return "pcsx-rearmed";
+    return console.slug;
+}
+
+void watchTasks();
+} // namespace
+
+std::string emuSizeText(uint64_t bytes) {
+    std::string text = fmt::format("{:.1f}", bytes / 1000000.0);
+    const std::string separator = "emu/decimal_separator"_i18n;
+    const size_t dot = text.find('.');
+    if (dot != std::string::npos)
+        text.replace(dot, 1, separator);
+    return text + " MB";
+}
+
+std::string emuRunnerName(const emu::Manifest& manifest) {
+    return runnerName(manifest.id);
+}
+
+std::string emuScanNotice(size_t found) {
+    if (found == 0)
+        return "emu/scan_none"_i18n;
+    return brls::getStr("emu/scan_done", found == 1
+                                             ? "hosts/games_one"_i18n
+                                             : brls::getStr("hosts/games_count", found));
+}
+
+std::string emuRunnerLine(const emu::Console& console) {
+    std::string line = runnerName(runnerIdFor(console));
+    if (const auto installed = emu::readInstalled(emu::pathsFor(console).installed))
+        line += "  ·  v" + installed->version;
+    return line;
+}
+
+void Emulators::listen(Listener next) { listener = std::move(next); }
+
+bool Emulators::installed(const emu::Console& console) { return isInstalled(console); }
+
+std::optional<emu::Manifest> Emulators::latest(const emu::Console& console) {
+    const auto found = latestManifests().find(console.slug);
+    return found == latestManifests().end() ? std::nullopt : std::optional<emu::Manifest>(found->second);
+}
+
+bool Emulators::updateWaiting(const emu::Console& console) {
+    const auto manifest = latest(console);
+    return manifest && emu::decide(emu::readInstalled(emu::pathsFor(console).installed), *manifest,
+                                   console.protocol) == emu::RunnerAction::Update;
+}
+
+void Emulators::install(const emu::Console& target) {
+    watchTasks();
+    auto found = runnerInstalls().find(target.slug);
+    if (found != runnerInstalls().end()) {
+        // Already under way: show it again. One a full card paused goes on.
+        const std::shared_ptr<RunnerInstall> install = found->second;
+        if (install->dialog)
+            return;
+        if (install->submitted)
+            DownloadService::instance().resume(emu::runnerId(target.slug));
+        showInstallDialog(install);
+        return;
+    }
+
+    auto install = std::make_shared<RunnerInstall>();
+    install->console = &target;
+    install->first = !isInstalled(target);
+    install->title = brls::getStr(
+        install->first ? "emu/installing" : "emu/updating", target.name);
+    install->line = install->title;
+    runnerInstalls()[target.slug] = install;
+    showInstallDialog(install);
+
+    // Ends the install before it has a task.
+    auto finish = [install](std::function<void()> then) {
+        auto found = runnerInstalls().find(install->console->slug);
+        if (found != runnerInstalls().end() && found->second == install)
+            runnerInstalls().erase(found);
+        closeInstallDialog(*install, std::move(then));
+    };
+
+    brls::async([install, finish] {
+        const emu::Console* console = install->console;
+        std::string error;
+        emu::RunnerError code = emu::RunnerError::None;
+        const std::optional<emu::Manifest> latest =
+            emu::fetchLatest(*console, error, &code);
+        // A first install ignores a stale installed.json left without its
+        // runner.bin.
+        const std::optional<emu::Installed> installed =
+            install->first
+                ? std::nullopt
+                : emu::readInstalled(emu::pathsFor(*console).installed);
+        const emu::RunnerAction action =
+            latest ? emu::decide(installed, *latest, console->protocol)
+                   : emu::RunnerAction::Install;
+
+        brls::sync([install, finish, console, latest, code, error, action] {
+            if (install->cancelled)
+                return;
+            if (!latest) {
+                finish([console, code, error] {
+                    showError(brls::getStr("emu/install_error", console->name,
+                                           runnerErrorText(code, error)));
+                });
+                return;
+            }
+            const emu::Manifest manifest = *latest;
+            latestManifests()[console->slug] = manifest;
+
+            switch (action) {
+            case emu::RunnerAction::NeedsNewerEquinox:
+                finish([] { showAlert("emu/needs_newer"_i18n); });
+                return;
+            case emu::RunnerAction::UpToDate:
+                finish([console] {
+                    Application::notify("emu/up_to_date"_i18n);
+                    tell(*console, Event::Changed);
+                });
+                return;
+            default:
+                break;
+            }
+
+            // "Snes9x · v1.0.0 · 11,4 MB · 62%"
+            install->prefix = emuRunnerName(manifest) + "  ·  v" +
+                              manifest.version + "  ·  " +
+                              emuSizeText(manifest.size) + "  ·  ";
+            setInstallLine(*install,
+                           install->title + "\n" + install->prefix + "0%");
+            install->submitted = true;
+            DownloadService::instance().submit(
+                emu::runnerTask(*console, manifest));
+        });
+    });
+}
+
+namespace {
+void watchTasks() {
+    static bool watching = false;
+    if (watching)
+        return;
+    watching = true;
+    // Never unsubscribed: an install outlives every screen.
+    DownloadService::instance().subscribe([](const DlEvent& event) {
+        const std::string prefix = emu::runnerId("");
+        if (event.id.rfind(prefix, 0) != 0)
+            return;
+        auto found = runnerInstalls().find(event.id.substr(prefix.size()));
+        if (found == runnerInstalls().end()) {
+            // Cancel pressed during the hash check or the swap: the runner
+            // was installed all the same, and the cards follow the SD card.
+            if (event.state == emu::DlState::Done &&
+                event.result == emu::DlResult::Done)
+                if (const emu::Console* console =
+                        emu::findConsole(event.id.substr(prefix.size())))
+                    tell(*console, Emulators::Event::Changed);
+            return;
+        }
+        const std::shared_ptr<RunnerInstall> install = found->second;
+        const emu::Console* console = install->console;
+        auto showFailure = [console](emu::RunnerError code,
+                                     const std::string& error) {
+            return std::function<void()>([console, code, error] {
+                showError(brls::getStr("emu/install_error", console->name,
+                                       runnerErrorText(code, error)));
+            });
+        };
+
+        switch (event.state) {
+        case emu::DlState::Running: {
+            const int percent =
+                std::clamp((int)(event.progress * 100), 0, 100);
+            setInstallLine(*install, install->title + "\n" + install->prefix +
+                                         std::to_string(percent) + "%");
+            break;
+        }
+        case emu::DlState::Queued:
+            // Waits to try again; the percent comes back when it does.
+            if (event.result == emu::DlResult::Transient)
+                setInstallLine(*install,
+                               install->title + "\n" + "emu/retrying"_i18n);
+            break;
+        case emu::DlState::Paused:
+            // A full card paused everything; the Add choice resumes this one.
+            if (event.result == emu::DlResult::Disk)
+                closeInstallDialog(*install,
+                                   showFailure(emu::RunnerError::Disk, ""));
+            break;
+        case emu::DlState::Failed: {
+            runnerInstalls().erase(found);
+            // Out of the queue, so the next install starts a new task; the
+            // .part of a network failure stays for it.
+            DownloadService::instance().cancel(event.id);
+            const emu::RunnerError code = event.install
+                                              ? event.install->code
+                                              : emu::RunnerError::BadManifest;
+            closeInstallDialog(
+                *install,
+                showFailure(code, event.install ? event.install->error : ""));
+            break;
+        }
+        case emu::DlState::Done: {
+            runnerInstalls().erase(found);
+            if (event.result != emu::DlResult::Done) {
+                closeInstallDialog(*install, nullptr); // cancelled
+                break;
+            }
+            // Installed, even if Cancel was pressed as it ended: the shelf
+            // follows what is on the SD card.
+            const bool background = !installDialogOpen(*install);
+            const bool first = install->first;
+            closeInstallDialog(*install, [console, first, background] {
+                emu::ensureFolders(emu::pathsFor(*console));
+                tell(*console, first && !background ? Emulators::Event::Opened
+                                                    : Emulators::Event::Changed);
+                if (background)
+                    Application::notify(brls::getStr(
+                        "emu/installed_background", console->name));
+                else if (!first)
+                    Application::notify("emu/updated"_i18n);
+            });
+            break;
+        }
+        }
+    });
+}
+} // namespace
+
+void Emulators::remove(const emu::Console& target) {
+    const emu::Console* console = &target;
+    auto* confirm =
+        new Dialog(brls::getStr("emu/remove_message", target.name));
+    confirm->addButton("common/cancel"_i18n, [] {});
+    confirm->addButton("common/remove"_i18n, [console] {
+        // An install still fetching its manifest would submit its task after
+        // the removal and put the emulator back.
+        auto pending = runnerInstalls().find(console->slug);
+        if (pending != runnerInstalls().end()) {
+            const std::shared_ptr<RunnerInstall> install = pending->second;
+            runnerInstalls().erase(pending);
+            install->cancelled = true;
+            closeInstallDialog(*install, nullptr);
+        }
+        DownloadService& service = DownloadService::instance();
+        for (emu::DlKind kind : {emu::DlKind::Runner, emu::DlKind::GameData,
+                                 emu::DlKind::Cover})
+            service.cancelGroup(console->slug, kind);
+        auto remove = [console] {
+            emu::removeRunner(*console);
+            latestManifests().erase(console->slug);
+            tell(*console, Event::Changed);
+        };
+        // A cancelled runner may still be writing in the emulator folder.
+        if (!service.active(emu::runnerId(console->slug))) {
+            remove();
+            return;
+        }
+        service.suspend([remove] {
+            remove();
+            DownloadService::instance().resumeAll();
+        });
+    });
+    confirm->open();
+}
+
+void Emulators::checkUpdates() {
+    if (checkingUpdates.exchange(true))
+        return;
+
+    // One request per launch: a console already checked in this run keeps
+    // that answer.
+    std::vector<const emu::Console*> targets;
+    for (const emu::Console& console : emu::consoles())
+        if (isInstalled(console) && !latestManifests().count(console.slug))
+            targets.push_back(&console);
+    if (targets.empty()) {
+        checkingUpdates.store(false);
+        return;
+    }
+
+    brls::async([targets] {
+        for (const emu::Console* console : targets) {
+            const emu::ConsolePaths paths = emu::pathsFor(*console);
+            const auto installed = emu::readInstalled(paths.installed);
+            const int64_t now = (int64_t)std::time(nullptr);
+            if (!installed || !emu::shouldCheck(installed->lastCheck, now))
+                continue;
+
+            std::string error;
+            const auto latest = emu::fetchLatest(*console, error);
+            if (!latest)
+                continue; // offline: tried again next time
+
+            // Only an up to date runner waits a day for the next check: a
+            // pending update (or "Update Equinox") is asked again on every
+            // launch, so the card keeps showing it. Read again first: an
+            // install may have replaced the file meanwhile.
+            if (!DownloadService::instance().active(
+                    emu::runnerId(console->slug))) {
+                auto fresh = emu::readInstalled(paths.installed);
+                if (fresh && emu::decide(fresh, *latest, console->protocol) ==
+                                 emu::RunnerAction::UpToDate) {
+                    fresh->lastCheck = now;
+                    emu::writeInstalled(paths.installed, *fresh);
+                }
+            }
+
+            const emu::Manifest manifest = *latest;
+            brls::sync([console, manifest] {
+                latestManifests()[console->slug] = manifest;
+                tell(*console, Event::Changed);
+            });
+        }
+        checkingUpdates.store(false);
+    });
+}
+
+#endif // EQX_EMU_UI
