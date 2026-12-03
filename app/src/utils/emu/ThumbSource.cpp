@@ -112,13 +112,14 @@ std::string linkedThumb(const std::string& text) {
 FetchResult fetchThumbFile(const Console& console, ThumbKind kind,
                            const std::vector<std::string>& names, const std::string& dest,
                            DataTransport& transport, ThumbSources& sources) {
+    std::error_code ec;
+    fs::create_directories(fromUtf8(dest).parent_path(), ec);
     const std::string part = dest + ".part";
     FetchResult result = fetchPart(console, kind, names, part, transport, sources);
     if (result == FetchResult::Ok) {
         if (replaceFile(part, dest)) return result;
         result = FetchResult::Disk;
     }
-    std::error_code ec;
     fs::remove(fromUtf8(part), ec);
     return result;
 }

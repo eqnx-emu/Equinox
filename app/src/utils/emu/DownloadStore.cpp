@@ -82,6 +82,7 @@ bool parseTask(const json_t* item, DlTask& out) {
     out.params = stringField(item, "params");
     out.resumable = json_is_true(json_object_get(item, "resumable"));
     out.diskPaused = out.state == DlState::Paused && json_is_true(json_object_get(item, "disk"));
+    out.needsAll = json_is_true(json_object_get(item, "needsAll"));
     const json_t* failures = json_object_get(item, "failures");
     out.failures = json_is_integer(failures) ? static_cast<int>(json_integer_value(failures)) : 0;
 
@@ -125,6 +126,7 @@ bool saveDownloads(const std::string& path, const DownloadQueue& queue) {
         json_object_set_new(item, "failures", json_integer(t.failures));
         if (t.state == DlState::Paused && t.diskPaused)
             json_object_set_new(item, "disk", json_true());
+        if (t.needsAll) json_object_set_new(item, "needsAll", json_true());
         json_array_append_new(tasks, item);
     }
     json_object_set_new(root.get(), "tasks", tasks);
@@ -143,6 +145,11 @@ bool saveDownloads(const std::string& path, const DownloadQueue& queue) {
         json_array_append_new(holds, json_string(group.c_str()));
     json_object_set_new(root.get(), "coverHolds", holds);
 
+    json_t* pauses = json_array();
+    for (const std::string& group : queue.coverPauses())
+        json_array_append_new(pauses, json_string(group.c_str()));
+    json_object_set_new(root.get(), "coverPauses", pauses);
+
     const fs::path target = fromUtf8(path);
     const fs::path tmp = fromUtf8(path + ".tmp");
     const fs::path backup = fromUtf8(path + ".old");
@@ -160,24 +167,22 @@ bool saveDownloads(const std::string& path, const DownloadQueue& queue) {
 }
 
 bool loadDownloads(const std::string& path, DownloadQueue& queue) {
-    std::error_code ec;
-    fs::path source = fromUtf8(path);
-    // Power loss between the two renames of a save leaves only the backup.
-    if (!fs::exists(source, ec)) source = fromUtf8(path + ".old");
-
+    // Power loss during a save leaves only the backup, or a damaged file beside it.
     JsonPtr root;
-    if (!readFile(source, root)) return false;
-
-    const json_t* tasks = json_object_get(root.get(), "tasks");
-    if (!json_is_array(tasks)) return false;
+    const json_t* tasks = nullptr;
+    for (const std::string& source : {path, path + ".old"}) {
+        if (readFile(fromUtf8(source), root)) tasks = json_object_get(root.get(), "tasks");
+        if (json_is_array(tasks)) break;
+        tasks = nullptr;
+    }
+    if (!tasks) return false;
 
     std::vector<DlTask> parsed;
     size_t i;
     json_t* item;
     json_array_foreach(tasks, i, item) {
         DlTask task;
-        if (!parseTask(item, task)) return false;
-        parsed.push_back(std::move(task));
+        if (parseTask(item, task)) parsed.push_back(std::move(task));
     }
 
     for (DlTask& task : parsed) queue.submit(std::move(task));
@@ -203,7 +208,22 @@ bool loadDownloads(const std::string& path, DownloadQueue& queue) {
         json_array_foreach(holds, h, group)
             if (json_is_string(group)) queue.holdCovers(json_string_value(group));
     }
+
+    const json_t* pauses = json_object_get(root.get(), "coverPauses");
+    if (json_is_array(pauses)) {
+        size_t p;
+        json_t* group;
+        json_array_foreach(pauses, p, group)
+            if (json_is_string(group))
+                queue.pauseGroup(json_string_value(group), DlKind::Cover);
+    }
     return true;
+}
+
+bool cardFull(const std::string& folder) {
+    std::error_code ec;
+    const fs::space_info info = fs::space(fromUtf8(folder), ec);
+    return ec || info.available < 64 * 1024 * 1024;
 }
 
 std::vector<std::string> orphanPartials(const std::vector<std::string>& found,

@@ -5,6 +5,7 @@
 
 #include "emu/CoverName.hpp"
 #include "emu/CoverStore.hpp"
+#include "emu/DownloadQueue.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/RomCrc.hpp"
 #include "emu/ThumbSource.hpp"
@@ -87,6 +88,7 @@ float stepProgress(DataStep step) {
 DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
                           const std::function<bool(DataStep)>& onStep) {
     DataOutcome out;
+    out.failedHost = kHostLibretro;
     GameMeta& meta = out.meta;
     auto enter = [&](DataStep step) {
         if (onStep(step)) return true;
@@ -126,7 +128,10 @@ DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
         // The synopsis and the facts stay as they are.
     } else if (!ssConfigured(req.ss) || systemId == 0) {
         meta.synopsis = PartState::Skipped;
+    } else if (req.ssClosed) {
+        return out;
     } else {
+        out.failedHost = kHostScreenScraper;
         const SsQuery query{systemId, meta.crc, romBaseName(req.rom.fileName), meta.size};
         std::string body;
         long httpStatus = 0;
