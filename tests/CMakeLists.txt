@@ -179,6 +179,7 @@ target_include_directories(test_emu_library PRIVATE
 add_executable(test_emu_gamedata
     test_emu_gamedata.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/emu/GameDataJob.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/ThumbSource.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/RomCrc.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/GameDb.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/CoverName.cpp"

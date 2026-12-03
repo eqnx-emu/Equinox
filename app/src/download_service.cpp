@@ -769,7 +769,9 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
     const bool usesSs = std::find(task.hosts.begin(), task.hosts.end(),
                                   emu::kHostScreenScraper) != task.hosts.end();
     const emu::GameDataRequest request{console, emu::pathsFor(*console), rom, db.get(),
-                                       usesSs ? ssConfig() : emu::SsConfig{}};
+                                       usesSs ? ssConfig() : emu::SsConfig{}, &thumbSources_,
+                                       // Asked for by hand: everything again.
+                                       task.priority != emu::DlPriority::Interactive};
     emu::HttpDataTransport transport(context.stop);
     emu::DataOutcome outcome =
         emu::fetchGameData(request, transport, [&context](emu::DataStep step) {
@@ -813,29 +815,17 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
 
     const Progress keepGoing = [&context](uint64_t, uint64_t) { return !context.stop->load(); };
     const std::string part = path + ".part";
-    for (const std::string& name : emu::thumbNameCandidates(canonical, title)) {
-        if (context.stop->load()) return emu::DlResult::Cancelled;
-        std::string error;
-        long status = 0;
-        bool writeFailed = false;
-        const bool ok = httpGetToFile(emu::coverUrl(*console, name), part, kCoverTimeout, keepGoing,
-                                      error, status, writeFailed);
-        if (ok && emu::looksLikePng(part)) {
-            if (emu::replaceFile(part, path)) return emu::DlResult::Done;
-            fs::remove(emu::fromUtf8(part), ec);
+    emu::HttpDataTransport transport(context.stop);
+    switch (emu::fetchThumbFile(*console, emu::ThumbKind::Boxart,
+                                emu::thumbNameCandidates(canonical, title), path, transport,
+                                thumbSources_)) {
+        case emu::FetchResult::Ok: return emu::DlResult::Done;
+        case emu::FetchResult::NotFound: break;
+        case emu::FetchResult::Transient: return emu::DlResult::Transient;
+        case emu::FetchResult::Cancelled: return emu::DlResult::Cancelled;
+        case emu::FetchResult::Disk:
             emu::liblog::bug("cover could not be saved: {}", path);
             return emu::DlResult::Disk;
-        }
-        fs::remove(emu::fromUtf8(part), ec);
-        if (context.stop->load()) return emu::DlResult::Cancelled;
-        if (writeFailed) {
-            emu::liblog::bug("cover could not be saved: {}", path);
-            return emu::DlResult::Disk;
-        }
-        // A 200 that is not a PNG counts as a clear "no", like 404, 403 and
-        // any other 4xx but 429. No answer, a 5xx, a 429 or a body cut short
-        // says nothing.
-        if (!ok && emu::retryable(status)) return emu::DlResult::Transient;
     }
 
     // libretro has none: SteamGridDB, with the user's key.

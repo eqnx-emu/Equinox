@@ -114,6 +114,11 @@ emu::LibraryItem makeItem(const emu::GameDb* gameDb, const ConsoleShelfView::Gam
     return item;
 }
 
+// Nothing downloaded yet, or an image still to be looked for.
+bool needsData(const ConsoleShelfView::Game& game) {
+    return !game.hasData || emu::imagesPending(game.meta);
+}
+
 void readCoverState(const emu::ConsolePaths& where, ConsoleShelfView::Game& game) {
     game.hasCover = fileExists(emu::coverPath(where, game.rom.title));
     game.missed = !game.hasCover && emu::coverMissed(where, game.rom.title,
@@ -950,7 +955,7 @@ void ConsoleShelfView::applyBatchProgress() {
         dataQueue ? dataQueue->current() : std::nullopt;
     size_t missing = 0;
     for (const Game& game : games)
-        if (!game.hasData)
+        if (needsData(game))
             missing++;
 
     const bool running = dataQueue && dataQueue->running();
@@ -997,10 +1002,10 @@ void ConsoleShelfView::downloadAll() {
     listPanel->setBatchStopped(std::nullopt);
     batchActive = true;
     // The picked game first, then the others.
-    if (current && !games[*current].hasData)
+    if (current && needsData(games[*current]))
         dataQueue->enqueue(*current, games[*current].rom, emu::DlPriority::Batch);
     for (size_t i = 0; i < games.size(); i++)
-        if (!games[i].hasData)
+        if (needsData(games[i]))
             dataQueue->enqueue(i, games[i].rom, emu::DlPriority::Batch);
     if (!dataQueue->running())
         batchActive = false;
@@ -1020,7 +1025,7 @@ void ConsoleShelfView::retryStopped() {
     if (again.batch) {
         batchActive = true;
         for (size_t i = 0; i < games.size(); i++)
-            if (!games[i].hasData)
+            if (needsData(games[i]))
                 dataQueue->enqueue(i, games[i].rom, emu::DlPriority::Batch);
     }
     if (!dataQueue->running())

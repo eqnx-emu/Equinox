@@ -7,6 +7,7 @@
 #include "emu/CoverStore.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/RomCrc.hpp"
+#include "emu/ThumbSource.hpp"
 
 namespace fs = std::filesystem;
 
@@ -32,27 +33,16 @@ bool failed(FetchResult result) {
            result == FetchResult::Cancelled;
 }
 
-// Tries each libretro name in turn. `stop` is set only when the job must end.
+// `stop` is set only when the job must end.
 PartState fetchThumb(const GameDataRequest& req, DataTransport& transport, ThumbKind kind,
                      const std::string& canonical, DataStop& stop) {
-    const std::string dest = thumbPath(req.paths, kind, req.rom.title);
-    const std::string part = dest + ".part";
-    for (const std::string& name : thumbNameCandidates(canonical, req.rom.title)) {
-        const FetchResult result = transport.toFile(thumbUrl(*req.console, kind, name), part);
-        if (failed(result)) {
-            removeFile(part);
-            stop = stopFor(result);
-            return PartState::Unknown;
-        }
-        if (result == FetchResult::Ok && looksLikePng(part)) {
-            if (replaceFile(part, dest)) return PartState::Ok;
-            removeFile(part);
-            stop = DataStop::Disk;
-            return PartState::Unknown;
-        }
-        removeFile(part);
-    }
-    return PartState::Missing;
+    const FetchResult result =
+        fetchThumbFile(*req.console, kind, thumbNameCandidates(canonical, req.rom.title),
+                       thumbPath(req.paths, kind, req.rom.title), transport, *req.sources);
+    if (result == FetchResult::Ok) return PartState::Ok;
+    if (result == FetchResult::NotFound) return PartState::Missing;
+    stop = stopFor(result);
+    return PartState::Unknown;
 }
 
 // One ScreenScraper media into `dest`. Missing when the file is not an image.
@@ -106,8 +96,13 @@ DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
 
     if (!enter(DataStep::Identify)) return out;
     romStat(req.rom.path, meta.size, meta.mtime);
+    GameMeta saved;
+    const bool repair = req.onlyPending && loadMeta(metaPath(req.paths, req.rom.title), saved) &&
+                        metaFresh(saved, meta.size, meta.mtime) && imagesPending(saved);
     std::string error;
-    if (hashesRoms(*req.console) && romCrc32(req.rom.path, *req.console, meta.crc, error) &&
+    if (repair) {
+        meta = saved;
+    } else if (hashesRoms(*req.console) && romCrc32(req.rom.path, *req.console, meta.crc, error) &&
         req.db) {
         if (const GameInfo* info = req.db->find(meta.crc)) {
             meta.identified = true;
@@ -116,16 +111,20 @@ DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
     }
 
     if (!enter(DataStep::Snap)) return out;
-    meta.snap = fetchThumb(req, transport, ThumbKind::Snap, meta.canonical, out.stop);
+    if (meta.snap == PartState::Unknown)
+        meta.snap = fetchThumb(req, transport, ThumbKind::Snap, meta.canonical, out.stop);
     if (out.stop != DataStop::None) return out;
 
     if (!enter(DataStep::Title)) return out;
-    meta.title = fetchThumb(req, transport, ThumbKind::Title, meta.canonical, out.stop);
+    if (meta.title == PartState::Unknown)
+        meta.title = fetchThumb(req, transport, ThumbKind::Title, meta.canonical, out.stop);
     if (out.stop != DataStop::None) return out;
 
     if (!enter(DataStep::Synopsis)) return out;
     const int systemId = ssSystemId(*req.console);
-    if (!ssConfigured(req.ss) || systemId == 0) {
+    if (repair) {
+        // The synopsis and the facts stay as they are.
+    } else if (!ssConfigured(req.ss) || systemId == 0) {
         meta.synopsis = PartState::Skipped;
     } else {
         const SsQuery query{systemId, meta.crc, romBaseName(req.rom.fileName), meta.size};

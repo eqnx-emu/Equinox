@@ -27,12 +27,17 @@ struct DataTransport {
 enum class DataStep { Identify, Snap, Title, Synopsis, Done };
 float stepProgress(DataStep step);  // 0, .25, .5, .75, 1
 
+struct ThumbSources;
+
 struct GameDataRequest {
     const Console* console;
     ConsolePaths paths;
     RomEntry rom;
     const GameDb* db;  // may be null
     SsConfig ss;
+    ThumbSources* sources;
+    // Data saved with images still to be looked for gets only those.
+    bool onlyPending = false;
 };
 
 enum class DataStop { None, Offline, BadLogin, Quota, Disk, Cancelled };
