@@ -38,13 +38,17 @@ struct GameDataRequest {
     ThumbSources* sources;
     // Data saved with images still to be looked for gets only those.
     bool onlyPending = false;
+    // ScreenScraper is blocked for now: its part is left for later.
+    bool ssClosed = false;
 };
 
 enum class DataStop { None, Offline, BadLogin, Quota, Disk, Cancelled };
 
+// Neither complete nor stopped: only ScreenScraper's part is left (ssClosed).
 struct DataOutcome {
     bool complete = false;
     DataStop stop = DataStop::None;
+    std::string failedHost;  // the host behind `stop`, a kHost...
     GameMeta meta;
 };
 

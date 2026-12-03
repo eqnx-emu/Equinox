@@ -57,6 +57,11 @@ std::string stringField(const json_t* object, const char* key) {
 // Covers are not saved, so a change to one is no reason to write the queue.
 bool isCover(const std::string& id) { return id.rfind(kCoverPrefix, 0) == 0; }
 
+// The queue let the task run without this host.
+bool closedTo(const emu::DlTask& task, const char* host) {
+    return std::find(task.closed.begin(), task.closed.end(), host) != task.closed.end();
+}
+
 // Worker thread only. Loaded once per console and kept for the whole run.
 std::shared_ptr<const emu::GameDb> workerGameDb(const emu::Console& console) {
     static std::map<std::string, std::shared_ptr<const emu::GameDb>> loaded;
@@ -327,6 +332,7 @@ void DownloadService::cancelGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::pauseGroup(const std::string& group, emu::DlKind kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.pauseGroup(group, kind);
+    if (kind == emu::DlKind::Cover) saveNow();  // a game may replace the app next
     if (changed.empty()) return;
     if (runningId_ && std::find(changed.begin(), changed.end(), *runningId_) != changed.end())
         requestStop(StopReason::Paused);
@@ -337,6 +343,7 @@ void DownloadService::pauseGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::resumeGroup(const std::string& group, emu::DlKind kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.resumeGroup(group, kind);
+    if (kind == emu::DlKind::Cover) saveNow();
     if (changed.empty()) return;
     postChanged(changed, emu::DlState::Queued);
     wake_.notify_all();
@@ -353,6 +360,7 @@ void DownloadService::retryGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::resumePaused() {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.resumePaused();
+    saveNow();
     if (changed.empty()) return;
     postChanged(changed, emu::DlState::Queued);
     wake_.notify_all();
@@ -477,12 +485,7 @@ bool DownloadService::active(const std::string& id) const {
 
 bool DownloadService::blocked(const emu::DlTask& task) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    const int64_t now = wallClock();
-    for (const std::string& host : task.hosts) {
-        const emu::DlHostBlocks blocks = queue_.blocks(host);
-        if (blocks.badLogin || blocks.quotaUntil > now) return true;
-    }
-    return false;
+    return queue_.held(task, wallClock());
 }
 
 int DownloadService::subscribe(std::function<void(const DlEvent&)> listener) {
@@ -771,7 +774,8 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
     const emu::GameDataRequest request{console, emu::pathsFor(*console), rom, db.get(),
                                        usesSs ? ssConfig() : emu::SsConfig{}, &thumbSources_,
                                        // Asked for by hand: everything again.
-                                       task.priority != emu::DlPriority::Interactive};
+                                       task.priority != emu::DlPriority::Interactive,
+                                       closedTo(task, emu::kHostScreenScraper)};
     emu::HttpDataTransport transport(context.stop);
     emu::DataOutcome outcome =
         emu::fetchGameData(request, transport, [&context](emu::DataStep step) {
@@ -782,13 +786,16 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
 
     context.data = outcome;
     switch (outcome.stop) {
-        case emu::DataStop::None: return emu::DlResult::Done;
-        case emu::DataStop::Offline: return emu::DlResult::Transient;
+        case emu::DataStop::None:
+            return outcome.complete ? emu::DlResult::Done : emu::DlResult::Waiting;
+        case emu::DataStop::Offline:
+            context.failedHost = outcome.failedHost;
+            return emu::DlResult::Transient;
         case emu::DataStop::BadLogin:
-            context.failedHost = emu::kHostScreenScraper;
+            context.failedHost = outcome.failedHost;
             return emu::DlResult::BadLogin;
         case emu::DataStop::Quota:
-            context.failedHost = emu::kHostScreenScraper;
+            context.failedHost = outcome.failedHost;
             return emu::DlResult::Quota;
         case emu::DataStop::Disk: return emu::DlResult::Disk;
         case emu::DataStop::Cancelled: return emu::DlResult::Cancelled;
@@ -830,6 +837,7 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
 
     // libretro has none: SteamGridDB, with the user's key.
     const std::string key = sgdbKey();
+    if (!key.empty() && closedTo(task, emu::kHostSteamGridDb)) return emu::DlResult::Waiting;
     if (!key.empty()) {
         const std::vector<std::string> auth{emu::sgdbAuthHeader(key)};
         const auto busy = [&context] {

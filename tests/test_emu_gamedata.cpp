@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "emu/CoverName.hpp"
+#include "emu/DownloadQueue.hpp"
 #include "emu/GameDataJob.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/ThumbSource.hpp"
@@ -509,4 +510,42 @@ TEST_CASE("data saved with a missing image by older versions is completed once")
     std::ofstream(fromUtf8(path), std::ios::binary) << text;
     f.req.onlyPending = false;
     CHECK(f.run().meta.synopsisText == "Sinopse");
+}
+
+TEST_CASE("a cover whose folder is gone makes it again") {
+    Fixture f("equinox_gamedata_nofolder");
+    f.serve(ThumbKind::Boxart, "Test Game (USA)");
+    fs::remove_all(fromUtf8(f.req.paths.covers));
+    CHECK(f.cover() == FetchResult::Ok);
+    CHECK(f.exists(coverPath(f.req.paths, "Test Game")));
+}
+
+TEST_CASE("the stop says which server failed") {
+    Fixture ss("equinox_gamedata_host_ss");
+    ss.serve(ThumbKind::Snap, "Test Game (USA)");
+    ss.serve(ThumbKind::Title, "Test Game (USA)");
+    ss.net.api.result = FetchResult::Transient;
+    DataOutcome out = ss.run();
+    CHECK(out.stop == DataStop::Offline);
+    CHECK(out.failedHost == kHostScreenScraper);
+
+    Fixture lr("equinox_gamedata_host_lr");
+    lr.net.files[thumbUrl(*lr.console, ThumbKind::Snap, "Test Game (USA)")] = {FetchResult::Disk, ""};
+    out = lr.run();
+    CHECK(out.stop == DataStop::Disk);
+    CHECK(out.failedHost == kHostLibretro);
+}
+
+TEST_CASE("with ScreenScraper closed the images come and the rest waits") {
+    Fixture f("equinox_gamedata_ssclosed");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+    f.req.ssClosed = true;
+    const DataOutcome out = f.run();
+    CHECK_FALSE(out.complete);
+    CHECK(out.stop == DataStop::None);
+    CHECK(f.exists(thumbPath(f.req.paths, ThumbKind::Snap, "Test Game")));
+    CHECK(f.exists(thumbPath(f.req.paths, ThumbKind::Title, "Test Game")));
+    CHECK_FALSE(f.net.asked("screenscraper"));
+    CHECK_FALSE(f.exists(metaPath(f.req.paths, "Test Game")));
 }
