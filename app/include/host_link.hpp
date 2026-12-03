@@ -36,14 +36,20 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     // Last known; kept while the PC is asleep or away.
     const AppInfoList& getApps() const { return apps; }
     bool appsKnown() const { return known; }
+    // The games can be shown: the PC is on, or they are from the last time and
+    // it has not answered yet.
+    bool showsApps() const {
+        return known && (online() || (state == HostState::FETCHING && remembered));
+    }
     // Why the games could not be read, or empty.
     const std::string& getError() const { return error; }
     std::string statusText() const;
     std::string infoText() const;
     std::string address() const;
 
-    static void play(const Host& host, const AppInfo& app);
-    void play(const AppInfo& app) { play(host, app); }
+    // onlyThis: an error, not the running game, when the PC runs another one.
+    static void play(const Host& host, const AppInfo& app, bool onlyThis = false);
+    void play(const AppInfo& app) { play(host, app, true); }
     void resumeRunningApp();
     void quitRunningApp();
     void wake();
@@ -65,6 +71,7 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     AppInfo runningApp{"", 0};
     AppInfoList apps;
     bool known = false;
+    bool remembered = false;
     std::string error;
     bool supports4K = false;
     uint64_t refreshGeneration = 0;
@@ -83,7 +90,6 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
         int64_t takenAt;
     };
     static std::map<std::string, Snapshot>& snapshots();
-    static std::string snapshotKey(const Host& host);
     void saveSnapshot();
     bool restoreSnapshot();
 

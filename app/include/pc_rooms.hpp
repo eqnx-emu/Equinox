@@ -28,11 +28,14 @@ class PcShelf {
     const std::vector<std::shared_ptr<HostLink>>& all() const { return links; }
     std::shared_ptr<HostLink> current() const { return at < links.size() ? links[at] : nullptr; }
     void choose(size_t index);
+    // The user is moving in the current PC's games: they stay while they can be shown.
+    void browse() { browsing = true; }
 
   private:
     std::vector<std::shared_ptr<HostLink>> links;
     size_t at = 0;
     bool byUser = false;
+    bool browsing = false;
 
     void changed();
 };
@@ -44,6 +47,7 @@ class PcGamesView : public RoomMenu {
 
   private:
     PcShelf& shelf;
+    bool updating = false;
 
     const AppInfo* game() const;
     void applyActions();

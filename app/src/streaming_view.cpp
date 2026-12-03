@@ -67,7 +67,7 @@ void overrideButtonsIfNeeded(bool value) {
 #endif
 }
 
-StreamingView::StreamingView(const Host& host, const AppInfo& app) : host(host), app(app) {
+StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis) : host(host), app(app) {
     Application::getPlatform()->disableScreenDimming(true);
     MoonlightInputManager::instance().startControllerPolling();
 
@@ -86,10 +86,15 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app) : host(host),
 
     ASYNC_RETAIN
     GameStreamClient::instance().connect(
-        host, [ASYNC_TOKEN](GSResult<SERVER_DATA> result) {
+        host, [ASYNC_TOKEN, onlyThis](GSResult<SERVER_DATA> result) {
             ASYNC_RELEASE
             if (!result.isSuccess()) {
                 showError(result.error(), [this]() { terminate(false); });
+                return;
+            }
+            const int running = result.value().currentGame;
+            if (onlyThis && running != 0 && running != this->app.app_id) {
+                showError("app_list/another_running"_i18n, [this]() { terminate(false); });
                 return;
             }
 
