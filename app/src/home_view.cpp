@@ -1477,9 +1477,6 @@ std::vector<HomeOption> HomeView::settingsOptions() {
     // Same ids and Material Icons as the settings menu.
     static const std::pair<const char*, const char*> groups[] = {
         {"video", ""},
-#if defined(PLATFORM_SWITCH)
-        {"handheld", ""},
-#endif
         {"audio", ""},
         {"controls", ""},  {"shortcuts", ""},
         {"input", ""},     {"system", ""},
