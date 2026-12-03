@@ -188,8 +188,9 @@ cmake --build build/tests
 
 ### Logo
 
-The logo source is `art/logo/equinox.svg`. `python art/logo/render_logo.py` (needs Pillow)
-regenerates the console icon and the PNGs in `resources/img`.
+`python art/logo/render_logo.py` (needs Pillow and fonttools) draws the logo and writes every file
+that uses it: `art/logo/equinox.svg`, the console icon, the shortcuts' default icon, the PNGs in
+`resources/img` and the site's logos.
 
 ## Credits
 
