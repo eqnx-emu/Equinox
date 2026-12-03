@@ -581,7 +581,11 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
 int FFmpegVideoDecoder::capabilities() const {
 #if defined(__SWITCH__)
-    return CAPABILITY_SLICES_PER_FRAME(4);
+    // With reference frame invalidation the host recovers from a lost frame with
+    // a normal frame based on an older one, not with a keyframe. HEVC only: the
+    // H.264 path of the nvtegra decoder does not handle the missing references.
+    return CAPABILITY_SLICES_PER_FRAME(4) |
+           CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
 #else
     return CAPABILITY_SLICES_PER_FRAME(4) | CAPABILITY_DIRECT_SUBMIT;
 #endif
