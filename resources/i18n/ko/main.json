@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch는 닌텐도 스위치용 Moonlight-Common-C를 기반으로 하는 타사 게임 스트리밍 클라이언트입니다.",
         "link_github": "GitHub 페이지",
-        "links": "링크",
         "thanks": "특별히 감사한 분",
         "thanks_1": " Rock88과 그의 Moonlight-NX, 이 앱에서 많은 코드가 재사용",
         "thanks_2": " Borealis를 만든 Natinusala",
@@ -10,11 +9,8 @@
         "thanks_4": " LibNX 관련 문제를 해결하는 데 도움을 준 Cameron Gutman",
         "thanks_5": " 앱 개발에 참여한 모든 사람",
         "thanks_6": " 홈브류를 사용해 주셔서 감사합니다!",
-        "title": "정보",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "연결",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "다시 불러오기",
         "run_current": "현재 앱 실행",
-        "running": "실행 중",
         "star": "별",
         "terminate": "종료",
-        "terminate_current_app": "현재 앱 종료",
         "terminate_postfix": "\n\n저장되지 않은 모든 진행 상황이 손실될 수 있음",
         "terminate_prefix": "종료 ",
         "unstar": "별 해제",
@@ -87,7 +81,6 @@
         "remove_message": "이 호스트를 제거하겠습니까?",
         "status": "상태",
         "unable": "할 수 없음",
-        "wake_up": "깨우기",
         "wake_up_error": "호스트를 깨울 수 없음",
         "wake_up_message": "깨우기 보내기",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -129,10 +122,6 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
         "fps": "FPS",
         "guide_key": "가이드 키 (즉시 클릭)",
         "guide_key_buttons": "버튼 조합",
@@ -191,26 +180,19 @@
     "streaming": {
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "연결",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "디버그 정보",
         "disconnect": "연결 해제",
         "esc": "ESC 버튼",
-        "input": "입력",
         "keys": "키",
-        "logout": "로그아웃",
         "mouse_input": "마우스 입력 모드 진입",
-        "mouse_speed": "마우스 가속",
         "options": "옵션",
         "show_logs": "정보 표시",
         "terminate": "앱 종료",
         "volume": "볼륨"
     },
     "tabs": {
-        "about": "정보",
-        "add_host": "호스트 추가",
-        "favorites": "즐겨찾기",
-        "settings": "설정"
+        "favorites": "즐겨찾기"
     },
     "title": "달빛",
     "hosts": {

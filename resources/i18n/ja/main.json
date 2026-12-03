@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch is a third-party game streaming client based on Moonlight-Common-C for the Nintendo Switch",
         "link_github": "GitHub Page",
-        "links": "Links",
         "thanks": "Special Thanks",
         "thanks_1": " Rock88 and his Moonlight-NX, lots of code was reused in this app",
         "thanks_2": " Natinusala for creating Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman for helping to solve an issue with LibNX",
         "thanks_5": " Everyone involved into app development",
         "thanks_6": " You, for using my homebrew!",
-        "title": "About",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "接続",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "リロード",
         "run_current": "現在のアプリを実行する",
-        "running": "実行中",
         "star": "Star",
         "terminate": "終了する",
-        "terminate_current_app": "現在のアプリを終了します",
         "terminate_postfix": "\n\n保存されていない進行状況はすべて失われる可能性があります",
         "terminate_prefix": "終了する ",
         "unstar": "Unstar",
@@ -87,7 +81,6 @@
         "remove_message": "このホストを削除してもよろしいですか?",
         "status": "状態",
         "unable": "できません",
-        "wake_up": "起動",
         "wake_up_error": "ホストを起動することができませんでしたt",
         "wake_up_message": "起を送信する",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -129,10 +122,6 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
         "fps": "FPS",
         "guide_key": "ガイドキー (すぐにクリック)",
         "guide_key_buttons": "ボタンの組み合わせ",
@@ -191,26 +180,19 @@
     "streaming": {
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "接続",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "デバッグ情報",
         "disconnect": "切断する",
         "esc": "エスケープボタン",
-        "input": "入力",
         "keys": "キー",
-        "logout": "ログアウト",
         "mouse_input": "マウス入力モードに入る",
-        "mouse_speed": "マウスの加速",
         "options": "設定",
         "show_logs": "ログを表示する",
         "terminate": "アプリを終了します",
         "volume": "音量"
     },
     "tabs": {
-        "about": "About",
-        "add_host": "ホストを追加",
-        "favorites": "Favorites",
-        "settings": "設定"
+        "favorites": "Favorites"
     },
     "title": "Equinox",
     "hosts": {

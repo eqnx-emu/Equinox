@@ -14,7 +14,8 @@ enum class DlKind { Cover, GameData, Runner, AppUpdate, Media };
 // Highest priority first: a lower enumerator runs before a higher one.
 enum class DlPriority { Interactive, Visible, Batch, Background, Large };
 enum class DlState { Queued, Running, Paused, Failed, Done };
-enum class DlResult { Done, Gone, Transient, BadLogin, Quota, Disk, Invalid, Cancelled };
+// Waiting: did what it could; the rest needs a host that was closed to this run.
+enum class DlResult { Done, Gone, Transient, BadLogin, Quota, Disk, Invalid, Cancelled, Waiting };
 
 inline constexpr const char* kHostScreenScraper = "screenscraper";
 inline constexpr const char* kHostLibretro = "libretro";
@@ -30,7 +31,10 @@ struct DlTask {
     DlKind kind = DlKind::Cover;
     DlPriority priority = DlPriority::Batch;
     std::string group;  // "snes", groups tasks on screen
+    // The first one has to be free to run; the others only complete the task.
     std::vector<std::string> hosts;
+    bool needsAll = false;            // only the other hosts' part is left
+    std::vector<std::string> closed;  // hosts this run must leave alone
     bool resumable = false;
     std::string params;  // JSON owned by the task kind
     DlState state = DlState::Queued;
@@ -119,6 +123,8 @@ class DownloadQueue {
     bool coversHeld(const std::string& group) const { return coverHolds_.count(group) > 0; }
     const std::set<std::string>& coverHolds() const { return coverHolds_; }
     // One pass each, for a whole group at once. Return the ids they changed.
+    // A console's covers stay paused, and so do the ones asked for later, until
+    // resumed. Saved with the queue.
     std::vector<std::string> pauseGroup(const std::string& group, DlKind kind);
     std::vector<std::string> resumeGroup(const std::string& group, DlKind kind);
     std::vector<std::string> retryGroup(const std::string& group, DlKind kind);  // Failed only
@@ -130,6 +136,9 @@ class DownloadQueue {
     // One Failed task back to Queued. False when it is not Failed.
     bool retry(const std::string& id);
     void clearLoginBlock();
+    const std::set<std::string>& coverPauses() const { return coverPauses_; }
+    // A host it needs refused the login or is out of quota.
+    bool held(const DlTask& task, int64_t now) const;
     const std::vector<DlTask>& tasks() const { return tasks_; }
     DlHostBlocks blocks(const std::string& host) const;
     void setBlocks(const std::string& host, DlHostBlocks blocks);
@@ -144,10 +153,13 @@ class DownloadQueue {
         int64_t until = 0;
     };
 
+    enum class HostState { Open, Waiting, Blocked };
+
+    HostState hostState(const std::string& host, int64_t now) const;
+    DlState startState(const DlTask& task) const;
     DlTask* find(const std::string& id);
     bool runnable(const DlTask& task, int64_t now, bool& usesSkipWait) const;
     bool hasRunning() const;
-    bool held(const DlTask& task, int64_t now) const;
     // Forgets the group's finished count once it has no task left.
     void dropEmptyGroup(const GroupKey& key);
 
@@ -156,6 +168,7 @@ class DownloadQueue {
     std::map<std::string, DlHostBlocks> blocks_;
     std::map<GroupKey, size_t> finished_;
     std::set<std::string> coverHolds_;  // consoles whose covers the user stopped
+    std::set<std::string> coverPauses_;
 };
 
 }  // namespace emu

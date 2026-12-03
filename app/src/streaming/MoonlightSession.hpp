@@ -72,7 +72,7 @@ class MoonlightSession {
     int stream_height() const;
     int stream_fps() const;
     int bitrate() const { return m_config.bitrate; }
-    bool handheld_profile() const { return m_handheld_profile; }
+    bool started_handheld() const { return m_started_handheld; }
 
     SessionStats* session_stats() const {
         return (SessionStats*)&m_session_stats;
@@ -133,7 +133,7 @@ class MoonlightSession {
     bool m_suspended = false;
     bool m_invalidate_renderer_pending = false;
     bool m_use_hdr = false;
-    bool m_handheld_profile = false;
+    bool m_started_handheld = false;
     std::optional<StageConfig> m_config_override;
 
     SessionStats m_session_stats = {};

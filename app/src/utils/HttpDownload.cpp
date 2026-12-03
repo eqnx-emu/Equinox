@@ -16,6 +16,8 @@ namespace {
 
 #ifdef __SWITCH__
 const char* const CA_BUNDLE = "romfs:/certs/cacert.pem";
+#elif defined(_WIN32)
+const char* const CA_BUNDLE = "./resources/certs/cacert.pem";
 #endif
 
 size_t writeToString(char* data, size_t size, size_t count, void* user) {
@@ -56,7 +58,7 @@ void applyCommon(CURL* curl, const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Equinox/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(_WIN32)
     curl_easy_setopt(curl, CURLOPT_CAINFO, CA_BUNDLE);
 #endif
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -65,12 +67,28 @@ void applyCommon(CURL* curl, const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
 }
 
+struct Body {
+    CURL* curl;
+    curl_write_callback write;
+    void* user;
+};
+
+// The body of an HTTP error is read but not kept: cutting it short, as
+// CURLOPT_FAILONERROR does, would close the connection at every 404.
+size_t writeBody(char* data, size_t size, size_t count, void* user) {
+    const auto* body = static_cast<const Body*>(user);
+    long status = 0;
+    curl_easy_getinfo(body->curl, CURLINFO_RESPONSE_CODE, &status);
+    return status >= 400 ? size * count : body->write(data, size, count, body->user);
+}
+
 // GET `url` over verified TLS, following redirects (release assets redirect
 // to GitHub's object storage).
 bool httpGet(const std::string& url, curl_write_callback write, void* user, long timeout,
              const Progress* progress, std::string& error, long* status = nullptr,
-             bool* writeError = nullptr, const std::vector<std::string>* extraHeaders = nullptr) {
-    CURL* curl = curl_easy_init();
+             bool* writeError = nullptr, const std::vector<std::string>* extraHeaders = nullptr,
+             HttpConnection* connection = nullptr) {
+    CURL* curl = connection ? static_cast<CURL*>(connection->handle()) : curl_easy_init();
     if (!curl) {
         error = "curl_easy_init failed";
         return false;
@@ -87,8 +105,10 @@ bool httpGet(const std::string& url, curl_write_callback write, void* user, long
     applyCommon(curl, url);
     if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, user);
+    Body body{curl, write, user};
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     if (progress && *progress) {
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, onProgress);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, progress);
@@ -96,23 +116,34 @@ bool httpGet(const std::string& url, curl_write_callback write, void* user, long
     }
 
     CURLcode code = curl_easy_perform(curl);
-    if (status) {
-        long response = 0;
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response);
-        *status = response;
-    }
+    long response = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response);
+    if (status) *status = response;
+    if (code == CURLE_OK && response >= 400) code = CURLE_HTTP_RETURNED_ERROR;
     if (writeError) *writeError = code == CURLE_WRITE_ERROR;
     if (code == CURLE_ABORTED_BY_CALLBACK)
         error = "cancelled";
     else if (code != CURLE_OK)
         error = curl_easy_strerror(code);
 
+    // Drops every option, the headers among them; the connection stays open.
+    if (connection) curl_easy_reset(curl);
+    else curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
     return code == CURLE_OK;
 }
 
 }  // namespace
+
+void HttpConnection::close() {
+    if (curl_) curl_easy_cleanup(static_cast<CURL*>(curl_));
+    curl_ = nullptr;
+}
+
+void* HttpConnection::handle() {
+    if (!curl_) curl_ = curl_easy_init();
+    return curl_;
+}
 
 bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
                      std::string& error) {
@@ -129,11 +160,11 @@ bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
 
 bool httpGetToString(const std::string& url, std::string& out, long timeoutSec,
                      const Progress& progress, std::string& error, long& httpStatus,
-                     const std::vector<std::string>& headers) {
+                     const std::vector<std::string>& headers, HttpConnection* connection) {
     out.clear();
     httpStatus = 0;
     return httpGet(url, writeToString, &out, timeoutSec, &progress, error, &httpStatus, nullptr,
-                   &headers);
+                   &headers, connection);
 }
 
 bool httpGetToFile(const std::string& url, const std::string& path, long timeoutSec,
@@ -150,7 +181,7 @@ bool httpGetToFile(const std::string& url, const std::string& path, long timeout
 
 bool httpGetToFile(const std::string& url, const std::string& path, long timeoutSec,
                    const Progress& progress, std::string& error, long& httpStatus,
-                   bool& writeFailed) {
+                   bool& writeFailed, HttpConnection* connection) {
     httpStatus = 0;
     writeFailed = false;
     std::ofstream file(emu::fromUtf8(path), std::ios::binary | std::ios::trunc);
@@ -160,7 +191,7 @@ bool httpGetToFile(const std::string& url, const std::string& path, long timeout
         return false;
     }
     bool ok = httpGet(url, writeToFile, &file, timeoutSec, &progress, error, &httpStatus,
-                      &writeFailed);
+                      &writeFailed, nullptr, connection);
     file.close();
     if (ok && file.fail()) {
         error = "could not write " + path;

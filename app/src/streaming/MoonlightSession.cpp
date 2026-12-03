@@ -376,10 +376,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
 
     LiInitializeStreamConfiguration(&m_config);
 
-    m_handheld_profile = Settings::instance().use_handheld_profile();
-    int resolution = m_handheld_profile
-                         ? Settings::instance().handheld_resolution()
-                         : Settings::instance().resolution();
+    m_started_handheld = Settings::is_handheld();
+    int resolution = Settings::instance().resolution();
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeH = Application::windowHeight;
@@ -395,9 +393,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
     m_config.packetSize = 1392;
     m_config.streamingRemotely = STREAM_CFG_AUTO;
-    m_config.bitrate = m_handheld_profile
-                           ? Settings::instance().handheld_bitrate()
-                           : Settings::instance().bitrate();
+    m_config.bitrate = Settings::instance().bitrate();
     if (m_config_override) {
         m_config.width = m_config_override->width;
         m_config.height = m_config_override->height;
@@ -405,9 +401,9 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
         m_config.bitrate = m_config_override->bitrate_kbps;
         codec = m_config_override->codec;
     }
-    brls::Logger::info("MoonlightSession: {} profile, {}x{} @ {} FPS, {} kbps",
+    brls::Logger::info("MoonlightSession: {}, {}x{} @ {} FPS, {} kbps",
                        m_config_override ? "test"
-                       : m_handheld_profile ? "handheld" : "docked",
+                       : m_started_handheld ? "handheld" : "docked",
                        m_config.width, m_config.height, m_config.fps,
                        m_config.bitrate);
     m_config.encryptionFlags = m_is_sunshine ? ENCFLG_ALL : ENCFLG_VIDEO;

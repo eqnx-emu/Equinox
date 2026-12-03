@@ -125,9 +125,9 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool reduce_motion() const { return m_reduce_motion; }
     void set_reduce_motion(bool reduce) { m_reduce_motion = reduce; }
 
-    // Interface theme: 0 follows the system, 1 light, 2 dark.
-    [[nodiscard]] int theme() const { return m_theme; }
-    void set_theme(int theme) { m_theme = theme >= 0 && theme <= 2 ? theme : 0; }
+    // The rooms' colours at night.
+    [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
+    void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
@@ -168,32 +168,8 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] int bitrate() const { return m_bitrate; }
     void set_bitrate(int bitrate) { m_bitrate = bitrate; }
 
-    // Separate stream profile used while the console is in handheld mode.
-    // The regular resolution/bitrate then act as the docked profile.
-    [[nodiscard]] bool mode_profiles() const { return m_mode_profiles; }
-    void set_mode_profiles(bool enabled) { m_mode_profiles = enabled; }
-
-    [[nodiscard]] int handheld_resolution() const { return m_handheld_resolution; }
-    void set_handheld_resolution(int resolution) { m_handheld_resolution = resolution; }
-
-    [[nodiscard]] int handheld_bitrate() const { return m_handheld_bitrate; }
-    void set_handheld_bitrate(int bitrate) { m_handheld_bitrate = bitrate; }
-
     // True when the console is currently undocked (always false off-Switch).
     [[nodiscard]] static bool is_handheld();
-
-    // True when the handheld profile applies to a stream started right now.
-    [[nodiscard]] bool use_handheld_profile() const {
-        return m_mode_profiles && is_handheld();
-    }
-
-    [[nodiscard]] int stream_resolution() const {
-        return use_handheld_profile() ? m_handheld_resolution : m_resolution;
-    }
-
-    [[nodiscard]] int stream_bitrate() const {
-        return use_handheld_profile() ? m_handheld_bitrate : m_bitrate;
-    }
 
     [[nodiscard]] bool request_hdr() const { 
         return false; 
@@ -388,11 +364,11 @@ class Settings : public Singleton<Settings> {
     int m_library_view = 0;
     int m_library_sort = 0;
     bool m_reduce_motion = false;
-    int m_theme = 0;
+    bool m_dark_rooms = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;
-    int m_resolution = 720;
+    int m_resolution = 1080;
     int m_native_resolution_scale = 100;
     int m_fps = 60;
     VideoCodec m_video_codec = H265;
@@ -401,14 +377,7 @@ class Settings : public Singleton<Settings> {
 #else
     AudioBackend m_audio_backend = SDL;
 #endif
-    int m_bitrate = 10000;
-#ifdef __SWITCH__
-    bool m_mode_profiles = true;
-#else
-    bool m_mode_profiles = false;
-#endif
-    int m_handheld_resolution = 720;
-    int m_handheld_bitrate = 10000;
+    int m_bitrate = 20000;
     bool m_enable_hdr = false;
     UpscalingMode m_upscaling_mode = UPSCALING_OFF;
     bool m_enable_dithering = false;

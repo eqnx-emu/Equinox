@@ -21,8 +21,7 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   increasing bitrates to find the highest one your network and console sustain. The stream
   is shown in a preview while the test runs.
 - **Recommended settings in one click.** After the test, Equinox suggests a bitrate,
-  resolution and frame pacing based on the results and applies them to the profile you
-  tested (docked or handheld).
+  resolution and frame pacing based on the results and applies them.
 - **Home screen of your PCs.** Each paired host shows as a card with its status (online,
   asleep, out of reach) and the game running on it, so you can resume straight away.
 - **Solstice support.** Uses Solstice's speed test endpoint when the host offers it, and

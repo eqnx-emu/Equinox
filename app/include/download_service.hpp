@@ -9,12 +9,14 @@
 
 #pragma once
 
+#include "HttpDownload.hpp"
 #include "emu/Console.hpp"
 #include "emu/DownloadQueue.hpp"
 #include "emu/GameDataJob.hpp"
 #include "emu/RomScan.hpp"
 #include "emu/RunnerInstaller.hpp"
 #include "emu/ScreenScraper.hpp"
+#include "emu/ThumbSource.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -159,6 +161,8 @@ class DownloadService {
     emu::SsConfig ss_;
     std::string sgdbKey_;
     bool sgdbRejected_ = false;
+    emu::ThumbSources thumbSources_;  // worker thread only
+    HttpConnection connection_;       // worker thread only
     // <launch path>.new.part, read on the UI thread at start; empty when the
     // app cannot update itself.
     std::string updatePart_;

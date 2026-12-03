@@ -44,8 +44,8 @@ project(Moonlight)
 include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "12")
-set(VERSION_ALTER "1")
+set(VERSION_MINOR "13")
+set(VERSION_ALTER "0")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
 set(PROJECT_AUTHOR "luizfbalves")
@@ -89,7 +89,6 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/audio/*.cpp
     app/src/streaming/ffmpeg/*.cpp
     app/src/streaming/switch/*.cpp
-    app/src/views/*.cpp
     app/src/utils/*.cpp
     app/src/utils/emu/*.cpp
     extern/lzma/*.c)
@@ -138,7 +137,6 @@ if (PLATFORM_SWITCH)
         COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${PROJECT_RESOURCES}/font/onest_regular.ttf
             ${PROJECT_RESOURCES}/font/onest_semibold.ttf
             ${PROJECT_RESOURCES}/font/onest_OFL.txt
             ${CMAKE_BINARY_DIR}/resources/font/

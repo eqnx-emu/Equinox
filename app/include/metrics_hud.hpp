@@ -44,5 +44,4 @@ class MetricsPreview : public brls::View {
     MetricsPreview();
     void draw(NVGcontext* vg, float x, float y, float width, float height,
               brls::Style style, brls::FrameContext* ctx) override;
-    static brls::View* create();
 };

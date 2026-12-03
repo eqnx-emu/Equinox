@@ -11,7 +11,6 @@
 
 #pragma once
 
-#include "cover_ambient.hpp"
 #include "emu/Console.hpp"
 #include "emu/GameDataJob.hpp"
 #include "emu/GameDb.hpp"
@@ -22,6 +21,8 @@
 #include "emu/LibraryLog.hpp"
 #include "emu/Rescan.hpp"
 #include "emu/RomScan.hpp"
+#include "options_sheet.hpp"
+#include "room_details.hpp"
 #include <borealis.hpp>
 
 #include <cstdint>
@@ -35,10 +36,7 @@
 
 struct DlEvent;
 class GameDataQueue;
-class GameDetailsPanel;
 class GameListPanel;
-class GameRowCell;
-struct GameDetails;
 
 // Opens a console game from outside its shelf (Favorites) once the downloads
 // have stopped, like the shelf does, showing "Opening the game..." while it
@@ -49,6 +47,11 @@ void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
                           std::shared_ptr<bool> alive,
                           std::function<void()> onFail);
 
+// What is known about a console game outside its room (Favorites). Its facts
+// are complete once loadConsoleGameInfo has run `loaded`.
+RoomInfo consoleGameInfo(const emu::Console& console, const emu::RomEntry& rom);
+void loadConsoleGameInfo(const emu::Console& console, std::function<void()> loaded);
+
 class ConsoleShelfView : public brls::Box {
   public:
     // selectRom: file name of the game to land on (back from playing it).
@@ -56,12 +59,18 @@ class ConsoleShelfView : public brls::Box {
                      const std::string& selectRom = "");
     ~ConsoleShelfView() override;
 
-    void willAppear(bool resetState) override;
     void willDisappear(bool resetState) override;
+    brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height,
               brls::Style style, brls::FrameContext* ctx) override;
 
     using Game = emu::LibraryGame;
+
+    // More rows for "More options": what can be done with the emulator.
+    std::function<std::vector<OptionsSheet::Item>()> moreItems;
+    void setNotice(const std::string& text);
+    // Back in the room: games may have been put on or taken off the card.
+    void lookAgain();
 
   private:
     const emu::Console& consoleRef;
@@ -94,17 +103,11 @@ class ConsoleShelfView : public brls::Box {
     // Shown on that game's details until a download starts again.
     std::optional<Failure> failure;
 
-    brls::Box* library = nullptr;
     brls::Box* empty = nullptr;
-    brls::Box* loading = nullptr;
     // The user asked for this look: say how it ended.
     bool announceScan = false;
     GameListPanel* listPanel = nullptr;
-    GameDetailsPanel* detailsPanel = nullptr;
-
-    CoverAmbient ambient;
-    bool ambientHeld = false;
-    unsigned ambientTicket = 0;
+    RoomDetails* details = nullptr;
 
     // The index on the card, when there is one, then a look at the folder.
     void openLibrary();
@@ -133,8 +136,8 @@ class ConsoleShelfView : public brls::Box {
     void onCurrent(std::optional<size_t> index);
     // The details of current, now.
     void showDetails();
-    // The details' download state, when they show current.
-    void applyDetailsProgress();
+    // The same game, its data or its download moved on.
+    void refreshDetails();
     void play(size_t index);
     // The game as it was when play() started: the list may be rebuilt while
     // the launch waits.
@@ -155,20 +158,14 @@ class ConsoleShelfView : public brls::Box {
 
     const emu::GameInfo* infoFor(const Game& game) const;
     emu::LibraryItem itemFor(const Game& game) const;
-    GameDetails detailsFor(size_t index) const;
-    void bindRow(GameRowCell& cell, size_t index);
-    void applyAmbient();
-    // No glow until the user has stayed on one game for a moment.
-    void holdAmbient();
+    RoomInfo infoToShow(size_t index) const;
+    std::string subtitleOf(size_t index) const;
     void applyActions();
-    // Rows, the details' action and the download-all area, from the queue.
+    // The details and the batch line, from the queue.
     void applyProgress();
-    // Lighter, for each step of one game: its row only.
     void applyStep(size_t index);
-    // The download-all area; holds the list's order while the queue runs.
+    // Holds the list's order while the queue runs.
     void applyBatchProgress();
-    // The details' button that had the focus may have just gone.
-    void keepFocus();
 
     void createDataQueue();
     void download(size_t index);

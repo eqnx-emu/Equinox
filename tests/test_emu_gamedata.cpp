@@ -3,13 +3,16 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "emu/CoverName.hpp"
+#include "emu/DownloadQueue.hpp"
 #include "emu/GameDataJob.hpp"
 #include "emu/PathUtf8.hpp"
+#include "emu/ThumbSource.hpp"
 
 using namespace emu;
 namespace fs = std::filesystem;
@@ -60,6 +63,8 @@ struct Fixture {
     GameDataRequest req;
     GameDb db;
     FakeTransport net;
+    ThumbSources sources;
+    static constexpr ThumbKind kKinds[] = {ThumbKind::Boxart, ThumbKind::Snap, ThumbKind::Title};
 
     explicit Fixture(const char* name, const std::string& title = "Test Game",
                      const char* slug = "snes", const char* ext = ".sfc")
@@ -77,10 +82,25 @@ struct Fixture {
         db.loadText("#equinox-gamedb\t1\tabc\ncbf43926\tTest Game (USA)\tPuzzle\t1\tDev\tPub\t1994\t\n");
         req.db = &db;
         req.ss = {"dev", "pass", "Equinox", "me", "secret", "pt"};
+        req.sources = &sources;
+        for (ThumbKind kind : kKinds) serve(kind, knownThumb(*console));  // libretro is up
     }
 
     void serve(ThumbKind kind, const std::string& name) {
         net.files[thumbUrl(*console, kind, name)] = {FetchResult::Ok, kPng};
+    }
+    void libretroEmpty() {
+        for (ThumbKind kind : kKinds) net.files.erase(thumbUrl(*console, kind, knownThumb(*console)));
+    }
+    void mirrorUp() {
+        for (ThumbKind kind : kKinds) mirror(kind, knownThumb(*console));
+    }
+    void mirror(ThumbKind kind, const std::string& name, const std::string& content = kPng) {
+        net.files[mirrorUrl(*console, kind, name)] = {FetchResult::Ok, content};
+    }
+    FetchResult cover() {
+        return fetchThumbFile(*console, ThumbKind::Boxart, {"Test Game (USA)"},
+                              coverPath(req.paths, "Test Game"), net, sources);
     }
     DataOutcome run(const std::function<bool(DataStep)>& onStep = [](DataStep) { return true; }) {
         return fetchGameData(req, net, onStep);
@@ -346,4 +366,209 @@ TEST_CASE("a screenscraper image that is not an image stays missing") {
     CHECK(out.complete);
     CHECK(out.meta.snap == PartState::Missing);
     CHECK_FALSE(f.exists(thumbPath(f.req.paths, ThumbKind::Snap, "Test Game")));
+}
+
+TEST_CASE("mirrorUrl: the repo of the system, and the name percent-encoded") {
+    CHECK(mirrorUrl(*findConsole("snes"), ThumbKind::Boxart, "Pok\xC3\xA9 & Co. (USA)") ==
+          "https://raw.githubusercontent.com/libretro-thumbnails/"
+          "Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/"
+          "Pok%C3%A9%20%26%20Co.%20%28USA%29.png");
+    CHECK(mirrorUrl(*findConsole("ps1"), ThumbKind::Title, "A").find("/Sony_-_PlayStation/master/Named_Titles/A.png") !=
+          std::string::npos);
+}
+
+TEST_CASE("linkedThumb only follows a file name") {
+    CHECK(linkedThumb("ActRaiser (Europe).png") == "ActRaiser (Europe)");
+    CHECK(linkedThumb("Dragon Quest III - Soshite Densetsu e... (Japan).png") ==
+          "Dragon Quest III - Soshite Densetsu e... (Japan)");
+    for (const char* bad : {"", ".png", "..", "../x.png", "a/b.png", "a\\b.png", "a.txt", "a\nb.png"})
+        CHECK(linkedThumb(bad).empty());
+    CHECK(linkedThumb(std::string(300, 'a') + ".png").empty());
+}
+
+TEST_CASE("every console has an image to test its thumbnail servers with") {
+    for (const Console& console : consoles()) CHECK_FALSE(knownThumb(console).empty());
+}
+
+TEST_CASE("with libretro empty, cover, snap and title come from the mirror") {
+    Fixture f("equinox_mirror_all");
+    f.libretroEmpty();
+    for (ThumbKind kind : {ThumbKind::Boxart, ThumbKind::Snap, ThumbKind::Title})
+        f.mirror(kind, "Test Game (USA)");
+    CHECK(f.cover() == FetchResult::Ok);
+    CHECK(f.exists(coverPath(f.req.paths, "Test Game")));
+    const DataOutcome out = f.run();
+    CHECK(out.complete);
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    // Found empty once: not asked again this session.
+    f.net.requested.clear();
+    f.cover();
+    CHECK_FALSE(f.net.asked("thumbnails.libretro.com"));
+}
+
+TEST_CASE("libretro not answering: the mirror serves, and is not skipped later") {
+    Fixture f("equinox_mirror_down");
+    f.net.files[thumbUrl(*f.console, ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Transient};
+    f.mirror(ThumbKind::Boxart, "Test Game (USA)");
+    CHECK(f.cover() == FetchResult::Ok);
+    f.net.requested.clear();
+    f.cover();
+    CHECK(f.net.asked("thumbnails.libretro.com"));
+}
+
+TEST_CASE("missing is only believed from a server that has its known image") {
+    Fixture f("equinox_mirror_missing");
+    CHECK(f.cover() == FetchResult::NotFound);  // libretro is up and has none
+    CHECK_FALSE(f.net.asked("githubusercontent"));
+
+    Fixture g("equinox_mirror_missing2");
+    g.libretroEmpty();
+    CHECK(g.cover() == FetchResult::Transient);  // both are empty
+    const DataOutcome out = g.run();
+    CHECK_FALSE(out.complete);
+    CHECK(out.stop == DataStop::Offline);
+    CHECK_FALSE(g.exists(metaPath(g.req.paths, "Test Game")));
+    CHECK_FALSE(g.partLeft());
+
+    g.mirrorUp();
+    CHECK(g.cover() == FetchResult::NotFound);  // the mirror is up and has none
+}
+
+TEST_CASE("libretro with snaps but no covers does not say a game has no cover") {
+    Fixture f("equinox_mirror_kinds");
+    f.net.files.erase(thumbUrl(*f.console, ThumbKind::Boxart, knownThumb(*f.console)));
+    f.mirror(ThumbKind::Boxart, "Test Game (USA)");
+    CHECK(f.cover() == FetchResult::Ok);
+}
+
+TEST_CASE("the mirror answering 429 is transient, and a cancel ends the search") {
+    Fixture f("equinox_mirror_429");
+    f.libretroEmpty();
+    f.net.files[mirrorUrl(*f.console, ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Transient};
+    CHECK(f.cover() == FetchResult::Transient);
+    f.net.files[mirrorUrl(*f.console, ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Cancelled};
+    CHECK(f.cover() == FetchResult::Cancelled);
+    f.net.files[thumbUrl(*f.console, ThumbKind::Boxart, knownThumb(*f.console))] = {FetchResult::Cancelled};
+    f.sources = {};
+    CHECK(f.cover() == FetchResult::Cancelled);
+}
+
+TEST_CASE("a mirror link is followed once, in the same folder") {
+    Fixture f("equinox_mirror_link");
+    f.libretroEmpty();
+    f.mirrorUp();
+    f.mirror(ThumbKind::Boxart, "Test Game (USA)", "Test Game (Europe).png");
+    f.mirror(ThumbKind::Boxart, "Test Game (Europe)");
+    CHECK(f.cover() == FetchResult::Ok);
+    f.mirror(ThumbKind::Boxart, "Test Game (Europe)", "Test Game (Japan).png");
+    f.mirror(ThumbKind::Boxart, "Test Game (Japan)");
+    CHECK(f.cover() == FetchResult::NotFound);
+}
+
+TEST_CASE("data saved with a missing image by older versions is completed once") {
+    Fixture f("equinox_mirror_repair");
+    const std::string path = metaPath(f.req.paths, "Test Game");
+    GameMeta old;
+    REQUIRE(romStat(f.req.rom.path, old.size, old.mtime));
+    old.snap = PartState::Ok;
+    old.synopsis = PartState::Ok;
+    old.synopsisText = "kept";
+    old.canonical = "Test Game (USA)";
+    REQUIRE(saveMeta(path, old));
+    // What 1.12.1 wrote.
+    std::string text;
+    {
+        std::ifstream in(fromUtf8(path), std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    text.insert(text.size() - 1, R"(,"title":"missing")");
+    std::ofstream(fromUtf8(path), std::ios::binary) << text;
+
+    GameMeta read;
+    REQUIRE(loadMeta(path, read));
+    CHECK(imagesPending(read));
+
+    f.req.onlyPending = true;
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+    f.net.requested.clear();
+    DataOutcome out = f.run();
+    CHECK(out.complete);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK(out.meta.synopsisText == "kept");
+    CHECK(f.net.requested.size() == 1);  // only the title
+
+    // Still missing: recorded, and not pending any more.
+    std::ofstream(fromUtf8(path), std::ios::binary) << text;
+    f.net.files.erase(thumbUrl(*f.console, ThumbKind::Title, "Test Game (USA)"));
+    CHECK(f.run().complete);
+    REQUIRE(loadMeta(path, read));
+    CHECK(read.title == PartState::Missing);
+    CHECK_FALSE(imagesPending(read));
+
+    // The user's own update downloads everything again.
+    std::ofstream(fromUtf8(path), std::ios::binary) << text;
+    f.req.onlyPending = false;
+    CHECK(f.run().meta.synopsisText == "Sinopse");
+}
+
+TEST_CASE("a cover whose folder is gone makes it again") {
+    Fixture f("equinox_gamedata_nofolder");
+    f.serve(ThumbKind::Boxart, "Test Game (USA)");
+    fs::remove_all(fromUtf8(f.req.paths.covers));
+    CHECK(f.cover() == FetchResult::Ok);
+    CHECK(f.exists(coverPath(f.req.paths, "Test Game")));
+}
+
+TEST_CASE("the stop says which server failed") {
+    Fixture ss("equinox_gamedata_host_ss");
+    ss.serve(ThumbKind::Snap, "Test Game (USA)");
+    ss.serve(ThumbKind::Title, "Test Game (USA)");
+    ss.net.api.result = FetchResult::Transient;
+    DataOutcome out = ss.run();
+    CHECK(out.stop == DataStop::Offline);
+    CHECK(out.failedHost == kHostScreenScraper);
+
+    Fixture lr("equinox_gamedata_host_lr");
+    lr.net.files[thumbUrl(*lr.console, ThumbKind::Snap, "Test Game (USA)")] = {FetchResult::Disk, ""};
+    out = lr.run();
+    CHECK(out.stop == DataStop::Disk);
+    CHECK(out.failedHost == kHostLibretro);
+}
+
+TEST_CASE("with ScreenScraper closed the images come and the rest waits") {
+    Fixture f("equinox_gamedata_ssclosed");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+    f.req.ssClosed = true;
+    const DataOutcome out = f.run();
+    CHECK_FALSE(out.complete);
+    CHECK(out.stop == DataStop::None);
+    CHECK(f.exists(thumbPath(f.req.paths, ThumbKind::Snap, "Test Game")));
+    CHECK(f.exists(thumbPath(f.req.paths, ThumbKind::Title, "Test Game")));
+    CHECK_FALSE(f.net.asked("screenscraper"));
+    CHECK_FALSE(f.exists(metaPath(f.req.paths, "Test Game")));
+}
+
+TEST_CASE("a repeat keeps the images it already has; asked for by hand, all come again") {
+    Fixture f("equinox_gamedata_keep");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+    f.net.api.result = FetchResult::Transient;
+    REQUIRE(f.run().stop == DataStop::Offline);
+
+    f.net.api.result = FetchResult::Ok;
+    f.net.requested.clear();
+    f.req.keepImages = true;
+    DataOutcome out = f.run();
+    CHECK(out.complete);
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK_FALSE(f.net.asked("Named_"));
+
+    f.net.requested.clear();
+    f.req.keepImages = false;
+    CHECK(f.run().complete);
+    CHECK(f.net.asked("Named_Snaps"));
+    CHECK(f.net.asked("Named_Titles"));
 }

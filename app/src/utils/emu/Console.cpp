@@ -12,23 +12,6 @@
 namespace emu {
 
 const std::vector<Console>& consoles() {
-#if defined(EQX_FAKE_EMU)
-    // Desktop testing: a Super Nintendo whose runner is never fetched (no
-    // repo) and never opened. Covers and game data download as usual.
-    static const std::vector<Console> fake = {
-        {"snes",
-         "Super Nintendo",
-         {".sfc", ".smc", ".zip", ".7z"},
-         "Nintendo - Super Nintendo Entertainment System",
-         "",
-         1,
-         0x3a2f52,
-         0x1b1828,
-         "SNES",
-         0xb5a8e0},
-    };
-    return fake;
-#endif
     static const std::vector<Console> all = {
         {"snes",
          "Super Nintendo",
@@ -72,6 +55,16 @@ const std::vector<Console>& consoles() {
          "PS1",
          0xc4c8d8},
     };
+#if defined(EQX_FAKE_EMU)
+    // Desktop testing: runners that are never fetched (no repo) and never
+    // opened. Covers and game data download as usual.
+    static const std::vector<Console> fake = [] {
+        std::vector<Console> list = all;
+        for (Console& console : list) console.repo.clear();
+        return list;
+    }();
+    return fake;
+#endif
     return all;
 }
 
@@ -113,6 +106,8 @@ bool ensureFolders(const ConsolePaths& paths) {
 #if defined(EQX_FAKE_EMU)
 void seedFakeConsole() {
     for (const Console& console : consoles()) {
+        // One is left out, so the screen of a console not installed shows too.
+        if (console.slug == "ps1") continue;
         const ConsolePaths paths = pathsFor(console);
         if (!ensureFolders(paths)) continue;
         std::error_code ec;
