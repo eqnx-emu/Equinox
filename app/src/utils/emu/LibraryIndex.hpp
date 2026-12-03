@@ -26,8 +26,8 @@ struct LibraryGame {
 // not have to look at every game on the card again.
 std::string libraryIndexPath(const ConsolePaths& paths);
 
-// False when there is no usable index: missing, damaged, empty, or written by
-// another app version (covers missing "as of this version" must be asked again).
+// False when there is no usable index: missing, damaged or empty. One written by
+// another app version has no missed covers: this version may find them.
 bool loadLibraryIndex(const ConsolePaths& paths, const std::string& appVersion,
                       std::vector<LibraryGame>& out);
 // Writes <path>.part, then swaps it in. Safe from any thread.
