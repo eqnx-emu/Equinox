@@ -13,6 +13,7 @@
 #include <borealis.hpp>
 #include <jansson.h>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,7 @@
 namespace {
 
 constexpr long kTimeoutSeconds = 8;
+constexpr uint64_t kMaxShotBytes = 4 << 20;
 
 struct SteamInfo {
     std::string facts, text;
@@ -81,6 +83,8 @@ bool askSteam(const std::string& name, const std::string& key, const std::string
         return false;
     json_int_t id = 0;
     json_t* found = json_loads(body.c_str(), 0, nullptr);
+    if (!found)
+        return false;
     size_t i;
     json_t* item;
     json_array_foreach(json_object_get(found, "items"), i, item) {
@@ -98,6 +102,10 @@ bool askSteam(const std::string& name, const std::string& key, const std::string
                              body, kTimeoutSeconds, error))
             return false;
         json_t* root = json_loads(body.c_str(), 0, nullptr);
+        if (!json_is_object(root)) {
+            json_decref(root);
+            return false;
+        }
         json_t* data = json_object_get(json_object_get(root, app.c_str()), "data");
         auto add = [&info](const std::string& part) {
             if (!part.empty())
@@ -113,7 +121,8 @@ bool askSteam(const std::string& name, const std::string& key, const std::string
         if (!shot.empty()) {
             const std::string target = fileOf(key, ".jpg"), part = target + ".part";
             std::error_code ec;
-            if (httpGetToFile(shot, part, kTimeoutSeconds, nullptr, error))
+            auto fits = [](uint64_t done, uint64_t total) { return std::max(done, total) < kMaxShotBytes; };
+            if (httpGetToFile(shot, part, kTimeoutSeconds, fits, error))
                 std::filesystem::rename(emu::fromUtf8(part), emu::fromUtf8(target), ec);
             else
                 std::filesystem::remove(emu::fromUtf8(part), ec);
@@ -171,5 +180,7 @@ void fetchPcGameInfo(const Host& host, const AppInfo& app, bool online, std::fun
         std::filesystem::create_directories(emu::fromUtf8(fileOf("", "")), ec);
         if (askSteam(name, key, language))
             brls::sync(changed);
+        else
+            brls::sync([key] { asked.erase(key); });
     });
 }
