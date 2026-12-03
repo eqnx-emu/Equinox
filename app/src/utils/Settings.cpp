@@ -430,6 +430,12 @@ void Settings::load() {
             if (json_t* sops = json_object_get(settings, "sops")) {
                 m_sops = json_typeof(sops) == JSON_TRUE;
             }
+
+            if (json_t* virtual_display = json_object_get(settings, "virtual_display")) {
+                const int value = (int)json_integer_value(virtual_display);
+                if (value == VIRTUAL_DISPLAY_ON || value == VIRTUAL_DISPLAY_OFF)
+                    m_virtual_display = (VirtualDisplay)value;
+            }
             
             if (json_t* play_audio = json_object_get(settings, "play_audio")) {
                 m_play_audio = json_typeof(play_audio) == JSON_TRUE;
@@ -749,6 +755,7 @@ void Settings::save() {
             json_object_set_new(settings, "click_by_tap", m_click_by_tap ? json_true() : json_false());
             json_object_set_new(settings, "use_hw_decoding", m_use_hw_decoding ? json_true() : json_false());
             json_object_set_new(settings, "sops", m_sops ? json_true() : json_false());
+            json_object_set_new(settings, "virtual_display", json_integer(m_virtual_display));
             json_object_set_new(settings, "play_audio", m_play_audio ? json_true() : json_false());
             json_object_set_new(settings, "write_log", m_write_log ? json_true() : json_false());
             json_object_set_new(settings, "library_view", json_integer(m_library_view));
