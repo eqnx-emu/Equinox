@@ -29,7 +29,7 @@ void SettingsMenu::add(const std::string& key, const std::string& title, const s
     item.row = {title, "", value, off};
     item.pick = std::move(pick);
     item.side = std::move(side);
-    item.info = [value, info, progress, section = section] {
+    item.info = [value = figures ? value : "", info, progress, section = section] {
         RoomInfo room;
         room.big = value;
         room.progress = progress;

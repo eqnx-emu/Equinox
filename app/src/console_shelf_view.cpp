@@ -689,7 +689,11 @@ void ConsoleShelfView::createDataQueue() {
         dataFinished(index, outcome);
     };
     dataQueue->onStopped = [this](emu::DataStop stop) { dataStopped(stop); };
-    dataQueue->onAdvanced = [this] { applyProgress(); };
+    dataQueue->onAdvanced = [this] {
+        applyProgress();
+        if (!dataQueue->running())
+            saveIndex();
+    };
 }
 
 void ConsoleShelfView::showGames(Scan& scan) {
@@ -761,6 +765,8 @@ void ConsoleShelfView::showGames(Scan& scan) {
 const emu::GameInfo* ConsoleShelfView::infoFor(const Game& game) const {
     return infoIn(db.get(), game);
 }
+
+void ConsoleShelfView::setNotice(const std::string& text) { listPanel->notice = text; }
 
 emu::LibraryItem ConsoleShelfView::itemFor(const Game& game) const {
     return makeItem(db.get(), game);

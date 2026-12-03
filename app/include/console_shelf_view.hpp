@@ -68,6 +68,7 @@ class ConsoleShelfView : public brls::Box {
 
     // More rows for "More options": what can be done with the emulator.
     std::function<std::vector<OptionsSheet::Item>()> moreItems;
+    void setNotice(const std::string& text);
     // Back in the room: games may have been put on or taken off the card.
     void lookAgain();
 

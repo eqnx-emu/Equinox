@@ -232,10 +232,23 @@ std::optional<emu::Manifest> Emulators::latest(const emu::Console& console) {
     return found == latestManifests().end() ? std::nullopt : std::optional<emu::Manifest>(found->second);
 }
 
+namespace {
+emu::RunnerAction pending(const emu::Console& console) {
+    const auto manifest = Emulators::latest(console);
+    return manifest ? emu::decide(emu::readInstalled(emu::pathsFor(console).installed), *manifest, console.protocol)
+                    : emu::RunnerAction::UpToDate;
+}
+} // namespace
+
 bool Emulators::updateWaiting(const emu::Console& console) {
-    const auto manifest = latest(console);
-    return manifest && emu::decide(emu::readInstalled(emu::pathsFor(console).installed), *manifest,
-                                   console.protocol) == emu::RunnerAction::Update;
+    return pending(console) == emu::RunnerAction::Update;
+}
+
+std::string Emulators::notice(const emu::Console& console) {
+    const emu::RunnerAction action = pending(console);
+    return action == emu::RunnerAction::Update              ? "emu/update_available"_i18n
+           : action == emu::RunnerAction::NeedsNewerEquinox ? "emu/needs_newer_short"_i18n
+                                                            : "";
 }
 
 void Emulators::install(const emu::Console& target) {

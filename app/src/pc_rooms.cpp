@@ -25,8 +25,11 @@ void addPc(View* from) {
 }
 
 RoomItem addPcItem(View* from) {
-    return {"new", {"hosts/add_title"_i18n, "hosts/add_body"_i18n}, "hosts/add_action"_i18n,
-            [from] { addPc(from); }};
+    return {"new", {"hosts/add_title"_i18n}, "hosts/add_action"_i18n, [from] { addPc(from); }, nullptr, [] {
+                RoomInfo info;
+                info.text = "hosts/add_body"_i18n;
+                return info;
+            }};
 }
 
 void toggleFavorite(const Host& host, const AppInfo& app) {

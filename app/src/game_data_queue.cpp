@@ -214,7 +214,10 @@ void GameDataQueue::handle(const DlEvent& event) {
         finishOne(event.id);
     }
 
-    if (event.result == emu::DlResult::Cancelled) return;
+    if (event.result == emu::DlResult::Cancelled) {
+        if (onAdvanced) onAdvanced();
+        return;
+    }
     if (index && onFinished) onFinished(*index, event.data.value_or(emu::DataOutcome{}));
     if (needsUser && onStopped) onStopped(stopFor(event));
 }

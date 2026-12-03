@@ -20,7 +20,7 @@ constexpr float kLeft = 616, kRight = 1216;
 constexpr float kTop = 112, kBottom = 402;  // the pictures stand here
 constexpr float kShotWidth = 386;
 constexpr float kCoverWidth = 250, kCoverHeight = 250;
-constexpr float kFacts = 446, kText = 478, kTextBottom = 590;
+constexpr float kAlone = 300, kFacts = 446, kText = 478, kTextBottom = 590;
 constexpr float kNote = 652;
 constexpr float kTextSize = 20, kLineHeight = 1.32f;
 constexpr float kEnterSeconds = 0.35f, kDiveSeconds = 0.5f;
@@ -30,6 +30,8 @@ constexpr float kStickDeadzone = 0.2f;
 struct Frame {
     float x, y, w, h;
 };
+
+RoomDetails* diver = nullptr;
 
 Frame lerp(const Frame& a, const Frame& b, float k) {
     return {look::mix(a.x, b.x, k), look::mix(a.y, b.y, k), look::mix(a.w, b.w, k), look::mix(a.h, b.h, k)};
@@ -42,6 +44,28 @@ void fill(NVGcontext* vg, int texture, int tw, int th, const Frame& f, float alp
     nvgRect(vg, f.x, f.y, f.w, f.h);
     nvgFillPaint(vg, nvgImagePattern(vg, f.x + (f.w - w) / 2, f.y + (f.h - h) / 2, w, h, 0, texture, alpha));
     nvgFill(vg);
+}
+
+// Two lines at most, broken between facts.
+std::vector<std::string> factLines(NVGcontext* vg, const std::string& facts) {
+    static const std::string between = "  ·  ";
+    if (facts.empty())
+        return {};
+    std::vector<std::string> lines{""};
+    for (size_t from = 0; from < facts.size();) {
+        const size_t end = std::min(facts.find(between, from), facts.size());
+        const std::string fact = facts.substr(from, end - from), longer = lines.back() + between + fact;
+        from = end + between.size();
+        if (lines.back().empty())
+            lines.back() = fact;
+        else if (lines.size() == 2 || look::measure(vg, longer, 24, look::boldFont()) <= kRight - kLeft)
+            lines.back() = longer;
+        else
+            lines.push_back(fact);
+    }
+    for (std::string& line : lines)
+        line = look::elided(vg, line, 24, look::boldFont(), kRight - kLeft);
+    return lines;
 }
 
 } // namespace
@@ -57,6 +81,8 @@ RoomDetails::RoomDetails() {
 
 RoomDetails::~RoomDetails() {
     *alive = false;
+    if (diver == this)
+        diver = nullptr;
     drop(cover);
     drop(shot);
 }
@@ -131,12 +157,37 @@ void RoomDetails::dive(std::function<void()> done) {
         return;
     }
     diveAt = getCPUTimeUsec();
+    diver = this;
     afterDive = std::move(done);
 }
 
 void RoomDetails::back() {
     diveAt = 0;
     afterDive = nullptr;
+    if (diver == this)
+        diver = nullptr;
+}
+
+void RoomDetails::endDive() {
+    if (diver)
+        diver->back();
+}
+
+void RoomDetails::drawDive(NVGcontext* vg) {
+    if (!diver)
+        return;
+    const float k = std::min(1.0f, (getCPUTimeUsec() - diver->diveAt) / 1e6f / kDiveSeconds);
+    const Picture& picture = diver->shot.texture > 0 ? diver->shot : diver->cover;
+    if (picture.texture > 0) {
+        const float* m = diver->main;
+        fill(vg, picture.texture, picture.width, picture.height,
+             lerp({m[0], m[1], m[2], m[3]}, {0, 0, look::kWidth, look::kHeight}, k * k * (3 - 2 * k)), 1);
+    }
+    if (k >= 1 && diver->afterDive) {
+        auto done = std::move(diver->afterDive);
+        diver->afterDive = nullptr;
+        sync(done);
+    }
 }
 
 void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, FrameContext*) {
@@ -146,13 +197,14 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     lastFrame = now;
     const float in = Settings::instance().reduce_motion() ? 1 : look::easeOut((now - shownAt) / 1e6f / kEnterSeconds);
     const float slide = (1 - in) * 26;
-    const bool diving = diveAt != 0;
-    const float dive = diving ? std::min(1.0f, (now - diveAt) / 1e6f / kDiveSeconds) : 0;
-    const float dived = dive * dive * (3 - 2 * dive);
-    const float calm = 1 - std::min(1.0f, dive * 3);
-    auto ink = [&](float alpha) { return a(look::fade(c.ink, alpha * in * calm)); };
+    auto ink = [&](float alpha) { return a(look::fade(c.ink, alpha * in)); };
+    auto picture = [&](const Picture& p, const Frame& f) {
+        look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
+        fill(vg, p.texture, p.width, p.height, f, getAlpha() * in);
+        main[0] = x + f.x, main[1] = y + f.y, main[2] = f.w, main[3] = f.h;
+    };
 
-    if (!diving && now - shotSince > kShotUsec)
+    if (!diveAt && now - shotSince > kShotUsec)
         nextShot();
 
     nvgSave(vg);
@@ -168,25 +220,12 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     } else {
         const bool hasShot = !info.shots.empty() && shot.texture > 0;
         const bool hasCover = !info.cover.empty() && cover.texture > 0;
-        const Frame screen{0, 0, look::kWidth, look::kHeight};
-        if (hasShot) {
-            // Alone it takes the whole side.
-            const bool beside = hasCover || !info.placeholder.empty();
-            Frame f = beside ? Frame{kRight - kShotWidth, kTop, kShotWidth, kBottom - kTop - 12}
-                             : Frame{kLeft, kTop - 10, kRight - kLeft, kBottom - kTop + 10};
-            f.x += slide;
-            if (!diving)
-                look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
-            fill(vg, shot.texture, shot.width, shot.height, lerp(f, screen, dived), getAlpha() * in);
-        }
-        if (hasCover && !(diving && hasShot)) {
+        // The cover first: the picture that grows is the screenshot.
+        if (hasCover) {
             const float boxW = hasShot ? kCoverWidth : 420, boxH = hasShot ? kCoverHeight : kBottom - kTop;
             const float k = std::min(boxW / cover.width, boxH / cover.height);
-            Frame f{kLeft - slide, kBottom - cover.height * k, cover.width * k, cover.height * k};
-            if (!diving)
-                look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
-            fill(vg, cover.texture, cover.width, cover.height, lerp(f, screen, dived), getAlpha() * in);
-        } else if (!hasCover && info.cover.empty() && !info.placeholder.empty() && !diving) {
+            picture(cover, {kLeft - slide, kBottom - cover.height * k, cover.width * k, cover.height * k});
+        } else if (info.cover.empty() && !info.placeholder.empty()) {
             const Frame f = hasShot ? Frame{kLeft, kBottom - 210, 210, 210} : Frame{kLeft, kTop, 300, kBottom - kTop};
             look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
             look::rect(vg, f.x, f.y, f.w, f.h, ink(1));
@@ -197,14 +236,25 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
                 look::text(vg, lines[i], f.x + 18, f.y + f.h - 20 - (lines.size() - 1 - i) * size, size,
                            look::titleFont(), a(look::fade(c.wall, in)));
         }
+        if (hasShot) {
+            // Alone it takes the whole side.
+            const bool beside = hasCover || !info.placeholder.empty();
+            const float coverW =
+                hasCover ? cover.width * std::min(kCoverWidth / cover.width, kCoverHeight / cover.height) : 0;
+            const float boxW = beside ? std::min(kShotWidth, kRight - kLeft - coverW - 20) : kRight - kLeft;
+            const float boxH = kBottom - kTop;
+            const float k = std::min(boxW / shot.width, boxH / shot.height), w = shot.width * k, h = shot.height * k;
+            picture(shot, {(beside ? kRight - w : kLeft) + slide, kBottom - h, w, h});
+        }
     }
 
-    if (!info.facts.empty())
-        look::text(vg, look::elided(vg, info.facts, 24, look::boldFont(), kRight - kLeft), kLeft, kFacts, 24,
-                   look::boldFont(), ink(1));
+    const std::vector<std::string> facts = factLines(vg, info.facts);
+    for (size_t i = 0; i < facts.size(); i++)
+        look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), ink(1));
 
     if (!info.text.empty()) {
-        const float top = info.facts.empty() ? kFacts - 22 : kText - 18;
+        const bool alone = info.big.empty() && info.cover.empty() && info.shots.empty() && info.placeholder.empty();
+        const float top = !facts.empty() ? kText - 18 + (facts.size() - 1) * 30 : alone ? kAlone : kFacts - 22;
         nvgFontFaceId(vg, look::textFont());
         nvgFontSize(vg, kTextSize);
         nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
@@ -233,10 +283,4 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
                    ink(0.9f), NVG_ALIGN_RIGHT);
 
     nvgRestore(vg);
-
-    if (diving && dive >= 1 && afterDive) {
-        auto done = std::move(afterDive);
-        afterDive = nullptr;
-        sync(done);
-    }
 }

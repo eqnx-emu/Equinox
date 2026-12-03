@@ -24,6 +24,7 @@ class SettingsMenu : public RoomMenu {
         std::string text;
     };
     std::string section; // shown with the rows that follow
+    bool figures = true; // show their value big
 
     // Adds every row. Runs again after each change.
     virtual void build() = 0;

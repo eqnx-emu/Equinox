@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch es un cliente de streaming de juegos third-party basado en Moonlight-Common-C para Nintendo Switch",
         "link_github": "Página de GitHub",
-        "links": "Enlaces",
         "thanks": "Agradecimientos especiales",
         "thanks_1": " Rock88 y su Moonlight-NX, mucho código fue re-usado en esta app",
         "thanks_2": " Natinusala por crear Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman por ayudar a resolver un incidente con LibNX",
         "thanks_5": " A cada uno involucrado en el desarrollo de la app",
         "thanks_6": " A ti, por usar mi homebrew!",
-        "title": "Acerca de",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "Añadir",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "Recargar",
         "run_current": "Ejecutar aplicación iniciada",
-        "running": "Ejecutándose",
         "star": "Añadir a favoritos",
         "terminate": "Cerrar",
-        "terminate_current_app": "Cerrar la aplicación actual",
         "terminate_postfix": "\n\nTodo el progreso no guardado puede perderse",
         "terminate_prefix": "Cerrar ",
         "unstar": "Quitar de favoritos",
@@ -87,7 +81,6 @@
         "remove_message": "¿Estás seguro de eliminar este servidor?",
         "status": "Estado",
         "unable": "No disponible",
-        "wake_up": "Reanudar",
         "wake_up_error": "No se pudo reanudar el servidor",
         "wake_up_message": "Reanudando",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -188,25 +181,18 @@
         "bad_connection": "Mala conexión...",
         "decoder_overloaded": "Decodificador sobrecargado...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
-        "connection": "Conexión",
         "debug_info": "Información de debug",
         "disconnect": "Desconectar",
         "esc": "Botón de Escape",
-        "input": "Entrada",
         "keys": "Botones",
-        "logout": "Cerrar sesión",
         "mouse_input": "Activar modo ratón",
-        "mouse_speed": "Aceleración del ratón",
         "options": "Ajustes",
         "show_logs": "Mostrar logs",
         "terminate": "Cerrar aplicación",
         "volume": "Volumen"
     },
     "tabs": {
-        "about": "Acerca de",
-        "add_host": "Añadir servidor",
-        "favorites": "Favoritos",
-        "settings": "Ajustes"
+        "favorites": "Favoritos"
     },
     "title": "Equinox",
     "hosts": {

@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch è un client di gioco in streaming di terze parti per Nintendo Switch basato su Moonlight-Common-C",
         "link_github": "Pagina Github",
-        "links": "Links",
         "thanks": "Ringraziamenti Speciali",
         "thanks_1": " Rock88 e il suo Moonlight-NX, molto codice è stato riutilizzato in questa app",
         "thanks_2": " Natinusala per aver creato Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman per aver aiutato a risolvere un problema con LibNX",
         "thanks_5": " Chiunque sia coinvolto nello sviluppo dell'app",
         "thanks_6": " Tu, per star usando il mio homebrew!",
-        "title": "Info",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "Connetti",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "Ricarica",
         "run_current": "Esegui app corrente",
-        "running": "In Esecuzione",
         "star": "Star",
         "terminate": "Termina",
-        "terminate_current_app": "Termina l'app corrente",
         "terminate_postfix": "\n\nTutti i progressi non salvati potrebbero essere persi",
         "terminate_prefix": "Termina ",
         "unstar": "Unstar",
@@ -87,7 +81,6 @@
         "remove_message": "Sei sicuro di voler rimuovere questo host?",
         "status": "Stato",
         "unable": "Impossibile",
-        "wake_up": "Risveglia",
         "wake_up_error": "Impossibile risvegliare l'host",
         "wake_up_message": "Inviando messaggio di risveglio",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
@@ -188,25 +181,18 @@
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
-        "connection": "Connessione",
         "debug_info": "Info di Debug",
         "disconnect": "Disconnetti",
         "esc": "Pulsante ESC",
-        "input": "Input",
         "keys": "Tasti",
-        "logout": "Disconnetti",
         "mouse_input": "Entra in modalità input del mouse",
-        "mouse_speed": "Accelerazione Mouse",
         "options": "Opzioni",
         "show_logs": "Mostra log",
         "terminate": "Termina app",
         "volume": "Volume"
     },
     "tabs": {
-        "about": "Info",
-        "add_host": "Aggiungi Host",
-        "favorites": "Preferiti",
-        "settings": "Impostazioni"
+        "favorites": "Preferiti"
     },
     "title": "Equinox",
     "hosts": {

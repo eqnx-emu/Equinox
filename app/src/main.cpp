@@ -19,14 +19,11 @@
 #include <vector>
 
 #include "download_service.hpp"
-#include "bold_label.hpp"
-#include "link_cell.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
 #include "splash_view.hpp"
 #include "Updater.hpp"
-#include "views/boolean_slider_cell.hpp"
 
 #if defined(EQX_EMU_UI)
 #include "downloads_view.hpp"
@@ -149,12 +146,9 @@ int main(int argc, char* argv[]) {
     brls::Application::setFPSStatus(false);
 
     // Register custom views (including tabs, which are views)
-    brls::Application::registerXMLView("BooleanSliderCell", BooleanSliderCell::create);
-    brls::Application::registerXMLView("LinkCell", LinkCell::create);
 
     brls::Application::registerXMLView("HomeView", HomeView::create);
     brls::Application::registerXMLView("RoomFrame", RoomFrame::create);
-    brls::Application::registerXMLView("BoldLabel", BoldLabel::create);
 
     look::enter("pc");
 

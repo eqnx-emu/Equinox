@@ -18,6 +18,7 @@ struct RoomRow {
     std::string sub;      // under the title, only while it is selected
     std::string value;    // a setting's value: under the title, between arrows
     bool off = false;     // cannot be picked
+    bool fixed = false;   // the value changes only by picking it
 };
 
 class RoomList : public brls::Box {
@@ -40,14 +41,11 @@ class RoomList : public brls::Box {
     size_t index() const { return at; }
     // animate: false lands there at once.
     void select(size_t index, bool animate = true);
-    // When the row was selected, so a tap that selects does not also pick.
-    brls::Time selectedAt() const { return movedAt; }
     // Names only, more of them.
     void setCompact(bool on) { compact = on; }
     size_t pageSize() const { return compact ? 12 : 7; }
     // The selected title's baseline, from the top of the list.
     void setAnchor(float y) { anchor = y; }
-    void setTextWidth(float width) { textWidth = width; }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -59,7 +57,7 @@ class RoomList : public brls::Box {
     float lift = 0; // the rows above make room for a second title line
     float panned = 0;
     bool compact = false;
-    brls::Time movedAt = 0, lastFrame = 0;
+    brls::Time lastFrame = 0;
 
     bool step(int direction);
     void tap(float x, float y);

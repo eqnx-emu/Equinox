@@ -264,7 +264,7 @@ std::string GameListPanel::topLine() const {
                                            : brls::getStr("library/list/count_many", items.size());
     if (!query.empty())
         text += "  ·  “" + query + "”";
-    return text;
+    return notice.empty() ? text : text + "  ·  " + notice;
 }
 
 void GameListPanel::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,

@@ -12,6 +12,7 @@
 
 #if defined(EQX_EMU_UI)
 #include "console_shelf_view.hpp"
+#include "emu/Library.hpp"
 #include "emu/PathUtf8.hpp"
 
 #include <filesystem>
@@ -216,7 +217,7 @@ void FavoritesView::addConsoleGames(std::vector<RoomItem>& rows, const emu::Cons
         const bool missing = !std::filesystem::is_regular_file(emu::fromUtf8(rom.path), ec);
         const emu::Console* target = &console;
         rows.push_back({consoleKey(console.slug, rom.fileName),
-                        {rom.title, missing ? console.name + "  ·  " + "favorites/rom_gone"_i18n : console.name, "",
+                        {emu::displayName(rom.title), missing ? console.name + "  ·  " + "favorites/rom_gone"_i18n : console.name, "",
                          missing},
                         "emu/play"_i18n,
                         // Launching closes the app: once the press is handled.

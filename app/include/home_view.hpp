@@ -45,6 +45,7 @@ class HomeView : public brls::Box {
     static void openFavorites(int hostIndex);
     // PCs were renamed or removed.
     static void hostsChanged();
+    static void streamEnded();
     // A PC was paired from the add PC screen: back to its games.
     static void hostAdded();
 

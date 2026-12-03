@@ -175,12 +175,25 @@ void HostLink::applyState(HostState newState) {
     changed();
 }
 
+namespace {
+class StreamActivity : public Activity {
+  public:
+    using Activity::Activity;
+
+    // Only when the stream closes: borealis tells the screen below nothing.
+    void willDisappear(bool resetState) override {
+        Activity::willDisappear(resetState);
+        HomeView::streamEnded();
+    }
+};
+} // namespace
+
 void HostLink::play(const Host& host, const AppInfo& app) {
     auto* frame = new AppletFrame(new StreamingView(host, app));
     frame->setBackground(ViewBackground::NONE);
     frame->setHeaderVisibility(brls::Visibility::GONE);
     frame->setFooterVisibility(brls::Visibility::GONE);
-    Application::pushActivity(new Activity(frame));
+    Application::pushActivity(new StreamActivity(frame));
 }
 
 void HostLink::resumeRunningApp() {

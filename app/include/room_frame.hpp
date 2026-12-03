@@ -40,6 +40,9 @@ class RoomFrame : public brls::AppletFrame {
 
     static brls::View* create() { return new RoomFrame(); }
 
+  protected:
+    virtual void drawWall(NVGcontext* vg, float x, float y) { look::drawRoom(vg, look::current(), x, y); }
+
   private:
     void setup();
 };

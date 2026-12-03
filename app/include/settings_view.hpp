@@ -14,16 +14,20 @@
 #include <string>
 #include <vector>
 
+class StreamingView;
+
 class SettingsView : public SettingsMenu {
   public:
     // group: one of groups().
-    explicit SettingsView(const std::string& group);
+    // stream: the game being played, for what can change meanwhile.
+    explicit SettingsView(const std::string& group, StreamingView* stream = nullptr);
     ~SettingsView() override;
 
     static const std::vector<std::string>& groups();
 
   private:
     std::string group;
+    StreamingView* stream;
     MetricsPreview* preview = nullptr;
 
     void build() override;
@@ -33,6 +37,9 @@ class SettingsView : public SettingsMenu {
     void shortcuts();
     void input();
     void system();
+    void image();
+    void feel();
+    void playing();
 
     void text(const std::string& key, const std::string& title, const std::string& value, const std::string& now,
               std::function<void(const std::string&)> set, const std::string& info);

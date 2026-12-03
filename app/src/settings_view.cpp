@@ -14,6 +14,8 @@
 #include "emu/SsCredentials.hpp"
 #include "home_view.hpp"
 #include "look.hpp"
+#include "streaming_input_overlay.hpp"
+#include "streaming_view.hpp"
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
 
@@ -81,7 +83,7 @@ const std::vector<std::string>& SettingsView::groups() {
     return ids;
 }
 
-SettingsView::SettingsView(const std::string& group) : group(group) {
+SettingsView::SettingsView(const std::string& group, StreamingView* stream) : group(group), stream(stream) {
     getAppletFrameItem()->title = brls::getStr("settings/groups/" + group + "/title");
     if (group == "system") {
         preview = new MetricsPreview();
@@ -113,7 +115,9 @@ SettingsView::SettingsView(const std::string& group) : group(group) {
 SettingsView::~SettingsView() { Settings::instance().save(); }
 
 void SettingsView::build() {
-    if (group == "video")
+    if (stream)
+        playing();
+    else if (group == "video")
         video();
     else if (group == "audio")
         audio();
@@ -151,7 +155,7 @@ void SettingsView::buttons(const std::string& key, const std::string& message,
                            const std::vector<ControllerButton>& now,
                            std::function<void(std::vector<ControllerButton>)> set) {
     std::shared_ptr<bool> token = alive;
-    add(key, "settings/overlay_buttons"_i18n, buttonNames(now), "",
+    add(key, section, buttonNames(now), "",
         [this, token, message, set] {
             ButtonSelectingDialog::create(message, [this, token, set](auto buttons) {
                 set(buttons);
@@ -229,9 +233,14 @@ void SettingsView::video() {
     amount("bitrate", "settings/video_bitrate"_i18n, {s.bitrate(), 500, kMaxKbps, 1000, mbps(s.bitrate()) + " Mbps"},
            [](int kbps) { Settings::instance().set_bitrate(kbps); }, bitrateAdvice() + "\n\n" + about("bitrate"));
 
+    image();
+}
+
+void SettingsView::image() {
 #ifdef SUPPORT_UPSCALING
     if (!isVideoUpscalingSupported())
         return;
+    Settings& s = Settings::instance();
     section = "settings/image_adjustments"_i18n;
     toggle("dithering", "settings/dithering"_i18n, s.dithering(),
            [](bool on) { Settings::instance().set_dithering(on); }, about("dithering"));
@@ -284,7 +293,7 @@ void SettingsView::controls() {
     section = "settings/deadzone/title"_i18n;
     const auto zone = [this](const std::string& key, float now, std::function<void(float)> set) {
         const int percent = (int)std::lround(now * 100);
-        amount(key, brls::getStr("settings/deadzone/" + key),
+        amount(key, section + ": " + brls::getStr("settings/deadzone/" + key),
                {percent, 0, 99, 1, percent > 0 ? std::to_string(percent) + "%" : "hints/off"_i18n},
                [set](int value) { set(value / 100.f); });
     };
@@ -293,6 +302,12 @@ void SettingsView::controls() {
     zone("stick_right", s.get_deadzone_stick_right(),
          [](float value) { Settings::instance().set_deadzone_stick_right(value); });
 
+    feel();
+}
+
+void SettingsView::feel() {
+    Settings& s = Settings::instance();
+    section = "settings/keys"_i18n;
     const int rumble = (int)std::lround(s.get_rumble_force() * 100);
     amount("rumble", "settings/rumble_force"_i18n, {rumble, 0, 100, 5, std::to_string(rumble) + "%"},
            [](int value) { Settings::instance().set_rumble_force((value + 0.5f) / 100); });
@@ -352,12 +367,9 @@ void SettingsView::shortcuts() {
     });
     systemButton("guide_system", true);
 
+    if (stream)
+        return;
     section = "settings/overlay"_i18n;
-    choice("overlay_time", "settings/overlay_time"_i18n, times, s.overlay_options().holdTime, [](int i) {
-        auto options = Settings::instance().overlay_options();
-        options.holdTime = i;
-        Settings::instance().set_overlay_options(options);
-    });
     buttons("overlay", "settings/overlay_setup_message"_i18n, s.overlay_options().buttons, [](auto buttons) {
         if (buttons.empty())
             return;
@@ -365,17 +377,22 @@ void SettingsView::shortcuts() {
         options.buttons = buttons;
         Settings::instance().set_overlay_options(options);
     });
+    choice("overlay_time", "settings/overlay_time"_i18n, times, s.overlay_options().holdTime, [](int i) {
+        auto options = Settings::instance().overlay_options();
+        options.holdTime = i;
+        Settings::instance().set_overlay_options(options);
+    });
     systemButton("overlay_system", false);
 
     section = "settings/mouse_input"_i18n;
-    choice("mouse_time", "settings/overlay_time"_i18n, times, s.mouse_input_options().holdTime, [](int i) {
-        auto options = Settings::instance().mouse_input_options();
-        options.holdTime = i;
-        Settings::instance().set_mouse_input_options(options);
-    });
     buttons("mouse", "settings/mouse_input_setup_message"_i18n, s.mouse_input_options().buttons, [](auto buttons) {
         auto options = Settings::instance().mouse_input_options();
         options.buttons = buttons;
+        Settings::instance().set_mouse_input_options(options);
+    });
+    choice("mouse_time", "settings/overlay_time"_i18n, times, s.mouse_input_options().holdTime, [](int i) {
+        auto options = Settings::instance().mouse_input_options();
+        options.holdTime = i;
         Settings::instance().set_mouse_input_options(options);
     });
 }
@@ -405,6 +422,36 @@ void SettingsView::input() {
            [](int value) { Settings::instance().set_mouse_speed_multiplier(value); });
 }
 
+// While a game streams.
+void SettingsView::playing() {
+    Settings& s = Settings::instance();
+    StreamingView* game = stream;
+    const auto leave = [](std::function<void()> then) {
+        return [then] { Application::popActivity(TransitionAnimation::FADE, then); };
+    };
+    section = "streaming/options"_i18n;
+    add("mouse_mode", "streaming/mouse_input"_i18n, "", "",
+        leave([game] { Application::pushActivity(new Activity(new StreamingInputOverlay(game))); }), nullptr);
+    add("disconnect", "streaming/disconnect"_i18n, "", "", leave([game] { game->terminate(false); }), nullptr);
+    add("terminate", "streaming/terminate"_i18n, "", "", leave([game] { game->terminate(true); }), nullptr);
+
+    const int loudest = s.get_volume_amplification() ? 500 : 100;
+    amount("volume", "streaming/volume"_i18n, {s.get_volume(), 0, loudest, 5, std::to_string(s.get_volume()) + "%"},
+           [](int value) { Settings::instance().set_volume(value); });
+    image();
+    feel();
+    input();
+    shortcuts();
+
+    toggle("metrics", "settings/show_metrics"_i18n, s.show_metrics(),
+           [](bool on) { Settings::instance().set_show_metrics(on); });
+    toggle("stats", "streaming/debug_info"_i18n, game->draw_stats, [game](bool on) { game->draw_stats = on; });
+    toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
+        Settings::instance().set_write_log(on);
+        Application::enableDebuggingView(on);
+    });
+}
+
 void SettingsView::system() {
     Settings& s = Settings::instance();
     section = "settings/interface"_i18n;
@@ -423,16 +470,16 @@ void SettingsView::system() {
     const std::string account = emu::ssDevConfigured() ? "settings/screenscraper_note"_i18n
                                                        : "settings/screenscraper_no_dev"_i18n;
     const std::string none = "hints/off"_i18n;
-    text("ss_user", "settings/screenscraper_user"_i18n, s.screenscraper_user().empty() ? none : s.screenscraper_user(),
+    text("ss_user", section + ": " + "settings/screenscraper_user"_i18n, s.screenscraper_user().empty() ? none : s.screenscraper_user(),
          s.screenscraper_user(), [](const std::string& typed) { Settings::instance().set_screenscraper_user(typed); },
          account);
-    text("ss_password", "settings/screenscraper_password"_i18n, s.screenscraper_password().empty() ? none : "••••",
+    text("ss_password", section + ": " + "settings/screenscraper_password"_i18n, s.screenscraper_password().empty() ? none : "••••",
          s.screenscraper_password(),
          [](const std::string& typed) { Settings::instance().set_screenscraper_password(typed); }, account);
 
     section = "settings/steamgriddb"_i18n;
     const std::string key = s.steamgriddb_key();
-    text("sgdb", "settings/steamgriddb_key"_i18n,
+    text("sgdb", section + ": " + "settings/steamgriddb_key"_i18n,
          key.empty()                                  ? none
          : DownloadService::instance().sgdbRejected() ? "settings/steamgriddb_refused"_i18n
                                                       : "••••" + key.substr(key.size() > 4 ? key.size() - 4 : 0),
@@ -449,6 +496,7 @@ void SettingsView::system() {
     section = "settings/ingame"_i18n;
     toggle("metrics", "settings/show_metrics"_i18n, s.show_metrics(),
            [](bool on) { Settings::instance().set_show_metrics(on); }, about("show_metrics"));
+    figures = !s.show_metrics();  // the preview is there
     if (s.show_metrics()) {
         const std::pair<const char*, int> shown[] = {{"metric_fps", MetricsHud::FPS},
                                                      {"metric_latency", MetricsHud::LATENCY},
@@ -468,6 +516,7 @@ void SettingsView::system() {
                s.metrics_background(), [](int i) { Settings::instance().set_metrics_background(i); });
     }
 
+    figures = true;
     section = "settings/debug"_i18n;
     toggle("log", "settings/debugging_view"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);

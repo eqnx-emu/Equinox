@@ -26,7 +26,11 @@ RoomMenu::RoomMenu(bool underHeader) : Box(Axis::COLUMN), lift(underHeader ? kHe
     list = new RoomList();
     list->setGrow(1);
     list->setAnchor(kAnchor - lift);
-    list->row = [this](size_t i) { return items[i].row; };
+    list->row = [this](size_t i) {
+        RoomRow row = items[i].row;
+        row.fixed = !items[i].side;
+        return row;
+    };
     list->onMove = [this](size_t) {
         if (!filling)
             moved(true);

@@ -44,7 +44,7 @@ ButtonView::ButtonView(KeyboardView* keyboardView)
     : keyboardView(keyboardView) {
     setFocusable(true);
     setHideHighlightBackground(true);
-    setHighlightCornerRadius(11);
+    setHighlightCornerRadius(0);
     setHideClickAnimation(true);
 
     registerClickAction([](View* view) { return true; });
@@ -52,7 +52,7 @@ ButtonView::ButtonView(KeyboardView* keyboardView)
     if (inputManager == nullptr)
         inputManager = Application::getPlatform()->getInputManager();
 
-    setBackgroundColor(nvgRGB(60, 60, 60));
+    setBackgroundColor(Application::getTheme()["equinox/card_inner"]);
     setWidth(90);
     setHeight(56);
 
@@ -62,13 +62,10 @@ ButtonView::ButtonView(KeyboardView* keyboardView)
     charLabel = new Label();
     charLabel->setHorizontalAlign(HorizontalAlign::CENTER);
     charLabel->setVerticalAlign(VerticalAlign::CENTER);
-    charLabel->setTextColor(nvgRGB(255, 255, 255));
+    charLabel->setTextColor(Application::getTheme()["brls/text"]);
     charLabel->setFontSize(27);
     addView(charLabel);
 
-    setCornerRadius(8);
-    setShadowVisibility(true);
-    setShadowType(ShadowType::GENERIC);
 
     shiftSubscription = KeyboardView::shiftUpdated.subscribe([this] {
         if (!dummy) {
@@ -237,7 +234,7 @@ KeyboardView::KeyboardView(bool focusable)
             keysState[i] = false;
     }
 
-    setBackgroundColor(nvgRGBA(120, 120, 120, 200));
+    setBackgroundColor(Application::getTheme()["brls/background"]);
     setAlignItems(AlignItems::CENTER);
     setPaddingTop(24);
     setPaddingBottom(24);

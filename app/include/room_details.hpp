@@ -40,6 +40,9 @@ class RoomDetails : public brls::View {
     // undoes it when nothing took the screen.
     void dive(std::function<void()> done);
     void back();
+    // Over everything else in the frame.
+    static void drawDive(NVGcontext* vg);
+    static void endDive();
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -56,6 +59,7 @@ class RoomDetails : public brls::View {
     size_t shotAt = 0;
     brls::Time shownAt = 0, shotSince = 0, diveAt = 0, lastFrame = 0;
     float scroll = 0;
+    float main[4] = {};  // where the picture that grows was drawn
     std::function<void()> afterDive;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 

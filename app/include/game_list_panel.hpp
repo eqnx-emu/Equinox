@@ -45,6 +45,8 @@ class GameListPanel : public brls::Box {
     std::function<void(size_t)> onPlay;
     // The top line says the folder is being read.
     void setScanning(bool on) { scanning = on; }
+    // After the count: the emulator has an update.
+    std::string notice;
 
     // The batch of "download all". done counts finished games, so the line
     // reads "Downloading min(done + 1, total) of total". A running batch

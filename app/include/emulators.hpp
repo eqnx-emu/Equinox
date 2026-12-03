@@ -27,6 +27,8 @@ bool installed(const emu::Console& console);
 // What the last check found, if any.
 std::optional<emu::Manifest> latest(const emu::Console& console);
 bool updateWaiting(const emu::Console& console);
+// What that check means for the installed one, or empty.
+std::string notice(const emu::Console& console);
 
 // Installs the emulator, updates it or says it is up to date.
 void install(const emu::Console& console);

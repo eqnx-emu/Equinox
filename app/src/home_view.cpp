@@ -375,6 +375,7 @@ View* HomeView::makeConsole(const emu::Console& console, const std::string& sele
 
     auto* shelf = new ConsoleShelfView(console, selectRom);
     room.again = [shelf] { shelf->lookAgain(); };
+    shelf->setNotice(Emulators::notice(console));
     shelf->moreItems = [this, target] {
         std::vector<OptionsSheet::Item> items;
         const auto latest = Emulators::latest(*target);
@@ -402,7 +403,9 @@ void HomeView::emulatorChanged(const emu::Console& console, bool open) {
 #if defined(EQX_EMU_UI)
     const size_t index = find(console.slug);
     Room& room = rooms[index];
-    const bool shelf = dynamic_cast<ConsoleShelfView*>(room.page) != nullptr;
+    auto* shelf = dynamic_cast<ConsoleShelfView*>(room.page);
+    if (shelf)
+        shelf->setNotice(Emulators::notice(console));
     if (room.page && (!shelf || !Emulators::installed(console))) {
         removePage(room);
         if (index == at() && !below)
@@ -483,6 +486,12 @@ void HomeView::hostsChanged() {
     });
 }
 
+void HomeView::streamEnded() {
+    RoomDetails::endDive();
+    if (instance)
+        instance->pcs.refresh();
+}
+
 void HomeView::hostAdded() {
     if (!instance)
         return;
@@ -539,8 +548,6 @@ void HomeView::willAppear(bool resetState) {
     }
     // Back from a game or a screen.
     pcs.refresh();
-    if (auto* page = dynamic_cast<RoomMenu*>(here().page))
-        page->getDetails()->back();
     if (arrived && here().again)
         here().again();
 }

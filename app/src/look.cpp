@@ -6,7 +6,6 @@
 #include "look.hpp"
 
 #include "Settings.hpp"
-#include "bold_label.hpp"
 #include "emu/Console.hpp"
 
 #include <algorithm>
@@ -217,17 +216,7 @@ void enter(const std::string& id) {
         {"brls/slider/line_filled", c.ink},
         {"brls/slider/line_empty", line},
         {"brls/spinner/bar_color", muted},
-        {"captioned_image/caption", c.ink},
-        {"equinox/card", c.letters},
         {"equinox/card_inner", c.floor},
-        {"equinox/muted", muted},
-        {"equinox/status_on", c.ink},
-        {"equinox/status_moon", c.ink},
-        {"equinox/online", c.ink},
-        {"equinox/danger", c.ink},
-        {"equinox/sun", c.ink},
-        {"equinox/moon", c.ink},
-        {"equinox/pill_text", c.wall},
     };
     for (Theme* theme : {&Theme::getLightTheme(), &Theme::getDarkTheme()})
         for (const auto& [name, color] : values)
@@ -272,7 +261,7 @@ void loadFonts() {
     };
     fontTitle = load("equinox/title", "big_shoulders_900.ttf");
     fontTitleThin = load("equinox/title_thin", "big_shoulders_700.ttf");
-    fontBold = load(EQUINOX_BOLD_FONT, "hanken_grotesk_700.ttf");
+    fontBold = load("equinox/bold", "hanken_grotesk_700.ttf");
     // Last: it takes the name the fallbacks and every label read.
     fontText = load(FONT_REGULAR, "hanken_grotesk_600.ttf");
 }

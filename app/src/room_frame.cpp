@@ -5,6 +5,8 @@
 
 #include "room_frame.hpp"
 
+#include "room_details.hpp"
+
 #include <algorithm>
 #include <set>
 
@@ -169,9 +171,10 @@ void RoomFrame::setup() {
 
 void RoomFrame::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                      FrameContext* ctx) {
-    look::drawRoom(vg, look::current(), x, y);
+    drawWall(vg, x, y);
     if (contentView && getHeader()->getVisibility() != Visibility::GONE)
         look::text(vg, look::elided(vg, contentView->getAppletFrameItem()->title, 36, look::titleFont(), 760),
                    x + kSide, y + 66, 36, look::titleFont(), look::colorsOf(look::current()).ink);
     AppletFrame::draw(vg, x, y, width, height, style, ctx);
+    RoomDetails::drawDive(vg);
 }

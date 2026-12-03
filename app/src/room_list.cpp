@@ -89,7 +89,6 @@ void RoomList::select(size_t index, bool animate) {
     if (index == at)
         return;
     at = index;
-    movedAt = getCPUTimeUsec();
     if (onMove)
         onMove(at);
 }
@@ -103,7 +102,7 @@ bool RoomList::step(int direction) {
 
 float RoomList::rowY(float d, bool value) const {
     if (compact)
-        return anchor + d * 36 + clamp01(d) * 14 - clamp01(-d) * (8 + lift);
+        return anchor + d * 36 + clamp01(d) * 24 - clamp01(-d) * (8 + lift);
     return anchor + d * 50 + clamp01(d) * (value ? 46 : 40) - clamp01(-d) * (28 + lift);
 }
 
@@ -185,7 +184,7 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const NVGcolor soft = a(look::fade(ink, under));
         const float line = base + (compact ? 27 : 35);
         if (!item.value.empty()) {
-            const bool arrows = onSide && !item.off;
+            const bool arrows = onSide && !item.off && !item.fixed;
             float tx = x + kLeft + 2;
             auto arrow = [&](float tip, float back) {
                 nvgBeginPath(vg);
