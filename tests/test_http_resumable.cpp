@@ -34,12 +34,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// Serves one canned response per connection on 127.0.0.1, then closes.
+// Serves one canned response per connection on 127.0.0.1, then closes; with
+// keepAlive, as many as the client asks for on it.
 class LoopbackServer {
 public:
     using Handler = std::function<std::string(const std::string& request)>;
 
-    explicit LoopbackServer(Handler handler) : handler_(std::move(handler)) {
+    explicit LoopbackServer(Handler handler, bool keepAlive = false)
+        : handler_(std::move(handler)), keepAlive_(keepAlive) {
 #ifdef _WIN32
         WSADATA data;
         WSAStartup(MAKEWORD(2, 2), &data);
@@ -67,6 +69,8 @@ public:
         return "http://127.0.0.1:" + std::to_string(port_) + path;
     }
 
+    int connectionCount() const { return connections_; }
+
     int requestCount() {
         std::lock_guard<std::mutex> lock(mutex_);
         return static_cast<int>(requests_.size());
@@ -88,30 +92,48 @@ private:
                 continue;
             sock_t client = accept(listener_, nullptr, nullptr);
             if (client == INVALID_SOCKET) continue;
-            std::string request;
-            char buf[1024];
-            while (request.find("\r\n\r\n") == std::string::npos) {
-                int n = recv(client, buf, sizeof buf, 0);
-                if (n <= 0) break;
-                request.append(buf, static_cast<size_t>(n));
-            }
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                requests_.push_back(request);
-            }
-            std::string response = handler_(request);
-            size_t sent = 0;
-            while (sent < response.size()) {
-                int n = send(client, response.data() + sent,
-                             static_cast<int>(response.size() - sent), 0);
-                if (n <= 0) break;
-                sent += static_cast<size_t>(n);
+            connections_++;
+            while (serve(client) && keepAlive_) {
             }
             closeSock(client);
         }
     }
 
+    // False once the client is gone.
+    bool serve(sock_t client) {
+        std::string request;
+        char buf[1024];
+        while (request.find("\r\n\r\n") == std::string::npos) {
+            fd_set set;
+            FD_ZERO(&set);
+            FD_SET(client, &set);
+            timeval tv{0, 50000};
+            if (select(static_cast<int>(client) + 1, &set, nullptr, nullptr, &tv) <= 0) {
+                if (stop_) return false;
+                continue;
+            }
+            int n = recv(client, buf, sizeof buf, 0);
+            if (n <= 0) return false;
+            request.append(buf, static_cast<size_t>(n));
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            requests_.push_back(request);
+        }
+        std::string response = handler_(request);
+        size_t sent = 0;
+        while (sent < response.size()) {
+            int n = send(client, response.data() + sent,
+                         static_cast<int>(response.size() - sent), 0);
+            if (n <= 0) return false;
+            sent += static_cast<size_t>(n);
+        }
+        return true;
+    }
+
     Handler handler_;
+    bool keepAlive_;
+    std::atomic<int> connections_{0};
     sock_t listener_ = INVALID_SOCKET;
     unsigned short port_ = 0;
     std::thread thread_;
@@ -324,4 +346,41 @@ TEST_CASE("a 3xx without Location is not a success") {
     ResumableResult r = httpGetResumable(server.url(), part, kNoProgress);
     CHECK_FALSE(r.ok);
     CHECK(r.status == 300);
+}
+
+TEST_CASE("an HttpConnection reuses the connection and nothing else of the request before") {
+    LoopbackServer server(
+        [](const std::string& request) {
+            const bool missing = request.find("GET /none") == 0;
+            return std::string("HTTP/1.1 ") + (missing ? "404 Not Found" : "200 OK") +
+                   "\r\nContent-Length: 2\r\n\r\nok";
+        },
+        true);
+    HttpConnection connection;
+    std::string body, error;
+    long status = 0;
+    {
+        // Gone before the next request: its callback must not be called again.
+        const Progress progress = [](uint64_t, uint64_t) { return true; };
+        CHECK(httpGetToString(server.url(), body, 5, progress, error, status,
+                              {"Authorization: Bearer secret"}, &connection));
+    }
+    CHECK(server.lastRequest().find("secret") != std::string::npos);
+
+    const std::string file = partIn("reused");
+    bool writeFailed = false;
+    CHECK(httpGetToFile(server.url(), file, 5, kNoProgress, error, status, writeFailed, &connection));
+    CHECK(readFile(file) == "ok");
+    CHECK(server.lastRequest().find("secret") == std::string::npos);
+    CHECK_FALSE(httpGetToFile(server.url("/none"), file, 5, kNoProgress, error, status, writeFailed,
+                              &connection));
+    CHECK(status == 404);
+    CHECK_FALSE(writeFailed);
+    CHECK(server.requestCount() == 3);
+    // Not closed by the 404 either.
+    CHECK(server.connectionCount() == 1);
+
+    connection.close();
+    CHECK(httpGetToString(server.url(), body, 5, kNoProgress, error, status, {}, &connection));
+    CHECK(server.connectionCount() == 2);
 }

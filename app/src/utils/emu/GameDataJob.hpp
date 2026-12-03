@@ -40,6 +40,8 @@ struct GameDataRequest {
     bool onlyPending = false;
     // ScreenScraper is blocked for now: its part is left for later.
     bool ssClosed = false;
+    // The images on the card are good: only the missing ones are downloaded.
+    bool keepImages = false;
 };
 
 enum class DataStop { None, Offline, BadLogin, Quota, Disk, Cancelled };
