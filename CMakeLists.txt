@@ -118,8 +118,8 @@ if (PLATFORM_SWITCH)
     if (USE_DEKO3D)
         gen_dksh("${PROJECT_RESOURCES}/shaders")
     endif ()
-    # The console provides the system fonts, so only the app's own are kept
-    # from resources/font.
+    # The console provides the system fonts, so only the bundled Onest font
+    # is kept from resources/font.
     add_custom_target(${PROJECT_NAME}.nro DEPENDS ${PROJECT_NAME}
         COMMAND ${NX_NACPTOOL_EXE} --create "${APP_DISPLAY_NAME}" "${PROJECT_AUTHOR}" "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}" ${PROJECT_NAME}.nacp --titleid=${PROJECT_TITLEID}
         COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources
@@ -127,12 +127,6 @@ if (PLATFORM_SWITCH)
         COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${PROJECT_RESOURCES}/font/big_shoulders_700.ttf
-            ${PROJECT_RESOURCES}/font/big_shoulders_900.ttf
-            ${PROJECT_RESOURCES}/font/big_shoulders_OFL.txt
-            ${PROJECT_RESOURCES}/font/hanken_grotesk_600.ttf
-            ${PROJECT_RESOURCES}/font/hanken_grotesk_700.ttf
-            ${PROJECT_RESOURCES}/font/hanken_grotesk_OFL.txt
             ${PROJECT_RESOURCES}/font/onest_semibold.ttf
             ${PROJECT_RESOURCES}/font/onest_OFL.txt
             ${CMAKE_BINARY_DIR}/resources/font/

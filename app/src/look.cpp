@@ -55,7 +55,7 @@ constexpr Palette kPalettes[] = {
 class WallLetters {
   public:
     WallLetters() {
-        std::ifstream in(std::string(BRLS_RESOURCES) + "font/big_shoulders_900.ttf", std::ios::binary);
+        std::ifstream in(std::string(BRLS_RESOURCES) + "ui_font/big_shoulders_900.ttf", std::ios::binary);
         file.assign(std::istreambuf_iterator<char>(in), {});
         ready = !file.empty() && stbtt_InitFont(&font, file.data(), 0);
     }
@@ -238,9 +238,9 @@ std::string wallName(const std::string& id) {
 void loadFonts() {
     NVGcontext* vg = Application::getNVGContext();
     std::vector<int> fallbacks;
-    const std::string folder = std::string(BRLS_RESOURCES) + "font/";
+    const std::string folder = BRLS_RESOURCES;
     // Onest first: it has the accents and alphabets the two new fonts lack.
-    if (Application::loadFontFromFile("equinox/onest", folder + "onest_semibold.ttf"))
+    if (Application::loadFontFromFile("equinox/onest", folder + "font/onest_semibold.ttf"))
         fallbacks.push_back(Application::getFont("equinox/onest"));
     for (const std::string& name :
          {FONT_REGULAR, FONT_CHINESE_SIMPLIFIED, FONT_CHINESE_SIMPLIFIED_EXT, FONT_CHINESE_TRADITIONAL,
@@ -250,7 +250,7 @@ void loadFonts() {
             fallbacks.push_back(id);
     }
     auto load = [&](const std::string& name, const char* file) {
-        if (!Application::loadFontFromFile(name, folder + file)) {
+        if (!Application::loadFontFromFile(name, folder + "ui_font/" + file)) {
             Logger::warning("Could not load the font {}", file);
             return Application::getFont(FONT_REGULAR);
         }
