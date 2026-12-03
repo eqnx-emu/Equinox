@@ -44,6 +44,10 @@ class PcGamesView : public RoomMenu {
 
   private:
     PcShelf& shelf;
+    bool updating = false;
+    std::string shownPc;
+    bool browsed = false;    // the user moved in that PC's list
+    bool remembered = false; // that list was from the last time
 
     const AppInfo* game() const;
     void applyActions();

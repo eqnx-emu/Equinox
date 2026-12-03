@@ -5,6 +5,7 @@
 
 #include "pc_rooms.hpp"
 
+#include "PcGames.hpp"
 #include "add_host_tab.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
@@ -69,7 +70,7 @@ void PcShelf::rebuild() {
     at = 0;
     bool kept = false;
     for (size_t i = 0; was && i < links.size(); i++)
-        if (links[i]->getHost().mac == was->getHost().mac) {
+        if (PcGames::keyOf(links[i]->getHost()) == PcGames::keyOf(was->getHost())) {
             at = i;
             kept = true;
         }
@@ -90,7 +91,8 @@ void PcShelf::choose(size_t index) {
 }
 
 void PcShelf::changed() {
-    if (!byUser && (!current() || !current()->online()))
+    const std::shared_ptr<HostLink> now = current();
+    if (!byUser && (!now || (!now->online() && !now->showsApps())))
         for (HostState wanted : {HostState::ONLINE, HostState::RUNNING})
             for (size_t i = links.size(); i-- > 0;)
                 if (links[i]->getState() == wanted)
@@ -123,7 +125,11 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
             link->refresh();
         return true;
     });
-    onMove = [this] { applyActions(); };
+    onMove = [this] {
+        if (!updating)
+            browsed = true;
+        applyActions();
+    };
     onSettled = [this] {
         const auto link = this->shelf.current();
         const AppInfo* app = game();
@@ -140,7 +146,7 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
 
 const AppInfo* PcGamesView::game() const {
     const auto link = shelf.current();
-    if (link && link->online())
+    if (link && link->showsApps())
         for (const AppInfo& app : link->getApps())
             if (gameKey(app) == selected())
                 return &app;
@@ -178,8 +184,8 @@ void PcGamesView::fill() {
     };
 
     std::vector<RoomItem> rows;
-    const bool waiting = link->getState() == HostState::FETCHING ||
-                         (link->online() && !link->appsKnown() && link->getError().empty());
+    const bool waiting = !link->showsApps() &&
+                         (link->getState() == HostState::FETCHING || (link->online() && link->getError().empty()));
     if (waiting) {
         rows.push_back({"wait", {"hosts/status_fetching"_i18n, "", "", true}, "", nullptr, nullptr, plain("")});
     } else if (link->getState() == HostState::ASLEEP) {
@@ -211,7 +217,7 @@ void PcGamesView::fill() {
             if (Settings::instance().is_favorite(host, app.app_id) && !blocked)
                 sub += (sub.empty() ? "" : "  ·  ") + "app_list/favorite"_i18n;
             if (sub.empty())
-                sub = "app_list/ready"_i18n;
+                sub = link->online() ? "app_list/ready"_i18n : "hosts/status_fetching"_i18n;
             rows.push_back({gameKey(app), {app.name, sub, "", blocked},
                             app.app_id == running ? "hosts/action_resume"_i18n : "emu/play"_i18n,
                             [this, link, app] { getDetails()->dive([link, app] { link->play(app); }); }, nullptr,
@@ -221,8 +227,22 @@ void PcGamesView::fill() {
             rows.push_back({"steam", {"hosts/steam_import"_i18n, link->infoText()}, "",
                             [link] { link->importSteamGames(); }, nullptr, plain("")});
     }
+    const std::string pc = PcGames::keyOf(link->getHost());
+    if (pc != shownPc) {
+        shownPc = pc;
+        browsed = remembered = false;
+    }
+    updating = true;
     setItems(std::move(rows));
+    // The list was there before the PC said what it runs.
+    if (remembered && !browsed && link->getState() == HostState::RUNNING)
+        select(gameKey(link->getRunningApp()));
+    updating = false;
+    remembered = link->appsRemembered();
     applyActions();
+    // Its cover could not be asked for before the PC answered.
+    if (link->online())
+        onSettled();
 }
 
 // MARK: - HostsView

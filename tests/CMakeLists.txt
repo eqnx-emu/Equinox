@@ -59,6 +59,16 @@ target_include_directories(test_emu_manifest PRIVATE
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_emu_manifest PRIVATE ${JANSSON_LIB} ${MBEDCRYPTO_LIB})
 
+add_executable(test_pc_games
+    test_pc_games.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/PcGames.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/CoverStore.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/Console.cpp")
+target_include_directories(test_pc_games PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_pc_games PRIVATE ${JANSSON_LIB})
+
 add_executable(test_stream_profile test_stream_profile.cpp)
 target_include_directories(test_stream_profile PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
