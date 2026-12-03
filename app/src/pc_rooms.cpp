@@ -75,7 +75,6 @@ void PcShelf::rebuild() {
             kept = true;
         }
     byUser = byUser && kept;
-    browsing = browsing && kept;
     changed();
 }
 
@@ -92,14 +91,12 @@ void PcShelf::choose(size_t index) {
 }
 
 void PcShelf::changed() {
-    const std::shared_ptr<HostLink> was = current();
-    const bool keep = byUser || (was && (was->online() || (browsing && was->showsApps())));
-    if (!keep)
+    const std::shared_ptr<HostLink> now = current();
+    if (!byUser && (!now || (!now->online() && !now->showsApps())))
         for (HostState wanted : {HostState::ONLINE, HostState::RUNNING})
             for (size_t i = links.size(); i-- > 0;)
                 if (links[i]->getState() == wanted)
                     at = i;
-    browsing = browsing && current() == was;
     if (onChanged)
         onChanged();
 }
@@ -130,7 +127,7 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
     });
     onMove = [this] {
         if (!updating)
-            this->shelf.browse();
+            browsed = true;
         applyActions();
     };
     onSettled = [this] {
@@ -230,9 +227,18 @@ void PcGamesView::fill() {
             rows.push_back({"steam", {"hosts/steam_import"_i18n, link->infoText()}, "",
                             [link] { link->importSteamGames(); }, nullptr, plain("")});
     }
+    const std::string pc = PcGames::keyOf(link->getHost());
+    if (pc != shownPc) {
+        shownPc = pc;
+        browsed = remembered = false;
+    }
     updating = true;
     setItems(std::move(rows));
+    // The list was there before the PC said what it runs.
+    if (remembered && !browsed && link->getState() == HostState::RUNNING)
+        select(gameKey(link->getRunningApp()));
     updating = false;
+    remembered = link->appsRemembered();
     applyActions();
     // Its cover could not be asked for before the PC answered.
     if (link->online())

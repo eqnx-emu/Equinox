@@ -36,6 +36,8 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     // Last known; kept while the PC is asleep or away.
     const AppInfoList& getApps() const { return apps; }
     bool appsKnown() const { return known; }
+    // They are from the last time: the PC has not sent its games yet.
+    bool appsRemembered() const { return remembered; }
     // The games can be shown: the PC is on, or they are from the last time and
     // it has not answered yet.
     bool showsApps() const {

@@ -88,9 +88,9 @@ void HostLink::refresh() {
             if (generation != this->refreshGeneration)
                 return;
             requestInFlight = false;
-            remembered = false;
 
             if (!result.isSuccess()) {
+                remembered = false;
                 applyState(GameStreamClient::can_wake_up_host(this->host)
                                ? HostState::ASLEEP
                                : HostState::UNREACHABLE);
@@ -117,6 +117,7 @@ void HostLink::refresh() {
                     if (generation != this->refreshGeneration)
                         return;
 
+                    remembered = false;
                     if (result.isSuccess()) {
                         apps.clear();
                         for (const AppInfo& app : result.value())
