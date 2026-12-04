@@ -3,7 +3,7 @@
 //  Equinox
 //
 //  The room of favorite games, from every PC and console or from one of them:
-//  L and R change which.
+//  Left and right change which.
 //
 
 #pragma once

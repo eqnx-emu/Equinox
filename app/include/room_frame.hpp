@@ -12,6 +12,15 @@
 
 #include <borealis.hpp>
 
+#include <string>
+
+constexpr float kHintSquare = 34;
+
+// As printed on the controller, or empty.
+std::string buttonName(int button);
+void drawButton(NVGcontext* vg, const std::string& name, float x, float y, float width, NVGcolor square,
+                NVGcolor letter);
+
 // What the buttons do where the focus is, as squares with a letter. A tap on
 // one is a press of that button.
 class RoomHints : public brls::Box {

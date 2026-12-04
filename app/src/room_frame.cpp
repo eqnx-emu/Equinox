@@ -12,11 +12,6 @@
 
 using namespace brls;
 
-namespace {
-
-constexpr float kSide = 64;
-constexpr float kSquare = 34;
-
 std::string buttonName(int button) {
     switch (InputManager::mapControllerState(static_cast<ControllerButton>(button))) {
     case BUTTON_A:
@@ -39,10 +34,23 @@ std::string buttonName(int button) {
         return "+";
     case BUTTON_BACK:
         return "−";
+    case BUTTON_NAV_LEFT:
+    case BUTTON_NAV_RIGHT:
+        return "< >";
     default:
         return "";
     }
 }
+
+void drawButton(NVGcontext* vg, const std::string& name, float x, float y, float width, NVGcolor square,
+                NVGcolor letter) {
+    look::rect(vg, x, y, width, kHintSquare, square);
+    look::text(vg, name, x + width / 2, y + 25.5f, 24, look::boldFont(), letter, NVG_ALIGN_CENTER);
+}
+
+namespace {
+
+constexpr float kSide = 64;
 
 int place(int button) {
     const int order[] = {BUTTON_A, BUTTON_X, BUTTON_Y};
@@ -58,7 +66,7 @@ class RoomHint : public Box {
         : action(action), name(buttonName(action->getButton())) {
         NVGcontext* vg = Application::getNVGContext();
         label = action->getHintText();
-        square = std::max(kSquare, look::measure(vg, name, 24, look::boldFont()) + 14);
+        square = std::max(kHintSquare, look::measure(vg, name, 24, look::boldFont()) + 14);
         setWidth(square + 12 + look::measure(vg, label, 23, look::textFont()) + 30);
         setHeight(60);
         addGestureRecognizer(new TapGestureRecognizer(this, [this] {
@@ -70,15 +78,14 @@ class RoomHint : public Box {
     void draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
               FrameContext* ctx) override {
         const look::Colors c = look::colorsOf(look::current());
-        look::rect(vg, x, y + 13, square, kSquare, a(c.ink));
-        look::text(vg, name, x + square / 2, y + 38.5f, 24, look::boldFont(), a(c.floor), NVG_ALIGN_CENTER);
+        drawButton(vg, name, x, y + 13, square, a(c.ink), a(c.floor));
         look::text(vg, label, x + square + 12, y + 38.5f, 23, look::textFont(), a(c.ink));
     }
 
   private:
     std::shared_ptr<Action> action;
     std::string name, label;
-    float square = kSquare;
+    float square = kHintSquare;
 };
 
 } // namespace
