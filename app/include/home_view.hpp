@@ -3,7 +3,7 @@
 //  Equinox
 //
 //  The whole app as rooms side by side: the PC's games, the emulators, the
-//  favorites, the downloads and the settings. L and R walk between them.
+//  ports, the favorites, the downloads and the settings. L and R walk between them.
 //  Below the PC room is every paired PC; below the emulators, one room per
 //  console, side by side too.
 //

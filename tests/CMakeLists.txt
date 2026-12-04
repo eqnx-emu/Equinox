@@ -258,4 +258,18 @@ if(CURL_LIB)
     if(WIN32)
         target_link_libraries(test_http_resumable PRIVATE ws2_32)
     endif()
+
+    find_library(ARCHIVE_LIB archive REQUIRED)
+    add_executable(test_ports
+        test_ports.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/Ports.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/HttpDownload.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ResumeState.cpp")
+    target_include_directories(test_ports PRIVATE
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_compile_definitions(test_ports PRIVATE APP_VERSION="test")
+    target_link_libraries(test_ports PRIVATE
+        ${ARCHIVE_LIB} ${CURL_LIB} ${JANSSON_LIB} ${MBEDCRYPTO_LIB} ${Z_LIB})
 endif()

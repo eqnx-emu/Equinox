@@ -10,6 +10,7 @@
 #pragma once
 
 #include "HttpDownload.hpp"
+#include "Ports.hpp"
 #include "emu/Console.hpp"
 #include "emu/DownloadQueue.hpp"
 #include "emu/GameDataJob.hpp"
@@ -147,6 +148,7 @@ class DownloadService {
     emu::DlResult runGameData(const emu::DlTask& task, DlContext& context);
     emu::DlResult runCover(const emu::DlTask& task, DlContext& context);
     emu::DlResult runRunner(const emu::DlTask& task, DlContext& context);
+    emu::DlResult runPort(const emu::DlTask& task, DlContext& context);
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
@@ -192,5 +194,8 @@ DlTask coverTask(const Console& console, const std::string& title, const std::st
 std::string runnerId(const std::string& slug);
 // Installs `manifest`'s runner; not saved with the queue.
 DlTask runnerTask(const Console& console, const Manifest& manifest);
+
+std::string portId(const std::string& id);
+DlTask portTask(const ports::Package& package);
 
 }  // namespace emu

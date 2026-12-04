@@ -104,6 +104,15 @@ are not read; `.chd` saves space instead. Put the BIOS (`scph5501.bin` and the l
 games but not all. Discs are too big to identify by checksum on the console, so their
 covers and details are found by file name.
 
+## Ports
+
+The **Ports** screen installs, opens, updates and removes a short list of games ported to the
+Switch, downloaded from the [Homebrew App Store](https://hb-app.store). Some are ready to play;
+others need the files of a game you own, and the screen says which files and where to copy them.
+Equinox does not provide those files. Removing a port keeps them, and your saves, on the SD card.
+
+Each port keeps its author's license. Most ports return to the Homebrew Menu, not to Equinox.
+
 ## Forwarders
 
 Equinox can install a forwarder on the HOME Menu that starts a stream straight away. Add the
@@ -169,7 +178,7 @@ pacman -S --needed --noconfirm \
   mingw-w64-ucrt-x86_64-libpng \
   mingw-w64-ucrt-x86_64-opus \
   mingw-w64-ucrt-x86_64-expat \
-  mingw-w64-ucrt-x86_64-zstd
+  mingw-w64-ucrt-x86_64-zstd   mingw-w64-ucrt-x86_64-libarchive
 ```
 
 Then build (add `--run` to start the app):
@@ -211,6 +220,8 @@ Equinox exists thanks to:
   [FFmpeg](https://github.com/averne/FFmpeg).
 - [Cooler3D](https://github.com/Cooler3Ds) for help with the deko3d renderer and performance.
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
+- [ForTheUsers](https://fortheusers.org) for the Homebrew App Store, where the ports come from.
+  Its repository's content is under CC BY-SA.
 - Console icons are from the RetroSystem theme of
   [libretro/retroarch-assets](https://github.com/libretro/retroarch-assets), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

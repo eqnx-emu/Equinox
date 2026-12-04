@@ -10,7 +10,7 @@
 
 namespace emu {
 
-enum class DlKind { Cover, GameData, Runner, AppUpdate, Media };
+enum class DlKind { Cover, GameData, Runner, AppUpdate, Media, Port };
 // Highest priority first: a lower enumerator runs before a higher one.
 enum class DlPriority { Interactive, Visible, Batch, Background, Large };
 enum class DlState { Queued, Running, Paused, Failed, Done };
@@ -21,6 +21,7 @@ inline constexpr const char* kHostScreenScraper = "screenscraper";
 inline constexpr const char* kHostLibretro = "libretro";
 inline constexpr const char* kHostGitHub = "github";
 inline constexpr const char* kHostSteamGridDb = "steamgriddb";
+inline constexpr const char* kHostHbAppStore = "hbappstore";
 
 // Whether a failed transfer is worth trying again: no HTTP error (no answer, a
 // body cut short), a 5xx or a 429. Any other 4xx is the server's clear "no".

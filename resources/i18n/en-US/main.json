@@ -429,6 +429,24 @@
         "change_filter": "Change filter",
         "rom_gone": "not on the SD card"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "Install",
+        "installed": "Installed",
+        "update": "Update to {}",
+        "remove": "Remove",
+        "removing": "Removing…",
+        "remove_message": "Remove {}? The game's files and the saves stay on the SD card.",
+        "remove_failed": "Could not remove everything. Check the SD card.",
+        "ready": "Ready to play.",
+        "needs": "Needs your own files of {}.",
+        "files": "Copy {} to {}/",
+        "all_files": "Copy all the game's files to {}/",
+        "loading": "Loading…",
+        "offline": "The Homebrew App Store did not answer. Installed ports still open.",
+        "unavailable": "Not in the Homebrew App Store right now",
+        "bad_package": "The Homebrew App Store's package is damaged or gone. Try again later."
+    },
     "emu": {
         "title": "Emulators",
         "update_available": "Update available",
