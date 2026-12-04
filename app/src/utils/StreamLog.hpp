@@ -22,6 +22,7 @@ struct StreamSummary {
     uint32_t decoder_overflows = 0;  // the decoder fell behind: these frames count as lost too
     size_t dropped_frames = 0;       // decoded, but late or early for the screen
     float decode_ms = 0;
+    float decoder_mhz = 0, decoder_top_percent = 0;  // average clock, frames at the highest one
     uint32_t rtt_ms = 0, rtt_max_ms = 0;
     bool upscaling = false;
     int receive_buffer = 0;  // SO_RCVBUF of the video socket, 0 when unknown

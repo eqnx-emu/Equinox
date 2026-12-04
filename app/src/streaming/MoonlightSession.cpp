@@ -85,6 +85,8 @@ void MoonlightSession::log_stream(const std::string& end) {
     s.dropped_frames = AVFrameHolder::instance().getFrameDropStat();
     const uint32_t decoded = ds.total_decoded_frames + ds.current_decoded_frames;
     s.decode_ms = decoded ? (ds.total_decode_time + ds.current_decode_time) / 1000.0f / decoded : 0;
+    s.decoder_mhz = ds.session_decoder_mhz;
+    s.decoder_top_percent = ds.session_decoder_top_percent;
     s.rtt_ms = m_rtt_ms;
     s.rtt_max_ms = m_rtt_max_ms;
     s.upscaling = m_session_stats.video_render_stats.upscaled_frames > 0;

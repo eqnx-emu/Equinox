@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DecoderClock.hpp"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
@@ -27,6 +29,8 @@ bool useD3D11ZeroCopyHolder(const D3D11State& state);
 
 #if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
 int configureDeko3DDecoderContext(AVCodecContext* decoderContext, bool hw_decode_active);
+// After each decoded frame, on the thread that decodes.
+void adjustDeko3DDecoderClock(AVCodecContext* decoderContext, DecoderClock& rule, uint64_t decodeMicroseconds);
 void initializeDeko3DFrame(AVFrame* frame);
 bool useDeko3DZeroCopyHolder(bool hw_decode_active);
 bool useDeko3DDirectHardwareFrames();
