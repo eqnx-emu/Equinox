@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Equinox: game streaming for the Nintendo Switch</title>
-  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and shows your PCs and favorite games as floating cards.">
+  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and keeps your PC games, retro games and favorites side by side.">
   <meta property="og:title" content="Equinox: game streaming for the Nintendo Switch">
   <meta property="og:description" content="Test your connection, get the right bitrate, and stream your PC's games to the Switch.">
   <meta property="og:image" content="https://eqnx-emu.github.io/Equinox/assets/equinox_logo_dark.png">
@@ -17,8 +17,8 @@
       Same system as the Solstice page, so the two read as one family:
       - Palette: the shared logo colors. Dusk navy is the base, moon blue for links and "Equinox has it" marks, sun gold
         is the single accent (download button, headline phrase).
-      - Dark theme only: the app itself is dusk blue, and the screenshots sit on it.
-      - Onest: the typeface of the app and the wordmarks.
+      - Dark theme only: the screenshots bring the app's colors.
+      - Onest: the typeface of the wordmarks.
       - Identity motif: two halves side by side. Equinox next to Moonlight-Switch, Equinox next to Solstice.
       - Screens: real captures of the app, framed like the Switch screen (16:9, rounded, thin line).
     */
@@ -92,7 +92,7 @@
     ul.points li { padding-top: 16px; }
     ul.points b { font-weight: 600; }
     ul.points span { color: var(--muted); }
-    .shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 40px; }
+    .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; margin-top: 40px; }
     .shots .screen img { box-shadow: 0 14px 34px rgba(0, 0, 0, .35); }
 
     #test { padding: 104px 0; background: var(--dusk); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
@@ -203,7 +203,8 @@
       <div>
         <h1>Your PC's games, streamed to the <span>Nintendo&nbsp;Switch</span>.</h1>
         <p class="lead">Equinox is a game streaming client for the Switch, built to pair with Solstice. It tests your connection,
-          picks the bitrate and resolution your network can hold, and shows your PCs and favorite games as floating cards.</p>
+          picks the bitrate and resolution your network can hold, and keeps your PC games, retro games and favorites side by
+          side.</p>
         <div class="cta">
           <a class="btn btn-sun" href="https://github.com/eqnx-emu/Equinox/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg>
@@ -221,33 +222,37 @@
       <div class="wrap">
         <div class="home-head">
           <div>
-            <h2 id="home-title">Everything on one shelf of cards.</h2>
-            <p class="sub">Your PCs, favorites, settings and the about page float on one shelf, like the games in a library. Press A to
-              step into a card and its options open beside it. B steps back out.</p>
+            <h2 id="home-title">L and R take you everywhere.</h2>
+            <p class="sub">Your PC's games, each console, favorites, downloads and settings share one bar, each in its own color. A plays the
+              game in focus.</p>
           </div>
           <ul class="points">
             <li><b>Each PC shows how it is.</b> <span>Online, asleep or out of reach, and the game it is running, so you can resume
               straight away.</span></li>
-            <li><b>Favorites from every PC in one place.</b> <span>One shelf of covers, filtered by PC with left and right. A cover tells you
-              when its PC is off.</span></li>
-            <li><b>Settings a step away.</b> <span>Quick settings and every group open straight from the home screen.</span></li>
+            <li><b>Favorites from every PC and console in one place.</b> <span>One list, filtered by PC or console with left and
+              right.</span></li>
+            <li><b>Settings a step away.</b> <span>The last screen in the bar, with video, audio, controls and shortcuts.</span></li>
           </ul>
         </div>
         <figure class="screen">
-          <img src="assets/home.webp" width="1280" height="720" alt="Equinox home screen: a shelf of cards for Your PCs, Favorites, Settings and About, with Favorites in focus">
+          <img src="assets/home.webp" width="1280" height="720" alt="Equinox PC screen: the list of games on a PC, with the cover, a picture and the description of the one in focus">
         </figure>
         <div class="shots">
           <figure class="screen">
-            <img src="assets/pcs.webp" width="1280" height="720" loading="lazy" alt="The Your PCs shelf with a card for one PC and a New PC card">
-            <figcaption><b>Your PCs.</b> One card per PC, and a card to add a new one.</figcaption>
+            <img src="assets/pcs.webp" width="1280" height="720" loading="lazy" alt="The Your PCs screen: a list of PCs, with the game that the one in focus is running">
+            <figcaption><b>Your PCs.</b> Online, asleep or playing, and New PC to add another.</figcaption>
           </figure>
           <figure class="screen">
-            <img src="assets/pc-options.webp" width="1280" height="720" loading="lazy" alt="A PC card moved to the left, with Wake up, Rename and Remove PC options beside it">
-            <figcaption><b>Inside a PC.</b> Options follow its state: resume, library, wake up.</figcaption>
+            <img src="assets/console.webp" width="1280" height="720" loading="lazy" alt="The Super Nintendo screen: a list of games, with the cover and a picture of the one in focus">
+            <figcaption><b>Retro games.</b> Your own games from the SD card, one screen per console.</figcaption>
           </figure>
           <figure class="screen">
-            <img src="assets/settings.webp" width="1280" height="720" loading="lazy" alt="The Settings card with quick settings and the settings groups in two columns">
-            <figcaption><b>Settings.</b> The stream quality on the card, every group beside it.</figcaption>
+            <img src="assets/favorites.webp" width="1280" height="720" loading="lazy" alt="The Favorites screen: games from two PCs and two consoles in one list">
+            <figcaption><b>Favorites.</b> PC and console games in one list.</figcaption>
+          </figure>
+          <figure class="screen">
+            <img src="assets/settings.webp" width="1280" height="720" loading="lazy" alt="The Settings screen: Video in focus, showing 720p, 60 FPS and 20 Mbps">
+            <figcaption><b>Settings.</b> The stream quality at a glance, every group below it.</figcaption>
           </figure>
         </div>
       </div>
@@ -311,8 +316,8 @@
             <tbody>
               <tr><th scope="row">Connection test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a live preview</td></tr>
               <tr><th scope="row">Recommended stream settings</th><td data-label="Moonlight-Switch">No, set by hand</td><td class="ours" data-label="Equinox"><b>Yes</b>, from the connection test</td></tr>
-              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Floating cards</b> with each PC's status and running game</td></tr>
-              <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>One cover shelf</b> from every PC, filtered by PC</td></tr>
+              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>One screen each</b> for PC games, every console, favorites and settings</td></tr>
+              <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>One list</b> from every PC and console, filtered by either</td></tr>
               <tr><th scope="row">Solstice speed test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a Sunshine fallback</td></tr>
               <tr><th scope="row">In-app updates</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, as an NRO</td></tr>
               <tr><th scope="row">HOME Menu forwarders</th><td data-label="Moonlight-Switch">Yes</td><td class="ours" data-label="Equinox">Yes</td></tr>
@@ -355,8 +360,8 @@
           <li><div><b>Copy it to the SD card</b><span>Put it in <code>sdmc:/switch/Equinox/</code>.</span></div></li>
           <li><div><b>Open the Homebrew Menu from a game</b><span>Hold R while launching any game, so Equinox gets the console's full
             memory.</span></div></li>
-          <li><div><b>Launch Equinox and pair your PC</b><span>Pick it from the Your PCs shelf, or add it with New PC, and type the PIN
-            on the host.</span></div></li>
+          <li><div><b>Launch Equinox and pair your PC</b><span>Press X to open Your PCs, choose New PC, and type the PIN on the
+            host.</span></div></li>
         </ol>
       </div>
     </section>
