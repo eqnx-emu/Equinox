@@ -21,7 +21,7 @@ constexpr float kTop = 112, kBottom = 402;  // the pictures stand here
 constexpr float kShotWidth = 386;
 constexpr float kCoverWidth = 250, kCoverHeight = 250;
 constexpr float kAlone = 300, kFacts = 446, kText = 478, kTextBottom = 590;
-constexpr float kNote = 652;
+constexpr float kNote = 622; // over the hints
 constexpr float kTextSize = 20, kLineHeight = 1.32f;
 constexpr float kEnterSeconds = 0.35f, kDiveSeconds = 0.5f;
 constexpr Time kShotUsec = 4000000;

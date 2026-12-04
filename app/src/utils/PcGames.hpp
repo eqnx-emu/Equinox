@@ -8,7 +8,8 @@
 #include <vector>
 
 // The games each PC had when last seen, in one file, so the list can be shown
-// before the PC answers. Safe from any thread.
+// before the PC answers, and the picture of its user, in pc-pictures next to
+// it. Safe from any thread.
 class PcGames {
   public:
     // Missing or damaged: nothing is known.
@@ -24,10 +25,16 @@ class PcGames {
     bool forget(const Host& host);
     // The PC's addresses changed.
     bool move(const Host& from, const Host& to);
+    // The file with the picture of the PC's user, or empty.
+    std::string picture(const Host& host) const;
+    // False when it is no JPEG or PNG, or the one already known.
+    bool setPicture(const Host& host, const std::string& image);
     // Writes <path>.part, then swaps it in.
     bool save();
 
   private:
+    std::string pictureFile(const Host& host) const;
+
     const std::string path;
     mutable std::mutex mutex;
     std::mutex writing;

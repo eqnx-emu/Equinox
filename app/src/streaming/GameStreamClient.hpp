@@ -102,6 +102,8 @@ class GameStreamClient : public Singleton<GameStreamClient> {
                     ServerCallback<Data>& callback);
     void app_boxart(const Host& host, int app_id,
                     ServerCallback<Data>& callback);
+    // The account picture of the PC's user.
+    void user_picture(const Host& host, ServerCallback<Data>& callback);
     void start(const std::string& address, STREAM_CONFIGURATION config,
                int app_id, ServerCallback<STREAM_CONFIGURATION>& callback);
     void start(const Host& host, STREAM_CONFIGURATION config,

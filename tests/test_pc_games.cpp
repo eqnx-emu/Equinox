@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 #include "PcGames.hpp"
 #include "emu/PathUtf8.hpp"
@@ -58,6 +59,38 @@ TEST_CASE("a damaged file is the same as none") {
     games.set(desk, {{"Desktop", 1}});
     REQUIRE(games.save());
     CHECK(PcGames(path).get(desk).size() == 1);
+}
+
+TEST_CASE("the picture of each PC's user is kept until the PC is removed") {
+    const std::string path = freshFile("equinox_pc_pictures/pc-games.json");
+    fs::remove_all(emu::fromUtf8(path).parent_path());
+    const Host desk = pc("192.168.0.2", "aa:bb:cc:dd:ee:ff"), other = pc("192.168.0.3", "");
+    const std::string jpeg("\xFF\xD8\xFF\xE0\0 one", 9), png = "\x89PNG two";
+    PcGames games(path);
+    CHECK(games.picture(desk).empty());
+    for (const char* body : {"", "<root status_code=\"404\"/>"})
+        CHECK_FALSE(games.setPicture(desk, body));
+    CHECK(games.picture(desk).empty());
+
+    CHECK(games.setPicture(desk, jpeg));
+    CHECK_FALSE(games.setPicture(desk, jpeg));
+    CHECK(games.picture(other).empty());
+    CHECK(games.setPicture(other, png));
+    CHECK(PcGames(path).picture(pc("10.0.0.9", desk.mac)) == games.picture(desk));
+    std::ifstream file(emu::fromUtf8(games.picture(desk)), std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(file), {}) == jpeg);
+    file.close();
+
+    const Host edited = pc("192.168.0.4", "");
+    games.move(other, edited);
+    CHECK(games.picture(other).empty());
+    CHECK_FALSE(games.picture(edited).empty());
+    games.move(desk, pc("10.0.0.9", desk.mac));
+    CHECK_FALSE(games.picture(desk).empty());
+
+    games.forget(desk);
+    CHECK(games.picture(desk).empty());
+    CHECK_FALSE(games.picture(edited).empty());
 }
 
 TEST_CASE("PCs without a MAC do not share games") {

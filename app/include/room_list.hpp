@@ -57,7 +57,10 @@ class RoomList : public brls::Box {
     size_t total = 0, at = 0;
     float position = 0, speed = 0;
     float anchor = 372, textWidth = 480;
-    float lift = 0; // the rows above make room for a second title line
+    // A title too long for its line slides once to show the rest.
+    size_t slidRow = 0;
+    std::string slidTitle;
+    float slide = 0, rested = 0; // 1: at its end; seconds
     float panned = 0;
     bool compact = false;
     brls::Time lastFrame = 0;

@@ -531,6 +531,14 @@ int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out) {
     return ret;
 }
 
+int gs_user_picture(PSERVER_DATA server, Data* out) {
+    char url[4096];
+    snprintf(url, sizeof(url),
+             "https://%s:%u/solstice/user-picture?uniqueid=%s",
+             server->serverInfo.address, server->httpsPort, unique_id.c_str());
+    return http_request(url, out, HTTPRequestTimeoutMedium);
+}
+
 int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
                  bool sops, bool localaudio, int gamepad_mask,
                  VirtualDisplay virtualDisplay) {
