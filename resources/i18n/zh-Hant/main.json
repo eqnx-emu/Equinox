@@ -204,6 +204,24 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "安裝",
+        "installed": "已安裝",
+        "update": "更新至 {}",
+        "remove": "移除",
+        "removing": "正在移除…",
+        "remove_message": "移除 {}？遊戲檔案和存檔會保留在 SD 卡上。",
+        "remove_failed": "無法全部移除。請檢查 SD 卡。",
+        "ready": "可以直接遊玩。",
+        "needs": "需要你自己的 {} 檔案。",
+        "files": "將 {} 複製到 {}/",
+        "all_files": "將遊戲的所有檔案複製到 {}/",
+        "loading": "載入中…",
+        "offline": "Homebrew App Store 沒有回應。已安裝的移植遊戲仍可開啟。",
+        "unavailable": "目前不在 Homebrew App Store 中",
+        "bad_package": "Homebrew App Store 的套件已損毀或已下架。請稍後再試。"
+    },
     "emu": {
         "video": {
             "title": "Video",

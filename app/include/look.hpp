@@ -23,8 +23,8 @@ struct Colors {
     NVGcolor wall, letters, floor, ink;
 };
 
-// room: "pc", "hosts", "emulators", a console's slug, "favorites", "downloads",
-// "settings".
+// room: "pc", "hosts", "emulators", a console's slug, "ports", "favorites",
+// "downloads", "settings".
 Colors colorsOf(const std::string& room);
 
 // The room the user is in: the theme's colours become its own, so dialogs and

@@ -19,6 +19,7 @@
 #include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
+#include "ports_view.hpp"
 #else
 class DownloadsRefresh {};
 #endif
@@ -66,6 +67,9 @@ HomeView::HomeView() {
         const emu::Console* target = &console;
         consoles.rooms.push_back({console.slug, [this, target] { return makeConsole(*target); }, nullptr});
     }
+#endif
+#if defined(EQX_EMU_UI)
+    main.rooms.push_back({"ports", [] { return new PortsView(); }, nullptr});
 #endif
     main.rooms.push_back({"favorites",
                           [this] { return favorites = new FavoritesView(); },

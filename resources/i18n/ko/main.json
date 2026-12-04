@@ -204,6 +204,24 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "설치",
+        "installed": "설치됨",
+        "update": "{}(으)로 업데이트",
+        "remove": "제거",
+        "removing": "제거 중…",
+        "remove_message": "{}을(를) 제거할까요? 게임 파일과 세이브는 SD 카드에 남습니다.",
+        "remove_failed": "모두 제거하지 못했습니다. SD 카드를 확인하세요.",
+        "ready": "바로 플레이할 수 있습니다.",
+        "needs": "가지고 있는 {} 파일이 필요합니다.",
+        "files": "{}을(를) {}/에 복사하세요",
+        "all_files": "게임 파일을 모두 {}/에 복사하세요",
+        "loading": "불러오는 중…",
+        "offline": "Homebrew App Store가 응답하지 않았습니다. 설치된 포트는 계속 열 수 있습니다.",
+        "unavailable": "현재 Homebrew App Store에 없음",
+        "bad_package": "Homebrew App Store의 패키지가 손상되었거나 사라졌습니다. 나중에 다시 시도하세요."
+    },
     "emu": {
         "video": {
             "title": "Video",

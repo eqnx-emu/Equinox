@@ -432,6 +432,24 @@
         "change_filter": "Trocar filtro",
         "rom_gone": "não está no cartão SD"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "Instalar",
+        "installed": "Instalado",
+        "update": "Atualizar para {}",
+        "remove": "Remover",
+        "removing": "Removendo…",
+        "remove_message": "Remover {}? Os arquivos do jogo e os saves continuam no cartão SD.",
+        "remove_failed": "Não deu para remover tudo. Confira o cartão SD.",
+        "ready": "Pronto para jogar.",
+        "needs": "Precisa dos seus arquivos de {}.",
+        "files": "Copie {} para {}/",
+        "all_files": "Copie todos os arquivos do jogo para {}/",
+        "loading": "Carregando…",
+        "offline": "A Homebrew App Store não respondeu. Os ports instalados continuam abrindo.",
+        "unavailable": "Fora da Homebrew App Store no momento",
+        "bad_package": "O pacote da Homebrew App Store veio com defeito ou saiu do ar. Tente mais tarde."
+    },
     "emu": {
         "title": "Emuladores",
         "update_available": "Atualização disponível",

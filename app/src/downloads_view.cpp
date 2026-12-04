@@ -37,13 +37,15 @@ const char* kindKey(emu::DlKind kind) {
         return "app_update";
     case emu::DlKind::Media:
         return "media";
+    case emu::DlKind::Port:
+        return "port";
     }
     return "media";
 }
 
 // One task at a time: progress is its percent, not a count.
 bool singleTask(emu::DlKind kind) {
-    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate;
+    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate || kind == emu::DlKind::Port;
 }
 
 std::string groupKey(const emu::DlGroup& group) {
@@ -58,6 +60,8 @@ std::string kindName(const emu::DlGroup& group) {
 std::string sectionName(const emu::DlGroup& group) {
     if (group.kind == emu::DlKind::AppUpdate)
         return "title"_i18n;
+    if (const ports::Port* port = ports::find(group.group))
+        return port->title;
     const emu::Console* console = emu::findConsole(group.group);
     return console ? console->name : group.group;
 }
@@ -65,6 +69,8 @@ std::string sectionName(const emu::DlGroup& group) {
 std::string groupTitle(const emu::DlGroup& group) {
     if (group.kind == emu::DlKind::AppUpdate)
         return kindName(group);
+    if (group.kind == emu::DlKind::Port)
+        return sectionName(group);
     return brls::getStr("downloads/row", sectionName(group), kindName(group));
 }
 
@@ -170,6 +176,8 @@ void cancelGroup(const emu::DlGroup& group) {
         return;
     }
     service.cancelGroup(group.group, group.kind);
+    if (group.kind == emu::DlKind::Port && !service.active(emu::portId(group.group)))
+        ports::discard(group.group);
     // A runner keeps its .part across pauses. While the worker still runs
     // it, the runner removes it itself; the app update does the same in its
     // own listener.

@@ -22,9 +22,11 @@ struct JsonDeleter {
 };
 using JsonPtr = std::unique_ptr<json_t, JsonDeleter>;
 
-bool persists(DlKind kind) { return kind == DlKind::GameData || kind == DlKind::Media; }
+bool persists(DlKind kind) { return kind == DlKind::GameData || kind == DlKind::Media || kind == DlKind::Port; }
 
-const char* kindName(DlKind kind) { return kind == DlKind::Media ? "media" : "gamedata"; }
+const char* kindName(DlKind kind) {
+    return kind == DlKind::Media ? "media" : kind == DlKind::Port ? "port" : "gamedata";
+}
 
 const char* stateName(DlState state) {
     switch (state) {
@@ -69,6 +71,7 @@ bool parseTask(const json_t* item, DlTask& out) {
     const std::string kind = stringField(item, "kind");
     if (kind == "gamedata") out.kind = DlKind::GameData;
     else if (kind == "media") out.kind = DlKind::Media;
+    else if (kind == "port") out.kind = DlKind::Port;
     else return false;
 
     if (!parsePriority(stringField(item, "priority"), out.priority)) return false;
