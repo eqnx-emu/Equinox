@@ -6,15 +6,22 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <utility>
 
+namespace {
+std::string readAll(const std::string& path) {
+    std::ifstream file(emu::fromUtf8(path), std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+} // namespace
+
 PcGames::PcGames(std::string path) : path(std::move(path)) {
-    std::ifstream file(emu::fromUtf8(this->path), std::ios::binary);
-    const std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string body = readAll(this->path);
     json_t* root = json_loadb(body.data(), body.size(), 0, nullptr);
     const char* key;
     json_t* list;
@@ -54,17 +61,53 @@ bool PcGames::set(const Host& host, const std::vector<App>& next) {
 
 bool PcGames::forget(const Host& host) {
     std::lock_guard<std::mutex> lock(mutex);
+    std::error_code ec;
+    std::filesystem::remove(emu::fromUtf8(pictureFile(host)), ec);
     return games.erase(keyOf(host)) > 0;
 }
 
 bool PcGames::move(const Host& from, const Host& to) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (keyOf(from) != keyOf(to))
+        emu::replaceFile(pictureFile(from), pictureFile(to));
     auto node = games.extract(keyOf(from));
     if (node.empty())
         return false;
     node.key() = keyOf(to);
     games.insert_or_assign(node.key(), std::move(node.mapped()));
     return keyOf(from) != keyOf(to);
+}
+
+std::string PcGames::pictureFile(const Host& host) const {
+    std::string name = keyOf(host);
+    for (char& c : name)
+        if (!std::isalnum((unsigned char)c) && c != '.')
+            c = '_';
+    return emu::toUtf8(emu::fromUtf8(path).parent_path() / "pc-pictures" / name);
+}
+
+std::string PcGames::picture(const Host& host) const {
+    const std::string file = pictureFile(host);
+    std::error_code ec;
+    return std::filesystem::exists(emu::fromUtf8(file), ec) ? file : "";
+}
+
+bool PcGames::setPicture(const Host& host, const std::string& image) {
+    if (image.rfind("\xFF\xD8\xFF", 0) != 0 && image.rfind("\x89PNG", 0) != 0)
+        return false;
+    std::lock_guard<std::mutex> lock(mutex);
+    const std::string file = pictureFile(host), part = file + ".part";
+    if (readAll(file) == image)
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(emu::fromUtf8(file).parent_path(), ec);
+    std::ofstream out(emu::fromUtf8(part), std::ios::binary | std::ios::trunc);
+    out << image;
+    out.close();
+    if (!out.fail() && emu::replaceFile(part, file))
+        return true;
+    std::filesystem::remove(emu::fromUtf8(part), ec);
+    return false;
 }
 
 bool PcGames::save() {

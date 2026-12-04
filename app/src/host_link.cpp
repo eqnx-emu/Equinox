@@ -107,6 +107,14 @@ void HostLink::refresh() {
                 applyState(HostState::RUNNING);
             }
 
+            GameStreamClient::instance().user_picture(this->host, [this, self](const GSResult<Data>& result) {
+                if (self.expired() || !result.isSuccess())
+                    return;
+                const Data& image = result.value();
+                if (savedGames().setPicture(this->host, std::string((const char*)image.bytes(), image.size())))
+                    changed();
+            });
+
             // The app list gives the games, and the running one's name.
             GameStreamClient::instance().applist(
                 this->host, [this, self, generation, currentGame](
@@ -194,6 +202,8 @@ std::string HostLink::statusText() const {
 std::string HostLink::address() const {
     return GameStreamClient::instance().active_address(host);
 }
+
+std::string HostLink::picture() const { return savedGames().picture(host); }
 
 void HostLink::applyState(HostState newState) {
     state = newState;
