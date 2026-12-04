@@ -201,6 +201,24 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "Установить",
+        "installed": "Установлено",
+        "update": "Обновить до {}",
+        "remove": "Удалить",
+        "removing": "Удаление…",
+        "remove_message": "Удалить {}? Файлы игры и сохранения останутся на SD-карте.",
+        "remove_failed": "Не удалось удалить всё. Проверьте SD-карту.",
+        "ready": "Готово к игре.",
+        "needs": "Нужны ваши файлы игры {}.",
+        "files": "Скопируйте {} в {}/",
+        "all_files": "Скопируйте все файлы игры в {}/",
+        "loading": "Загрузка…",
+        "offline": "Homebrew App Store не отвечает. Установленные порты по-прежнему открываются.",
+        "unavailable": "Сейчас нет в Homebrew App Store",
+        "bad_package": "Пакет из Homebrew App Store повреждён или удалён. Попробуйте позже."
+    },
     "emu": {
         "video": {
             "title": "Video",

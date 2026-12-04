@@ -201,6 +201,24 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "ports": {
+        "title": "Ports",
+        "install": "Installieren",
+        "installed": "Installiert",
+        "update": "Auf {} aktualisieren",
+        "remove": "Entfernen",
+        "removing": "Wird entfernt…",
+        "remove_message": "{} entfernen? Die Spieldateien und Spielstände bleiben auf der SD-Karte.",
+        "remove_failed": "Es konnte nicht alles entfernt werden. Prüfe die SD-Karte.",
+        "ready": "Spielbereit.",
+        "needs": "Benötigt deine eigenen Dateien von {}.",
+        "files": "Kopiere {} nach {}/",
+        "all_files": "Kopiere alle Spieldateien nach {}/",
+        "loading": "Wird geladen…",
+        "offline": "Der Homebrew App Store hat nicht geantwortet. Installierte Ports lassen sich weiterhin öffnen.",
+        "unavailable": "Zurzeit nicht im Homebrew App Store",
+        "bad_package": "Das Paket aus dem Homebrew App Store ist beschädigt oder nicht mehr verfügbar. Versuche es später erneut."
+    },
     "emu": {
         "title": "Emulatoren",
         "video": {
