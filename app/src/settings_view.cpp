@@ -195,7 +195,8 @@ void SettingsView::video() {
 
     static const std::vector<int> rates{30, 40, 60, 120};
     choice("fps", "settings/fps"_i18n, {"30", "40", "60", "120"}, placeOf(rates, s.fps(), 2),
-           [](int i) { Settings::instance().set_fps(rates[i]); });
+           [](int i) { Settings::instance().set_fps(rates[i]); },
+           s.fps() > 60 ? "settings/fps_battery"_i18n : "");
 
     // Maps to frames_queue_size: 1 = no jitter reserve, 2 = one frame,
     // 3+ = two frames.
@@ -208,14 +209,16 @@ void SettingsView::video() {
     static const std::vector<int> heights{-1, 360, 480, 540, 720, 1080, 1440};
     choice("resolution", "settings/resolution"_i18n,
            {"settings/resolution_native"_i18n, "360p", "480p", "540p", "720p", "1080p", "1440p"},
-           placeOf(heights, s.resolution()), [](int i) { Settings::instance().set_resolution(heights[i]); });
+           placeOf(heights, s.resolution()), [](int i) { Settings::instance().set_resolution(heights[i]); },
+           s.resolution() > 720 ? "settings/resolution_battery"_i18n : "");
 
     static const std::vector<int> scales{50, 75, 100, 200};
     if (s.resolution() == -1)
         choice("scale", "settings/resolution_scale"_i18n, {"0.5x", "0.75x", "1.0x", "2.0x"},
                placeOf(scales, s.native_resolution_scale(), 2),
                [](int i) { Settings::instance().set_native_resolution_scale(scales[i]); },
-               about("resolution_scale"));
+               (s.native_resolution_scale() > 100 ? "settings/resolution_battery"_i18n + "\n\n" : "") +
+                   about("resolution_scale"));
 
     choice("virtual_display", "settings/virtual_display"_i18n,
            {"settings/virtual_display_default"_i18n, "hints/on"_i18n, "hints/off"_i18n}, s.virtual_display(),
