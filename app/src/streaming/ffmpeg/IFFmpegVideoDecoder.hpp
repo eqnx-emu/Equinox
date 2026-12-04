@@ -41,6 +41,8 @@ struct VideoDecodeStats {
     uint64_t session_received_bytes;
     uint64_t session_ms;
     float session_peak_bitrate_kbps;
+    float session_decoder_mhz; // 0 when the decoder has no clock to set
+    float session_decoder_top_percent; // frames at its highest clock
 
     uint64_t measurement_start_timestamp;
 };

@@ -215,6 +215,7 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
     m_video_decode_stats_progress = {};
     m_video_decode_stats_cache = {};
     m_session_start = 0;
+    m_decoder_clock = DecoderClock(redraw_rate);
 #if defined(_WIN32) && defined(USE_D3D11_RENDERER)
     ffmpeg::decoder::resetD3D11State(m_d3d11);
 #endif
@@ -486,6 +487,9 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
             const uint64_t decodeTime = LiGetMicroseconds() - before_decode;
             m_video_decode_stats_progress.current_decode_time += decodeTime;
+#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
+            ffmpeg::decoder::adjustDeko3DDecoderClock(m_decoder_context, m_decoder_clock, decodeTime);
+#endif
 
             // Also count the frame-to-frame delay if the decoder is delaying
             // frames until a subsequent frame is submitted.
@@ -541,6 +545,8 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                     (float)m_video_decode_stats_cache.current_received_bytes * 8.0f /
                     (float)windowMs;
                 m_video_decode_stats_cache.session_ms = now - m_session_start;
+                m_video_decode_stats_cache.session_decoder_mhz = m_decoder_clock.averageMhz();
+                m_video_decode_stats_cache.session_decoder_top_percent = m_decoder_clock.topPercent();
                 // The first frame after a pause closes a window of its own, a
                 // millisecond long: its bitrate means nothing.
                 if (windowMs >= 250)
