@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "{} FPS 时每帧的平均等待时间：",
         "fps": "FPS",
         "fps_battery": "超过 60 FPS 时，主机更耗电。",
         "guide_key": "向导键（立即按下）",

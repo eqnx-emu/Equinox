@@ -256,6 +256,7 @@
         "frame_pacing_balanced": "Equilibrado",
         "frame_pacing_latency": "Menor latência",
         "frame_pacing_smooth": "Mais suave",
+        "frame_pacing_wait": "Espera média de cada quadro, a {} FPS:",
         "fps": "FPS",
         "fps_battery": "Acima de 60 FPS, o console gasta mais bateria.",
         "guide_key": "Tecla Guia (Clique imediato)",

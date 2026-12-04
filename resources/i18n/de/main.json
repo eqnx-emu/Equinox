@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "Durchschnittliche Wartezeit pro Bild bei {} FPS:",
         "fps": "FPS",
         "fps_battery": "Über 60 FPS verbraucht die Konsole mehr Akku.",
         "guide_key": "Guide Taste (keine Verzögerung)",

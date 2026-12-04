@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "Attesa media di ogni fotogramma, a {} FPS:",
         "fps": "FPS",
         "fps_battery": "Oltre i 60 FPS la console consuma più batteria.",
         "guide_key": "Pulsante guida (Click Istantaneo)",

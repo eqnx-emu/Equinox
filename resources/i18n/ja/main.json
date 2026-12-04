@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "{} FPSでの1フレームの平均待ち時間:",
         "fps": "FPS",
         "fps_battery": "60 FPSを超えると、本体のバッテリー消費が増えます。",
         "guide_key": "ガイドキー (すぐにクリック)",

@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "{} FPS에서 프레임당 평균 대기 시간:",
         "fps": "FPS",
         "fps_battery": "60 FPS를 넘으면 본체의 배터리 소모가 늘어납니다.",
         "guide_key": "가이드 키 (즉시 클릭)",

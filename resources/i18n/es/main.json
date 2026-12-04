@@ -122,6 +122,7 @@
         "frame_pacing_balanced": "Equilibrado",
         "frame_pacing_latency": "Menor latencia",
         "frame_pacing_smooth": "Más fluido",
+        "frame_pacing_wait": "Espera media de cada fotograma, a {} FPS:",
         "fps": "FPS",
         "fps_battery": "Por encima de 60 FPS, la consola gasta más batería.",
         "guide_key": "Botón de Guía (Activación inmediata)",

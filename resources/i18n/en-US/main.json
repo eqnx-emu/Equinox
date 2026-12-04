@@ -256,6 +256,7 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "How long a frame waits on average, at {} FPS:",
         "fps": "FPS",
         "fps_battery": "Above 60 FPS, the console uses more battery.",
         "guide_key": "Guide key (clicks immediately)",

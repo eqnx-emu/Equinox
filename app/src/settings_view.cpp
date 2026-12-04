@@ -200,11 +200,17 @@ void SettingsView::video() {
 
     // Maps to frames_queue_size: 1 = no jitter reserve, 2 = one frame,
     // 3+ = two frames.
-    choice("frame_pacing", "settings/frame_pacing"_i18n,
-           {"settings/frame_pacing_latency"_i18n, "settings/frame_pacing_balanced"_i18n,
-            "settings/frame_pacing_smooth"_i18n},
-           std::clamp(s.frames_queue_size(), 1, 3) - 1,
-           [](int i) { Settings::instance().set_frames_queue_size(i + 1); }, about("frame_pacing"));
+    const std::vector<std::string> pacings{"settings/frame_pacing_latency"_i18n, "settings/frame_pacing_balanced"_i18n,
+                                           "settings/frame_pacing_smooth"_i18n};
+    // Average milliseconds in AVFrameQueue before a 60 Hz screen draws the
+    // frame, simulated for each of `rates`.
+    static const int waits[][3] = {{10, 60, 95}, {10, 45, 70}, {10, 30, 45}, {5, 30, 35}};
+    const int rate = placeOf(rates, s.fps(), 2);
+    std::string wait = brls::getStr("settings/frame_pacing_wait", rates[rate]);
+    for (int i = 0; i < 3; i++)
+        wait += "\n" + pacings[i] + ": " + std::to_string(waits[rate][i]) + " ms";
+    choice("frame_pacing", "settings/frame_pacing"_i18n, pacings, std::clamp(s.frames_queue_size(), 1, 3) - 1,
+           [](int i) { Settings::instance().set_frames_queue_size(i + 1); }, wait + "\n\n" + about("frame_pacing"));
 
     static const std::vector<int> heights{-1, 360, 480, 540, 720, 1080, 1440};
     choice("resolution", "settings/resolution"_i18n,
