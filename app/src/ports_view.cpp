@@ -230,7 +230,14 @@ RoomItem PortsView::itemOf(const ports::Port& port) {
     } else if (program != programs.end()) {
         item.row.value = updateWaiting(id) ? "emu/update_available"_i18n : "ports/installed"_i18n;
         item.hint = "home/open"_i18n;
-        item.pick = [path = program->second] { openProgram(path); };
+        item.pick = [this, id, path = program->second] {
+            if (onCard(ports::kCard + ("/" + path))) {
+                openProgram(path);
+                return;
+            }
+            programs.erase(id); // deleted since: it can be installed again
+            fill();
+        };
     } else if (package) {
         item.row.value = emuSizeText(package->download);
         item.hint = "ports/install"_i18n;
