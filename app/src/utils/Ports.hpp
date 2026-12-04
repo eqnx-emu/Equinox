@@ -20,7 +20,7 @@ constexpr const char* kCard = "sdmc:";
 constexpr const char* kCard = "equinox-data/card";
 #endif
 
-// A port that this app offers.
+// A port that this app offers: see PortList.cpp.
 struct Port {
     const char* id;  // "name" in the catalog
     const char* title;
@@ -36,11 +36,15 @@ struct Port {
 
 const std::vector<Port>& all();
 const Port* find(const std::string& id);
+// Those with anything of theirs in equinox/ports.
+std::vector<const Port*> known(const std::string& card = kCard);
 
 // What the catalog says about a port now.
 struct Package {
     std::string id, version, md5, program;
     uint64_t download = 0, unpacked = 0;  // bytes
+    std::string about;
+    uint64_t downloads = 0;  // how many times, by everyone
 };
 
 extern const char* const kCatalogUrl;

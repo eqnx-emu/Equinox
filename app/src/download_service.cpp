@@ -637,8 +637,8 @@ void DownloadService::removeOrphans() {
             ec.clear();
         }
     }
-    for (const ports::Port& port : ports::all())
-        if (const std::string part = ports::partPath(port.id); fs::exists(emu::fromUtf8(part), ec))
+    for (const ports::Port* port : ports::known())
+        if (const std::string part = ports::partPath(port->id); fs::exists(emu::fromUtf8(part), ec))
             found.push_back(part);
 
     std::vector<std::string> orphans;

@@ -9,6 +9,7 @@
 
 #include "HttpDownload.hpp"
 #include "download_service.hpp"
+#include "emu/Library.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emulators.hpp"
 #include "helper.hpp"
@@ -18,6 +19,7 @@
 #include <switch.h>
 #endif
 
+#include <algorithm>
 #include <filesystem>
 
 using namespace brls;
@@ -58,9 +60,8 @@ std::string whyFailed(emu::DlResult result) {
 } // namespace
 
 PortsView::PortsView() : refresher([this] { fill(); }) {
-    for (const ports::Port& port : ports::all())
-        if (auto record = ports::installed(port.id))
-            installed[port.id] = std::move(*record);
+    for (const ports::Port* port : ports::known())
+        readRecord(port->id);
     token = DownloadService::instance().subscribe([this](const DlEvent& event) {
         const std::string prefix = emu::portId("");
         if (event.id.rfind(prefix, 0) != 0)
@@ -69,13 +70,24 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
         if (event.state == emu::DlState::Failed)
             failures[id] = event.result;
         if (event.state == emu::DlState::Done && event.result == emu::DlResult::Done)
-            if (auto record = ports::installed(id))
-                installed[id] = std::move(*record);
+            readRecord(id);
     });
     registerAction("hosts/options"_i18n, BUTTON_X, [this](View*) {
         openOptions();
         return true;
     });
+    registerAction("library/list/hint_search"_i18n, BUTTON_BACK, [this](View*) {
+        openSearch();
+        return true;
+    });
+    const auto page = [this](int direction) {
+        return [this, direction](View*) {
+            turnPage(direction);
+            return true;
+        };
+    };
+    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
     onMove = [this] { setActionAvailable(BUTTON_X, changeable(selected())); };
     onSettled = [this] { loadImage(); };
     refresher.now();
@@ -83,6 +95,28 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
 }
 
 PortsView::~PortsView() { DownloadService::instance().unsubscribe(token); }
+
+void PortsView::readRecord(const std::string& id) {
+    const auto record = ports::installed(id);
+    if (!record)
+        return;
+    if (onCard(ports::kCard + ("/" + record->program)))
+        programs[id] = record->program;
+    installed[id] = *record;
+}
+
+void PortsView::openSearch() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token)
+                return;
+            query = text;
+            setItems({}); // from the first one found
+            fill();
+        },
+        "library/list/search"_i18n, "", 64, query, 0);
+}
 
 void PortsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style, FrameContext* ctx) {
     refresher.tick();
@@ -100,10 +134,15 @@ void PortsView::loadCatalog() {
         std::map<std::string, ports::Package> found;
         if (httpGetToString(ports::kCatalogUrl, body, kCatalogTimeout, error))
             found = ports::parseCatalog(body);
-        brls::sync([this, token, found = std::move(found)] {
+        std::map<std::string, std::string> there;
+        for (const auto& [id, package] : found)
+            if (onCard(ports::kCard + ("/" + package.program)))
+                there[id] = package.program;
+        brls::sync([this, token, found = std::move(found), there = std::move(there)] {
             if (!*token)
                 return;
             packages = found;
+            programs.insert(there.begin(), there.end());
             state = found.empty() ? Catalog::Offline : Catalog::Ready;
             fill();
             loadImage();
@@ -157,16 +196,9 @@ bool PortsView::changeable(const std::string& id) const {
     return installed.count(id) && !downloadOf(id) && !removing.count(id);
 }
 
-std::string PortsView::programOf(const std::string& id) const {
-    const auto record = installed.find(id);
-    const ports::Package* package = packageOf(id);
-    // Without a record the player put it there: it opens, and stays theirs.
-    const std::string program = record != installed.end() ? record->second.program : package ? package->program : "";
-    return !program.empty() && onCard(ports::kCard + ("/" + program)) ? program : "";
-}
-
 RoomItem PortsView::itemOf(const ports::Port& port) {
-    const std::string id = port.id, program = programOf(id);
+    const std::string id = port.id;
+    const auto program = programs.find(id);
     const ports::Package* package = packageOf(id);
     const emu::DlGroup* download = downloadOf(id);
     const auto service = [](void (DownloadService::*call)(const std::string&), const std::string& id) {
@@ -195,10 +227,10 @@ RoomItem PortsView::itemOf(const ports::Port& port) {
         item.row.value = "downloads/short/paused"_i18n;
         item.hint = "downloads/action/resume"_i18n;
         item.pick = service(&DownloadService::resume, id);
-    } else if (!program.empty()) {
+    } else if (program != programs.end()) {
         item.row.value = updateWaiting(id) ? "emu/update_available"_i18n : "ports/installed"_i18n;
         item.hint = "home/open"_i18n;
-        item.pick = [program] { openProgram(program); };
+        item.pick = [path = program->second] { openProgram(path); };
     } else if (package) {
         item.row.value = emuSizeText(package->download);
         item.hint = "ports/install"_i18n;
@@ -225,6 +257,8 @@ RoomItem PortsView::itemOf(const ports::Port& port) {
         info.facts = (version.empty() ? "" : version + "  ·  ") + port.license;
         if (!note.empty())
             info.text = note + "\n";
+        if (package && !package->about.empty())
+            info.text += package->about + "\n";
         if (!port.game) {
             info.text += "ports/ready"_i18n;
         } else {
@@ -240,7 +274,6 @@ RoomItem PortsView::itemOf(const ports::Port& port) {
 
 void PortsView::fill() {
     shown = DownloadService::instance().overview();
-    top = "Homebrew App Store";
     std::vector<RoomItem> rows;
     if (state != Catalog::Ready) {
         const bool loading = state == Catalog::Loading;
@@ -259,8 +292,26 @@ void PortsView::fill() {
         };
         rows.push_back(std::move(item));
     }
+
+    const std::string wanted = emu::foldForSearch(query);
+    std::vector<const ports::Port*> found;
     for (const ports::Port& port : ports::all())
-        rows.push_back(itemOf(port));
+        if (emu::foldForSearch(port.title).find(wanted) != std::string::npos)
+            found.push_back(&port);
+    // On the card first, then the most downloaded.
+    const auto rank = [this](const ports::Port* port) {
+        const ports::Package* package = packageOf(port->id);
+        return std::make_pair(programs.count(port->id), package ? package->downloads : 0);
+    };
+    std::stable_sort(found.begin(), found.end(),
+                     [&rank](const ports::Port* a, const ports::Port* b) { return rank(a) > rank(b); });
+    for (const ports::Port* port : found)
+        rows.push_back(itemOf(*port));
+    top = "Homebrew App Store  ·  " +
+          (query.empty()   ? brls::getStr("library/list/count_many", found.size())
+           : found.empty() ? brls::getStr("library/list/none", query)
+                           : "“" + query + "”  ·  " +
+                                 brls::getStr("library/list/count_filtered", found.size(), ports::all().size()));
     setItems(std::move(rows));
     onMove();
 }
@@ -293,10 +344,12 @@ void PortsView::remove(const ports::Port& port) {
                 if (!*token)
                     return;
                 removing.erase(id);
-                if (ok)
+                if (ok) {
                     installed.erase(id);
-                else
+                    programs.erase(id);
+                } else {
                     showError("ports/remove_failed"_i18n);
+                }
                 fill();
             });
         });

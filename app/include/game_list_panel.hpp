@@ -111,7 +111,6 @@ class GameListPanel : public brls::Box {
     void applyOrder(std::vector<size_t>* ready = nullptr);
     void applyBatch();
     void setCurrent(std::optional<size_t> next);
-    void turnPage(int direction);
     Batch batchState() const;
     std::string topLine() const;
     void setQuery(const std::string& text);

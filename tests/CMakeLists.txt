@@ -263,6 +263,7 @@ if(CURL_LIB)
     add_executable(test_ports
         test_ports.cpp
         "${MOONLIGHT_ROOT}/app/src/utils/Ports.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/PortList.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/HttpDownload.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ResumeState.cpp")

@@ -307,27 +307,23 @@ Error unpack(const Package& package, const Places& places, const std::function<b
 
 }  // namespace
 
-const std::vector<Port>& all() {
-    static const std::vector<Port> ports = {
-        {"2048", "2048", "MIT"},
-        {"Clanbomber", "ClanBomber", "GPLv2"},
-        {"OpenTTD", "OpenTTD", "GPLv2"},
-        {"PixelWheels", "Pixel Wheels", "GPLv3"},
-        {"Triplane_Turmoil", "Triplane Turmoil", "GPLv3"},
-        {"DevilutionX", "DevilutionX", "Unlicense", "Diablo", "diabdat.mpq", "switch/devilutionx-switch"},
-        {"fheroes2", "fheroes2", "GPLv2", "Heroes of Might and Magic II", "ANIM, DATA, MAPS, MUSIC",
-         "switch/fheroes2"},
-        {"gzdoom", "GZDoom", "GPLv3", "Doom", "doom.wad / doom2.wad", "switch/gzdoom/iwads",
-         "switch/gzdoom_launcher.nro"},
-        {"openrct2", "OpenRCT2", "GPLv3", "RollerCoaster Tycoon 2", "", "switch/openrct2/rct2"},
-    };
-    return ports;
-}
-
 const Port* find(const std::string& id) {
     for (const Port& port : all())
         if (id == port.id) return &port;
     return nullptr;
+}
+
+std::vector<const Port*> known(const std::string& card) {
+    std::set<std::string> names;
+    std::error_code ec;
+    for (fs::directory_iterator it(fromUtf8(card + "/equinox/ports"), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = toUtf8(it->path().filename());
+        names.insert(name.substr(0, name.find('.')));
+    }
+    std::vector<const Port*> found;
+    for (const Port& port : all())
+        if (names.count(port.id)) found.push_back(&port);
+    return found;
 }
 
 std::string imageUrl(const std::string& id) { return kServer + ("packages/" + id) + "/screen.png"; }
@@ -346,6 +342,8 @@ std::map<std::string, Package> parseCatalog(const std::string& json) {
         package.program.erase(0, package.program.find_first_not_of('/'));
         package.download = number(item, "filesize") << 10;
         package.unpacked = number(item, "extracted") << 10;
+        package.about = text(item, "description");
+        package.downloads = number(item, "app_dls");
         if (package.md5.size() == 32 && isProgram(package.program)) found[package.id] = package;
     }
     return found;
@@ -453,8 +451,8 @@ void discard(const std::string& id, const std::string& card) {
 }
 
 void recover(const std::string& card) {
-    for (const Port& port : all()) {
-        const Places places(card, port.id);
+    for (const Port* port : known(card)) {
+        const Places places(card, port->id);
         // The record is written last: with it, everything was unpacked.
         if (exists(places.nextRecord)) swap(places, card);
         else if (exists(places.staging)) eraseAll(places.staging);

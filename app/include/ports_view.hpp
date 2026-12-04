@@ -33,8 +33,12 @@ class PortsView : public RoomMenu {
     Catalog state = Catalog::Loading;
     std::map<std::string, ports::Package> packages;
     std::map<std::string, ports::Installed> installed;
+    // The program to open of each port on the card. One without a record was
+    // put there by the player: it opens, and stays theirs.
+    std::map<std::string, std::string> programs;
     std::map<std::string, emu::DlResult> failures; // why the last install stopped
     std::set<std::string> removing, imagesAsked;
+    std::string query;
     emu::DlOverview shown;
     int token = 0;
     DownloadsRefresh refresher;
@@ -42,13 +46,13 @@ class PortsView : public RoomMenu {
     void loadCatalog();
     void loadImage();
     void fill();
+    void openSearch();
+    void readRecord(const std::string& id);
     RoomItem itemOf(const ports::Port& port);
     const ports::Package* packageOf(const std::string& id) const;
     const emu::DlGroup* downloadOf(const std::string& id) const;
     bool updateWaiting(const std::string& id) const;
     bool changeable(const std::string& id) const;
-    // The program to open, or empty when the port is not on the card.
-    std::string programOf(const std::string& id) const;
     void install(const std::string& id);
     void remove(const ports::Port& port);
     void openOptions();

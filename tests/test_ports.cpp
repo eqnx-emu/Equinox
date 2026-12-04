@@ -5,9 +5,12 @@
 #include <archive_entry.h>
 #include <mbedtls/md.h>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 
 #include "Ports.hpp"
 
@@ -115,6 +118,18 @@ TEST_CASE("the catalog is cut down to the ports offered") {
     REQUIRE(back);
     CHECK(back->md5 == package.md5);
     CHECK(ports::parseCatalog("<html>").empty());
+}
+
+TEST_CASE("every port has files of its own on a card that ignores case") {
+    std::set<std::string> ids;
+    for (ports::Port port : ports::all()) {
+        std::string id = port.id;
+        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        CAPTURE(id);
+        CHECK(ids.insert(id).second);
+        CHECK(id.find_first_of("./") == std::string::npos);
+        CHECK((!port.game || ports::allowed(std::string(port.folder) + "/x")));
+    }
 }
 
 TEST_CASE("a port installs, updates and is removed without the player's files") {
