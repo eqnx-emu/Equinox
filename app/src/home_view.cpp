@@ -419,13 +419,13 @@ void HomeView::fillEmulators() {
         const emu::ConsolePaths paths = emu::pathsFor(console);
         const bool installed = Emulators::installed(console);
         const int count = installed ? emu::readRomCount(paths) : -1;
-        std::string state = !installed   ? "emu/not_installed"_i18n
-                            : count < 0  ? emuRunnerLine(console)
-                            : count == 1 ? "hosts/games_one"_i18n
-                                         : brls::getStr("hosts/games_count", count);
-        if (const std::string notice = Emulators::notice(console); installed && !notice.empty())
-            state += "  ·  " + notice;
-        rows.push_back({console.slug, {console.name, state}, "home/open"_i18n,
+        const std::string notice = Emulators::notice(console);
+        const std::string state = !installed        ? "emu/not_installed"_i18n
+                                  : !notice.empty() ? notice
+                                  : count < 0       ? emuRunnerLine(console)
+                                  : count == 1      ? "hosts/games_one"_i18n
+                                                    : brls::getStr("hosts/games_count", count);
+        rows.push_back({console.slug, {console.name, "", state, false, true}, "home/open"_i18n,
                         [this, target] { openConsole(*target, true); }, nullptr, [target, paths, installed, count] {
                             RoomInfo info;
                             if (count >= 0)
