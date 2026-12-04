@@ -205,6 +205,7 @@
         "favorites_one": "1 favorite"
     },
     "emu": {
+        "title": "Emuladores",
         "video": {
             "title": "Video",
             "size": "Size",

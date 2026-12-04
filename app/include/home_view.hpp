@@ -2,9 +2,10 @@
 //  home_view.hpp
 //  Equinox
 //
-//  The whole app as rooms side by side: the PC's games, one room per console,
-//  the favorites, the downloads and the settings. L and R walk between
-//  them; every paired PC is on the floor below the PC room.
+//  The whole app as rooms side by side: the PC's games, the emulators, the
+//  favorites, the downloads and the settings. L and R walk between them.
+//  Below the PC room is every paired PC; below the emulators, one room per
+//  console, side by side too.
 //
 
 #pragma once
@@ -58,38 +59,53 @@ class HomeView : public brls::Box {
         std::function<void()> again; // the user is back in it
         brls::View* page = nullptr;  // once visited
     };
-    std::vector<Room> rooms;
-    Room hosts;
+    struct Floor {
+        std::vector<Room> rooms;
+        // The camera. goal grows past the last room, which is next to the first.
+        int goal = 0;
+        float cam = 0, speed = 0;
+        std::vector<std::pair<float, float>> tabs; // from and to, on the screen
+
+        size_t at() const { return wrap(goal); }
+        size_t nearest() const;
+        size_t wrap(int place) const;
+        // How far a room is from the camera, in rooms.
+        float offset(size_t room) const;
+        void turnTo(size_t room);
+        size_t find(const std::string& id) const;
+    };
+    Floor main, hosts, consoles;
+    Floor* under = &hosts; // the one the camera goes down to
     PcShelf pcs;
     FavoritesView* favorites = nullptr;
+    RoomMenu* emulators = nullptr;
 
-    // The camera. goal grows past the last room, which is next to the first.
-    int goal = 0;
     bool below = false;
-    float cam = 0, camSpeed = 0, depth = 0, depthSpeed = 0;
+    float depth = 0, depthSpeed = 0;
     brls::Time lastFrame = 0;
     bool arrived = false, arriving = false;
 
-    std::vector<std::pair<float, float>> tabs; // from and to, on the screen
     std::unique_ptr<DownloadsRefresh> downloads;
     float downloadsProgress = -1; // none
     brls::AppletFrame* frame = nullptr;
     bool presenting = false, appeared = false;
 
-    size_t at() const;
-    Room& here() { return below ? hosts : rooms[at()]; }
-    // How far a room is from the camera, in rooms.
-    float offset(size_t room) const;
+    Floor& level() { return below ? *under : main; }
+    Room& here() { return level().rooms[level().at()]; }
     void move(int direction);
-    void go(size_t room, bool animate);
-    void setBelow(bool down);
+    void go(Floor& floor, size_t room, bool animate);
+    void goUp();
     void leave();
     void arrive();
     void showPage(Room& room);
     void removePage(Room& room);
     void placePage(Room& room, float offsetX, float offsetY, float alpha);
     void drawTop(NVGcontext* vg, float x, float y);
-    size_t find(const std::string& room) const;
+    void drawTabs(NVGcontext* vg, Floor& floor, float x, float base, float right);
+
+    void openConsole(const emu::Console& console, bool animate);
+    brls::View* makeEmulators();
+    void fillEmulators();
 
     // selectRom: file name of the game to land on.
     brls::View* makeConsole(const emu::Console& console, const std::string& selectRom = "");
