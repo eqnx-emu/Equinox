@@ -430,6 +430,7 @@
         "rom_gone": "não está no cartão SD"
     },
     "emu": {
+        "title": "Emuladores",
         "update_available": "Atualização disponível",
         "needs_newer_short": "Atualize o Equinox",
         "roms_folder": "ROMs em {}",

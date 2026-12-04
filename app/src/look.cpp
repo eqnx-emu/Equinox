@@ -41,6 +41,7 @@ struct Palette {
 constexpr Palette kPalettes[] = {
     {"pc", 0xd63a22, 0xe04e36, 0xb02c17, 0xffffff},
     {"hosts", 0xff9d42, 0xffad60, 0xe58125, 0x2d1100},
+    {"emulators", 0x7a2e8e, 0x8a3d9e, 0x5f206f, 0xffffff},
     {"snes", 0x4350d6, 0x525fe2, 0x323db3, 0xffffff},
     {"gba", 0xffc22b, 0xffcd50, 0xeba80c, 0x2a1a00},
     {"gbc", 0xff7aa8, 0xff8cb5, 0xee5f92, 0x33061a},
@@ -230,6 +231,7 @@ std::string wallName(const std::string& id) {
         return console->shortName;
     return painted(id == "pc"          ? "PC"
                    : id == "hosts"     ? "hosts/title"_i18n
+                   : id == "emulators" ? "emu/title"_i18n
                    : id == "favorites" ? "home/favorites"_i18n
                    : id == "downloads" ? "downloads/title"_i18n
                                        : "home/settings"_i18n);

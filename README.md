@@ -86,7 +86,7 @@ Equinox can also run games on the console itself:
 | Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
-1. Move to the console's screen with L and R and choose **Add**. Equinox downloads the
+1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the
    emulator to `sdmc:/equinox/emulators/<folder>/`.
 2. Copy your own game files to `sdmc:/equinox/roms/<folder>/`, loose or in folders up to
    three levels deep (one folder per game, or `Hacks/`, `USA/RPG/`).

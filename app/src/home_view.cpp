@@ -16,6 +16,7 @@
 #include "download_service.hpp"
 #include "downloads_view.hpp"
 #include "emu/EmuLauncher.hpp"
+#include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
 #else
@@ -56,22 +57,23 @@ HomeView::HomeView() {
     setHideHighlight(true);
     setHideClickAnimation(true);
 
-    rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
-    hosts = {"hosts", [this] { return new HostsView(pcs); }, nullptr};
+    main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
+    hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
+    main.rooms.push_back({"emulators", [this] { return makeEmulators(); }, [this] { fillEmulators(); }});
     for (const emu::Console& console : emu::consoles()) {
         const emu::Console* target = &console;
-        rooms.push_back({console.slug, [this, target] { return makeConsole(*target); }, nullptr});
+        consoles.rooms.push_back({console.slug, [this, target] { return makeConsole(*target); }, nullptr});
     }
 #endif
-    rooms.push_back({"favorites",
-                     [this] { return favorites = new FavoritesView(); },
-                     [this] {
-                         favorites->getDetails()->back();
-                         favorites->fill();
-                     }});
+    main.rooms.push_back({"favorites",
+                          [this] { return favorites = new FavoritesView(); },
+                          [this] {
+                              favorites->getDetails()->back();
+                              favorites->fill();
+                          }});
 #if defined(EQX_EMU_UI)
-    rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
+    main.rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
     downloads = std::make_unique<DownloadsRefresh>([this] {
         const emu::DlOverview overview = DownloadService::instance().overview();
         float running = 0;
@@ -81,12 +83,12 @@ HomeView::HomeView() {
         downloadsProgress = overview.active() > 0 ? overview.progress(running) : -1;
     });
 #endif
-    rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
+    main.rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
 
     pcs.onChanged = [this] {
-        if (auto* page = dynamic_cast<PcGamesView*>(rooms[0].page))
+        if (auto* page = dynamic_cast<PcGamesView*>(main.rooms[0].page))
             page->fill();
-        if (auto* page = dynamic_cast<HostsView*>(hosts.page))
+        if (auto* page = dynamic_cast<HostsView*>(hosts.rooms[0].page))
             page->fill();
     };
     pcs.rebuild();
@@ -104,7 +106,7 @@ HomeView::HomeView() {
         registerAction("", button, [](View*) { return true; }, true, true);
     registerAction("home/exit"_i18n, BUTTON_B, [this](View*) {
         if (below)
-            setBelow(false);
+            goUp();
         else
             confirmExit();
         return true;
@@ -124,11 +126,13 @@ HomeView::HomeView() {
     top->setWidth(look::kWidth);
     top->setHeight(kTopHeight);
     top->addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
-        if (status.state != GestureState::END || below)
+        Floor& floor = level();
+        const auto tabs = floor.tabs;
+        if (status.state != GestureState::END || tabs.empty())
             return;
         for (size_t i = 0; i < tabs.size(); i++)
             if (status.position.x >= tabs[i].first && status.position.x < tabs[i].second)
-                go(i, true);
+                go(floor, i, true);
         if (status.position.x < tabs.front().first)
             move(-1);
         else if (status.position.x >= tabs.back().second && status.position.x < tabs.back().second + kTabButton)
@@ -157,12 +161,14 @@ View* HomeView::create() { return new HomeView(); }
 
 // MARK: - Walking
 
-size_t HomeView::at() const {
+size_t HomeView::Floor::wrap(int place) const {
     const int count = (int)rooms.size();
-    return (size_t)((goal % count + count) % count);
+    return (size_t)((place % count + count) % count);
 }
 
-float HomeView::offset(size_t room) const {
+size_t HomeView::Floor::nearest() const { return wrap((int)std::lround(cam)); }
+
+float HomeView::Floor::offset(size_t room) const {
     const float count = (float)rooms.size();
     float away = std::fmod((float)room - cam, count);
     if (away > count / 2)
@@ -172,25 +178,7 @@ float HomeView::offset(size_t room) const {
     return away;
 }
 
-size_t HomeView::find(const std::string& id) const {
-    for (size_t i = 0; i < rooms.size(); i++)
-        if (rooms[i].id == id)
-            return i;
-    return 0;
-}
-
-void HomeView::move(int direction) {
-    if (below)
-        return;
-    leave();
-    goal += direction;
-    look::enter(here().id);
-}
-
-void HomeView::go(size_t room, bool animate) {
-    if (room == at() && !below)
-        return;
-    leave();
+void HomeView::Floor::turnTo(size_t room) {
     const int count = (int)rooms.size();
     int step = (int)room - (int)at();
     if (step > count / 2)
@@ -198,22 +186,48 @@ void HomeView::go(size_t room, bool animate) {
     if (step < -count / 2)
         step += count;
     goal += step;
-    below = false;
-    if (!animate) {
-        cam = (float)goal;
-        depth = 0;
-    }
-    look::enter(here().id);
-    updateActionHint(BUTTON_B, "home/exit"_i18n);
 }
 
-void HomeView::setBelow(bool down) {
-    if (below == down)
+size_t HomeView::Floor::find(const std::string& id) const {
+    for (size_t i = 0; i < rooms.size(); i++)
+        if (rooms[i].id == id)
+            return i;
+    return 0;
+}
+
+void HomeView::move(int direction) {
+    if (level().rooms.size() < 2)
         return;
     leave();
-    below = down;
+    level().goal += direction;
     look::enter(here().id);
-    updateActionHint(BUTTON_B, down ? "home/back"_i18n : "home/exit"_i18n);
+}
+
+void HomeView::go(Floor& floor, size_t room, bool animate) {
+    const bool sameFloor = &floor == &level();
+    if (sameFloor && room == floor.at())
+        return;
+    leave();
+    floor.turnTo(room);
+    below = &floor != &main;
+    if (below && under != &floor) {
+        under = &floor;
+        depth = 0;
+    }
+    if (below && !sameFloor)
+        floor.cam = (float)floor.goal;
+    if (!animate) {
+        main.cam = (float)main.goal;
+        depth = below ? 1 : 0;
+    }
+    look::enter(here().id);
+    updateActionHint(BUTTON_B, below ? "home/back"_i18n : "home/exit"_i18n);
+}
+
+void HomeView::goUp() {
+    if (under == &consoles && emulators)
+        emulators->select(here().id);
+    go(main, main.at(), true);
 }
 
 // Until the camera gets there, nothing else takes the buttons.
@@ -233,7 +247,7 @@ void HomeView::arrive() {
     if (Application::getCurrentFocus() == this)
         Application::giveFocus(room.page);
 #if defined(EQX_EMU_UI)
-    if (emu::findConsole(room.id))
+    if (room.id == "emulators" || emu::findConsole(room.id))
         Emulators::checkUpdates();
 #endif
 }
@@ -278,29 +292,43 @@ void HomeView::draw(NVGcontext* vg, float x, float y, float width, float height,
     const Time now = getCPUTimeUsec();
     const float dt = lastFrame ? std::min(0.05f, (now - lastFrame) / 1e6f) : 0;
     lastFrame = now;
-    look::spring(cam, camSpeed, (float)goal, 70, dt);
+    float left = 0;
+    for (Floor* floor : {&main, &hosts, &consoles}) {
+        look::spring(floor->cam, floor->speed, (float)floor->goal, 70, dt);
+        left += std::fabs(floor->cam - floor->goal);
+    }
     look::spring(depth, depthSpeed, below ? 1.0f : 0.0f, 60, dt);
-    const float left = std::fabs(cam - goal) + std::fabs(depth - (below ? 1 : 0));
+    left += std::fabs(depth - (below ? 1 : 0));
     if (left < 0.0015f) {
-        cam = (float)goal;
+        for (Floor* floor : {&main, &hosts, &consoles})
+            floor->cam = (float)floor->goal;
         depth = below ? 1 : 0;
     }
 
     // At rest the frame's own room is enough.
-    if (left >= 0.0015f) {
-        for (size_t i = 0; i < rooms.size(); i++) {
-            const float away = offset(i) * look::kWidth;
-            if (std::fabs(away) < look::kWidth && depth < 1)
-                look::drawRoom(vg, rooms[i].id, x + away, y - depth * look::kHeight, -away * 0.35f);
+    const auto drawFloor = [&](const Floor& floor, float up) {
+        for (size_t i = 0; i < floor.rooms.size(); i++) {
+            const float away = floor.offset(i) * look::kWidth;
+            if (std::fabs(away) < look::kWidth)
+                look::drawRoom(vg, floor.rooms[i].id, x + away, y + up, -away * 0.35f);
         }
+    };
+    if (left >= 0.0015f) {
+        if (depth < 1)
+            drawFloor(main, -depth * look::kHeight);
         if (depth > 0)
-            look::drawRoom(vg, hosts.id, x, y + (1 - depth) * look::kHeight);
+            drawFloor(*under, (1 - depth) * look::kHeight);
     }
-    for (size_t i = 0; i < rooms.size(); i++) {
-        const float away = offset(i);
-        placePage(rooms[i], away * look::kWidth, -depth * look::kHeight, 1 - (std::fabs(away) + depth) * 9);
-    }
-    placePage(hosts, 0, (1 - depth) * look::kHeight, 1 - (1 - depth) * 9);
+    const auto placeFloor = [this](Floor& floor, float down) {
+        for (size_t i = 0; i < floor.rooms.size(); i++) {
+            const float away = floor.offset(i);
+            placePage(floor.rooms[i], away * look::kWidth, down * look::kHeight,
+                      1 - (std::fabs(away) + std::fabs(down)) * 9);
+        }
+    };
+    placeFloor(main, -depth);
+    for (Floor* floor : {&hosts, &consoles})
+        placeFloor(*floor, floor == under ? 1 - depth : 1);
 
     if (!arrived && !arriving && left < 0.1f) {
         arriving = true;
@@ -318,39 +346,48 @@ void HomeView::drawTop(NVGcontext* vg, float x, float y) {
 #if defined(EQX_EMU_UI)
     downloads->tick();
 #endif
-    const size_t near = (size_t)(((int)std::lround(cam) % (int)rooms.size() + (int)rooms.size()) % (int)rooms.size());
-    const look::Colors colors = look::colorsOf(depth > 0.5f ? hosts.id : rooms[near].id);
-    const NVGcolor ink = colors.ink;
-    if (depth > 0)
-        look::text(vg, "hosts/title"_i18n, x + kSide, y + kTabBase + (1 - depth) * look::kHeight, kTabSize,
-                   look::titleFont(), a(look::colorsOf(hosts.id).ink));
+    const Floor& shown = depth > 0.5f ? *under : main;
     const std::string clock = clockText();
     const float clockWidth =
-        look::text(vg, clock, x + look::kWidth - kSide, y + kTabBase, 26, look::boldFont(), a(ink), NVG_ALIGN_RIGHT);
+        look::text(vg, clock, x + look::kWidth - kSide, y + kTabBase, 26, look::boldFont(),
+                   a(look::colorsOf(shown.rooms[shown.nearest()].id).ink), NVG_ALIGN_RIGHT);
+    const float right = look::kWidth - kSide - clockWidth - 20;
+    drawTabs(vg, main, x, y + kTabBase - depth * look::kHeight, right);
+    if (depth <= 0)
+        return;
+    const float base = y + kTabBase + (1 - depth) * look::kHeight;
+    if (under == &hosts)
+        look::text(vg, "hosts/title"_i18n, x + kSide, base, kTabSize, look::titleFont(),
+                   a(look::colorsOf("hosts").ink));
+    else
+        drawTabs(vg, *under, x, base, right);
+}
 
+void HomeView::drawTabs(NVGcontext* vg, Floor& floor, float x, float base, float right) {
+    const look::Colors colors = look::colorsOf(floor.rooms[floor.nearest()].id);
+    const NVGcolor ink = colors.ink;
     std::vector<std::string> names;
     float total = 0;
-    for (const Room& room : rooms) {
+    for (const Room& room : floor.rooms) {
         names.push_back(look::wallName(room.id));
         total += look::measure(vg, names.back(), kTabSize, look::titleFont()) + kTabGap;
     }
-    const float scale = std::min(1.0f, (look::kWidth - 2 * kSide - clockWidth - 20 - 2 * kTabButton) / total);
-    const float base = y + kTabBase - depth * look::kHeight;
+    const float scale = std::min(1.0f, (right - kSide - 2 * kTabButton) / total);
     float tx = x + kSide;
     drawButton(vg, buttonName(BUTTON_LB), tx, base - 30, kHintSquare, a(ink), a(colors.floor));
     tx += kTabButton;
-    tabs.clear();
-    for (size_t i = 0; i < rooms.size(); i++) {
-        const bool on = i == at();
+    floor.tabs.clear();
+    for (size_t i = 0; i < floor.rooms.size(); i++) {
+        const bool on = i == floor.at();
         const float w = look::text(vg, names[i], tx, base, kTabSize * scale, look::titleFont(),
                                    a(look::fade(ink, on ? 1 : 0.55f)));
         if (on)
             look::rect(vg, tx, base + 9, w, 5, a(ink));
-        if (rooms[i].id == "downloads" && downloadsProgress >= 0) {
+        if (floor.rooms[i].id == "downloads" && downloadsProgress >= 0) {
             look::rect(vg, tx, base + 18, w, 4, a(look::fade(ink, 0.3f)));
             look::rect(vg, tx, base + 18, w * downloadsProgress, 4, a(ink));
         }
-        tabs.emplace_back(tx - kTabGap * scale / 2, tx + w + kTabGap * scale / 2);
+        floor.tabs.emplace_back(tx - kTabGap * scale / 2, tx + w + kTabGap * scale / 2);
         tx += w + kTabGap * scale;
     }
     drawButton(vg, buttonName(BUTTON_RB), tx, base - 30, kHintSquare, a(ink), a(colors.floor));
@@ -365,10 +402,54 @@ View* HomeView::getDefaultFocus() {
 
 // MARK: - Rooms
 
+View* HomeView::makeEmulators() {
+    emulators = new RoomMenu();
+    fillEmulators();
+    emulators->select(consoles.rooms[consoles.at()].id);
+    return emulators;
+}
+
+void HomeView::fillEmulators() {
+#if defined(EQX_EMU_UI)
+    if (!emulators)
+        return;
+    std::vector<RoomItem> rows;
+    for (const emu::Console& console : emu::consoles()) {
+        const emu::Console* target = &console;
+        const emu::ConsolePaths paths = emu::pathsFor(console);
+        const bool installed = Emulators::installed(console);
+        const int count = installed ? emu::readRomCount(paths) : -1;
+        std::string state = !installed   ? "emu/not_installed"_i18n
+                            : count < 0  ? emuRunnerLine(console)
+                            : count == 1 ? "hosts/games_one"_i18n
+                                         : brls::getStr("hosts/games_count", count);
+        if (const std::string notice = Emulators::notice(console); installed && !notice.empty())
+            state += "  ·  " + notice;
+        rows.push_back({console.slug, {console.name, state}, "home/open"_i18n,
+                        [this, target] { openConsole(*target, true); }, nullptr, [target, paths, installed, count] {
+                            RoomInfo info;
+                            if (count >= 0)
+                                info.big = std::to_string(count);
+                            else
+                                info.placeholder = target->name;
+                            info.facts = installed ? emuRunnerLine(*target) : "emu/not_installed"_i18n;
+                            info.text = brls::getStr("emu/roms_folder", paths.roms);
+                            return info;
+                        }});
+    }
+    emulators->setItems(std::move(rows));
+#endif
+}
+
+void HomeView::openConsole(const emu::Console& console, bool animate) {
+    main.turnTo(main.find("emulators"));
+    go(consoles, consoles.find(console.slug), animate);
+}
+
 View* HomeView::makeConsole(const emu::Console& console, const std::string& selectRom) {
 #if defined(EQX_EMU_UI)
     const emu::Console* target = &console;
-    Room& room = rooms[find(console.slug)];
+    Room& room = consoles.rooms[consoles.find(console.slug)];
     if (!Emulators::installed(console)) {
         room.again = nullptr;
         auto* menu = new RoomMenu();
@@ -414,18 +495,18 @@ View* HomeView::makeConsole(const emu::Console& console, const std::string& sele
 
 void HomeView::emulatorChanged(const emu::Console& console, bool open) {
 #if defined(EQX_EMU_UI)
-    const size_t index = find(console.slug);
-    Room& room = rooms[index];
+    fillEmulators();
+    Room& room = consoles.rooms[consoles.find(console.slug)];
     auto* shelf = dynamic_cast<ConsoleShelfView*>(room.page);
     if (shelf)
         shelf->setNotice(Emulators::notice(console));
     if (room.page && (!shelf || !Emulators::installed(console))) {
         removePage(room);
-        if (index == at() && !below)
+        if (&room == &here())
             arrived = false;
     }
     if (open && !presenting)
-        go(index, true);
+        openConsole(console, true);
 #endif
 }
 
@@ -461,7 +542,7 @@ View* HomeView::makeSettings() {
                      }});
     auto* menu = new RoomMenu();
     menu->setItems(std::move(items));
-    rooms[find("settings")].again = [menu] { menu->refresh(); };
+    main.rooms[main.find("settings")].again = [menu] { menu->refresh(); };
     return menu;
 }
 
@@ -476,18 +557,18 @@ void HomeView::confirmExit() {
 
 void HomeView::openHosts() {
     if (instance)
-        instance->setBelow(true);
+        instance->go(instance->hosts, 0, true);
 }
 
 void HomeView::closeHosts() {
-    if (instance)
-        instance->setBelow(false);
+    if (instance && instance->below)
+        instance->goUp();
 }
 
 void HomeView::openFavorites(int hostIndex) {
     if (!instance)
         return;
-    instance->go(instance->find("favorites"), true);
+    instance->go(instance->main, instance->main.find("favorites"), true);
     instance->showPage(instance->here());
     instance->favorites->showHost(hostIndex);
 }
@@ -513,7 +594,7 @@ void HomeView::hostAdded() {
             return;
         instance->pcs.rebuild();
         instance->pcs.choose(Settings::instance().hosts().size() - 1);
-        instance->go(0, true);
+        instance->go(instance->main, 0, true);
     };
     if (instance->presenting && instance->frame)
         instance->frame->popContentView(show);
@@ -528,13 +609,13 @@ void HomeView::resumeConsole() {
     if (!console)
         return;
     if (token->origin == emu::Origin::Favorites) {
-        go(find("favorites"), false);
+        go(main, main.find("favorites"), false);
         showPage(here());
         favorites->resume(*token);
         return;
     }
     // Removed meanwhile: its room says so.
-    go(find(console->slug), false);
+    openConsole(*console, false);
     Room& room = here();
     removePage(room);
     if (Emulators::installed(*console)) {
