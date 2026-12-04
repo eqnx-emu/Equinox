@@ -254,7 +254,7 @@ RoomItem PortsView::itemOf(const ports::Port& port) {
         const std::string version = record != installed.end() ? record->second.version
                                     : package                 ? package->version
                                                               : "";
-        info.facts = (version.empty() ? "" : version + "  ·  ") + port.license;
+        info.facts = version + (version.empty() || !*port.license ? "" : "  ·  ") + port.license;
         if (!note.empty())
             info.text = note + "\n";
         if (package && !package->about.empty())
