@@ -9,6 +9,8 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 [Solstice](https://github.com/eqnx-emu/Solstice), and it also works with
 [Sunshine](https://github.com/LizardByte/Sunshine).
 
+![The PC screen of Equinox, with the games of a PC](site/assets/home.webp)
+
 > [!NOTE]
 > Equinox is an unofficial fork of [Moonlight-Switch](https://github.com/XITRIX/Moonlight-Switch)
 > by XITRIX, itself a port of the [Moonlight Game Streaming Project](https://github.com/moonlight-stream).
@@ -22,15 +24,16 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   is shown in a preview while the test runs.
 - **Recommended settings in one click.** After the test, Equinox suggests a bitrate,
   resolution and frame pacing based on the results and applies them.
-- **Home screen of your PCs.** Each paired host shows as a card with its status (online,
-  asleep, out of reach) and the game running on it, so you can resume straight away.
+- **Your PCs.** Each paired host shows its status (online, asleep, out of reach) and the game
+  running on it, so you can resume straight away.
 - **Solstice support.** Uses Solstice's speed test endpoint when the host offers it, and
   falls back cleanly on Sunshine.
 - **In-app updates.** Checks for new releases and installs them when Equinox runs as an NRO
   from the SD card.
-- **New look.** Dusk blue theme, sun amber accents and the Onest typeface.
+- **New look.** One screen, with its own color, for PC games, each console, favorites and
+  settings. L and R move between them.
 - **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
-  PlayStation games from the SD card, on the same home screen as your PCs. See [Retro games](#retro-games).
+  PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
 
@@ -83,11 +86,11 @@ Equinox can also run games on the console itself:
 | Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
-1. On the home screen, open the **Add** card and pick the console. Equinox downloads the
+1. Move to the console's screen with L and R and choose **Add**. Equinox downloads the
    emulator to `sdmc:/equinox/emulators/<folder>/`.
 2. Copy your own game files to `sdmc:/equinox/roms/<folder>/`, loose or in folders up to
    three levels deep (one folder per game, or `Hacks/`, `USA/RPG/`).
-3. Select the console's card to see your games. Covers are fetched on their own.
+3. Go back to the console's screen to see your games. Covers are fetched on their own.
 
 Saves and save states live in `sdmc:/equinox/saves/<folder>/` and
 `sdmc:/equinox/states/<folder>/`. Games can be added to Favorites like PC games. Removing the console keeps your games, saves
