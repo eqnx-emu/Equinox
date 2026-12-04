@@ -26,6 +26,7 @@ class DownloadsRefresh {};
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <fstream>
 
 using namespace brls;
 using namespace brls::literals;
@@ -428,7 +429,11 @@ void HomeView::fillEmulators() {
         rows.push_back({console.slug, {console.name, "", state, false, true}, "home/open"_i18n,
                         [this, target] { openConsole(*target, true); }, nullptr, [target, paths, installed, count] {
                             RoomInfo info;
-                            if (count >= 0)
+                            const std::string photo = BRLS_RESOURCES + ("img/consoles/" + target->slug) + ".png";
+                            info.cutOut = std::ifstream(photo).good();
+                            if (info.cutOut)
+                                info.cover = photo;
+                            else if (count >= 0)
                                 info.big = std::to_string(count);
                             else
                                 info.placeholder = target->name;

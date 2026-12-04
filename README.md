@@ -214,6 +214,11 @@ Equinox exists thanks to:
 - Console icons are from the RetroSystem theme of
   [libretro/retroarch-assets](https://github.com/libretro/retroarch-assets), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The photos of the consoles are by Evan-Amos, in the public domain, from Wikimedia Commons:
+  [Super Nintendo](https://commons.wikimedia.org/wiki/File:SNES-Mod1-Console-Set.jpg) (background removed for Equinox),
+  [Game Boy Advance](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png),
+  [Game Boy Color](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Color-FL.png) (modified by Gunnar.offel) and
+  [PlayStation](https://commons.wikimedia.org/wiki/File:PSX-Console-wController.png).
 
 The Switch deko3d upscaling path includes AMD FidelityFX Super Resolution 1.0 EASU and RCAS
 code translated from the MIT-licensed

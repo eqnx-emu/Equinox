@@ -18,6 +18,7 @@
 
 struct RoomInfo {
     std::string cover;               // a file, or empty
+    bool cutOut = false;             // the cover has no background: alone, on no card
     std::vector<std::string> shots;  // screenshots, one after the other
     bool pixels = false;             // keep the shots' pixels sharp
     std::string placeholder;         // on a plain card when there is no picture
@@ -63,7 +64,7 @@ class RoomDetails : public brls::View {
     std::function<void()> afterDive;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
-    void load(Picture& picture, const std::string& path, int flags);
+    void load(Picture& picture, const std::string& path, int flags, float width = 0);
     void drop(Picture& picture);
     void nextShot();
 };
