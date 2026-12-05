@@ -624,10 +624,12 @@ void SettingsView::away() {
         add("away", "settings/away/title"_i18n, doing, "settings/away/info"_i18n, nullptr, nullptr, -1, true);
     else
         toggle("away", "settings/away/title"_i18n, on, [](bool on) {
+            if (!tailscale::turn(on)) {
+                Application::notify("settings/away/busy"_i18n);
+                return;
+            }
             Settings::instance().set_away_from_home(on);
             Settings::instance().save();
-            if (!tailscale::turn(on))
-                Application::notify("settings/away/busy"_i18n);
         }, "settings/away/info"_i18n);
     if (!on)
         return;
