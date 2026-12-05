@@ -115,7 +115,7 @@
         "unknown_error": "The network search failed. Try again or enter the PC's IP address.",
         "stream_start_stage": "Could not start the stream: {} failed (error {})",
         "stream_start_ports": "Check that the PC firewall allows: {}",
-        "pc_other": "{}\n\nCheck that the PC is on with Solstice open, and try again.",
+        "pc_other": "{}\n\nTry again. If it keeps happening, restart Solstice on the PC.",
         "other_pc": "Another PC answered at {}. Check the address in Options > Edit connection.",
         "pc_unreachable": "Couldn't reach the PC. Check that it's on, Solstice is open, and it's on the same network as the Switch.",
         "wrong_pin": "The PIN didn't match. Try again and enter the PIN shown here in Solstice.",

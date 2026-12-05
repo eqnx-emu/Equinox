@@ -290,7 +290,7 @@ void HostsView::fill() {
         } else if (state == HostState::UNREACHABLE) {
             item.hint = "hosts/action_retry"_i18n;
             item.pick = [link] { link->refresh(); };
-        } else if (!link->isPaired()) {
+        } else if (link->online() && !link->isPaired()) {
             item.hint = "hosts/action_pair"_i18n;
             item.pick = [link] { AddHostTab::connectHost(link->getHost()); };
         } else {
@@ -339,7 +339,7 @@ void HostsView::openOptions() {
         add("hosts/action_wake"_i18n, [link] { link->wake(); });
     if (link->getState() == HostState::UNREACHABLE)
         add("hosts/action_retry"_i18n, [link] { link->refresh(); });
-    if (!link->isPaired())
+    if (link->online() && !link->isPaired())
         add("hosts/action_pair"_i18n, [link] { AddHostTab::connectHost(link->getHost()); });
     if (link->online() && link->isPaired()) {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
