@@ -83,7 +83,8 @@
         "unable": "No disponible",
         "wake_up_error": "No se pudo reanudar el servidor",
         "wake_up_message": "Reanudando",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Calidad de este PC"
     },
     "mapping_layout_editor": {
         "remove": "Eliminar diseño",
@@ -178,7 +179,12 @@
         "video_bitrate": "Video bitrate",
         "video_codec": "Códec de vídeo",
         "volume_amplification": "Utilizar amplificación de volumen",
-        "zero_threads": "0 (No usar threads)"
+        "zero_threads": "0 (No usar threads)",
+        "pc_title": "Calidad · {}",
+        "pc_own": "Ajustes propios",
+        "info": {
+            "pc_own": "Desactivado: este PC transmite con la resolución, los FPS y el bitrate de Ajustes > Vídeo. Activado: guarda los suyos, a partir de esos. La prueba de conexión los ajusta en el PC probado."
+        }
     },
     "streaming": {
         "bad_connection": "Mala conexión...",
@@ -246,5 +252,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Ajustes recomendados aplicados a {}"
     }
 }

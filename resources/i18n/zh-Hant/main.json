@@ -83,7 +83,8 @@
         "unable": "不可用",
         "wake_up_error": "無法喚醒主機",
         "wake_up_message": "發送喚醒請求",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "此電腦的畫質"
     },
     "mapping_layout_editor": {
         "remove": "移除佈局",
@@ -178,7 +179,12 @@
         "video_bitrate": "影片位元率",
         "video_codec": "影片解碼器",
         "volume_amplification": "允許放大音量",
-        "zero_threads": "0（不使用執行緒）"
+        "zero_threads": "0（不使用執行緒）",
+        "pc_title": "畫質 · {}",
+        "pc_own": "個別設定",
+        "info": {
+            "pc_own": "關閉：此電腦使用「設定 > 影像」中的解析度、幀率和位元率串流。開啟：以這些為起點，保存此電腦自己的值。連線測試會為所測試的電腦設定這些值。"
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -245,5 +251,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "已將建議設定套用到 {}"
     }
 }

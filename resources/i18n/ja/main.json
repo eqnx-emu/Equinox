@@ -83,7 +83,8 @@
         "unable": "できません",
         "wake_up_error": "ホストを起動することができませんでしたt",
         "wake_up_message": "起を送信する",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "このPCの画質"
     },
     "mapping_layout_editor": {
         "remove": "Remove layout",
@@ -178,7 +179,12 @@
         "video_bitrate": "ビデオビットレート",
         "video_codec": "ビデオコーデック",
         "volume_amplification": "ボリューム増幅を許可する",
-        "zero_threads": "0 (使用しないスレッド)"
+        "zero_threads": "0 (使用しないスレッド)",
+        "pc_title": "画質 · {}",
+        "pc_own": "個別設定",
+        "info": {
+            "pc_own": "オフ：このPCは「設定 > ビデオ」の解像度、FPS、ビットレートで配信します。オン：それを元に、このPC専用の値を保持します。接続テストはテストしたPCの値を設定します。"
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -245,5 +251,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "{} に推奨設定を適用しました"
     }
 }

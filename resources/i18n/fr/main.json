@@ -83,7 +83,8 @@
         "unable": "Injoignable",
         "wake_up_error": "L'hôte n'a pas pu être réveillé",
         "wake_up_message": "Réveil en cours...",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Qualité pour ce PC"
     },
     "mapping_layout_editor": {
         "remove": "Supprimer la configuration",
@@ -178,7 +179,12 @@
         "video_bitrate": "Débit vidéo",
         "video_codec": "Codec vidéo",
         "volume_amplification": "Amplification du volume",
-        "zero_threads": "0 (pas de threads)"
+        "zero_threads": "0 (pas de threads)",
+        "pc_title": "Qualité · {}",
+        "pc_own": "Réglages propres",
+        "info": {
+            "pc_own": "Désactivé : ce PC diffuse avec la résolution, les FPS et le débit de Paramètres > Vidéo. Activé : il garde les siens, à partir de ceux-ci. Le test de connexion les règle pour le PC testé."
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -246,5 +252,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Réglages recommandés appliqués à {}"
     }
 }

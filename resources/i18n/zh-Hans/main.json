@@ -83,7 +83,8 @@
         "unable": "不可用",
         "wake_up_error": "无法唤醒主机",
         "wake_up_message": "发送唤醒请求",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "此电脑的画质"
     },
     "mapping_layout_editor": {
         "remove": "移除布局",
@@ -178,7 +179,12 @@
         "video_bitrate": "视频码率",
         "video_codec": "视频解码器",
         "volume_amplification": "允许放大音量",
-        "zero_threads": "0（不使用线程）"
+        "zero_threads": "0（不使用线程）",
+        "pc_title": "画质 · {}",
+        "pc_own": "单独设置",
+        "info": {
+            "pc_own": "关闭：此电脑使用“设置 > 视频”中的分辨率、帧率和码率串流。开启：以这些为起点，保存此电脑自己的值。连接测试会为所测试的电脑设置这些值。"
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -245,5 +251,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "已将推荐设置应用到 {}"
     }
 }

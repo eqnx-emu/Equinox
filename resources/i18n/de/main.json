@@ -83,7 +83,8 @@
         "unable": "Nicht verfügbar",
         "wake_up_error": "Host konnte nicht geweckt werden",
         "wake_up_message": "Host wird geweckt",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Qualität für diesen PC"
     },
     "mapping_layout_editor": {
         "remove": "Layout entfernen",
@@ -178,7 +179,12 @@
         "video_bitrate": "Video Bitrate",
         "video_codec": "Video Codec",
         "volume_amplification": "Lautstärkeverstärkung zulassen",
-        "zero_threads": "0 (Keine Threads benutzen)"
+        "zero_threads": "0 (Keine Threads benutzen)",
+        "pc_title": "Qualität · {}",
+        "pc_own": "Eigene Einstellungen",
+        "info": {
+            "pc_own": "Aus: Dieser PC streamt mit Auflösung, FPS und Bitrate aus Einstellungen > Video. An: Er behält eigene Werte, ausgehend von diesen. Der Verbindungstest setzt sie für den getesteten PC."
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -246,5 +252,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Empfohlene Einstellungen für {} übernommen"
     }
 }
