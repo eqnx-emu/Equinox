@@ -153,9 +153,6 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         top = (stream ? "settings/more"_i18n : "home/settings"_i18n) + " / " + title;
         if (cut != std::string::npos)
             top += " / " + "settings/advanced"_i18n;
-        // The stream was set up with them.
-        if (stream && owner == "video")
-            top += " · " + "settings/next_game"_i18n;
     } else if (group == "more") {
         top = "settings/more"_i18n;
     }
@@ -192,7 +189,14 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
             return true;
         });
     }
-    onMove = [this] {
+    // The stream was set up with them, but the picture's adjustments change at once.
+    onMove = [this, path = top, waits = stream && owner == "video"] {
+        static const std::vector<std::string> live{"dithering", "dithering_strength", "upscaling", "rcas",
+                                                   "rcas_strength"};
+        if (waits)
+            top = std::find(live.begin(), live.end(), selected()) == live.end()
+                      ? path + " · " + "settings/next_game"_i18n
+                      : path;
         if (preview)
             preview->setAlpha(Settings::instance().show_metrics() && selected().rfind("metric", 0) == 0 ? 1 : 0);
 #ifdef EQX_TAILSCALE
