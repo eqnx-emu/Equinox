@@ -92,6 +92,10 @@ TEST_CASE("a PC without a whole stream choice has none") {
     CHECK_FALSE(stream_choice_from_json(partial.json));
     Settings wrong(R"({"resolution":"720","fps":60,"bitrate":10000})");
     CHECK_FALSE(stream_choice_from_json(wrong.json));
+    Settings zero(R"({"resolution":720,"fps":0,"bitrate":10000})");
+    CHECK_FALSE(stream_choice_from_json(zero.json));
+    Settings negative(R"({"resolution":-2,"fps":60,"bitrate":-1})");
+    CHECK_FALSE(stream_choice_from_json(negative.json));
     Settings native(R"({"resolution":-1,"fps":60,"bitrate":10000})");
     REQUIRE(stream_choice_from_json(native.json));
     CHECK(stream_choice_from_json(native.json)->resolution == -1);

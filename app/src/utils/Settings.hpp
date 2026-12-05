@@ -99,7 +99,7 @@ class Settings : public Singleton<Settings> {
     bool set_host_addresses(const Host& host, const std::string& address,
                             const std::string& remoteAddress);
     // The PC's own resolution, FPS and bitrate; none goes back to the global
-    // ones. Saves.
+    // ones. Like the other setters, it does not save.
     void set_host_stream(const Host& host, std::optional<StreamChoice> stream);
     [[nodiscard]] StreamChoice global_stream() const { return {m_resolution, m_fps, m_bitrate}; }
     // What a stream from the PC at `address` uses.

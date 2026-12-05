@@ -151,10 +151,8 @@ std::optional<StreamChoice> Settings::host_stream(const Host& host) const {
 }
 
 void Settings::set_host_stream(const Host& host, std::optional<StreamChoice> stream) {
-    if (Host* existing = find_host(m_hosts, host)) {
+    if (Host* existing = find_host(m_hosts, host))
         existing->stream = stream;
-        save();
-    }
 }
 
 bool Settings::set_host_addresses(const Host& host, const std::string& address,

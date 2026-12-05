@@ -45,8 +45,11 @@ inline std::optional<StreamChoice> stream_choice_from_json(const json_t* json) {
     const json_t* bitrate = json_object_get(json, "bitrate");
     if (!json_is_integer(resolution) || !json_is_integer(fps) || !json_is_integer(bitrate))
         return std::nullopt;
-    return StreamChoice{(int)json_integer_value(resolution), (int)json_integer_value(fps),
-                        (int)json_integer_value(bitrate)};
+    const StreamChoice choice{(int)json_integer_value(resolution), (int)json_integer_value(fps),
+                              (int)json_integer_value(bitrate)};
+    if ((choice.resolution != -1 && choice.resolution <= 0) || choice.fps <= 0 || choice.bitrate <= 0)
+        return std::nullopt;
+    return choice;
 }
 
 inline json_t* stream_choice_json(const StreamChoice& choice) {
