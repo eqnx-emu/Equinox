@@ -628,6 +628,12 @@ void HomeView::resumeConsole() {
         showPage(room);
         room.make = make;
     }
+    // Once the app runs: launching closes it.
+    if (token->play)
+        brls::sync([console, file = token->romFile] {
+            launchWhenCoversIdle(*console, emu::romEntryFor(emu::pathsFor(*console).roms, file), emu::Origin::Shelf,
+                                 -1, std::make_shared<bool>(true), [] {});
+        });
 #endif
 }
 

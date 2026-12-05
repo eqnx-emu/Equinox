@@ -39,6 +39,8 @@ struct ResumeToken {
     // No longer read: tokens written before Home had the filter of the Favorites room.
     int filter = -1;
     std::string romFile;
+    // From a shortcut on the HOME Menu: the game opens too. Not in the text.
+    bool play = false;
 };
 
 // "1|snes|shelf|-1|<romFile>"
@@ -61,7 +63,11 @@ std::optional<std::string> launchLine(const std::string& runner, const Console& 
                                       const std::string& returnTo, const std::string& token,
                                       const std::string& cover, const std::string& video);
 
-// Value after "--resume": tokens up to the next "--*" joined by single spaces.
-std::optional<std::string> resumeArg(int argc, const char* const* argv);
+// Value after the flag: tokens up to the next "--*" joined by single spaces.
+std::optional<std::string> resumeArg(int argc, const char* const* argv, const char* flag = "--resume");
+
+// What a shortcut on the HOME Menu passes to Equinox to play the game.
+inline constexpr const char* kPlayFlag = "--play";
+std::string shortcutArgs(const Console& console, const RomEntry& rom);
 
 }  // namespace emu

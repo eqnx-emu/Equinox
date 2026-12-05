@@ -7,6 +7,7 @@
 
 #include "PcGames.hpp"
 #include "add_host_tab.hpp"
+#include "forwarder_maker.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
 #include "options_sheet.hpp"
@@ -120,9 +121,8 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
             link->quitRunningApp();
         return true;
     });
-    registerAction("app_list/reload_app_list"_i18n, BUTTON_START, [this](View*) {
-        if (const auto link = this->shelf.current())
-            link->refresh();
+    registerAction("hosts/options"_i18n, BUTTON_START, [this](View*) {
+        openOptions();
         return true;
     });
     onMove = [this] {
@@ -162,7 +162,22 @@ void PcGamesView::applyActions() {
                                        : "app_list/star"_i18n);
     setActionAvailable(BUTTON_Y, app != nullptr);
     setActionAvailable(BUTTON_BACK, link && link->getState() == HostState::RUNNING);
-    setActionAvailable(BUTTON_START, link && link->online());
+    setActionAvailable(BUTTON_START, app || (link && link->online()));
+}
+
+void PcGamesView::openOptions() {
+    const auto link = shelf.current();
+    const AppInfo* app = game();
+    std::vector<OptionsSheet::Item> items;
+#if defined(EQX_EMU_UI)
+    if (app)
+        items.push_back({"forwarder/make"_i18n, [shortcut = shortcutTo(link->getHost(), App{app->name, app->app_id})] {
+                             makeShortcut(shortcut);
+                         }});
+#endif
+    if (link->online())
+        items.push_back({"app_list/reload_app_list"_i18n, [link] { link->refresh(); }});
+    OptionsSheet::open(app ? app->name : link->getHost().hostname, std::move(items));
 }
 
 void PcGamesView::fill() {

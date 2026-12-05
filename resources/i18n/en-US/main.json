@@ -117,10 +117,10 @@
         "stream_start_ports": "Check that the PC firewall allows: {}"
     },
     "forwarder": {
-        "install_failed": "Forwarder install failed\n0x{:X}",
-        "installed": "Forwarder installed",
-        "make": "Make forwarder",
-        "making": "Creating forwarder…"
+        "install_failed": "Could not create the shortcut\n0x{:X}",
+        "installed": "Shortcut created on the HOME Menu",
+        "make": "Create shortcut",
+        "making": "Creating the shortcut…"
     },
     "hints": {
         "back": "Back",

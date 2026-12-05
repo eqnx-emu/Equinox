@@ -53,6 +53,7 @@ class PortsView : public RoomMenu {
     const emu::DlGroup* downloadOf(const std::string& id) const;
     bool updateWaiting(const std::string& id) const;
     bool changeable(const std::string& id) const;
+    bool playable(const std::string& id) const;
     void install(const std::string& id);
     void remove(const ports::Port& port);
     void openOptions();

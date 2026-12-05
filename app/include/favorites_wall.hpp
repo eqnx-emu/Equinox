@@ -89,7 +89,6 @@ class FavoritesWall : public brls::Box {
     void pick();
     void play(Tile& tile);
     void unstar();
-    void makeShortcut();
 
     void loadCovers();
     void read(Tile& tile);

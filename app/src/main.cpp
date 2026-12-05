@@ -161,12 +161,18 @@ int main(int argc, char* argv[]) {
     emu::seedFakeConsole();
 #endif
 
-    // Back from a console game: the runner passes a resume token. The home
-    // screen opens straight on the console's shelf, without the splash.
+    // Back from a console game, the runner passes a resume token; a shortcut to
+    // one passes the same. The home screen opens straight on the console's
+    // shelf, without the splash.
     bool resuming = false;
 #if defined(PLATFORM_SWITCH)
-    if (auto arg = emu::resumeArg(argc, argv)) {
+    auto arg = emu::resumeArg(argc, argv);
+    const bool play = !arg;
+    if (play)
+        arg = emu::resumeArg(argc, argv, emu::kPlayFlag);
+    if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
+            token->play = play;
             emu::setPendingResume(*token);
             resuming = true;
         } else {

@@ -75,9 +75,10 @@ FavoritesWall::FavoritesWall(PcShelf& pcs) : pcs(pcs) {
         unstar();
         return true;
     });
-#if defined(PLATFORM_SWITCH)
+#if defined(EQX_EMU_UI)
     registerAction("forwarder/make"_i18n, BUTTON_X, [this](View*) {
-        makeShortcut();
+        const Tile& tile = *selected();
+        makeShortcut(tile.console ? shortcutTo(*tile.console, tile.rom) : shortcutTo(tile.host, App{tile.app.name, tile.app.app_id}));
         return true;
     });
 #endif
@@ -270,27 +271,6 @@ void FavoritesWall::unstar() {
     fill();
 }
 
-void FavoritesWall::makeShortcut() {
-#if defined(PLATFORM_SWITCH)
-    if (!selected() || selected()->from != Tile::From::Pc)
-        return;
-    const Host host = selected()->host;
-    const App app{selected()->app.name, selected()->app.app_id};
-    // Building and installing takes a few seconds: off the UI thread.
-    Dialog* loader = createLoadingDialog("forwarder/making"_i18n);
-    loader->open();
-    brls::async([host, app, loader] {
-        const int rc = makeForwarder(host, app, false);
-        brls::sync([rc, loader] {
-            loader->close([rc] {
-                showAlert(rc == EXIT_SUCCESS ? "forwarder/installed"_i18n
-                                             : brls::getStr("forwarder/install_failed", rc));
-            });
-        });
-    });
-#endif
-}
-
 // MARK: - Walking
 
 int FavoritesWall::rows() const { return ((int)tiles.size() + columns() - 1) / columns(); }
@@ -309,7 +289,7 @@ void FavoritesWall::applyActions() {
                                                                         : "emu/play"_i18n);
     setActionAvailable(BUTTON_A, !selected() || !selected()->gone || selected()->from == Tile::From::Switch);
     setActionAvailable(BUTTON_Y, selected());
-    setActionAvailable(BUTTON_X, selected() && selected()->from == Tile::From::Pc);
+    setActionAvailable(BUTTON_X, selected() && !selected()->gone && selected()->from != Tile::From::Switch);
     Application::getGlobalHintsUpdateEvent()->fire();
 }
 

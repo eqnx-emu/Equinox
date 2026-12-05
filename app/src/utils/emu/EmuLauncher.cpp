@@ -49,8 +49,7 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
         showError("emu/rom_missing"_i18n);
         return false;
     }
-    // Without the homebrew loader (e.g. started from a forwarder in
-    // application mode) there is nothing to chain the runner to.
+    // Without the homebrew loader there is nothing to chain the runner to.
     if (!envHasNextLoad()) {
         showError("emu/cannot_launch"_i18n);
         return false;

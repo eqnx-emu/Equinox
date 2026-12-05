@@ -117,10 +117,10 @@
         "stream_start_ports": "Confira se o firewall do PC libera: {}"
     },
     "forwarder": {
-        "install_failed": "Falha ao instalar o forwarder\n0x{:X}",
-        "installed": "Forwarder instalado",
-        "make": "Criar forwarder",
-        "making": "Criando forwarder…"
+        "install_failed": "Não foi possível criar o atalho\n0x{:X}",
+        "installed": "Atalho criado no menu HOME",
+        "make": "Criar atalho",
+        "making": "Criando o atalho…"
     },
     "hints": {
         "back": "Voltar",

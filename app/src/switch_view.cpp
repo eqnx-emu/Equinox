@@ -21,10 +21,15 @@ namespace {
 constexpr size_t kBatch = 8;
 constexpr long kClosingMs = 15000;
 
-// The forwarders Equinox makes are installed as games of the PC they open.
+// The publisher of a shortcut made by Equinox: see shortcutTo.
 bool isForwarder(const switchgames::Game& game) {
     if ((game.id >> 56) != 0x05)
         return false;
+    if (game.publisher == "Port")
+        return true;
+    for (const emu::Console& console : emu::consoles())
+        if (game.publisher == console.name)
+            return true;
     const auto& hosts = Settings::instance().hosts();
     return std::any_of(hosts.begin(), hosts.end(), [&game](const Host& host) {
         return game.publisher == (host.hostname.empty() ? "Moonlight" : host.hostname);

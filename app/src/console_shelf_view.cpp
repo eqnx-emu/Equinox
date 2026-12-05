@@ -15,6 +15,7 @@
 #include "emu/PathUtf8.hpp"
 #include "emu/SsCredentials.hpp"
 #include "emulators.hpp"
+#include "forwarder_maker.hpp"
 #include "game_data_queue.hpp"
 #include "game_list_panel.hpp"
 #include "helper.hpp"
@@ -851,6 +852,8 @@ void ConsoleShelfView::openMore() {
                              if (current)
                                  download(*current);
                          }});
+        items.push_back({"forwarder/make"_i18n,
+                         [this, rom = games[*current].rom] { makeShortcut(shortcutTo(consoleRef, rom)); }});
     }
     if (!games.empty()) {
         items.push_back({"library/list/hint_search"_i18n, [this] { listPanel->openSearch(); }});

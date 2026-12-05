@@ -110,7 +110,7 @@ covers and details are found by file name.
 ## Games on the Switch
 
 The **Switch** screen lists the games installed on the console and opens them, which closes Equinox.
-It changes nothing on the console. Press Y on a game to add it to Home. The forwarders Equinox makes are left out.
+It changes nothing on the console. Press Y on a game to add it to Home. The shortcuts Equinox makes are left out.
 
 ## Ports
 
@@ -121,14 +121,18 @@ Equinox does not provide those files. Removing a port keeps them, and your saves
 
 Each port keeps its author's license. Most ports return to the Homebrew Menu, not to Equinox.
 
-## Forwarders
+## Shortcuts on the HOME Menu
 
-Equinox can install a forwarder on the HOME Menu that starts a stream straight away. Add the
-game to Home with Y, select it there and press X (*Make forwarder*).
+Equinox can put a PC game, an emulator's game or a port on the Switch's HOME Menu, with its cover
+as the icon. Choose *Create shortcut* in the options of the game, in its room, or press X on it in
+Home. Making the same shortcut again replaces it.
 
-A forwarder passes these arguments to Equinox:
+Leaving a game of an emulator goes to Equinox, and leaving Equinox goes to the HOME Menu.
+A port is opened without Equinox.
+
+The shortcut of a PC game passes these arguments to Equinox:
 - `--ip`: IP address of the host
-- `--appid`: ID of the game, which must be a favorite (listed in `settings.json`)
+- `--appid`: ID of the game
 - `--appname`: the game's name, without spaces
 
 Example: `--ip=192.168.1.101 --appid=1233211234 --appname=Steam`

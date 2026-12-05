@@ -10,15 +10,17 @@
 
 #include <cstdlib>
 
-using namespace brls::literals;
-
-#ifdef __SWITCH__
-#include <Settings.hpp>
-
 #include "BoxArtManager.hpp"
-#include "Data.hpp"
+#include "helper.hpp"
 
-#include <string>
+#if defined(EQX_EMU_UI)
+#include "emu/CoverName.hpp"
+#include "emu/LaunchLine.hpp"
+#include "emu/Library.hpp"
+#include "look.hpp"
+#endif
+
+using namespace brls::literals;
 
 namespace {
 
@@ -61,10 +63,29 @@ std::string buildForwarderArgs(const Host& host, const App& app) {
 }
 
 } // namespace
+
+Shortcut shortcutTo(const Host& host, const App& app) {
+    return {app.name, host.hostname.empty() ? "Moonlight" : host.hostname, Settings::instance().launch_path(),
+            buildForwarderArgs(host, app), BoxArtManager::get_texture_path(host, app.app_id)};
+}
+
+#if defined(EQX_EMU_UI)
+Shortcut shortcutTo(const emu::Console& console, const emu::RomEntry& rom) {
+    const std::string name = emu::displayName(rom.title);
+    return {name.empty() ? rom.title : name, console.name, Settings::instance().launch_path(),
+            emu::shortcutArgs(console, rom), emu::coverPath(emu::pathsFor(console), rom.title),
+            look::colorsOf(console.slug).wall};
+}
+
+Shortcut shortcutTo(const ports::Port& port, const std::string& program) {
+    return {port.title, "Port", ports::kCard + ("/" + program), "", ports::imagePath(port.id),
+            look::colorsOf("ports").wall};
+}
 #endif
 
-
 #ifdef __SWITCH__
+
+#include "Data.hpp"
 
 #include <switch.h>
 
@@ -1307,7 +1328,7 @@ DecodedRgbaImage decodeRgbaImage(std::span<const u8> bytes) {
     return image;
 }
 
-void blendBadgePixel(std::vector<u8>& canvas, size_t canvas_offset, const std::vector<u8>& badge, size_t badge_offset) {
+void blendPixel(std::vector<u8>& canvas, size_t canvas_offset, const std::vector<u8>& badge, size_t badge_offset) {
     const int alpha = badge[badge_offset + 3];
     if (alpha == 0) {
         return;
@@ -1320,40 +1341,6 @@ void blendBadgePixel(std::vector<u8>& canvas, size_t canvas_offset, const std::v
         canvas[canvas_offset + channel] = static_cast<u8>((overlay * alpha + base * inverse_alpha) / 255);
     }
     canvas[canvas_offset + 3] = 255;
-}
-
-void overlayMoonlightBadge(std::vector<u8>& rgba, int width, int height) {
-    auto badge_bytes = readFileBytes("romfs:/img/moonlight_96.png");
-    if (badge_bytes.empty()) {
-        return;
-    }
-
-    auto badge = decodeRgbaImage(badge_bytes);
-    if (badge.rgba.empty()) {
-        return;
-    }
-
-    constexpr int badge_margin = 6;
-    const int target_size = std::min(width, height) / 4;
-    int badge_width = badge.width;
-    int badge_height = badge.height;
-    if (badge_width != target_size || badge_height != target_size) {
-        badge.rgba = resizeRgbaImage(badge.rgba, badge.width, badge.height, target_size, target_size);
-        badge.width = target_size;
-        badge.height = target_size;
-        badge_width = target_size;
-        badge_height = target_size;
-    }
-
-    const int dst_x = std::max(0, width - badge_width - badge_margin);
-    const int dst_y = badge_margin;
-    for (int y = 0; y < badge_height; y++) {
-        for (int x = 0; x < badge_width; x++) {
-            const size_t canvas_offset = ((dst_y + y) * width + (dst_x + x)) * 4;
-            const size_t badge_offset = (y * badge_width + x) * 4;
-            blendBadgePixel(rgba, canvas_offset, badge.rgba, badge_offset);
-        }
-    }
 }
 
 std::vector<u8> encodeJpeg(std::span<const u8> rgba, int width, int height) {
@@ -1374,43 +1361,36 @@ std::vector<u8> encodeJpeg(std::span<const u8> rgba, int width, int height) {
     return {};
 }
 
-std::vector<u8> normalizeForwarderIcon(std::span<const u8> bytes, bool add_moonlight_logo) {
-    auto image = decodeRgbaImage(bytes);
-    if (image.rgba.empty()) {
-        return {bytes.begin(), bytes.end()};
-    }
+std::vector<u8> fitOver(const DecodedRgbaImage& image, const NVGcolor& wall, int size) {
+    const double scale = static_cast<double>(size) / std::max(image.width, image.height);
+    const int width = std::max(1, static_cast<int>(image.width * scale));
+    const int height = std::max(1, static_cast<int>(image.height * scale));
+    const auto fitted = resizeRgbaImage(image.rgba, image.width, image.height, width, height);
 
-    if (image.width != 256 || image.height != 256) {
-        image.rgba = resizeRgbaImageCover(image.rgba, image.width, image.height, 256, 256);
-        image.width = 256;
-        image.height = 256;
+    std::vector<u8> canvas(size * size * 4);
+    for (size_t i = 0; i < canvas.size(); i++) {
+        canvas[i] = static_cast<u8>(wall.rgba[i % 4] * 255);
     }
-
-    if (add_moonlight_logo) {
-        overlayMoonlightBadge(image.rgba, image.width, image.height);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            blendPixel(canvas, (((size - height) / 2 + y) * size + (size - width) / 2 + x) * 4, fitted,
+                       (y * width + x) * 4);
+        }
     }
-
-    const auto jpeg = encodeJpeg(image.rgba, image.width, image.height);
-    if (!jpeg.empty()) {
-        return jpeg;
-    }
-
-    return {bytes.begin(), bytes.end()};
+    return canvas;
 }
 
-std::vector<u8> resolveForwarderIcon(const Host& host, const App& app,
-                                     bool add_moonlight_logo) {
-    auto icon = readFileBytes(BoxArtManager::get_texture_path(host, app.app_id));
-    if (!icon.empty()) {
-        return normalizeForwarderIcon(icon, add_moonlight_logo);
+std::vector<u8> iconOf(const Shortcut& shortcut) {
+    constexpr int size = 256;
+    const auto cover = decodeRgbaImage(readFileBytes(shortcut.cover));
+    if (!cover.rgba.empty()) {
+        return encodeJpeg(shortcut.wall ? fitOver(cover, *shortcut.wall, size)
+                                        : resizeRgbaImageCover(cover.rgba, cover.width, cover.height, size, size),
+                          size, size);
     }
-
-    icon = readFileBytes("romfs:/forwarder/control/icon_AmericanEnglish.dat");
-    if (!icon.empty()) {
-        return normalizeForwarderIcon(icon, false);
-    }
-
-    return {};
+    const auto icon = decodeRgbaImage(readFileBytes("romfs:/forwarder/control/icon_AmericanEnglish.dat"));
+    return icon.rgba.empty() ? std::vector<u8>{}
+                             : encodeJpeg(resizeRgbaImageCover(icon.rgba, icon.width, icon.height, size, size), size, size);
 }
 
 NacpStruct getBaseNacp() {
@@ -1422,13 +1402,13 @@ NacpStruct getBaseNacp() {
     return nacp;
 }
 
-Result installForwarder(const Host& host, const App& app, bool add_moonlight_logo) {
-    const std::string nro_path = formatNroPathForForwarder(Settings::instance().launch_path());
+Result installForwarder(const Shortcut& shortcut) {
+    const std::string nro_path = formatNroPathForForwarder(shortcut.program);
     if (nro_path.empty()) {
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     }
 
-    const auto icon = resolveForwarderIcon(host, app, add_moonlight_logo);
+    const auto icon = iconOf(shortcut);
     if (icon.empty()) {
         return MAKERESULT(Module_Libnx, LibnxError_NotFound);
     }
@@ -1464,7 +1444,7 @@ Result installForwarder(const Host& host, const App& app, bool add_moonlight_log
         return rc;
     }
 
-    std::string args = buildForwarderArgs(host, app);
+    std::string args = shortcut.args;
     if (args.empty()) {
         args = nro_path;
     } else {
@@ -1485,7 +1465,10 @@ Result installForwarder(const Host& host, const App& app, bool add_moonlight_log
 
     FileEntries program_romfs;
     addFileEntry(program_romfs, "/nextArgv", args.data(), args.length());
-    addFileEntry(program_romfs, "/nextNroPath", nro_path.data(), nro_path.length());
+    // Only the arguments take the quotes of a path with spaces.
+    std::string next_nro_path = nro_path;
+    std::erase(next_nro_path, '"');
+    addFileEntry(program_romfs, "/nextNroPath", next_nro_path.data(), next_nro_path.length());
 
     FileEntries logo;
 
@@ -1496,8 +1479,8 @@ Result installForwarder(const Host& host, const App& app, bool add_moonlight_log
 
     NacpStruct nacp = getBaseNacp();
     NacpPatch nacp_patch{
-        .name = app.name,
-        .author = host.hostname.empty() ? "Moonlight" : host.hostname,
+        .name = shortcut.name,
+        .author = shortcut.author,
         .tid = tid,
     };
     patchNacp(nacp, nacp_patch);
@@ -1607,17 +1590,23 @@ Result installForwarder(const Host& host, const App& app, bool add_moonlight_log
 
 } // namespace
 
-int makeForwarder(const Host& host, const App& app, bool add_moonlight_logo) {
-    return static_cast<int>(installForwarder(host, app, add_moonlight_logo));
-}
-
-#else
-
-int makeForwarder(const Host& host, const App& app, bool add_moonlight_logo) {
-    (void)host;
-    (void)app;
-    (void)add_moonlight_logo;
-    return EXIT_FAILURE;
-}
-
 #endif
+
+void makeShortcut(const Shortcut& shortcut) {
+    // Building and installing takes a few seconds: off the UI thread.
+    brls::Dialog* loader = createLoadingDialog("forwarder/making"_i18n);
+    loader->open();
+    brls::async([shortcut, loader] {
+#ifdef __SWITCH__
+        const int rc = static_cast<int>(installForwarder(shortcut));
+#else
+        const int rc = EXIT_FAILURE;
+#endif
+        brls::sync([rc, loader] {
+            loader->close([rc] {
+                showAlert(rc == EXIT_SUCCESS ? "forwarder/installed"_i18n
+                                             : brls::getStr("forwarder/install_failed", rc));
+            });
+        });
+    });
+}
