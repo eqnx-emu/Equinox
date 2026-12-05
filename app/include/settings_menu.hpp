@@ -39,6 +39,8 @@ class SettingsMenu : public RoomMenu {
                 const std::string& info = "");
     void amount(const std::string& key, const std::string& title, const Amount& now, std::function<void(int)> set,
                 const std::string& info = "");
+    // The titles of the rows `more` adds, without adding them.
+    std::vector<std::string> titlesOf(const std::function<void()>& more);
 
   private:
     std::vector<RoomItem> rows;

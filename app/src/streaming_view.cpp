@@ -35,6 +35,15 @@
 using namespace brls;
 using namespace brls::literals;
 
+namespace {
+// Closes the `count` activities on top, one after the other, then runs `then`.
+void popActivities(size_t count, std::function<void()> then) {
+    if (count == 0)
+        return then();
+    Application::popActivity(TransitionAnimation::FADE, [count, then] { popActivities(count - 1, then); });
+}
+} // namespace
+
 
 void setBottomBarStatus(const char *value) {
 #if defined(__SDL2__) || defined(__SDL3__)
@@ -618,12 +627,10 @@ void StreamingView::terminate(bool terminateApp) {
     for (int i = 0; i < controllersCount; i++)
         Application::getPlatform()->getInputManager()->sendRumble(i, 0, 0);
 
-    bool hasOverlays =
-        Application::getActivitiesStack().back() != this->getParentActivity();
-    this->dismiss([this, hasOverlays] {
-        if (hasOverlays)
-            this->dismiss();
-    });
+    // Its menus first, however many are open, then the game.
+    const std::vector<Activity*> stack = Application::getActivitiesStack();
+    const auto own = std::find(stack.begin(), stack.end(), getParentActivity());
+    popActivities(own == stack.end() ? 0 : stack.end() - own - 1, [this] { dismiss(); });
 }
 
 void StreamingView::handleInput() {

@@ -23,7 +23,8 @@ class QrView;
 
 class SettingsView : public SettingsMenu {
   public:
-    // group: one of groups().
+    // group: one of groups(), or one's "<group>_advanced" rows. With a stream
+    // also "stream", the game's menu, and "more", the groups from it.
     // stream: the game being played, for what can change meanwhile.
     explicit SettingsView(const std::string& group, StreamingView* stream = nullptr);
     // One PC's own resolution, FPS and bitrate.
@@ -47,15 +48,25 @@ class SettingsView : public SettingsMenu {
 
     void build() override;
     void video();
+    void videoAdvanced();
     void audio();
     void controls();
+    void deadZones();
     void shortcuts();
     void input();
+    void screen();
+    void accounts();
     void system();
     void image();
     void feel();
     void playing();
+    void more();
     void pcStream();
+
+    // A screen of its own: beside the game while one streams.
+    void open(const std::string& next);
+    // A row that opens `next`, which has the rows `rows` adds.
+    void advanced(const std::string& next, const std::function<void()>& rows);
 
     void text(const std::string& key, const std::string& title, const std::string& value, const std::string& now,
               std::function<void(const std::string&)> set, const std::string& info);
