@@ -278,6 +278,7 @@
         },
         "debug_mode": "Debug mode",
         "debug_mark": "Mark this moment",
+        "hold_late_frame": "Show late frames (test)",
         "debug_marked": "Moment marked in the debug log",
         "decoder_threads": "Decoder Threads",
         "frame_pacing": "Frame pacing",

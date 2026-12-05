@@ -3,6 +3,7 @@
 #include "Singleton.hpp"
 #include <chrono>
 #include <functional>
+#include "FrameWaits.hpp"
 #include "Settings.hpp"
 #include "ShownFrames.hpp"
 #include <mutex>
@@ -19,11 +20,14 @@ public:
 
     bool push(AVFrame* item);
     bool pushTransferred(AVFrame* item);
-    AVFrame* pop(bool* consumed = nullptr);
+    // arrived: when a new frame shown came out of the decoder.
+    AVFrame* pop(bool* consumed = nullptr,
+                 std::chrono::steady_clock::time_point* arrived = nullptr);
     AVFrame* acquireWriteFrame();
     void recycleWriteFrame(AVFrame*& frame);
     void configure(size_t queueLimit, int streamFps,
                    bool transferOwnershipEnabled);
+    void setHoldLate(bool hold);
     static size_t capacityFor(size_t configuredQueueSize);
 
     [[nodiscard]] size_t size() const;
@@ -50,8 +54,12 @@ private:
     void recordArrivalLocked(std::chrono::steady_clock::time_point now);
     void resetArrivalRateEstimatorLocked();
     void trimToPlayoutWindowLocked();
+    AVFrame* takeFrontLocked();
     size_t limit = 0;
     std::queue<AVFrame*> queue;
+    std::queue<std::chrono::steady_clock::time_point> arrivals;  // one per queued frame
+    bool holdLate = true;
+    size_t behindDraws = 0;
     std::queue<AVFrame*> freeQueue;
     AVFrame* bufferFrame = nullptr;
     bool transferOwnership = false;
@@ -96,8 +104,12 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
 
     void get(const std::function<void(AVFrame*)>& fn) {
         bool fresh = false;
-        auto frame = m_frame_queue.pop(&fresh);
-        shownFrames.drawn(fresh, std::chrono::steady_clock::now());
+        std::chrono::steady_clock::time_point arrived;
+        auto frame = m_frame_queue.pop(&fresh, &arrived);
+        const auto now = std::chrono::steady_clock::now();
+        shownFrames.drawn(fresh, now);
+        if (fresh)
+            frameWaits.add(now - arrived);
 
         if (frame) {
             fn(frame);
@@ -115,7 +127,10 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     void prepare(int streamFps, bool transferOwnership = false) {
         m_frame_queue.configure(Settings::instance().frames_queue_size(),
                                 streamFps, transferOwnership);
+        m_frame_queue.setHoldLate(Settings::instance().hold_late_frame());
     }
+
+    void setHoldLate(bool hold) { m_frame_queue.setHoldLate(hold); }
 
     void cleanup() {
         m_frame_queue.cleanup();
@@ -139,8 +154,10 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     // UI thread.
     [[nodiscard]] size_t getShownFrameStat() const { return shownFrames.count; }
     std::chrono::nanoseconds takeLongestGap() { return shownFrames.takeLongestGap(std::chrono::steady_clock::now()); }
+    std::optional<FrameWaits::Summary> takeWaits() { return frameWaits.take(); }
 
   private:
     AVFrameQueue m_frame_queue;
     ShownFrames shownFrames;
+    FrameWaits frameWaits;
 };

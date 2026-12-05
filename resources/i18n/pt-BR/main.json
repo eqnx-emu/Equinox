@@ -278,6 +278,7 @@
         },
         "debug_mode": "Modo debug",
         "debug_mark": "Marcar este momento",
+        "hold_late_frame": "Mostrar quadro atrasado (teste)",
         "debug_marked": "Momento marcado no log de debug",
         "decoder_threads": "Threads do decodificador",
         "frame_pacing": "Ritmo de quadros",

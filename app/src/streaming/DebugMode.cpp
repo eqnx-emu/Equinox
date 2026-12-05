@@ -321,9 +321,12 @@ std::string DebugMode::sample(int64_t nowMs) {
             .num("recv_ms", s->recv_ms, 2)
             .num("dec_ms", s->dec_ms, 2)
             .num("queue_ms", s->queue_ms, 2)
+            .num("wait_ms_avg", s->wait_ms_avg, 2)
+            .num("wait_ms_p95", s->wait_ms_p95, 2)
             .num("render_ms", s->render_ms, 2)
             .num("total_ms", s->total_ms)
             .flag("poor", s->poor)
+            .flag("hold_late", s->hold_late)
             .whole("idr", (int64_t)grewBy(s->idr, before.idr));
         if (lastStream && s->poor != lastStream->poor)
             event(s->poor ? "poor_on" : "poor_off");

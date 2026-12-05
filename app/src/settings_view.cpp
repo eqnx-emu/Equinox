@@ -7,6 +7,7 @@
 #include "DebugMode.hpp"
 
 #include "Settings.hpp"
+#include "AVFrameHolder.hpp"
 #include "StreamCapacity.hpp"
 #include "Updater.hpp"
 #include "UpscalingSupport.hpp"
@@ -620,9 +621,15 @@ void SettingsView::playing() {
         leave([game] { Application::pushActivity(new Activity(new StreamingInputOverlay(game))); }), nullptr);
     add("disconnect", "streaming/disconnect"_i18n, "", "", leave([game] { game->terminate(false); }), nullptr);
     add("terminate", "streaming/terminate"_i18n, "", "", leave([game] { game->terminate(true); }), nullptr);
-    if (DebugMode::instance().on())
+    if (DebugMode::instance().on()) {
         add("debug_mark", "settings/debug_mark"_i18n, "", "", leave([] { DebugMode::instance().mark(); }),
             nullptr);
+        if (s.frames_queue_size() <= 1)
+            toggle("hold_late", "settings/hold_late_frame"_i18n, s.hold_late_frame(), [](bool on) {
+                Settings::instance().set_hold_late_frame(on);
+                AVFrameHolder::instance().setHoldLate(on);
+            });
+    }
 
     const int loudest = s.get_volume_amplification() ? 500 : 100;
     amount("volume", "streaming/volume"_i18n, {s.get_volume(), 0, loudest, 5, std::to_string(s.get_volume()) + "%"},

@@ -301,6 +301,11 @@ class Settings : public Singleton<Settings> {
     void set_debug_mode(bool on) { m_debug_mode = on; }
     [[nodiscard]] bool debug_mode() const { return m_debug_mode; }
 
+    // Lowest latency pacing: show a late frame instead of dropping it, for at
+    // most a few draws. Only offered in debug mode, to compare the two.
+    void set_hold_late_frame(bool on) { m_hold_late_frame = on; }
+    [[nodiscard]] bool hold_late_frame() const { return m_hold_late_frame; }
+
     // Compact FPS / latency / bitrate / loss readout over the stream.
     void set_show_metrics(bool show) { m_show_metrics = show; }
     [[nodiscard]] bool show_metrics() const { return m_show_metrics; }
@@ -430,6 +435,7 @@ class Settings : public Singleton<Settings> {
     bool m_play_audio = false;
     bool m_write_log = false;
     bool m_debug_mode = false;
+    bool m_hold_late_frame = true;
     bool m_show_metrics = false;
     int m_metrics_mask = 15;
     int m_metrics_position = 2; // top right

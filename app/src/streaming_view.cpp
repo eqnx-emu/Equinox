@@ -815,6 +815,12 @@ void StreamingView::postDebug() {
     float parts[2];
     s.total_ms = estimatedLatencyMs(parts);
     s.queue_ms = parts[1];
+    if (const auto waits = AVFrameHolder::instance().takeWaits()) {
+        s.wait_ms_avg = waits->avg;
+        s.wait_ms_p95 = waits->p95;
+    }
+    if (AVFrameHolder::instance().getFrameQueueTargetDepth() == 0)
+        s.hold_late = Settings::instance().hold_late_frame();
     s.render_ms = rs.rendering_time;
     s.poor = session->connection_status_is_poor();
     DebugMode::instance().post(s);
