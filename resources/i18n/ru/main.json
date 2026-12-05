@@ -223,6 +223,16 @@
         "bad_package": "Пакет из Homebrew App Store повреждён или удалён. Попробуйте позже."
     },
     "emu": {
+        "update_all": "Обновить эмуляторы",
+        "update_looking": "Поиск…",
+        "update_running": "Загрузка",
+        "update_one": "Обновлений: 1",
+        "update_many": "Обновлений: {}",
+        "update_loading": "Загрузка: {}",
+        "update_none": "Всё обновлено",
+        "update_silent": "Нет ответа: {}",
+        "update_old": "Обновите Equinox, чтобы получить: {}",
+        "update_failed": "Не удалось обновить: {}",
         "video": {
             "title": "Video",
             "size": "Size",

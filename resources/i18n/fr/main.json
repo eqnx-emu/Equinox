@@ -223,6 +223,16 @@
         "bad_package": "Le paquet de l’Homebrew App Store est endommagé ou n’existe plus. Réessayez plus tard."
     },
     "emu": {
+        "update_all": "Mettre à jour les émulateurs",
+        "update_looking": "Recherche…",
+        "update_running": "Téléchargement",
+        "update_one": "1 mise à jour",
+        "update_many": "{} mises à jour",
+        "update_loading": "Téléchargement : {}",
+        "update_none": "Tout est à jour",
+        "update_silent": "Pas de réponse pour : {}",
+        "update_old": "Mettez Equinox à jour pour recevoir : {}",
+        "update_failed": "Échec de la mise à jour : {}",
         "title": "Émulateurs",
         "video": {
             "title": "Video",

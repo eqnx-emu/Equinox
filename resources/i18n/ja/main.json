@@ -223,6 +223,16 @@
         "bad_package": "Homebrew App Storeのパッケージが壊れているか、なくなっています。後でもう一度お試しください。"
     },
     "emu": {
+        "update_all": "エミュレータを更新",
+        "update_looking": "確認中…",
+        "update_running": "ダウンロード中",
+        "update_one": "更新1件",
+        "update_many": "更新{}件",
+        "update_loading": "ダウンロード中：{}",
+        "update_none": "すべて最新です",
+        "update_silent": "応答がありません：{}",
+        "update_old": "Equinoxの更新が必要です：{}",
+        "update_failed": "更新できませんでした：{}",
         "video": {
             "title": "Video",
             "size": "Size",

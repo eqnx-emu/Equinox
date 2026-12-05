@@ -451,6 +451,16 @@
         "bad_package": "The Homebrew App Store's package is damaged or gone. Try again later."
     },
     "emu": {
+        "update_all": "Update emulators",
+        "update_looking": "Looking…",
+        "update_running": "Downloading",
+        "update_one": "1 update",
+        "update_many": "{} updates",
+        "update_loading": "Downloading: {}",
+        "update_none": "Every emulator is up to date",
+        "update_silent": "No answer about: {}",
+        "update_old": "Update Equinox to get: {}",
+        "update_failed": "Could not update: {}",
         "title": "Emulators",
         "update_available": "Update available",
         "needs_newer_short": "Update Equinox",

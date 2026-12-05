@@ -36,6 +36,7 @@ namespace {
 constexpr float kSide = 64, kTabBase = 66, kTabSize = 36, kTabGap = 30, kTopHeight = 92;
 constexpr float kTabButton = kHintSquare + kTabGap; // L and R, around the tabs
 constexpr float kSwipe = 90;
+constexpr float kEmulatorsUp = 56; // the last row shows too
 
 bool isInside(View* view, View* ancestor) {
     for (View* v = view; v; v = v->hasParent() ? v->getParent() : nullptr)
@@ -409,6 +410,7 @@ View* HomeView::getDefaultFocus() {
 
 View* HomeView::makeEmulators() {
     emulators = new RoomMenu();
+    emulators->raise(kEmulatorsUp);
     fillEmulators();
     emulators->select(consoles.rooms[consoles.at()].id);
     return emulators;
@@ -445,6 +447,24 @@ void HomeView::fillEmulators() {
                             info.text = brls::getStr("emu/roms_folder", paths.roms);
                             return info;
                         }});
+    }
+    const auto& all = emu::consoles();
+    if (std::any_of(all.begin(), all.end(), Emulators::installed)) {
+        RoomItem item;
+        item.key = "update";
+        item.row = {"emu/update_all"_i18n, "", Emulators::updateAllState(), false, true};
+        item.pick = [] { Emulators::updateAll(); };
+        item.info = [] {
+            RoomInfo info;
+            for (const emu::Console& console : emu::consoles()) {
+                if (!Emulators::installed(console))
+                    continue;
+                const std::string notice = Emulators::notice(console);
+                info.text += emuRunnerLine(console) + (notice.empty() ? "" : "  ·  " + notice) + "\n";
+            }
+            return info;
+        };
+        rows.push_back(std::move(item));
     }
     emulators->setItems(std::move(rows));
 #endif

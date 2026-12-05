@@ -451,6 +451,16 @@
         "bad_package": "O pacote da Homebrew App Store veio com defeito ou saiu do ar. Tente mais tarde."
     },
     "emu": {
+        "update_all": "Atualizar emuladores",
+        "update_looking": "Procurando…",
+        "update_running": "Baixando",
+        "update_one": "1 atualização",
+        "update_many": "{} atualizações",
+        "update_loading": "Baixando: {}",
+        "update_none": "Tudo atualizado",
+        "update_silent": "Sem resposta sobre: {}",
+        "update_old": "Atualize o Equinox para receber: {}",
+        "update_failed": "Não deu para atualizar: {}",
         "title": "Emuladores",
         "update_available": "Atualização disponível",
         "needs_newer_short": "Atualize o Equinox",

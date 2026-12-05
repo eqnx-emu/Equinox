@@ -223,6 +223,16 @@
         "bad_package": "Il pacchetto dell’Homebrew App Store è danneggiato o non è più disponibile. Riprova più tardi."
     },
     "emu": {
+        "update_all": "Aggiorna emulatori",
+        "update_looking": "Ricerca…",
+        "update_running": "Download in corso",
+        "update_one": "1 aggiornamento",
+        "update_many": "{} aggiornamenti",
+        "update_loading": "Download in corso: {}",
+        "update_none": "È tutto aggiornato",
+        "update_silent": "Nessuna risposta per: {}",
+        "update_old": "Aggiorna Equinox per ricevere: {}",
+        "update_failed": "Aggiornamento non riuscito: {}",
         "title": "Emulatori",
         "video": {
             "title": "Video",

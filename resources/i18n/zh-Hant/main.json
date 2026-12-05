@@ -223,6 +223,16 @@
         "bad_package": "Homebrew App Store 的套件已損毀或已下架。請稍後再試。"
     },
     "emu": {
+        "update_all": "更新模擬器",
+        "update_looking": "正在尋找…",
+        "update_running": "正在下載",
+        "update_one": "1 個更新",
+        "update_many": "{} 個更新",
+        "update_loading": "正在下載：{}",
+        "update_none": "全部為最新版本",
+        "update_silent": "沒有回應：{}",
+        "update_old": "請更新 Equinox 以取得：{}",
+        "update_failed": "無法更新：{}",
         "video": {
             "title": "Video",
             "size": "Size",
