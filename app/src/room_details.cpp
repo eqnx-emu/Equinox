@@ -93,7 +93,7 @@ void RoomDetails::drop(Picture& picture) {
     picture.texture = 0;
 }
 
-void RoomDetails::load(Picture& picture, const std::string& path, int flags) {
+void RoomDetails::load(Picture& picture, const std::string& path, int flags, float width) {
     if (path == picture.path)
         return;
     picture.path = path;
@@ -102,7 +102,7 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags) {
         drop(picture);
         return;
     }
-    const int minW = (int)(kShotWidth * Application::windowScale);
+    const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
     async([token, target, ticket = picture.ticket, wanted, path, minW, flags] {
@@ -138,7 +138,7 @@ void RoomDetails::show(const RoomInfo& next, bool fresh) {
         drop(cover);
     if (fresh && !sameShots)
         drop(shot);
-    load(cover, info.cover, 0);
+    load(cover, info.cover, 0, info.cutOut ? kRight - kLeft : 0);
     load(shot, info.shots.empty() ? "" : info.shots[std::min(shotAt, info.shots.size() - 1)],
          info.pixels ? NVG_IMAGE_NEAREST : 0);
 }
@@ -223,7 +223,12 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         const bool hasShot = !info.shots.empty() && shot.texture > 0;
         const bool hasCover = !info.cover.empty() && cover.texture > 0;
         // The cover first: the picture that grows is the screenshot.
-        if (hasCover) {
+        if (hasCover && info.cutOut) {
+            const float k = std::min((kRight - kLeft) / cover.width, (kBottom - kTop) / cover.height);
+            const float w = cover.width * k, h = cover.height * k;
+            fill(vg, cover.texture, cover.width, cover.height,
+                 {(kLeft + kRight - w) / 2 + slide, (kTop + kBottom - h) / 2, w, h}, getAlpha() * in);
+        } else if (hasCover) {
             const float boxW = hasShot ? kCoverWidth : 420, boxH = hasShot ? kCoverHeight : kBottom - kTop;
             const float k = std::min(boxW / cover.width, boxH / cover.height);
             picture(cover, {kLeft - slide, kBottom - cover.height * k, cover.width * k, cover.height * k});

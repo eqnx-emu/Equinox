@@ -122,7 +122,9 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "{} FPS 時每個畫面的平均等待時間：",
         "fps": "FPS",
+        "fps_battery": "超過 60 FPS 時，主機更耗電。",
         "guide_key": "嚮導鍵（立即按下）",
         "guide_key_buttons": "按鍵組合",
         "guide_key_setup_message": "按下想使用的按鍵來配置嚮導鍵：\n\n",
@@ -154,6 +156,7 @@
         "quality": "串流質量 (更高的質量需要CPU超頻)",
         "request_hdr": "Request HDR Video",
         "resolution": "解析度",
+        "resolution_battery": "掌機模式下，超過 720p 會更耗電。",
         "resolution_native": "原生",
         "resolution_scale": "縮放",
         "image_adjustments": "影像調整",
@@ -200,6 +203,24 @@
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "安裝",
+        "installed": "已安裝",
+        "update": "更新至 {}",
+        "remove": "移除",
+        "removing": "正在移除…",
+        "remove_message": "移除 {}？遊戲檔案和存檔會保留在 SD 卡上。",
+        "remove_failed": "無法全部移除。請檢查 SD 卡。",
+        "ready": "可以直接遊玩。",
+        "needs": "需要你自己的 {} 檔案。",
+        "files": "將 {} 複製到 {}/",
+        "all_files": "將遊戲的所有檔案複製到 {}/",
+        "loading": "載入中…",
+        "offline": "Homebrew App Store 沒有回應。已安裝的移植遊戲仍可開啟。",
+        "unavailable": "目前不在 Homebrew App Store 中",
+        "bad_package": "Homebrew App Store 的套件已損毀或已下架。請稍後再試。"
     },
     "emu": {
         "video": {

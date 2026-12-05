@@ -46,6 +46,7 @@ constexpr auto kIdleForever = std::chrono::hours(1);
 constexpr long kCoverTimeout = 20;
 constexpr const char* kCoverPrefix = "cover:";
 constexpr const char* kRunnerPrefix = "runner:";
+constexpr const char* kPortPrefix = "port:";
 
 int64_t wallClock() { return static_cast<int64_t>(std::time(nullptr)); }
 
@@ -166,6 +167,21 @@ DlTask runnerTask(const Console& console, const Manifest& manifest) {
     return task;
 }
 
+std::string portId(const std::string& id) { return kPortPrefix + id; }
+
+DlTask portTask(const ports::Package& package) {
+    DlTask task;
+    task.id = portId(package.id);
+    task.kind = DlKind::Port;
+    task.priority = DlPriority::Interactive;
+    task.skipWait = true;
+    task.group = package.id;
+    task.hosts = {kHostHbAppStore};
+    task.resumable = true;
+    task.params = ports::toJson(package);
+    return task;
+}
+
 }  // namespace emu
 
 DownloadService& DownloadService::instance() {
@@ -200,6 +216,9 @@ void DownloadService::start() {
     };
     runners_[emu::DlKind::Runner] = [this](const emu::DlTask& task, DlContext& context) {
         return runRunner(task, context);
+    };
+    runners_[emu::DlKind::Port] = [this](const emu::DlTask& task, DlContext& context) {
+        return runPort(task, context);
     };
     started_ = true;
     thread_ = std::thread([this] { worker(); });
@@ -618,6 +637,9 @@ void DownloadService::removeOrphans() {
             ec.clear();
         }
     }
+    for (const ports::Port* port : ports::known())
+        if (const std::string part = ports::partPath(port->id); fs::exists(emu::fromUtf8(part), ec))
+            found.push_back(part);
 
     std::vector<std::string> orphans;
     {
@@ -636,6 +658,7 @@ void DownloadService::worker() {
     std::error_code ec;
     fs::create_directories(emu::fromUtf8(kQueueFile).parent_path(), ec);
     removeOrphans();
+    ports::recover();
 
     std::unique_lock<std::mutex> lock(mutex_);
     while (!quitting_) {
@@ -934,6 +957,25 @@ emu::DlResult DownloadService::runRunner(const emu::DlTask& task, DlContext& con
             return emu::retryable(status) ? emu::DlResult::Transient : emu::DlResult::Invalid;
         case emu::RunnerError::Disk: return emu::DlResult::Disk;
         case emu::RunnerError::Cancelled: return emu::DlResult::Cancelled;
+        default: return emu::DlResult::Invalid;
+    }
+}
+
+emu::DlResult DownloadService::runPort(const emu::DlTask& task, DlContext& context) {
+    const std::optional<ports::Package> package = ports::parsePackage(task.params);
+    if (!package) return emu::DlResult::Invalid;
+    const ports::Result result = ports::install(*package, [&context](uint64_t done, uint64_t total) {
+        if (context.stop->load()) return false;
+        if (total > 0) context.progress(static_cast<float>(done) / total);
+        return true;
+    });
+    if (result.error != ports::Error::None && context.abandoned()) ports::discard(package->id);
+    switch (result.error) {
+        case ports::Error::None: return emu::DlResult::Done;
+        case ports::Error::Network:
+            return emu::retryable(result.httpStatus) ? emu::DlResult::Transient : emu::DlResult::Invalid;
+        case ports::Error::Disk: return emu::DlResult::Disk;
+        case ports::Error::Cancelled: return emu::DlResult::Cancelled;
         default: return emu::DlResult::Invalid;
     }
 }

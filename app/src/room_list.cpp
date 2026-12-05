@@ -85,6 +85,8 @@ void RoomList::setCount(size_t count) {
     }
 }
 
+void RoomList::turnPage(int direction) { select(direction > 0 ? at + pageSize() : at - std::min(at, pageSize())); }
+
 void RoomList::select(size_t index, bool animate) {
     if (total == 0)
         return;
@@ -219,8 +221,9 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         }
         nvgRestore(vg);
         if (!item.value.empty() && big < 0.34f)
-            look::text(vg, look::elided(vg, item.value, 21, look::textFont(), 150), x + kLeft + w + 14, base, 21,
-                       look::textFont(), a(look::fade(ink, alpha * (1 - big * 3))));
+            look::text(vg,
+                       look::elided(vg, item.value, 21, look::textFont(), std::max(150.0f, textWidth - w - 14)),
+                       x + kLeft + w + 14, base, 21, look::textFont(), a(look::fade(ink, alpha * (1 - big * 3))));
 
         // One row's fades out while the next one's fades in. The upper one goes
         // first: the title below it comes up over it.

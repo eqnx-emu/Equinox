@@ -44,7 +44,7 @@ project(Moonlight)
 include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "16")
+set(VERSION_MINOR "17")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
@@ -239,6 +239,12 @@ endif ()
 find_library(ZSTD_LIBRARY zstd)
 message("zstd: ${ZSTD_LIBRARY}")
 
+# Unpacks the ports. The Switch's is static, so it needs its own libraries.
+find_library(ARCHIVE_LIBRARY archive REQUIRED)
+if (PLATFORM_SWITCH)
+    list(APPEND ARCHIVE_LIBRARY bz2 lzma lz4 zstd)
+endif ()
+
 # Recompiled CURL with Mbedtls support for Switch
 if (PLATFORM_SWITCH)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libcurl.a)
@@ -251,6 +257,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         moonlight-common-c
         mdns
         Jansson::Jansson
+        ${ARCHIVE_LIBRARY}
         EXPAT::EXPAT
         ${ZSTD_LIBRARY}
         ${OPUS_LIBRARY}

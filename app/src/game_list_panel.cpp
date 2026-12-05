@@ -56,11 +56,11 @@ GameListPanel::GameListPanel() {
     addView(list);
 
     registerAction("", BUTTON_NAV_LEFT, [this](View*) {
-        turnPage(-1);
+        list->turnPage(-1);
         return true;
     }, true, true);
     registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, [this](View*) {
-        turnPage(1);
+        list->turnPage(1);
         return true;
     }, false, true);
     registerAction("library/list/hint_search"_i18n, BUTTON_BACK, [this](View*) {
@@ -74,11 +74,6 @@ GameListPanel::GameListPanel() {
 }
 
 GameListPanel::~GameListPanel() { *alive = false; }
-
-void GameListPanel::turnPage(int direction) {
-    const size_t size = list->pageSize(), at = list->index();
-    list->select(direction > 0 ? at + size : at > size ? at - size : 0);
-}
 
 void GameListPanel::toggleMode() {
     const int view = Settings::instance().library_view() == 1 ? 0 : 1;

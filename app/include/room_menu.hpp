@@ -36,6 +36,7 @@ class RoomMenu : public brls::Box {
     // The selected row stays selected; when it is gone, its neighbour is.
     void setItems(std::vector<RoomItem> items);
     void select(const std::string& key);
+    void turnPage(int direction) { list->turnPage(direction); }
     size_t index() const { return list->index(); }
     // The key of the selected row, or empty.
     std::string selected() const;

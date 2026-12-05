@@ -122,7 +122,9 @@
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
+        "frame_pacing_wait": "{} FPSでの1フレームの平均待ち時間:",
         "fps": "FPS",
+        "fps_battery": "60 FPSを超えると、本体のバッテリー消費が増えます。",
         "guide_key": "ガイドキー (すぐにクリック)",
         "guide_key_buttons": "ボタンの組み合わせ",
         "guide_key_setup_message": "ガイドボタンを押すために使用したいキーを押します:\n\n",
@@ -154,6 +156,7 @@
         "quality": "品質 (Higher settings requires CPU overclock)",
         "request_hdr": "Request HDR Video",
         "resolution": "解像度",
+        "resolution_battery": "携帯モードでは、720pを超えるとバッテリー消費が増えます。",
         "resolution_native": "ネイティブ",
         "resolution_scale": "倍率",
         "image_adjustments": "画像調整",
@@ -200,6 +203,24 @@
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "インストール",
+        "installed": "インストール済み",
+        "update": "{}に更新",
+        "remove": "削除",
+        "removing": "削除中…",
+        "remove_message": "{}を削除しますか？ゲームのファイルとセーブデータはSDカードに残ります。",
+        "remove_failed": "すべてを削除できませんでした。SDカードを確認してください。",
+        "ready": "すぐに遊べます。",
+        "needs": "お持ちの{}のファイルが必要です。",
+        "files": "{}を{}/にコピーしてください",
+        "all_files": "ゲームのすべてのファイルを{}/にコピーしてください",
+        "loading": "読み込み中…",
+        "offline": "Homebrew App Storeが応答しませんでした。インストール済みのポートは引き続き起動できます。",
+        "unavailable": "現在Homebrew App Storeにありません",
+        "bad_package": "Homebrew App Storeのパッケージが壊れているか、なくなっています。後でもう一度お試しください。"
     },
     "emu": {
         "video": {

@@ -86,7 +86,7 @@ Equinox can also run games on the console itself:
 | Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
-1. Move to the console's screen with L and R and choose **Add**. Equinox downloads the
+1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the
    emulator to `sdmc:/equinox/emulators/<folder>/`.
 2. Copy your own game files to `sdmc:/equinox/roms/<folder>/`, loose or in folders up to
    three levels deep (one folder per game, or `Hacks/`, `USA/RPG/`).
@@ -103,6 +103,15 @@ are not read; `.chd` saves space instead. Put the BIOS (`scph5501.bin` and the l
 `sdmc:/equinox/bios/`; without one the emulator uses its built-in BIOS, which runs most
 games but not all. Discs are too big to identify by checksum on the console, so their
 covers and details are found by file name.
+
+## Ports
+
+The **Ports** screen installs, opens, updates and removes a short list of games ported to the
+Switch, downloaded from the [Homebrew App Store](https://hb-app.store). Some are ready to play;
+others need the files of a game you own, and the screen says which files and where to copy them.
+Equinox does not provide those files. Removing a port keeps them, and your saves, on the SD card.
+
+Each port keeps its author's license. Most ports return to the Homebrew Menu, not to Equinox.
 
 ## Forwarders
 
@@ -169,7 +178,7 @@ pacman -S --needed --noconfirm \
   mingw-w64-ucrt-x86_64-libpng \
   mingw-w64-ucrt-x86_64-opus \
   mingw-w64-ucrt-x86_64-expat \
-  mingw-w64-ucrt-x86_64-zstd
+  mingw-w64-ucrt-x86_64-zstd   mingw-w64-ucrt-x86_64-libarchive
 ```
 
 Then build (add `--run` to start the app):
@@ -211,9 +220,16 @@ Equinox exists thanks to:
   [FFmpeg](https://github.com/averne/FFmpeg).
 - [Cooler3D](https://github.com/Cooler3Ds) for help with the deko3d renderer and performance.
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
+- [ForTheUsers](https://fortheusers.org) for the Homebrew App Store, where the ports come from.
+  Its repository's content is under CC BY-SA.
 - Console icons are from the RetroSystem theme of
   [libretro/retroarch-assets](https://github.com/libretro/retroarch-assets), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The photos of the consoles are by Evan-Amos, in the public domain, from Wikimedia Commons:
+  [Super Nintendo](https://commons.wikimedia.org/wiki/File:SNES-Mod1-Console-Set.jpg) (background removed for Equinox),
+  [Game Boy Advance](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png),
+  [Game Boy Color](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Color-FL.png) (modified by Gunnar.offel) and
+  [PlayStation](https://commons.wikimedia.org/wiki/File:PSX-Console-wController.png).
 
 The Switch deko3d upscaling path includes AMD FidelityFX Super Resolution 1.0 EASU and RCAS
 code translated from the MIT-licensed
