@@ -173,16 +173,17 @@ static int status_to_result(CURL* curl) {
     return GS_OK;
 }
 
-int http_ping(const std::string& url, float* rtt_ms,
-              HTTPRequestTimeout timeout) {
-    // One kept-alive handle per host, so a slow or absent PC doesn't hold
-    // up pings to the others.
-    struct PingHandle {
-        std::mutex mutex;
-        CURL* curl = nullptr;
-    };
+namespace {
+// One kept-alive handle per host, so a slow or absent PC doesn't hold up
+// requests to the others.
+struct KeptHandle {
+    std::mutex mutex;
+    CURL* curl = nullptr;
+};
+
+KeptHandle* kept_handle(const std::string& url) {
     static std::mutex handlesMutex;
-    static std::map<std::string, std::unique_ptr<PingHandle>> handles;
+    static std::map<std::string, std::unique_ptr<KeptHandle>> handles;
 
     const auto schemeEnd = url.find("://");
     const auto hostEnd = url.find('/', schemeEnd == std::string::npos
@@ -190,14 +191,17 @@ int http_ping(const std::string& url, float* rtt_ms,
                                            : schemeEnd + 3);
     const std::string hostKey = url.substr(0, hostEnd);
 
-    PingHandle* handle;
-    {
-        std::lock_guard<std::mutex> lock(handlesMutex);
-        auto& slot = handles[hostKey];
-        if (!slot)
-            slot = std::make_unique<PingHandle>();
-        handle = slot.get();
-    }
+    std::lock_guard<std::mutex> lock(handlesMutex);
+    auto& slot = handles[hostKey];
+    if (!slot)
+        slot = std::make_unique<KeptHandle>();
+    return slot.get();
+}
+} // namespace
+
+int http_ping(const std::string& url, float* rtt_ms,
+              HTTPRequestTimeout timeout) {
+    KeptHandle* handle = kept_handle(url);
     std::lock_guard<std::mutex> lock(handle->mutex);
     CURL*& pingCurl = handle->curl;
 
@@ -206,9 +210,9 @@ int http_ping(const std::string& url, float* rtt_ms,
         if (!pingCurl) return GS_FAILED;
         curl_easy_setopt(pingCurl, CURLOPT_VERBOSE, 0L);
         curl_easy_setopt(pingCurl, CURLOPT_FAILONERROR, 0L);
-        curl_easy_setopt(pingCurl, CURLOPT_WRITEFUNCTION, _write_discard);
         curl_easy_setopt(pingCurl, CURLOPT_FORBID_REUSE, 0L);
     }
+    curl_easy_setopt(pingCurl, CURLOPT_WRITEFUNCTION, _write_discard);
     curl_easy_setopt(pingCurl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(pingCurl, CURLOPT_TIMEOUT, (long)timeout);
     curl_easy_setopt(pingCurl, CURLOPT_CONNECTTIMEOUT,
@@ -230,6 +234,93 @@ int http_ping(const std::string& url, float* rtt_ms,
     return GS_OK;
 }
 
+static long xml_status_code(const std::string& body);
+static int _xferinfo_cancel(void* userp, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
+
+static size_t _write_string(void* contents, size_t size, size_t nmemb, void* userp) {
+    static_cast<std::string*>(userp)->append((const char*)contents, size * nmemb);
+    return size * nmemb;
+}
+
+// GS_OK for HTTP and XML 200, GS_NOT_SUPPORTED for a 404 of either kind.
+static int reply_result(CURL* curl, const std::string& reply) {
+    int result = status_to_result(curl);
+    const long xml = xml_status_code(reply);
+    if (result == GS_OK && xml == 404)
+        result = GS_NOT_SUPPORTED;
+    else if (result == GS_OK && xml != 200)
+        result = GS_FAILED;
+    return result;
+}
+
+int http_get_kept(const std::string& url, long timeout_s, std::string* reply,
+                  const std::atomic<bool>* cancel) {
+    KeptHandle* handle = kept_handle(url);
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    CURL*& curl = handle->curl;
+    if (!curl) {
+        curl = makeCurl();
+        if (!curl)
+            return GS_FAILED;
+        curl_easy_setopt(curl, CURLOPT_VERBOSE, 0L);
+        curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+        curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 0L);
+    }
+    reply->clear();
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_string);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, reply);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _xferinfo_cancel);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void*)cancel);
+    const CURLcode res = curl_easy_perform(curl);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, nullptr);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
+    if (res != CURLE_OK) {
+        gs_set_error(curl_easy_strerror(res));
+        return GS_IO_ERROR;
+    }
+    return reply_result(curl, *reply);
+}
+
+int http_post_lines(const std::string& url, const std::string& body, long timeout_s,
+                    const std::atomic<bool>* cancel) {
+    auto curl = makeCurl();
+    if (!curl)
+        return GS_FAILED;
+    std::string reply;
+    curl_easy_setopt(curl, CURLOPT_VERBOSE, 0L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_string);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body.size());
+    curl_slist* headers = curl_slist_append(nullptr, "Content-Type: text/plain");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+    if (cancel) {
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _xferinfo_cancel);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void*)cancel);
+    }
+
+    const CURLcode res = curl_easy_perform(curl);
+    int result = GS_FAILED;
+    if (res != CURLE_OK) {
+        gs_set_error(curl_easy_strerror(res));
+    } else {
+        result = reply_result(curl, reply);
+    }
+    curl_slist_free_all(headers);
+    freeCurl(curl);
+    return result;
+}
+
 namespace {
 struct SpeedState {
     const std::function<void(double, uint64_t)>* on_progress;
@@ -241,9 +332,11 @@ struct SpeedState {
     std::string head;
 };
 
+} // namespace
+
 // status_code from a GameStream XML reply (<root status_code="404" ...>),
 // or 0 when the body is not one.
-long xml_status_code(const std::string& body) {
+static long xml_status_code(const std::string& body) {
     if (body.find("<root") == std::string::npos)
         return 0;
     const std::string key = "status_code=\"";
@@ -252,7 +345,6 @@ long xml_status_code(const std::string& body) {
         return 0;
     return std::strtol(body.c_str() + at + key.size(), nullptr, 10);
 }
-} // namespace
 
 static size_t _write_count(void* contents, size_t size, size_t nmemb,
                            void* userp) {

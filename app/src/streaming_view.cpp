@@ -11,7 +11,9 @@
 
 #include "streaming_view.hpp"
 #include "AVFrameHolder.hpp"
+#include "DebugMode.hpp"
 #include "InputManager.hpp"
+#include "PcGames.hpp"
 #include "click_gesture_recognizer.hpp"
 #include "helper.hpp"
 #include "ingame_overlay_view.hpp"
@@ -20,6 +22,7 @@
 #include <Limelight.h>
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <thread>
 #include <nanovg.h>
 
@@ -31,6 +34,15 @@
 
 using namespace brls;
 using namespace brls::literals;
+
+namespace {
+// Closes the `count` activities on top, one after the other, then runs `then`.
+void popActivities(size_t count, std::function<void()> then) {
+    if (count == 0)
+        return then();
+    Application::popActivity(TransitionAnimation::FADE, [count, then] { popActivities(count - 1, then); });
+}
+} // namespace
 
 
 void setBottomBarStatus(const char *value) {
@@ -102,13 +114,19 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
                 GameStreamClient::instance().active_address(this->host));
 
             ASYNC_RETAIN
-            session->start([ASYNC_TOKEN](GSResult<bool> result) {
+            // The PC goes on with the game it runs, if any.
+            const int opened = running != 0 ? running : this->app.app_id;
+            session->start([ASYNC_TOKEN, opened](GSResult<bool> result) {
                 ASYNC_RELEASE
 
                 loader->setHidden(true);
                 if (!result.isSuccess()) {
                     showError(result.error(), [this]() { terminate(false); });
+                    return;
                 }
+                Settings::instance().set_last_played("pc", PcGames::keyOf(this->host, opened),
+                                                     (int64_t)std::time(nullptr));
+                Settings::instance().save();
             }, result.value().isSunshine());
         });
 
@@ -335,7 +353,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     // change mid-stream can only take effect on the next connection.
     const int handheldMode = Settings::is_handheld() ? 1 : 0;
     if (lastHandheldMode != -1 && handheldMode != lastHandheldMode &&
-        Settings::instance().resolution() == -1 &&
+        session->stream_choice().resolution == -1 &&
         (handheldMode == 1) != session->started_handheld()) {
         brls::Application::notify("streaming/profile_reconnect_hint"_i18n);
     }
@@ -348,13 +366,18 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         handleInput();
     handleOverlayCombo();
     handleMouseInputCombo();
+    if (DebugMode::instance().on()) {
+        postDebug();
+        handleMarkCombo();
+    }
+    adaptBitrate();
 
     if (session->connection_status_is_poor()) {
         // moonlight-common-c reports "poor" for any late frame, including ones
         // late because the local decoder can't keep up. Tell them apart.
         auto decodeStats = session->session_stats()->video_decode_stats;
         const float frameBudgetMs =
-            1000.0f / (float) std::max(Settings::instance().fps(), 1);
+            1000.0f / (float) std::max(session->stream_choice().fps, 1);
         const bool decoderOverloaded =
             decodeStats.current_decoding_time > frameBudgetMs * 0.9f ||
             (decodeStats.current_received_fps > 0 &&
@@ -419,8 +442,9 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
-// Glass-to-glass estimate: half the round trip, then receive, decode, the
-// frames waiting in the queue and rendering. `parts` gets {network, queue}.
+// Glass-to-glass estimate: the host's capture and encode, half the round trip,
+// then receive, decode, the frames waiting in the queue and rendering. `parts`
+// gets {network, queue}.
 float StreamingView::estimatedLatencyMs(float* parts) {
     auto stats = session->session_stats();
     uint32_t rtt = 0, rttVariance = 0;
@@ -435,8 +459,8 @@ float StreamingView::estimatedLatencyMs(float* parts) {
         parts[0] = networkMs;
         parts[1] = queueMs;
     }
-    return networkMs + ds.current_receive_time + ds.current_decoding_time +
-           queueMs + rs.rendering_time;
+    return ds.current_host_latency + networkMs + ds.current_receive_time +
+           ds.current_decoding_time + queueMs + rs.rendering_time;
 }
 
 // The metrics chosen in Settings, refreshed four times a second.
@@ -445,9 +469,19 @@ void StreamingView::drawMetrics(NVGcontext* vg, float width) {
     if (metricsTime == std::chrono::steady_clock::time_point{} ||
         now - metricsTime >= std::chrono::milliseconds(250)) {
         const auto& ds = session->session_stats()->video_decode_stats;
-        const auto& rs = session->session_stats()->video_render_stats;
+        // Shown frames over a whole second: a quarter is too few to count.
+        const size_t shown = AVFrameHolder::instance().getShownFrameStat();
+        const std::chrono::duration<float> elapsed = now - metricsFpsTime;
+        if (elapsed.count() >= 1) {
+            metricsShownFps = elapsed.count() < 2 ? (shown - metricsShown) / elapsed.count() : 0;
+            metricsShown = shown;
+            metricsFpsTime = now;
+        }
         MetricsHud::Values values;
-        values.fps = rs.rendered_fps;
+        // The decoder publishes its numbers only when frames come: none for
+        // 2 s means none sent.
+        values.pcFps = LiGetMillis() - ds.measurement_start_timestamp < 2500 ? ds.current_host_fps : 0;
+        values.shownFps = metricsShownFps;
         values.latencyMs = estimatedLatencyMs();
         values.bitrateMbps = ds.current_bitrate_kbps / 1000.0f;
         values.lossPercent = ds.current_loss_percent;
@@ -486,9 +520,14 @@ std::string StreamingView::buildStatsText() {
                                   rtt, rttVariance);
     }
     statistics += fmt::format(
-        "Latency estimate: {:.1f} ms (net {:.1f} + recv {:.1f} + decode {:.1f} + queue {:.1f} + render {:.1f})\n",
-        totalMs, networkMs, ds.current_receive_time,
+        "Latency estimate: {:.1f} ms (host {:.1f} + net {:.1f} + recv {:.1f} + decode {:.1f} + queue {:.1f} + render {:.1f})\n",
+        totalMs, ds.current_host_latency, networkMs, ds.current_receive_time,
         ds.current_decoding_time, queueMs, rs.rendering_time);
+    if (ds.session_host_latency > 0) {
+        statistics += fmt::format("Host capture and encode: {:.2f} | {:.2f} ms (peak {:.1f} ms)\n",
+                                  ds.current_host_latency, ds.session_host_latency,
+                                  ds.session_host_latency_max);
+    }
 
     statistics += fmt::format(
                 "Estimated host PC frame rate: {:.{}f} FPS\n"
@@ -588,12 +627,10 @@ void StreamingView::terminate(bool terminateApp) {
     for (int i = 0; i < controllersCount; i++)
         Application::getPlatform()->getInputManager()->sendRumble(i, 0, 0);
 
-    bool hasOverlays =
-        Application::getActivitiesStack().back() != this->getParentActivity();
-    this->dismiss([this, hasOverlays] {
-        if (hasOverlays)
-            this->dismiss();
-    });
+    // Its menus first, however many are open, then the game.
+    const std::vector<Activity*> stack = Application::getActivitiesStack();
+    const auto own = std::find(stack.begin(), stack.end(), getParentActivity());
+    popActivities(own == stack.end() ? 0 : stack.end() - own - 1, [this] { dismiss(); });
 }
 
 void StreamingView::handleInput() {
@@ -723,6 +760,86 @@ void StreamingView::handleOverlayCombo() {
         }
     }
 #endif
+}
+
+// Once a second, the loss and round trip for the bitrate adjustment.
+void StreamingView::adaptBitrate() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - bitrateTime < std::chrono::seconds(1) || !session->is_active())
+        return;
+    bitrateTime = now;
+    uint32_t rtt = 0, variance = 0;
+    if (LiGetEstimatedRttInfo(&rtt, &variance))
+        session->adapt_bitrate(session->session_stats()->video_decode_stats.current_loss_percent, rtt);
+}
+
+// What debug mode samples, twice a second from the stats the stream keeps.
+void StreamingView::postDebug() {
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = now - debugTime;
+    if (elapsed < std::chrono::milliseconds(500) || !session->is_active())
+        return;
+    debugTime = now;
+    const auto& ds = session->session_stats()->video_decode_stats;
+    const auto& rs = session->session_stats()->video_render_stats;
+    DebugStreamState s;
+    s.rx_fps = ds.current_received_fps;
+    s.dec_fps = ds.current_decoded_fps;
+    const size_t shown = AVFrameHolder::instance().getShownFrameStat();
+    if (elapsed < std::chrono::seconds(2))
+        s.shown_fps = (shown - debugShown) / std::chrono::duration<float>(elapsed).count();
+    debugShown = shown;
+    s.gap_ms = std::chrono::duration<float, std::milli>(AVFrameHolder::instance().takeLongestGap()).count();
+    s.net_lost = ds.network_dropped_frames;
+    s.queue_drop = AVFrameHolder::instance().getFrameDropStat();
+    s.idr = MoonlightSession::keyframe_requests();
+    s.kbps_ask = session->bitrate();
+    s.kbps_real = ds.current_bitrate_kbps;
+    s.w = session->stream_width();
+    s.h = session->stream_height();
+    s.fps = session->stream_fps();
+    const int format = session->video_format();
+    s.codec = (format & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
+              : (format & VIDEO_FORMAT_MASK_H265) ? "HEVC"
+                                                  : "H.264";
+    s.loss_pct = ds.current_loss_percent;
+    uint32_t rtt = 0, variance = 0;
+    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+        s.rtt_ms = rtt;
+        s.rtt_var_ms = variance;
+    }
+    s.host_ms = ds.current_host_latency;
+    s.host_ms_max = ds.current_host_latency_max;
+    s.recv_ms = ds.current_receive_time;
+    s.dec_ms = ds.current_decoding_time;
+    float parts[2];
+    s.total_ms = estimatedLatencyMs(parts);
+    s.queue_ms = parts[1];
+    s.render_ms = rs.rendering_time;
+    s.poor = session->connection_status_is_poor();
+    DebugMode::instance().post(s);
+}
+
+// Both sticks pressed in for a second: "marked by the user" in the debug log.
+// The overlay menu uses other buttons, and games rarely hold both.
+void StreamingView::handleMarkCombo() {
+    if (!this->focused)
+        return;
+    static ControllerState controller;
+    Application::getPlatform()->getInputManager()->updateUnifiedControllerState(&controller);
+    static std::chrono::steady_clock::time_point since;
+    static bool held = false, used = false;
+    const bool pressed = controller.buttons[BUTTON_LSB] && controller.buttons[BUTTON_RSB];
+    if (pressed && !held) {
+        held = true;
+        used = false;
+        since = std::chrono::steady_clock::now();
+    } else if (!pressed) {
+        held = false;
+    } else if (!used && std::chrono::steady_clock::now() - since >= std::chrono::seconds(1)) {
+        used = true;
+        DebugMode::instance().mark();
+    }
 }
 
 void StreamingView::handleMouseInputCombo() {

@@ -2,8 +2,9 @@
 //  home_view.hpp
 //  Equinox
 //
-//  The whole app as rooms side by side: the PC's games, the emulators, the
-//  ports, the favorites, the downloads and the settings. L and R walk between them.
+//  The whole app as rooms side by side: the favorites, the PC's games, the ones
+//  installed on the Switch, the emulators, the ports, the downloads and the
+//  settings. L and R walk between them.
 //  Below the PC room is every paired PC; below the emulators, one room per
 //  console, side by side too.
 //
@@ -19,7 +20,8 @@
 #include <vector>
 
 class DownloadsRefresh;
-class FavoritesView;
+class FavoritesWall;
+class SwitchView;
 namespace emu {
 struct Console;
 }
@@ -42,8 +44,6 @@ class HomeView : public brls::Box {
     // The floor with every PC, and back up.
     static void openHosts();
     static void closeHosts();
-    // The favorites of one PC (index in Settings::hosts()).
-    static void openFavorites(int hostIndex);
     // PCs were renamed or removed.
     static void hostsChanged();
     static void streamEnded();
@@ -77,8 +77,9 @@ class HomeView : public brls::Box {
     Floor main, hosts, consoles;
     Floor* under = &hosts; // the one the camera goes down to
     PcShelf pcs;
-    FavoritesView* favorites = nullptr;
+    FavoritesWall* favorites = nullptr;
     RoomMenu* emulators = nullptr;
+    SwitchView* installed = nullptr;
 
     bool below = false;
     float depth = 0, depthSpeed = 0;
@@ -104,6 +105,7 @@ class HomeView : public brls::Box {
     void drawTabs(NVGcontext* vg, Floor& floor, float x, float base, float right);
 
     void openConsole(const emu::Console& console, bool animate);
+    brls::View* makeFavorites();
     brls::View* makeEmulators();
     void fillEmulators();
 

@@ -32,6 +32,11 @@
 #endif
 
 #include "MoonlightSession.hpp"
+#include "DebugMode.hpp"
+#include "BitrateAdapter.hpp"
+#ifdef EQX_TAILSCALE
+#include "tailscale/tailscale.hpp"
+#endif
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
 
 
@@ -150,7 +155,7 @@ int main(int argc, char* argv[]) {
     brls::Application::registerXMLView("HomeView", HomeView::create);
     brls::Application::registerXMLView("RoomFrame", RoomFrame::create);
 
-    look::enter("pc");
+    look::enter("home");
 
     // Add custom values to the style
     brls::getStyle().addMetric("about/padding_top_bottom", 50);
@@ -161,12 +166,18 @@ int main(int argc, char* argv[]) {
     emu::seedFakeConsole();
 #endif
 
-    // Back from a console game: the runner passes a resume token. The home
-    // screen opens straight on the console's shelf, without the splash.
+    // Back from a console game, the runner passes a resume token; a shortcut to
+    // one passes the same. The home screen opens straight on the console's
+    // shelf, without the splash.
     bool resuming = false;
 #if defined(PLATFORM_SWITCH)
-    if (auto arg = emu::resumeArg(argc, argv)) {
+    auto arg = emu::resumeArg(argc, argv);
+    const bool play = !arg;
+    if (play)
+        arg = emu::resumeArg(argc, argv, emu::kPlayFlag);
+    if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
+            token->play = play;
             emu::setPendingResume(*token);
             resuming = true;
         } else {
@@ -185,8 +196,13 @@ int main(int argc, char* argv[]) {
     }
 
     brls::Application::enableDebuggingView(Settings::instance().write_log());
+    DebugMode::instance().apply(Settings::instance().debug_mode());
 
     DownloadService::instance().start();
+#ifdef EQX_TAILSCALE
+    if (Settings::instance().away_from_home())
+        tailscale::turn(true);
+#endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
 #endif
@@ -198,6 +214,11 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    BitrateAdapter::shutdown();
+    DebugMode::instance().shutdown();
+#ifdef EQX_TAILSCALE
+    tailscale::stop();
+#endif
 
     return EXIT_SUCCESS;
 }

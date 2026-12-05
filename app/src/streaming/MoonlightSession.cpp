@@ -3,6 +3,8 @@
 #include <atomic>
 #include "GameStreamClient.hpp"
 #include "InputManager.hpp"
+#include "DebugLog.hpp"
+#include "DebugMode.hpp"
 #include "Settings.hpp"
 #include "StreamCapacity.hpp"
 #include "StreamLog.hpp"
@@ -52,7 +54,10 @@ void MoonlightSession::release_downloads() {
     if (m_download_hold) m_download_hold->release();
 }
 
+uint32_t MoonlightSession::keyframe_requests() { return s_stream_events.idr_requests; }
+
 void MoonlightSession::log_stream(const std::string& end) {
+    m_debug_end = end;
     if (!m_log_due.exchange(false) || m_config_override || !m_video_decoder)
         return;
 
@@ -85,6 +90,10 @@ void MoonlightSession::log_stream(const std::string& end) {
     s.dropped_frames = AVFrameHolder::instance().getFrameDropStat();
     const uint32_t decoded = ds.total_decoded_frames + ds.current_decoded_frames;
     s.decode_ms = decoded ? (ds.total_decode_time + ds.current_decode_time) / 1000.0f / decoded : 0;
+    s.host_ms = ds.session_host_latency;
+    s.host_max_ms = ds.session_host_latency_max;
+    const auto& polls = MoonlightInputManager::instance().pollStats();
+    s.poll_ms = polls.polls ? polls.interval_us / 1000.0f / polls.polls : 0;
     s.decoder_mhz = ds.session_decoder_mhz;
     s.decoder_top_percent = ds.session_decoder_top_percent;
     s.rtt_ms = m_rtt_ms;
@@ -122,6 +131,8 @@ MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
 
 MoonlightSession::~MoonlightSession() {
     release_downloads();
+    if (m_debug_started)
+        DebugMode::instance().streamEnded(m_debug_end);
 
     if (m_video_decoder) {
         delete m_video_decoder;
@@ -210,6 +221,9 @@ void MoonlightSession::handle_connection_terminated(int error_code) {
     }
 
     log_stream(error_code ? "lost(" + std::to_string(error_code) + ")" : "host");
+    m_bitrate.reset();
+    if (error_code)
+        DebugMode::instance().event("error", m_debug_end);
 
     // A capacity-test stage must report the drop, not hide it by reconnecting.
     if (error_code != 0 && !m_config_override) {
@@ -379,7 +393,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     LiInitializeStreamConfiguration(&m_config);
 
     m_started_handheld = Settings::is_handheld();
-    int resolution = Settings::instance().resolution();
+    m_choice = Settings::instance().stream_for(m_address);
+    const int resolution = m_choice.resolution;
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeH = Application::windowHeight;
@@ -391,11 +406,11 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     VideoCodec codec = Settings::instance().video_codec();
     m_config.width = w;
     m_config.height = h;
-    m_config.fps = Settings::instance().fps();
+    m_config.fps = m_choice.fps;
     m_config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
     m_config.packetSize = 1392;
     m_config.streamingRemotely = STREAM_CFG_AUTO;
-    m_config.bitrate = Settings::instance().bitrate();
+    m_config.bitrate = m_choice.bitrate;
     if (m_config_override) {
         m_config.width = m_config_override->width;
         m_config.height = m_config_override->height;
@@ -514,13 +529,35 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
 
                         // Callers touch the UI, so answer on the main thread
                         // like the rest of the start path does.
-                        brls::sync([hold, callback, result, error]() {
+                        const std::string hostApp = m_data.serverInfoAppVersion;
+                        const unsigned short httpsPort = m_data.httpsPort;
+                        const std::string host = m_data.address;  // without the port
+                        brls::sync([this, hold, callback, result, error, hostApp, httpsPort, host]() {
                             // A failed start ends the stream, so downloads go on.
                             if (result != 0) {
                                 hold->release();
+                                DebugMode::instance().event("error", error);
                                 callback(GSResult<bool>::failure(error));
-                            } else
-                                callback(GSResult<bool>::success(true));
+                                return;
+                            }
+                            if (hold->ended || m_config_override) {
+                            } else if (m_debug_started) {
+                                DebugMode::instance().event("reconnect");
+                            } else {
+                                m_debug_started = true;
+                                DebugMode::instance().streamStarted(host, httpsPort, hostApp,
+                                                                    debug_video());
+                            }
+                            if (!hold->ended && !m_config_override && adapts_bitrate()) {
+                                const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? AV1
+                                                         : (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265
+                                                                                                     : H264;
+                                m_bitrate = std::make_unique<BitrateAdapter>(
+                                    host, httpsPort, m_config.bitrate,
+                                    min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
+                                                                 m_stream_fps, codec));
+                            }
+                            callback(GSResult<bool>::success(true));
                         });
                     });
                 } else {
@@ -552,6 +589,31 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     });
 }
 
+// The video settings of this stream, for debug mode's info line.
+std::string MoonlightSession::debug_video() const {
+    const Settings& s = Settings::instance();
+    JsonLine video;
+    video.whole("w", m_config.width)
+        .whole("h", m_config.height)
+        .whole("fps", m_config.fps)
+        .whole("kbps", m_config.bitrate)
+        .text("codec", (m_config.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
+                       : (m_config.supportedVideoFormats & VIDEO_FORMAT_MASK_H265) ? "HEVC"
+                                                                                   : "H.264")
+        .flag("hdr", s.request_hdr())
+        .whole("queue", s.frames_queue_size())
+        .text("decoder", s.use_hw_decoding() ? "hw" : "sw")
+        .flag("handheld", m_started_handheld);
+    return video.bare();
+}
+
+bool MoonlightSession::adapts_bitrate() const {
+    for (const Host& host : Settings::instance().hosts())
+        if (host.has_address(m_address))
+            return host.adaptiveBitrate;
+    return false;
+}
+
 void MoonlightSession::stop(int terminate_app) {
     if (m_stop_requested)
         return;
@@ -564,6 +626,7 @@ void MoonlightSession::stop(int terminate_app) {
     }
 
     log_stream("stopped");
+    m_bitrate.reset();
     LiStopConnection();
 }
 
@@ -582,6 +645,7 @@ void MoonlightSession::restart() {
     }
 
     log_stream("decoder");
+    DebugMode::instance().event("error", "decoder");
     LiStopConnection();
 
     start([](const GSResult<bool>& result) {

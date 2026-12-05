@@ -55,12 +55,7 @@ std::shared_ptr<unsigned char> shrink(const unsigned char* src, int sw, int sh, 
     return std::shared_ptr<unsigned char>(dst, [](unsigned char* p) { std::free(p); });
 }
 
-} // namespace
-
-DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
-    DecodedImage image;
-    int channels = 0;
-    auto pixels = stbPixels(stbi_load(path.c_str(), &image.width, &image.height, &channels, 4));
+DecodedImage fitted(std::shared_ptr<unsigned char> pixels, DecodedImage image, int minW, int minH) {
     if (!pixels || image.width <= 0 || image.height <= 0)
         return {};
     image.pixels = pixels;
@@ -80,6 +75,24 @@ DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
         image.height = h;
     }
     return image;
+}
+
+} // namespace
+
+DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
+    DecodedImage image;
+    int channels = 0;
+    auto pixels = stbPixels(stbi_load(path.c_str(), &image.width, &image.height, &channels, 4));
+    return fitted(pixels, image, minW, minH);
+}
+
+DecodedImage decodeImageData(const std::string& data, int minW, int minH) {
+    DecodedImage image;
+    int channels = 0;
+    auto pixels = stbPixels(stbi_load_from_memory(reinterpret_cast<const unsigned char*>(data.data()),
+                                                  static_cast<int>(data.size()), &image.width, &image.height,
+                                                  &channels, 4));
+    return fitted(pixels, image, minW, minH);
 }
 
 DecodedImage decodeIfWanted(const ImageTicket& ticket, unsigned wanted, const std::string& path,

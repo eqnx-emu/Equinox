@@ -152,3 +152,46 @@ TEST_CASE("resumeArg") {
     const char* e[] = {"x", "--resume", "1|snes|shelf|-1|a", "b", "c.sfc", "--mac=1"};
     CHECK(resumeArg(6, e) == std::string("1|snes|shelf|-1|a b c.sfc"));
 }
+
+// As libnx makes argv from the line.
+static std::vector<std::string> split(const std::string& line) {
+    std::vector<std::string> out;
+    std::string arg;
+    bool quoted = false, any = false;
+    for (char c : line + " ") {
+        if (c == '"') {
+            quoted = !quoted;
+            any = true;
+        } else if (c == ' ' && !quoted) {
+            if (any) out.push_back(arg);
+            arg.clear();
+            any = false;
+        } else {
+            arg += c;
+            any = true;
+        }
+    }
+    return out;
+}
+
+TEST_CASE("a shortcut brings the name of the game whole") {
+    const Console* snes = findConsole("snes");
+    REQUIRE(snes != nullptr);
+    for (const std::string file :
+         {"a.sfc", "Super Mario World (U) [!].smc", "two  spaces.sfc", "Yoshi's Island.sfc",
+          "Pokémon ação.sfc", "マリオ ２.sfc",
+          "USA/RPG/Chrono Trigger.sfc", "x --resume y --play z.sfc", "100% & more; #1.sfc"}) {
+        CAPTURE(file);
+        const auto args = split("\"sdmc:/my apps/Equinox.nro\" " + shortcutArgs(*snes, RomEntry{"", file, ""}));
+        std::vector<const char*> argv;
+        for (const std::string& arg : args) argv.push_back(arg.c_str());
+        CHECK(args[0] == "sdmc:/my apps/Equinox.nro");
+        CHECK(!resumeArg((int)argv.size(), argv.data()));
+        const auto value = resumeArg((int)argv.size(), argv.data(), kPlayFlag);
+        REQUIRE(value);
+        const auto token = decodeToken(*value);
+        REQUIRE(token);
+        CHECK(token->console == "snes");
+        CHECK(token->romFile == file);
+    }
+}

@@ -32,6 +32,11 @@ std::string notice(const emu::Console& console);
 
 // Installs the emulator, updates it or says it is up to date.
 void install(const emu::Console& console);
+// Asks for every installed emulator's newest version now, and updates the ones
+// that have one. Says once how it went.
+void updateAll();
+// Looking, downloading, or how many updates are known; or empty.
+std::string updateAllState();
 // Asks first.
 void remove(const emu::Console& console);
 // At most once a day, asks whether the installed emulators have a newer

@@ -18,6 +18,7 @@ class PcGames {
     // What tells a PC from the others: its MAC when it reports one, which a new
     // name or address does not change, otherwise its address.
     static std::string keyOf(const Host& host);
+    static std::string keyOf(const Host& host, int appId) { return keyOf(host) + "|" + std::to_string(appId); }
 
     std::vector<App> get(const Host& host) const;
     // True when something changed and save() is needed.

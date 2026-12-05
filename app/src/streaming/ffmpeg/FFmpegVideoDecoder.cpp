@@ -453,6 +453,12 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
         m_video_decode_stats_progress.current_received_frames++;
         m_video_decode_stats_progress.total_frames++;
+        if (const uint16_t host = decode_unit->frameHostProcessingLatency) {
+            m_video_decode_stats_progress.current_host_latency_sum += host;
+            m_video_decode_stats_progress.current_host_latency_frames++;
+            m_video_decode_stats_progress.current_host_latency_peak =
+                std::max<uint32_t>(m_video_decode_stats_progress.current_host_latency_peak, host);
+        }
         m_video_decode_stats_progress.current_received_bytes +=
             static_cast<uint64_t>(decode_unit->fullLength);
 
@@ -519,6 +525,8 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_video_decode_stats_progress.total_reassembly_time = m_video_decode_stats_cache.total_reassembly_time + m_video_decode_stats_cache.current_reassembly_time;
                 m_video_decode_stats_progress.total_decode_time = m_video_decode_stats_cache.total_decode_time + m_video_decode_stats_cache.current_decode_time;
                 m_video_decode_stats_progress.total_decoder_delay_time = m_video_decode_stats_cache.total_decoder_delay_time + m_video_decode_stats_cache.current_decoder_delay_time;
+                m_video_decode_stats_progress.total_host_latency_sum = m_video_decode_stats_cache.total_host_latency_sum + m_video_decode_stats_cache.current_host_latency_sum;
+                m_video_decode_stats_progress.total_host_latency_frames = m_video_decode_stats_cache.total_host_latency_frames + m_video_decode_stats_cache.current_host_latency_frames;
 
                 m_video_decode_stats_progress.network_dropped_frames = m_video_decode_stats_cache.network_dropped_frames;
                 m_video_decode_stats_cache.session_received_bytes += m_video_decode_stats_cache.current_received_bytes;
@@ -567,6 +575,17 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                                                                    (float) m_video_decode_stats_cache.current_decoded_frames;
                 m_video_decode_stats_cache.current_decoder_delay = (float) m_video_decode_stats_cache.current_decoder_delay_time /
                                                                    (float) m_video_decode_stats_cache.current_decoded_frames;
+
+                const auto& c = m_video_decode_stats_cache;
+                m_video_decode_stats_cache.current_host_latency =
+                    c.current_host_latency_frames ? (float)c.current_host_latency_sum / 10.0f / (float)c.current_host_latency_frames : 0.0f;
+                m_video_decode_stats_cache.current_host_latency_max = (float)c.current_host_latency_peak / 10.0f;
+                const uint64_t hostSum = c.total_host_latency_sum + c.current_host_latency_sum;
+                const uint32_t hostFrames = c.total_host_latency_frames + c.current_host_latency_frames;
+                m_video_decode_stats_cache.session_host_latency = hostFrames ? (float)hostSum / 10.0f / (float)hostFrames : 0.0f;
+                m_video_decode_stats_cache.session_host_latency_max =
+                    std::max(c.session_host_latency_max, c.current_host_latency_max);
+                m_video_decode_stats_progress.session_host_latency_max = c.session_host_latency_max;
 
                 m_video_decode_stats_cache.session_receive_time = (float) m_video_decode_stats_cache.total_reassembly_time /
                                                                   (float) m_video_decode_stats_cache.total_received_frames;

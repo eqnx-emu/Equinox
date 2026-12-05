@@ -157,20 +157,27 @@ PcGameInfo pcGameInfo(const Host& host, const AppInfo& app) {
     return info;
 }
 
+void fetchPcCover(const Host& host, const AppInfo& app, std::function<void()> changed) {
+    static std::set<std::string> asked;
+    if (BoxArtManager::instance().has_boxart(host, app.app_id) ||
+        !asked.insert(BoxArtManager::get_texture_path(host, app.app_id)).second)
+        return;
+    GameStreamClient::instance().app_boxart(host, app.app_id, [host, app, changed](GSResult<Data> result) {
+        if (!result.isSuccess())
+            return;
+        // Saving shrinks the image: not on the UI thread.
+        const Data data = result.value();
+        brls::async([host, app, changed, data] {
+            BoxArtManager::instance().set_data(host, data, app.app_id);
+            brls::sync(changed);
+        });
+    });
+}
+
 void fetchPcGameInfo(const Host& host, const AppInfo& app, bool online, std::function<void()> changed) {
     static std::set<std::string> asked;
-    if (online && !BoxArtManager::instance().has_boxart(host, app.app_id) &&
-        asked.insert(BoxArtManager::get_texture_path(host, app.app_id)).second)
-        GameStreamClient::instance().app_boxart(host, app.app_id, [host, app, changed](GSResult<Data> result) {
-            if (!result.isSuccess())
-                return;
-            // Saving shrinks the image: not on the UI thread.
-            const Data data = result.value();
-            brls::async([host, app, changed, data] {
-                BoxArtManager::instance().set_data(host, data, app.app_id);
-                brls::sync(changed);
-            });
-        });
+    if (online)
+        fetchPcCover(host, app, changed);
 
     const std::string key = keyOf(app.name);
     if (key.empty() || known().count(key) || !asked.insert(key).second)

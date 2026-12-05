@@ -80,6 +80,23 @@ struct SteamImportResult {
 // GS_NOT_SUPPORTED when the host has no such endpoint (not Solstice, or older).
 int gs_steam_import(PSERVER_DATA server, SteamImportResult* result);
 
+// Solstice: debug-mode lines for `session` (docs/debug-mode.md). GS_NOT_SUPPORTED
+// when the host has no such endpoint.
+int gs_debug_send(const std::string& address, unsigned short https_port,
+                  const std::string& session, const std::string& lines,
+                  const std::atomic<bool>* cancel);
+
+// Solstice: asks the host to encode this client's stream at `kbps`. *applied
+// gets the bitrate the host chose. GS_NOT_SUPPORTED when the host has no such
+// endpoint (Sunshine) or its encoder can't change live. Once *cancel becomes
+// true the request is aborted.
+int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
+                   const std::atomic<bool>* cancel);
+
+// Solstice: the address the official Tailscale app gave the PC, empty when it
+// is not connected. GS_OK only from a host with the endpoint.
+int gs_tailscale_address(PSERVER_DATA server, std::string* address);
+
 // Latency/speed probes against the Solstice host (GS_NOT_SUPPORTED on 404).
 // Callers should discard one warm-up gs_ping before sampling so the TLS
 // handshake is not measured (the curl handle is reused between pings). Pass

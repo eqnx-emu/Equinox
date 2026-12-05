@@ -83,7 +83,8 @@
         "unable": "할 수 없음",
         "wake_up_error": "호스트를 깨울 수 없음",
         "wake_up_message": "깨우기 보내기",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "이 PC의 화질"
     },
     "mapping_layout_editor": {
         "remove": "레이아웃 제거",
@@ -103,7 +104,29 @@
         "title": "마우스 입력 모드"
     },
     "settings": {
-        "audio_backend": "오디오 드라이버",
+        "away": {
+            "section": "네트워크",
+            "title": "외부에서 플레이",
+            "info": "이 콘솔이 직접 참여하는 Tailscale을 통해 어디서든 PC에 연결합니다. PC와 같은 Tailscale 계정으로 로그인하세요. 집에서는 Equinox가 계속 PC의 로컬 주소를 먼저 시도합니다.",
+            "account": "Tailscale 계정",
+            "starting": "연결 중…",
+            "stopping": "연결 해제 중…",
+            "busy": "Tailscale이 아직 연결 또는 연결 해제 중입니다. 잠시 후 다시 시도하세요.",
+            "sign_in": "로그인",
+            "sign_in_info": "휴대폰으로 코드를 스캔하거나 다른 기기에서 이 링크를 열어 Tailscale 계정에 로그인하세요:\n{}",
+            "connected": "연결됨",
+            "direct": "직접",
+            "relay": "릴레이 경유",
+            "path": "{}까지의 경로: {}.",
+            "no_path": "Equinox가 Tailscale로 PC에 연결하면 PC까지의 경로가 표시됩니다.",
+            "address": "Tailscale에서 이 콘솔: {}",
+            "failed": "실행되지 않음",
+            "failed_info": "Tailscale을 시작하지 못했습니다. 자세한 내용은 SD 카드의 equinox/tailscale/test.log에 있습니다.",
+            "sysmodule": "이 콘솔에서 tailscale-nx sysmodule이 실행 중입니다. Equinox는 이를 사용하며 자체 Tailscale을 시작하지 않습니다.",
+            "sign_out": "로그아웃",
+            "sign_out_info": "이 콘솔의 Tailscale 키를 SD 카드에서 삭제합니다. 외부에서 다시 플레이하려면 다시 로그인하세요. 콘솔은 Tailscale 관리 화면에 계속 표시됩니다. 거기서 삭제하세요.",
+            "sign_out_confirm": "이 콘솔에서 Tailscale에서 로그아웃할까요? 키가 SD 카드에서 삭제됩니다."
+        },
         "av1": "AV1 (실험용)",
         "buttons": {
             "home": "홈",
@@ -116,7 +139,12 @@
             "title": "데드존"
         },
         "debug": "디버그",
-        "debugging_view": "디버깅 보기 표시",
+        "debug_mode": "디버그 모드",
+        "debug_mark": "이 순간 표시",
+        "debug_marked": "디버그 기록에 표시했습니다",
+        "info": {
+            "debug_mode": "스트리밍과 본체 상태(프레임 속도, 지연, 네트워크, 프로세서, 메모리, 배터리)를 1초마다 기록해 플레이한 뒤 문제를 찾을 수 있게 합니다.\n\n스트리밍 중에는 데이터가 PC의 Solstice로 전송되고 Debug 페이지에서 볼 수 있습니다. 스트리밍하지 않거나 PC에 Solstice가 없으면 SD 카드의 equinox/debug에 남습니다.\n\n플레이 중 두 스틱을 1초 동안 누르고 있으면 그 순간을 표시합니다. 프로세서와 SD 카드 공간을 조금 사용하므로 테스트하지 않을 때는 끄세요."
+        },
         "decoder_threads": "디코더 스레드",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
@@ -178,7 +206,12 @@
         "video_bitrate": "동영상 전송율",
         "video_codec": "동영상 코덱",
         "volume_amplification": "볼륨 증폭 허용",
-        "zero_threads": "0 (스레드 사용 안 함)"
+        "zero_threads": "0 (스레드 사용 안 함)",
+        "pc_title": "화질 · {}",
+        "pc_own": "개별 설정",
+        "info": {
+            "pc_own": "끄기: 이 PC는 설정 > 비디오의 해상도, FPS, 비트레이트로 스트리밍합니다. 켜기: 그 값을 바탕으로 이 PC만의 값을 유지합니다. 연결 테스트는 테스트한 PC의 값을 설정합니다."
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -199,10 +232,26 @@
     },
     "title": "달빛",
     "hosts": {
+        "adaptive_bitrate": "자동 비트레이트",
+        "adaptive_bitrate_on": "이 PC의 Solstice가 네트워크가 불안정하면 비트레이트를 낮추고 설정값까지 다시 올립니다.",
+        "adaptive_bitrate_off": "비트레이트가 설정값으로 유지됩니다.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "home": {
+        "emulator": "에뮬레이터"
+    },
+    "switch": {
+        "loading": "게임을 읽는 중…",
+        "empty": "설치된 게임 없음",
+        "empty_text": "게임 카드나 이 Switch에 다운로드한 게임이 여기에 표시됩니다.",
+        "failed": "본체의 게임 목록을 가져오지 못했습니다.",
+        "missing": "본체에 없음",
+        "missing_text": "게임 카드를 넣거나 HOME 메뉴에서 게임을 다시 다운로드하세요.",
+        "open_message": "{}을(를) 열까요? Equinox가 종료됩니다.",
+        "cannot_open": "이 게임을 열지 못했습니다."
     },
     "ports": {
         "title": "Ports",
@@ -223,6 +272,16 @@
         "bad_package": "Homebrew App Store의 패키지가 손상되었거나 사라졌습니다. 나중에 다시 시도하세요."
     },
     "emu": {
+        "update_all": "에뮬레이터 업데이트",
+        "update_looking": "확인 중…",
+        "update_running": "다운로드 중",
+        "update_one": "업데이트 1개",
+        "update_many": "업데이트 {}개",
+        "update_loading": "다운로드 중: {}",
+        "update_none": "모두 최신 버전입니다",
+        "update_silent": "응답 없음: {}",
+        "update_old": "Equinox 업데이트 필요: {}",
+        "update_failed": "업데이트하지 못함: {}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -245,5 +304,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "{}에 권장 설정을 적용했습니다"
     }
 }

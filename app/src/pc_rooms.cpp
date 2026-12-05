@@ -7,10 +7,12 @@
 
 #include "PcGames.hpp"
 #include "add_host_tab.hpp"
+#include "forwarder_maker.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
 #include "options_sheet.hpp"
 #include "pc_game_info.hpp"
+#include "settings_view.hpp"
 
 #include <algorithm>
 
@@ -120,9 +122,8 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
             link->quitRunningApp();
         return true;
     });
-    registerAction("app_list/reload_app_list"_i18n, BUTTON_START, [this](View*) {
-        if (const auto link = this->shelf.current())
-            link->refresh();
+    registerAction("hosts/options"_i18n, BUTTON_START, [this](View*) {
+        openOptions();
         return true;
     });
     onMove = [this] {
@@ -162,7 +163,22 @@ void PcGamesView::applyActions() {
                                        : "app_list/star"_i18n);
     setActionAvailable(BUTTON_Y, app != nullptr);
     setActionAvailable(BUTTON_BACK, link && link->getState() == HostState::RUNNING);
-    setActionAvailable(BUTTON_START, link && link->online());
+    setActionAvailable(BUTTON_START, app || (link && link->online()));
+}
+
+void PcGamesView::openOptions() {
+    const auto link = shelf.current();
+    const AppInfo* app = game();
+    std::vector<OptionsSheet::Item> items;
+#if defined(EQX_EMU_UI)
+    if (app)
+        items.push_back({"forwarder/make"_i18n, [shortcut = shortcutTo(link->getHost(), App{app->name, app->app_id})] {
+                             makeShortcut(shortcut);
+                         }});
+#endif
+    if (link->online())
+        items.push_back({"app_list/reload_app_list"_i18n, [link] { link->refresh(); }});
+    OptionsSheet::open(app ? app->name : link->getHost().hostname, std::move(items));
 }
 
 void PcGamesView::fill() {
@@ -317,15 +333,18 @@ void HostsView::openOptions() {
         add("hosts/action_wake"_i18n, [link] { link->wake(); });
     if (link->getState() == HostState::UNREACHABLE)
         add("hosts/action_retry"_i18n, [link] { link->refresh(); });
-    const std::vector<App> favorites = Settings::instance().hosts()[at].favorites;
-    const size_t count = std::count_if(favorites.begin(), favorites.end(),
-                                       [](const App& app) { return !isHiddenApp(app.name); });
-    if (count > 0)
-        add("home/host_favorites"_i18n, [at] { HomeView::openFavorites((int)at); }, std::to_string(count));
     if (link->online()) {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
         add("capacity/action"_i18n, [link] { link->openCapacityTest(); });
     }
+    const bool adapts = Settings::instance().hosts()[at].adaptiveBitrate;
+    add("hosts/adaptive_bitrate"_i18n,
+        [link, adapts] {
+            Settings::instance().set_adaptive_bitrate(link->getHost(), !adapts);
+            brls::Application::notify(adapts ? "hosts/adaptive_bitrate_off"_i18n : "hosts/adaptive_bitrate_on"_i18n);
+        },
+        adapts ? "hints/on"_i18n : "hints/off"_i18n);
+    add("host/stream"_i18n, [this, link] { HomeView::presentWithHeader(this, new SettingsView(link->getHost())); });
     add("host/rename"_i18n, [link] { link->rename(); });
     add("host/edit_connection"_i18n, [link] { link->editConnection(); });
     add("home/host_remove"_i18n, [link] { link->remove(); });

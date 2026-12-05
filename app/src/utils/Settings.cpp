@@ -38,7 +38,7 @@ void merge_host(Host& target, const Host& source) {
         target.remoteAddress = source.remoteAddress;
     if (!source.hostname.empty())
         target.hostname = source.hostname;
-    if (!source.mac.empty())
+    if (known_mac(source.mac))
         target.mac = source.mac;
 }
 
@@ -145,12 +145,29 @@ void Settings::remove_host(const Host& host) {
     }
 }
 
+std::optional<StreamChoice> Settings::host_stream(const Host& host) const {
+    const Host* saved = find_host(m_hosts, host);
+    return saved ? saved->stream : std::nullopt;
+}
+
+void Settings::set_host_stream(const Host& host, std::optional<StreamChoice> stream) {
+    if (Host* existing = find_host(m_hosts, host))
+        existing->stream = stream;
+}
+
 bool Settings::set_host_addresses(const Host& host, const std::string& address,
                                   const std::string& remoteAddress) {
     if (!::set_host_addresses(m_hosts, host, address, remoteAddress))
         return false;
     save();
     return true;
+}
+
+void Settings::set_adaptive_bitrate(const Host& host, bool on) {
+    if (Host* existing = find_host(m_hosts, host)) {
+        existing->adaptiveBitrate = on;
+        save();
+    }
 }
 
 void Settings::add_favorite(const Host& host, const App& app) {
@@ -211,16 +228,29 @@ bool Settings::is_local_favorite(const std::string& console, const std::string& 
     return emu::isLocalFavorite(m_local_favorites, console, romFile);
 }
 
-int64_t Settings::last_played(const std::string& console, const std::string& romFile) const {
-    auto it = m_local_played.find(console);
-    if (it == m_local_played.end())
-        return 0;
-    auto game = it->second.find(romFile);
-    return game == it->second.end() ? 0 : game->second;
+bool Settings::is_switch_favorite(uint64_t id) const {
+    return std::any_of(m_switch_favorites.begin(), m_switch_favorites.end(),
+                       [id](const SwitchFavorite& f) { return f.id == id; });
 }
 
-void Settings::set_last_played(const std::string& console, const std::string& romFile, int64_t when) {
-    m_local_played[console][romFile] = when;
+void Settings::toggle_switch_favorite(const SwitchFavorite& favorite) {
+    if (is_switch_favorite(favorite.id))
+        std::erase_if(m_switch_favorites, [&](const SwitchFavorite& f) { return f.id == favorite.id; });
+    else
+        m_switch_favorites.push_back(favorite);
+    save();
+}
+
+int64_t Settings::last_played(const std::string& source, const std::string& game) const {
+    auto it = m_local_played.find(source);
+    if (it == m_local_played.end())
+        return 0;
+    auto found = it->second.find(game);
+    return found == it->second.end() ? 0 : found->second;
+}
+
+void Settings::set_last_played(const std::string& source, const std::string& game, int64_t when) {
+    m_local_played[source][game] = when;
 }
 
 void Settings::load() {
@@ -271,6 +301,9 @@ void Settings::load() {
                             }
                         }
 
+                        host.adaptiveBitrate = json_is_true(json_object_get(json, "adaptive_bitrate"));
+                        host.stream = stream_choice_from_json(json_object_get(json, "stream"));
+
                         if (json_t* favorites = json_object_get(json, "favorites")) {
                             size_t size = json_array_size(favorites);
                             for (size_t i = 0; i < size; i++) {
@@ -305,6 +338,7 @@ void Settings::load() {
         // Absent in settings written before console favorites existed.
         m_local_favorites =
             emu::parseLocalFavorites(json_object_get(root, "local_favorites"));
+        m_switch_favorites = parseSwitchFavorites(json_object_get(root, "switch_favorites"));
 
         bool merged = false;
         if (json_t* settings = json_object_get(root, "settings")) {
@@ -445,6 +479,9 @@ void Settings::load() {
                 m_write_log = json_typeof(write_log) == JSON_TRUE;
             }
 
+            if (json_t* debug_mode = json_object_get(settings, "debug_mode"))
+                m_debug_mode = json_typeof(debug_mode) == JSON_TRUE;
+
             if (json_t* library_view = json_object_get(settings, "library_view")) {
                 if (json_typeof(library_view) == JSON_INTEGER)
                     set_library_view((int)json_integer_value(library_view));
@@ -461,6 +498,10 @@ void Settings::load() {
 
             if (json_t* dark_rooms = json_object_get(settings, "dark_rooms")) {
                 m_dark_rooms = json_typeof(dark_rooms) == JSON_TRUE;
+            }
+
+            if (json_t* away = json_object_get(settings, "away_from_home")) {
+                m_away_from_home = json_typeof(away) == JSON_TRUE;
             }
 
             if (json_t* ss_user = json_object_get(settings, "screenscraper_user")) {
@@ -716,6 +757,9 @@ void Settings::save() {
                     json_object_set_new(json, "remote_address", json_string(host.remoteAddress.c_str()));
                     json_object_set_new(json, "hostname", json_string(host.hostname.c_str()));
                     json_object_set_new(json, "mac", json_string(host.mac.c_str()));
+                    json_object_set_new(json, "adaptive_bitrate", json_boolean(host.adaptiveBitrate));
+                    if (host.stream)
+                        json_object_set_new(json, "stream", stream_choice_json(*host.stream));
                     if (json_t* apps = json_array()) {
                         for (auto app: host.favorites) {
                             if (json_t* jsonApp = json_object()) {
@@ -734,6 +778,7 @@ void Settings::save() {
 
         if (json_t* favorites = emu::localFavoritesJson(m_local_favorites))
             json_object_set_new(root, "local_favorites", favorites);
+        json_object_set_new(root, "switch_favorites", switchFavoritesJson(m_switch_favorites));
         
         if (json_t* settings = json_object()) {
             json_object_set_new(settings, "resolution", json_integer(m_resolution));
@@ -758,10 +803,12 @@ void Settings::save() {
             json_object_set_new(settings, "virtual_display", json_integer(m_virtual_display));
             json_object_set_new(settings, "play_audio", m_play_audio ? json_true() : json_false());
             json_object_set_new(settings, "write_log", m_write_log ? json_true() : json_false());
+            json_object_set_new(settings, "debug_mode", m_debug_mode ? json_true() : json_false());
             json_object_set_new(settings, "library_view", json_integer(m_library_view));
             json_object_set_new(settings, "library_sort", json_integer(m_library_sort));
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());
             json_object_set_new(settings, "dark_rooms", m_dark_rooms ? json_true() : json_false());
+            json_object_set_new(settings, "away_from_home", m_away_from_home ? json_true() : json_false());
             json_object_set_new(settings, "screenscraper_user", json_string(m_screenscraper_user.c_str()));
             json_object_set_new(settings, "screenscraper_password", json_string(m_screenscraper_password.c_str()));
             json_object_set_new(settings, "steamgriddb_key", json_string(m_steamgriddb_key.c_str()));

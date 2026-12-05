@@ -15,6 +15,7 @@
 #include "emu/PathUtf8.hpp"
 #include "emu/SsCredentials.hpp"
 #include "emulators.hpp"
+#include "forwarder_maker.hpp"
 #include "game_data_queue.hpp"
 #include "game_list_panel.hpp"
 #include "helper.hpp"
@@ -272,27 +273,6 @@ std::string joinExtensions(const std::vector<std::string>& extensions) {
     return text;
 }
 } // namespace
-
-RoomInfo consoleGameInfo(const emu::Console& console, const emu::RomEntry& rom) {
-    const emu::ConsolePaths where = emu::pathsFor(console);
-    ConsoleShelfView::Game game;
-    game.rom = rom;
-    readCoverState(where, game);
-    readGameData(where, game);
-    return roomInfo(where, game, gameDbs()[console.slug].get());
-}
-
-void loadConsoleGameInfo(const emu::Console& console, std::function<void()> loaded) {
-    if (gameDbs()[console.slug])
-        return;
-    brls::async([console = &console, loaded] {
-        std::shared_ptr<const emu::GameDb> db = loadGameDb(*console);
-        brls::sync([console, db, loaded] {
-            gameDbs()[console->slug] = db;
-            loaded();
-        });
-    });
-}
 
 void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
                           emu::Origin origin, int filter,
@@ -851,6 +831,8 @@ void ConsoleShelfView::openMore() {
                              if (current)
                                  download(*current);
                          }});
+        items.push_back({"forwarder/make"_i18n,
+                         [this, rom = games[*current].rom] { makeShortcut(shortcutTo(consoleRef, rom)); }});
     }
     if (!games.empty()) {
         items.push_back({"library/list/hint_search"_i18n, [this] { listPanel->openSearch(); }});

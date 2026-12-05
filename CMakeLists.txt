@@ -44,7 +44,7 @@ project(Moonlight)
 include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "17")
+set(VERSION_MINOR "18")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
@@ -276,6 +276,8 @@ if (USE_D3D11_RENDERER)
 elseif (USE_DEKO3D_RENDERER)
     add_definitions(-DUSE_DEKO3D_RENDERER)
 endif ()
+
+include(cmake/Tailscale.cmake)
 
 if (SUPPORT_UPSCALING)
     add_definitions(-DSUPPORT_UPSCALING)

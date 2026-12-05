@@ -51,6 +51,7 @@ class PcGamesView : public RoomMenu {
 
     const AppInfo* game() const;
     void applyActions();
+    void openOptions();
 };
 
 class HostsView : public RoomMenu {

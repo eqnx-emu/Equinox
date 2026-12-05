@@ -11,6 +11,7 @@
 
 #include "Host.hpp"
 #include "VideoCodec.hpp"
+#include "SwitchFavorites.hpp"
 #include "emu/LocalFavorites.hpp"
 
 using LocalFavorite = emu::LocalFavorite;
@@ -98,7 +99,20 @@ class Settings : public Singleton<Settings> {
     // saves. add_host can't do it: it keeps a field the update leaves empty.
     bool set_host_addresses(const Host& host, const std::string& address,
                             const std::string& remoteAddress);
+    // The PC's own resolution, FPS and bitrate; none goes back to the global
+    // ones. Like the other setters, it does not save.
+    void set_host_stream(const Host& host, std::optional<StreamChoice> stream);
+    [[nodiscard]] StreamChoice global_stream() const { return {m_resolution, m_fps, m_bitrate}; }
+    // What a stream from the PC at `address` uses.
+    [[nodiscard]] StreamChoice stream_for(const std::string& address) const {
+        return stream_choice_for(m_hosts, address, global_stream());
+    }
+    [[nodiscard]] StreamChoice stream_for(const Host& host) const {
+        return host_stream(host).value_or(global_stream());
+    }
+    [[nodiscard]] std::optional<StreamChoice> host_stream(const Host& host) const;
 
+    void set_adaptive_bitrate(const Host& host, bool on);
     void add_favorite(const Host& host, const App& app);
     void remove_favorite(const Host& host, int app_id);
     bool is_favorite(const Host& host, int app_id);
@@ -112,10 +126,19 @@ class Settings : public Singleton<Settings> {
     void toggle_local_favorite(const LocalFavorite& favorite);
     bool is_local_favorite(const std::string& console, const std::string& romFile) const;
 
-    // When a console game was last opened (seconds since the epoch), 0 if
-    // never. Saved as "local_played": {"snes": {"<rom file>": <epoch>}}.
-    int64_t last_played(const std::string& console, const std::string& romFile) const;
-    void set_last_played(const std::string& console, const std::string& romFile, int64_t when);
+    // The same, of the games installed on the console: "switch_favorites".
+    [[nodiscard]] const std::vector<SwitchFavorite>& switch_favorites() const { return m_switch_favorites; }
+    void toggle_switch_favorite(const SwitchFavorite& favorite);
+    bool is_switch_favorite(uint64_t id) const;
+
+    // When a game was last opened (seconds since the epoch), 0 if never. Saved
+    // as "local_played": {"snes": {"<rom file>": <epoch>}}, where "pc" has
+    // PcGames::keyOf(host, app) and "switch" has the game's id.
+    int64_t last_played(const std::string& source, const std::string& game) const;
+    void set_last_played(const std::string& source, const std::string& game, int64_t when);
+    [[nodiscard]] const std::map<std::string, std::map<std::string, int64_t>>& played() const {
+        return m_local_played;
+    }
 
     // Library layout: 0 cartridge shelf, 1 list.
     [[nodiscard]] int library_view() const { return m_library_view; }
@@ -131,6 +154,10 @@ class Settings : public Singleton<Settings> {
     // The rooms' colours at night.
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
+
+    // Tailscale inside Equinox (EQX_TAILSCALE builds): runs while on.
+    [[nodiscard]] bool away_from_home() const { return m_away_from_home; }
+    void set_away_from_home(bool on) { m_away_from_home = on; }
 
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
@@ -271,6 +298,9 @@ class Settings : public Singleton<Settings> {
     void set_write_log(bool write_log) { m_write_log = write_log; }
     [[nodiscard]] bool write_log() const { return m_write_log; }
 
+    void set_debug_mode(bool on) { m_debug_mode = on; }
+    [[nodiscard]] bool debug_mode() const { return m_debug_mode; }
+
     // Compact FPS / latency / bitrate / loss readout over the stream.
     void set_show_metrics(bool show) { m_show_metrics = show; }
     [[nodiscard]] bool show_metrics() const { return m_show_metrics; }
@@ -367,10 +397,12 @@ class Settings : public Singleton<Settings> {
     std::vector<Host> m_hosts;
     std::map<std::string, std::map<std::string, int64_t>> m_local_played;
     std::vector<LocalFavorite> m_local_favorites;
+    std::vector<SwitchFavorite> m_switch_favorites;
     int m_library_view = 0;
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    bool m_away_from_home = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;
@@ -397,6 +429,7 @@ class Settings : public Singleton<Settings> {
     VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;
     bool m_play_audio = false;
     bool m_write_log = false;
+    bool m_debug_mode = false;
     bool m_show_metrics = false;
     int m_metrics_mask = 15;
     int m_metrics_position = 2; // top right

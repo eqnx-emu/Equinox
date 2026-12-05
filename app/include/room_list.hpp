@@ -49,7 +49,9 @@ class RoomList : public brls::Box {
     size_t pageSize() const { return compact ? 12 : 7; }
     void turnPage(int direction);
     // The selected title's baseline, from the top of the list.
-    void setAnchor(float y) { anchor = y; }
+    void setAnchor(float y) { anchor = middle = y; }
+    // The rows start higher, and more of them fit below.
+    void raise(float by) { anchor = middle - by; }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -57,7 +59,7 @@ class RoomList : public brls::Box {
   private:
     size_t total = 0, at = 0;
     float position = 0, speed = 0;
-    float anchor = 372, textWidth = 480;
+    float anchor = 372, middle = 372, textWidth = 480;
     // A title too long for its line slides once to show the rest.
     size_t slidRow = 0;
     std::string slidTitle;
