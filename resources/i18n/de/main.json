@@ -214,7 +214,7 @@
         }
     },
     "streaming": {
-        "metrics_loss": "Verlust",
+        "metrics_loss": "Paketverlust",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",

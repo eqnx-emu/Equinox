@@ -7,6 +7,8 @@
 # throws. The sources keep only real translations: this runs on the build's
 # copy of the resources.
 
+cmake_minimum_required(VERSION 3.19) # string(JSON)
+
 function(json_quote text out)
     string(REPLACE "\\" "\\\\" text "${text}")
     string(REPLACE "\"" "\\\"" text "${text}")
@@ -35,6 +37,12 @@ function(fill_missing en lang out)
             elseif (missing)
                 if (type STREQUAL "STRING")
                     json_quote("${value}" value)
+                elseif (type STREQUAL "BOOLEAN" AND value)
+                    set(value true)
+                elseif (type STREQUAL "BOOLEAN")
+                    set(value false)
+                elseif (type STREQUAL "NULL")
+                    set(value null)
                 endif ()
                 string(JSON lang SET "${lang}" "${key}" "${value}")
             endif ()
