@@ -9,6 +9,7 @@
 #include <borealis.hpp>
 
 #include <cstdlib>
+#include <fstream>
 
 #include "BoxArtManager.hpp"
 #include "helper.hpp"
@@ -78,8 +79,9 @@ Shortcut shortcutTo(const emu::Console& console, const emu::RomEntry& rom) {
 }
 
 Shortcut shortcutTo(const ports::Port& port, const std::string& program) {
-    return {port.title, "Port", ports::kCard + ("/" + program), "", ports::imagePath(port.id),
-            look::colorsOf("ports").wall};
+    // Its image is a wide banner: the program has an icon of its own.
+    const std::string path = ports::kCard + ("/" + program);
+    return {port.title, "Port", path, "", path};
 }
 #endif
 
@@ -1380,9 +1382,28 @@ std::vector<u8> fitOver(const DecodedRgbaImage& image, const NVGcolor& wall, int
     return canvas;
 }
 
+std::vector<u8> programIcon(const std::string& path) {
+    std::vector<u8> icon;
+    NroHeader header{};
+    NroAssetHeader assets{};
+    std::ifstream file(path, std::ios::binary);
+    file.seekg(sizeof(NroStart));
+    file.read(reinterpret_cast<char*>(&header), sizeof(header));
+    file.seekg(header.size);
+    file.read(reinterpret_cast<char*>(&assets), sizeof(assets));
+    constexpr u64 max_size = 0x100000;
+    if (file && assets.magic == NROASSETHEADER_MAGIC && assets.icon.size <= max_size) {
+        icon.resize(assets.icon.size);
+        file.seekg(header.size + assets.icon.offset);
+        file.read(reinterpret_cast<char*>(icon.data()), icon.size());
+    }
+    return icon;
+}
+
 std::vector<u8> iconOf(const Shortcut& shortcut) {
     constexpr int size = 256;
-    const auto cover = decodeRgbaImage(readFileBytes(shortcut.cover));
+    const auto cover = decodeRgbaImage(shortcut.cover == shortcut.program ? programIcon(shortcut.program)
+                                                                          : readFileBytes(shortcut.cover));
     if (!cover.rgba.empty()) {
         return encodeJpeg(shortcut.wall ? fitOver(cover, *shortcut.wall, size)
                                         : resizeRgbaImageCover(cover.rgba, cover.width, cover.height, size, size),

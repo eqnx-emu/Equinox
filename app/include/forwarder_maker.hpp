@@ -22,7 +22,7 @@
 struct Shortcut {
     std::string name, author;
     std::string program, args; // what it opens
-    std::string cover;         // without one, the default icon
+    std::string cover;         // without one, the default icon; the program: its own icon
     // The whole cover stands on this colour. Without one, it fills the icon.
     std::optional<NVGcolor> wall;
 };

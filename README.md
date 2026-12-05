@@ -124,7 +124,7 @@ Each port keeps its author's license. Most ports return to the Homebrew Menu, no
 ## Shortcuts on the HOME Menu
 
 Equinox can put a PC game, an emulator's game or a port on the Switch's HOME Menu, with its cover
-as the icon. Choose *Create shortcut* in the options of the game, in its room, or press X on it in
+as the icon (a port keeps its own). Choose *Create shortcut* in the options of the game, in its room, or press X on it in
 Home. Making the same shortcut again replaces it.
 
 Leaving a game of an emulator goes to Equinox, and leaving Equinox goes to the HOME Menu.
