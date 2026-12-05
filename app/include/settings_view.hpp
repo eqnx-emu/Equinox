@@ -7,10 +7,12 @@
 
 #pragma once
 
+#include "Host.hpp"
 #include "metrics_hud.hpp"
 #include "settings_menu.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +23,8 @@ class SettingsView : public SettingsMenu {
     // group: one of groups().
     // stream: the game being played, for what can change meanwhile.
     explicit SettingsView(const std::string& group, StreamingView* stream = nullptr);
+    // One PC's own resolution, FPS and bitrate.
+    explicit SettingsView(const Host& pc);
     ~SettingsView() override;
 
     static const std::vector<std::string>& groups();
@@ -28,6 +32,7 @@ class SettingsView : public SettingsMenu {
   private:
     std::string group;
     StreamingView* stream;
+    std::optional<Host> pc;
     MetricsPreview* preview = nullptr;
 
     void build() override;
@@ -40,6 +45,7 @@ class SettingsView : public SettingsMenu {
     void image();
     void feel();
     void playing();
+    void pcStream();
 
     void text(const std::string& key, const std::string& title, const std::string& value, const std::string& now,
               std::function<void(const std::string&)> set, const std::string& info);

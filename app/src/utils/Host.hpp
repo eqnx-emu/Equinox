@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -9,12 +10,21 @@ struct App {
     int app_id;
 };
 
+// What to stream: a height (-1: the screen's), frames per second and kbps.
+struct StreamChoice {
+    int resolution = 1080;
+    int fps = 60;
+    int bitrate = 20000;
+};
+
 struct Host {
     std::string address;
     std::string remoteAddress;
     std::string hostname;
     std::string mac;
     std::vector<App> favorites;
+    // This PC's own choice; without it the global one counts.
+    std::optional<StreamChoice> stream;
 
     [[nodiscard]] std::vector<std::string> connection_addresses() const {
         std::vector<std::string> addresses;
@@ -34,6 +44,15 @@ struct Host {
                (address == value || remoteAddress == value);
     }
 };
+
+// The choice for the saved PC at `address`, or the global one.
+inline StreamChoice stream_choice_for(const std::vector<Host>& hosts, const std::string& address,
+                                      const StreamChoice& global) {
+    for (const Host& host : hosts)
+        if (host.has_address(address))
+            return host.stream.value_or(global);
+    return global;
+}
 
 inline bool hosts_match(const Host& lhs, const Host& rhs) {
     if (!lhs.mac.empty() && !rhs.mac.empty())

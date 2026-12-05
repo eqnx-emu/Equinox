@@ -40,25 +40,33 @@ constexpr int kRiskyKbps = 80000, kLagKbps = 120000;
 std::string mbps(int kbps) { return fmt::format("{:.1f}", kbps / 1000.0f); }
 
 // Same native-size source as MoonlightSession::start.
-int minRecommended() {
+int minRecommended(const StreamChoice& c) {
     const Settings& s = Settings::instance();
-    const bool native = s.resolution() == -1;
-    auto [w, h] = stream_size_for(s.resolution(), native ? Application::windowWidth : 0,
+    const bool native = c.resolution == -1;
+    auto [w, h] = stream_size_for(c.resolution, native ? Application::windowWidth : 0,
                                   native ? Application::windowHeight : 0, s.native_resolution_scale());
-    return min_recommended_bitrate_kbps(w, h, s.fps(), s.video_codec());
+    return min_recommended_bitrate_kbps(w, h, c.fps, s.video_codec());
 }
 
 // Below the minimum the picture suffers, then an ideal range, then values the
 // network may not keep up with. High resolutions push the limits up so the
 // ideal range never vanishes.
-std::string bitrateAdvice() {
-    const int kbps = Settings::instance().bitrate(), least = minRecommended();
+std::string bitrateAdvice(const StreamChoice& c) {
+    const int kbps = c.bitrate, least = minRecommended(c);
     const int risky = std::max(kRiskyKbps, least * 2);
     const char* zone = kbps < least                                ? "settings/bitrate_below_min"
                        : kbps < risky                              ? "settings/bitrate_ideal"
                        : kbps < std::max(kLagKbps, risky * 3 / 2) ? "settings/bitrate_risky"
                                                                    : "settings/bitrate_lag";
     return brls::getStr("settings/bitrate_min_hint", mbps(kbps), mbps(least)) + " · " + brls::getStr(zone);
+}
+
+const std::vector<int> kRates{30, 40, 60, 120};
+const std::vector<int> kHeights{-1, 360, 480, 540, 720, 1080, 1440};
+
+std::vector<std::string> rateNames() { return {"30", "40", "60", "120"}; }
+std::vector<std::string> heightNames() {
+    return {"settings/resolution_native"_i18n, "360p", "480p", "540p", "720p", "1080p", "1440p"};
 }
 
 std::string about(const std::string& setting) { return brls::getStr("settings/info/" + setting); }
@@ -112,11 +120,18 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
     fill();
 }
 
+SettingsView::SettingsView(const Host& pc) : group("pc"), stream(nullptr), pc(pc) {
+    getAppletFrameItem()->title = brls::getStr("settings/pc_title", pc.hostname);
+    fill();
+}
+
 SettingsView::~SettingsView() { Settings::instance().save(); }
 
 void SettingsView::build() {
     if (stream)
         playing();
+    else if (pc)
+        pcStream();
     else if (group == "video")
         video();
     else if (group == "audio")
@@ -193,9 +208,8 @@ void SettingsView::video() {
     Settings& s = Settings::instance();
     section = "settings/quality"_i18n;
 
-    static const std::vector<int> rates{30, 40, 60, 120};
-    choice("fps", "settings/fps"_i18n, {"30", "40", "60", "120"}, placeOf(rates, s.fps(), 2),
-           [](int i) { Settings::instance().set_fps(rates[i]); },
+    choice("fps", "settings/fps"_i18n, rateNames(), placeOf(kRates, s.fps(), 2),
+           [](int i) { Settings::instance().set_fps(kRates[i]); },
            s.fps() > 60 ? "settings/fps_battery"_i18n : "");
 
     // Maps to frames_queue_size: 1 = no jitter reserve, 2 = one frame,
@@ -203,19 +217,17 @@ void SettingsView::video() {
     const std::vector<std::string> pacings{"settings/frame_pacing_latency"_i18n, "settings/frame_pacing_balanced"_i18n,
                                            "settings/frame_pacing_smooth"_i18n};
     // Average milliseconds in AVFrameQueue before a 60 Hz screen draws the
-    // frame, simulated for each of `rates`.
+    // frame, simulated for each of `kRates`.
     static const int waits[][3] = {{10, 60, 95}, {10, 45, 70}, {10, 30, 45}, {5, 30, 35}};
-    const int rate = placeOf(rates, s.fps(), 2);
-    std::string wait = brls::getStr("settings/frame_pacing_wait", rates[rate]);
+    const int rate = placeOf(kRates, s.fps(), 2);
+    std::string wait = brls::getStr("settings/frame_pacing_wait", kRates[rate]);
     for (int i = 0; i < 3; i++)
         wait += "\n" + pacings[i] + ": " + std::to_string(waits[rate][i]) + " ms";
     choice("frame_pacing", "settings/frame_pacing"_i18n, pacings, std::clamp(s.frames_queue_size(), 1, 3) - 1,
            [](int i) { Settings::instance().set_frames_queue_size(i + 1); }, wait + "\n\n" + about("frame_pacing"));
 
-    static const std::vector<int> heights{-1, 360, 480, 540, 720, 1080, 1440};
-    choice("resolution", "settings/resolution"_i18n,
-           {"settings/resolution_native"_i18n, "360p", "480p", "540p", "720p", "1080p", "1440p"},
-           placeOf(heights, s.resolution()), [](int i) { Settings::instance().set_resolution(heights[i]); },
+    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, s.resolution()),
+           [](int i) { Settings::instance().set_resolution(kHeights[i]); },
            s.resolution() > 720 ? "settings/resolution_battery"_i18n : "");
 
     static const std::vector<int> scales{50, 75, 100, 200};
@@ -246,9 +258,49 @@ void SettingsView::video() {
         about("use_hw_decoding"), nullptr, nullptr, -1, true);
 
     amount("bitrate", "settings/video_bitrate"_i18n, {s.bitrate(), 500, kMaxKbps, 1000, mbps(s.bitrate()) + " Mbps"},
-           [](int kbps) { Settings::instance().set_bitrate(kbps); }, bitrateAdvice() + "\n\n" + about("bitrate"));
+           [](int kbps) { Settings::instance().set_bitrate(kbps); },
+           bitrateAdvice(s.global_stream()) + "\n\n" + about("bitrate"));
 
     image();
+}
+
+// Off: the PC follows Settings > Video, whose values show greyed out. On:
+// it starts from them and keeps its own.
+void SettingsView::pcStream() {
+    Settings& s = Settings::instance();
+    const Host host = *pc;
+    const std::optional<StreamChoice> own = s.host_stream(host);
+    const StreamChoice c = own.value_or(s.global_stream());
+    toggle("own", "settings/pc_own"_i18n, own.has_value(),
+           [host](bool on) {
+               Settings& s = Settings::instance();
+               s.set_host_stream(host, on ? std::optional(s.global_stream()) : std::nullopt);
+           },
+           about("pc_own"));
+
+    const std::string rate = rateNames()[placeOf(kRates, c.fps, 2)];
+    const std::string height = heightNames()[placeOf(kHeights, c.resolution, 5)];
+    const std::string bitrate = mbps(c.bitrate) + " Mbps";
+    if (!own) {
+        add("fps", "settings/fps"_i18n, rate, about("pc_own"), nullptr, nullptr, -1, true);
+        add("resolution", "settings/resolution"_i18n, height, about("pc_own"), nullptr, nullptr, -1, true);
+        add("bitrate", "settings/video_bitrate"_i18n, bitrate, about("pc_own"), nullptr, nullptr, -1, true);
+        return;
+    }
+    const auto change = [host, c](auto edit) {
+        StreamChoice next = c;
+        edit(next);
+        Settings::instance().set_host_stream(host, next);
+    };
+    choice("fps", "settings/fps"_i18n, rateNames(), placeOf(kRates, c.fps, 2),
+           [change](int i) { change([i](StreamChoice& n) { n.fps = kRates[i]; }); },
+           c.fps > 60 ? "settings/fps_battery"_i18n : "");
+    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, c.resolution, 5),
+           [change](int i) { change([i](StreamChoice& n) { n.resolution = kHeights[i]; }); },
+           c.resolution > 720 ? "settings/resolution_battery"_i18n : "");
+    amount("bitrate", "settings/video_bitrate"_i18n, {c.bitrate, 500, kMaxKbps, 1000, bitrate},
+           [change](int kbps) { change([kbps](StreamChoice& n) { n.bitrate = kbps; }); },
+           bitrateAdvice(c) + "\n\n" + about("bitrate"));
 }
 
 void SettingsView::image() {

@@ -71,3 +71,18 @@ TEST_CASE("address_check: a PC saved without a MAC is asked about, not called an
     CHECK(address_check("", {{"192.168.0.11", true, "AA"}}) == AddressCheck::NoAnswer);
     CHECK(address_check("", {{"192.168.0.11", false, ""}}) == AddressCheck::NoAnswer);
 }
+
+TEST_CASE("stream_choice_for: a PC's own choice, else the global one") {
+    const StreamChoice global{1080, 60, 20000};
+    std::vector<Host> hosts{pc("AA", "192.168.0.10", "home.example.com"), pc("BB", "192.168.0.20", "")};
+    hosts[0].stream = StreamChoice{720, 40, 8000};
+
+    for (const std::string address : {"192.168.0.10", "home.example.com"}) {
+        const StreamChoice own = stream_choice_for(hosts, address, global);
+        CHECK(own.resolution == 720);
+        CHECK(own.fps == 40);
+        CHECK(own.bitrate == 8000);
+    }
+    CHECK(stream_choice_for(hosts, "192.168.0.20", global).bitrate == 20000);  // no own choice
+    CHECK(stream_choice_for(hosts, "192.168.0.99", global).resolution == 1080);  // not saved
+}

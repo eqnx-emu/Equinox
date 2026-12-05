@@ -145,6 +145,18 @@ void Settings::remove_host(const Host& host) {
     }
 }
 
+std::optional<StreamChoice> Settings::host_stream(const Host& host) const {
+    const Host* saved = find_host(m_hosts, host);
+    return saved ? saved->stream : std::nullopt;
+}
+
+void Settings::set_host_stream(const Host& host, std::optional<StreamChoice> stream) {
+    if (Host* existing = find_host(m_hosts, host)) {
+        existing->stream = stream;
+        save();
+    }
+}
+
 bool Settings::set_host_addresses(const Host& host, const std::string& address,
                                   const std::string& remoteAddress) {
     if (!::set_host_addresses(m_hosts, host, address, remoteAddress))
@@ -270,6 +282,8 @@ void Settings::load() {
                                 host.mac = json_string_value(mac);
                             }
                         }
+
+                        host.stream = stream_choice_from_json(json_object_get(json, "stream"));
 
                         if (json_t* favorites = json_object_get(json, "favorites")) {
                             size_t size = json_array_size(favorites);
@@ -716,6 +730,8 @@ void Settings::save() {
                     json_object_set_new(json, "remote_address", json_string(host.remoteAddress.c_str()));
                     json_object_set_new(json, "hostname", json_string(host.hostname.c_str()));
                     json_object_set_new(json, "mac", json_string(host.mac.c_str()));
+                    if (host.stream)
+                        json_object_set_new(json, "stream", stream_choice_json(*host.stream));
                     if (json_t* apps = json_array()) {
                         for (auto app: host.favorites) {
                             if (json_t* jsonApp = json_object()) {

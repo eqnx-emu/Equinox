@@ -379,7 +379,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     LiInitializeStreamConfiguration(&m_config);
 
     m_started_handheld = Settings::is_handheld();
-    int resolution = Settings::instance().resolution();
+    m_choice = Settings::instance().stream_for(m_address);
+    const int resolution = m_choice.resolution;
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeH = Application::windowHeight;
@@ -391,11 +392,11 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     VideoCodec codec = Settings::instance().video_codec();
     m_config.width = w;
     m_config.height = h;
-    m_config.fps = Settings::instance().fps();
+    m_config.fps = m_choice.fps;
     m_config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
     m_config.packetSize = 1392;
     m_config.streamingRemotely = STREAM_CFG_AUTO;
-    m_config.bitrate = Settings::instance().bitrate();
+    m_config.bitrate = m_choice.bitrate;
     if (m_config_override) {
         m_config.width = m_config_override->width;
         m_config.height = m_config_override->height;

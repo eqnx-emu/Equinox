@@ -73,6 +73,9 @@ class MoonlightSession {
     int stream_fps() const;
     int bitrate() const { return m_config.bitrate; }
     bool started_handheld() const { return m_started_handheld; }
+    // The resolution, FPS and bitrate this PC streams with (its own or the
+    // global ones), as of the last start().
+    const StreamChoice& stream_choice() const { return m_choice; }
 
     SessionStats* session_stats() const {
         return (SessionStats*)&m_session_stats;
@@ -134,6 +137,7 @@ class MoonlightSession {
     bool m_invalidate_renderer_pending = false;
     bool m_use_hdr = false;
     bool m_started_handheld = false;
+    StreamChoice m_choice;
     std::optional<StageConfig> m_config_override;
 
     SessionStats m_session_stats = {};

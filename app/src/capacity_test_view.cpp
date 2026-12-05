@@ -412,7 +412,8 @@ void CapacityTestView::loadHost() {
 
 void CapacityTestView::computeRequestedConfig() {
     auto& settings = Settings::instance();
-    const int resolution = settings.resolution();
+    const StreamChoice choice = settings.stream_for(host);
+    const int resolution = choice.resolution;
     int nativeW = 0, nativeH = 0;
     if (resolution == -1) {
         nativeW = Application::windowWidth;
@@ -422,7 +423,7 @@ void CapacityTestView::computeRequestedConfig() {
                                   settings.native_resolution_scale());
     requested.width = w;
     requested.height = h;
-    requested.fps = settings.fps();
+    requested.fps = choice.fps;
     requested.codec = settings.video_codec();
     requested.bitrate_kbps = 0;
     downgradedFrom.reset();
@@ -1118,10 +1119,10 @@ void CapacityTestView::showRecommendation() {
     };
 
     addRow("capacity/reco_bitrate"_i18n,
-           brls::getStr("capacity/mbps", mbps(settings.bitrate())),
+           brls::getStr("capacity/mbps", mbps(settings.stream_for(host).bitrate)),
            brls::getStr("capacity/mbps", mbps(rec.bitrate_kbps)));
 
-    const int currentHeight = settings.resolution();
+    const int currentHeight = settings.stream_for(host).resolution;
     addRow("capacity/reco_resolution"_i18n, resolutionName(currentHeight),
            resolutionName(rec.resolution.value_or(currentHeight)));
 
@@ -1138,14 +1139,18 @@ void CapacityTestView::applyRecommendation() {
         return;
     auto& settings = Settings::instance();
     const auto& rec = *recommendation;
-    settings.set_bitrate(rec.bitrate_kbps);
+    // The tested PC gets its own resolution and bitrate; frame pacing is the
+    // console's, for every PC.
+    StreamChoice choice = settings.stream_for(host);
+    choice.bitrate = rec.bitrate_kbps;
     // Empty when the tested resolution fits: Native stays Native.
     if (rec.resolution)
-        settings.set_resolution(*rec.resolution);
+        choice.resolution = *rec.resolution;
+    settings.set_host_stream(host, choice);
     if (rec.frame_pacing)
         settings.set_frames_queue_size(*rec.frame_pacing);
     settings.save();
-    Application::notify("capacity/applied_all"_i18n);
+    Application::notify(brls::getStr("capacity/applied_pc", host.hostname));
     close();
 }
 

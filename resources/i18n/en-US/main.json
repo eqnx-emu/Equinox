@@ -58,7 +58,7 @@
         "too_slow": "Connection too slow to stream",
         "start_failed": "The host refused to start the test stream",
         "apply_all": "Apply recommended settings",
-        "applied_all": "Recommended settings applied",
+        "applied_pc": "Recommended settings applied to {}",
         "reco_title": "Recommended settings",
         "reco_bitrate": "Bitrate",
         "reco_resolution": "Resolution",
@@ -151,7 +151,8 @@
         "unable": "Unable",
         "wake_up_error": "Could not wake up the host",
         "wake_up_message": "Sending Wake Up",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Quality for this PC"
     },
     "mapping_layout_editor": {
         "remove": "Remove layout",
@@ -184,7 +185,8 @@
             "dithering": "Adds a very fine noise over the picture to hide color banding, common in skies and dark gradients.\n\nThe slider sets the strength.",
             "upscaling": "When the stream arrives at a lower resolution than the screen, AMD FSR enlarges it with sharper edges instead of just stretching it.",
             "rcas": "Brings out edges and textures so the picture looks sharper.\n\nToo much can make edges jagged. The slider sets the strength.",
-            "show_metrics": "Shows a summary of how the stream is doing in a corner of the screen while you play:\n\nFPS: frames shown per second.\nms: estimated delay between the PC and your screen.\nMbps: how much video is actually arriving.\nLoss: frames lost on the network. Turns orange from 1% and red from 5%."
+            "show_metrics": "Shows a summary of how the stream is doing in a corner of the screen while you play:\n\nFPS: frames shown per second.\nms: estimated delay between the PC and your screen.\nMbps: how much video is actually arriving.\nLoss: frames lost on the network. Turns orange from 1% and red from 5%.",
+            "pc_own": "Off: this PC streams with the resolution, FPS and bitrate of Settings > Video. On: it keeps its own, starting from those. The connection test sets them for the PC it tested."
         },
         "audio_backend": "Audio driver",
         "bitrate_below_min": "below recommended — image may blur in motion",
@@ -340,7 +342,9 @@
                 "title": "System",
                 "summary": "Theme, accounts, stream metrics and updates"
             }
-        }
+        },
+        "pc_title": "Quality · {}",
+        "pc_own": "Own settings"
     },
     "streaming": {
         "bad_connection": "Bad connection...",

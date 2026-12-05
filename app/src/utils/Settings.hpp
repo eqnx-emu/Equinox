@@ -98,6 +98,18 @@ class Settings : public Singleton<Settings> {
     // saves. add_host can't do it: it keeps a field the update leaves empty.
     bool set_host_addresses(const Host& host, const std::string& address,
                             const std::string& remoteAddress);
+    // The PC's own resolution, FPS and bitrate; none goes back to the global
+    // ones. Saves.
+    void set_host_stream(const Host& host, std::optional<StreamChoice> stream);
+    [[nodiscard]] StreamChoice global_stream() const { return {m_resolution, m_fps, m_bitrate}; }
+    // What a stream from the PC at `address` uses.
+    [[nodiscard]] StreamChoice stream_for(const std::string& address) const {
+        return stream_choice_for(m_hosts, address, global_stream());
+    }
+    [[nodiscard]] StreamChoice stream_for(const Host& host) const {
+        return host_stream(host).value_or(global_stream());
+    }
+    [[nodiscard]] std::optional<StreamChoice> host_stream(const Host& host) const;
 
     void add_favorite(const Host& host, const App& app);
     void remove_favorite(const Host& host, int app_id);

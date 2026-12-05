@@ -58,7 +58,7 @@
         "too_slow": "Conexão lenta demais para fazer stream",
         "start_failed": "O host recusou iniciar o stream de teste",
         "apply_all": "Aplicar configuração recomendada",
-        "applied_all": "Configuração recomendada aplicada",
+        "applied_pc": "Configuração recomendada aplicada a {}",
         "reco_title": "Configuração recomendada",
         "reco_bitrate": "Bitrate",
         "reco_resolution": "Resolução",
@@ -151,7 +151,8 @@
         "unable": "Impossível",
         "wake_up_error": "Não foi possível despertar o host",
         "wake_up_message": "Despertando",
-        "wake_up_waiting": "Esperando o PC acordar ({}/{})"
+        "wake_up_waiting": "Esperando o PC acordar ({}/{})",
+        "stream": "Qualidade deste PC"
     },
     "mapping_layout_editor": {
         "remove": "Remover layout",
@@ -184,7 +185,8 @@
             "dithering": "Espalha um ruído bem fino sobre a imagem para disfarçar faixas de cor, comuns em céus e degradês escuros.\n\nA barra controla a intensidade.",
             "upscaling": "Quando a transmissão chega numa resolução menor que a tela, usa o AMD FSR para aumentar a imagem com contornos mais definidos, em vez de só esticar.",
             "rcas": "Realça contornos e texturas para a imagem parecer mais nítida.\n\nExagerar pode deixar bordas serrilhadas. A barra controla a intensidade.",
-            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo exibidos.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%."
+            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo exibidos.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%.",
+            "pc_own": "Desligado: este PC usa a resolução, o FPS e o bitrate de Configurações > Vídeo. Ligado: ele guarda os seus, a partir desses. O teste de conexão ajusta os do PC testado."
         },
         "audio_backend": "Audio driver",
         "bitrate_below_min": "abaixo do recomendado — imagem pode borrar em movimento",
@@ -340,7 +342,9 @@
                 "title": "Sistema",
                 "summary": "Tema, contas, métricas da transmissão e atualizações"
             }
-        }
+        },
+        "pc_title": "Qualidade · {}",
+        "pc_own": "Ajustes próprios"
     },
     "streaming": {
         "bad_connection": "Conexão ruim...",

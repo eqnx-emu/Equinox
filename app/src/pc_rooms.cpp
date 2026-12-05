@@ -11,6 +11,7 @@
 #include "home_view.hpp"
 #include "options_sheet.hpp"
 #include "pc_game_info.hpp"
+#include "settings_view.hpp"
 
 #include <algorithm>
 
@@ -326,6 +327,7 @@ void HostsView::openOptions() {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
         add("capacity/action"_i18n, [link] { link->openCapacityTest(); });
     }
+    add("host/stream"_i18n, [this, link] { HomeView::presentWithHeader(this, new SettingsView(link->getHost())); });
     add("host/rename"_i18n, [link] { link->rename(); });
     add("host/edit_connection"_i18n, [link] { link->editConnection(); });
     add("home/host_remove"_i18n, [link] { link->remove(); });

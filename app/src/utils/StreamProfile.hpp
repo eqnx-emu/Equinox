@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Host.hpp"
+
 #include <jansson.h>
 
 #include <algorithm>
+#include <optional>
 
 // Settings used to hold a second resolution and bitrate for handheld mode.
 // Merges them into the only ones left, once per settings file: with the profile
@@ -31,4 +34,25 @@ inline bool merge_stream_profiles(json_t* settings, bool is_switch) {
         json_object_del(settings, key);
     json_object_set_new(settings, "single_profile", json_true());
     return true;
+}
+
+// A PC's own choice in settings.json: "stream": {"resolution", "fps",
+// "bitrate"} in its entry of "hosts". A key that Moonlight-Switch does not
+// read, so the file stays shared.
+inline std::optional<StreamChoice> stream_choice_from_json(const json_t* json) {
+    const json_t* resolution = json_object_get(json, "resolution");
+    const json_t* fps = json_object_get(json, "fps");
+    const json_t* bitrate = json_object_get(json, "bitrate");
+    if (!json_is_integer(resolution) || !json_is_integer(fps) || !json_is_integer(bitrate))
+        return std::nullopt;
+    return StreamChoice{(int)json_integer_value(resolution), (int)json_integer_value(fps),
+                        (int)json_integer_value(bitrate)};
+}
+
+inline json_t* stream_choice_json(const StreamChoice& choice) {
+    json_t* json = json_object();
+    json_object_set_new(json, "resolution", json_integer(choice.resolution));
+    json_object_set_new(json, "fps", json_integer(choice.fps));
+    json_object_set_new(json, "bitrate", json_integer(choice.bitrate));
+    return json;
 }

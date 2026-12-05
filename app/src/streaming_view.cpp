@@ -335,7 +335,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     // change mid-stream can only take effect on the next connection.
     const int handheldMode = Settings::is_handheld() ? 1 : 0;
     if (lastHandheldMode != -1 && handheldMode != lastHandheldMode &&
-        Settings::instance().resolution() == -1 &&
+        session->stream_choice().resolution == -1 &&
         (handheldMode == 1) != session->started_handheld()) {
         brls::Application::notify("streaming/profile_reconnect_hint"_i18n);
     }
@@ -354,7 +354,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         // late because the local decoder can't keep up. Tell them apart.
         auto decodeStats = session->session_stats()->video_decode_stats;
         const float frameBudgetMs =
-            1000.0f / (float) std::max(Settings::instance().fps(), 1);
+            1000.0f / (float) std::max(session->stream_choice().fps, 1);
         const bool decoderOverloaded =
             decodeStats.current_decoding_time > frameBudgetMs * 0.9f ||
             (decodeStats.current_received_fps > 0 &&
