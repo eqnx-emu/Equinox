@@ -3,11 +3,16 @@
 #include "client.h"
 #include "errors.h"
 #include <borealis.hpp>
-#include <thread>
 
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
+
+std::mutex BitrateAdapter::lock;
+std::condition_variable BitrateAdapter::wake;
+std::shared_ptr<BitrateAdapter::Shared> BitrateAdapter::serving;
+bool BitrateAdapter::stopping = false;
+std::thread BitrateAdapter::thread;
 
 static uint64_t pack(int asked, int applied) {
     return uint64_t(uint32_t(asked)) << 32 | uint32_t(applied);
@@ -16,16 +21,17 @@ static uint64_t pack(int asked, int applied) {
 BitrateAdapter::BitrateAdapter(std::string address, unsigned short httpsPort, int ceilingKbps, int floorKbps)
     : control(ceilingKbps, floorKbps),
       shared(std::make_shared<Shared>(std::move(address), httpsPort, ceilingKbps)) {
-    std::thread(run, shared).detach();
+    std::lock_guard<std::mutex> guard(lock);
+    serving = shared;
+    if (!thread.joinable() && !stopping)
+        thread = std::thread(run);
 }
 
 BitrateAdapter::~BitrateAdapter() {
-    {
-        std::lock_guard<std::mutex> guard(shared->lock);
-        shared->stopping = true;
-    }
     shared->cancel = true;
-    shared->wake.notify_all();
+    std::lock_guard<std::mutex> guard(lock);
+    if (serving == shared)
+        serving.reset();
 }
 
 void BitrateAdapter::second(double lossPct, uint32_t rttMs) {
@@ -35,41 +41,55 @@ void BitrateAdapter::second(double lossPct, uint32_t rttMs) {
     if (next == 0)
         return;
     {
-        std::lock_guard<std::mutex> guard(shared->lock);
+        std::lock_guard<std::mutex> guard(lock);
         if (shared->unsupported)
             return;
         shared->wanted = next;
     }
-    shared->wake.notify_all();
+    wake.notify_all();
 }
 
-void BitrateAdapter::run(std::shared_ptr<Shared> shared) {
+void BitrateAdapter::shutdown() {
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        stopping = true;
+        if (serving)
+            serving->cancel = true;
+    }
+    wake.notify_all();
+    if (thread.joinable())
+        thread.join();
+}
+
+void BitrateAdapter::run() {
 #ifdef __SWITCH__
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3C);
 #endif
     for (;;) {
+        std::shared_ptr<Shared> s;
         int kbps;
         {
-            std::unique_lock<std::mutex> guard(shared->lock);
-            shared->wake.wait(guard, [&] { return shared->stopping || shared->wanted != 0; });
-            if (shared->stopping)
+            std::unique_lock<std::mutex> guard(lock);
+            wake.wait(guard, [] { return stopping || (serving && serving->wanted != 0); });
+            if (stopping)
                 return;
-            kbps = shared->wanted;
-            shared->wanted = 0;
+            s = serving;
+            kbps = s->wanted;
+            s->wanted = 0;
         }
         int answer = 0;
-        const int result = gs_set_bitrate(shared->address, shared->httpsPort, kbps, &answer, &shared->cancel);
-        if (shared->cancel)
-            return;
+        const int result = gs_set_bitrate(s->address, s->httpsPort, kbps, &answer, &s->cancel);
+        if (s->cancel)
+            continue;
         if (result == GS_OK && answer > 0) {
-            shared->answer = pack(kbps, answer);
-            if (const int before = shared->applied.exchange(answer); before != answer)
+            s->answer = pack(kbps, answer);
+            if (const int before = s->applied.exchange(answer); before != answer)
                 DebugMode::instance().event("bitrate", std::to_string(before) + " > " + std::to_string(answer) + " kbps");
         } else if (result == GS_NOT_SUPPORTED) {
-            std::lock_guard<std::mutex> guard(shared->lock);
-            shared->unsupported = true;  // Sunshine, an older Solstice or an encoder that can't change live
+            std::lock_guard<std::mutex> guard(lock);
+            s->unsupported = true;  // Sunshine, an older Solstice or an encoder that can't change live
         } else {
-            shared->answer = pack(0, shared->applied);
+            s->answer = pack(0, s->applied);
             brls::Logger::debug("Bitrate: {} kbps not applied: {}", kbps, gs_error());
         }
     }

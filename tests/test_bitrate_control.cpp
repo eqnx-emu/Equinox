@@ -60,6 +60,18 @@ TEST_CASE("a round trip that stays higher costs one cut") {
     CHECK(control.current() > 8000);
 }
 
+TEST_CASE("a round trip coming slowly down after a peak costs one cut") {
+    BitrateControl control(10000, 3000);
+    control.second(0, 5);
+    control.second(0, 200);
+    REQUIRE(control.second(0, 200) == 8000);
+    for (uint32_t rtt = 190; rtt > 5; rtt -= 10) {
+        control.second(0, rtt);
+        control.second(0, rtt);
+    }
+    CHECK(control.current() >= 8000);
+}
+
 TEST_CASE("after a cut, a round trip rising further or coming back cuts again") {
     BitrateControl control(10000, 3000);
     control.second(0, 5);

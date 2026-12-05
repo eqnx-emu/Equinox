@@ -7,8 +7,9 @@
 // Picks the stream's bitrate from what the network did each second: 20% less
 // after two bad seconds in a row (more than 2% loss, or the round trip 30 ms
 // above the best one of the last minute), 5% more after ten good ones. After a
-// cut for the round trip, it only counts as bad again 30 ms above the one of the
-// cut, so a route that stays slower costs one cut. Never above the bitrate the
+// cut for the round trip, it only counts as bad again 30 ms above the lowest one
+// since the cut, so a route that stays slower, or slowly gets faster again,
+// costs one cut. Never above the bitrate the
 // user chose, never below the least recommended for the video.
 class BitrateControl {
   public:
@@ -20,8 +21,8 @@ class BitrateControl {
         recentRtt.push_back(rttMs);
         if (recentRtt.size() > 60)
             recentRtt.pop_front();
-        if (rttMs + 30 < cutRtt)
-            cutRtt = 0;
+        if (cutRtt)
+            cutRtt = std::min(cutRtt, rttMs);
         const uint32_t bestRtt = *std::min_element(recentRtt.begin(), recentRtt.end());
         const bool slow = rttMs > std::max(bestRtt, cutRtt) + 30;
         const bool bad = lossPct > 2.0 || slow;
