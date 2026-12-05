@@ -107,7 +107,7 @@
         "no_ip": "The Switch is not on a network. Connect to Wi-Fi and try again."
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
+        "applet_not_supported": "In applet mode (opened from the Album), Equinox has too little memory to stream.\n\nMake a Home menu icon with sphaira:\n1. In the Homebrew tab, pick Equinox.\n2. Press  (Options) and choose Install Forwarder. If it asks, choose Enable.\n3. Open Equinox from the new icon.\n\nOr hold  while starting any game, then open Equinox from the homebrew menu.",
         "dialog_header": "Error",
         "host_not_found": "PC not found…",
         "ip_not_obtained": "Can't obtain IP address...",

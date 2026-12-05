@@ -50,7 +50,6 @@
         "no_ip": "无法获取IP地址"
     },
     "error": {
-        "applet_not_supported": "不支持在 Applet 下运行\n\n请按住  打开任意游戏启动",
         "dialog_header": "错误",
         "host_not_found": "没有找到主机……",
         "ip_not_obtained": "无法获取IP地址……",
