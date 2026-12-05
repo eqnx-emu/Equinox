@@ -33,6 +33,7 @@
 
 #include "MoonlightSession.hpp"
 #include "DebugMode.hpp"
+#include "BitrateAdapter.hpp"
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
 
 
@@ -200,6 +201,7 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();
 
     return EXIT_SUCCESS;

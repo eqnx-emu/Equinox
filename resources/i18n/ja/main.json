@@ -205,6 +205,9 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自動ビットレート",
+        "adaptive_bitrate_on": "このPCのSolsticeは、ネットワークが不安定なときにビットレートを下げ、設定値まで戻します。",
+        "adaptive_bitrate_off": "ビットレートは設定値のままです。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",

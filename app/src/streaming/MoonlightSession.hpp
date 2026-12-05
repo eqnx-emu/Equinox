@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BitrateAdapter.hpp"
 #include "GameStreamClient.hpp"
 #include "MoonlightSessionDecoderAndRenderProvider.hpp"
 #include "StreamCapacity.hpp"
@@ -71,7 +72,14 @@ class MoonlightSession {
     int stream_width() const;
     int stream_height() const;
     int stream_fps() const;
-    int bitrate() const { return m_config.bitrate; }
+    // What the host encodes at: the chosen bitrate, or what the network allows
+    // when the PC adjusts it.
+    int bitrate() const { return m_bitrate ? m_bitrate->kbps() : m_config.bitrate; }
+    // One second of the stream, for the bitrate adjustment. UI thread.
+    void adapt_bitrate(double lossPct, uint32_t rttMs) {
+        if (m_bitrate)
+            m_bitrate->second(lossPct, rttMs);
+    }
     bool started_handheld() const { return m_started_handheld; }
 
     // Keyframes asked of the host during this connection.
@@ -84,6 +92,7 @@ class MoonlightSession {
   private:
     void release_downloads();
     std::string debug_video() const;
+    bool adapts_bitrate() const;
     // Adds the connection that is ending to stream.log, once. UI thread, before
     // LiStopConnection clears the counters.
     void log_stream(const std::string& end);
@@ -132,6 +141,7 @@ class MoonlightSession {
     bool m_is_terminated = false;
     bool m_stop_requested = false;
     std::shared_ptr<DownloadHold> m_download_hold;
+    std::unique_ptr<BitrateAdapter> m_bitrate;
     uint64_t m_generation = 0;
     bool m_connection_status_is_poor = false;
     bool m_suspended = false;

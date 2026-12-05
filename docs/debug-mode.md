@@ -21,7 +21,8 @@ name is the console's (`client`).
 Stream (null without a stream):
 `rx_fps`, `dec_fps`, `shown_fps` (new frames put on screen, not redraws of the last one),
 `gap_ms` (the longest wait for a new frame this second), `net_lost` (frames lost on the network this second),
-`queue_drop` (frames dropped by the frame queue), `kbps_ask`, `kbps_real`, `w`, `h`, `fps`, `codec`,
+`queue_drop` (frames dropped by the frame queue), `kbps_ask` (the bitrate the PC encodes at: the chosen
+one, or what the network allows when the PC adjusts it), `kbps_real`, `w`, `h`, `fps`, `codec`,
 `loss_pct`, `rtt_ms`, `rtt_var_ms`, `host_ms` (average frameHostProcessingLatency), `host_ms_max`,
 `recv_ms`, `dec_ms`, `queue_ms`, `render_ms`, `total_ms` (estimated end-to-end), `poor` (bool),
 `idr` (keyframe requests this second), `dec_mhz`.
@@ -39,7 +40,8 @@ spent in its last round, microseconds), `dbg_queue` (bytes of this session waiti
 
 ### `e`: an event
 `ev`: one of `stream_start`, `stream_end`, `error`, `reconnect`, `poor_on`, `poor_off`, `docked`,
-`handheld`, `sleep`, `wake`, `resolution`, `capacity_test`, `mark` (marked by the user), `runner_start`,
+`handheld`, `sleep`, `wake`, `resolution`, `capacity_test`, `mark` (marked by the user), `bitrate` (the PC
+changed the stream's bitrate to fit the network; `msg` "old > new kbps"), `runner_start`,
 `runner_end`; from the runners also `menu_open`, `menu_close`, `save_state`, `load_state`, `resume`,
 `reset`, `speed`. `msg`: free text, short. Readers keep events they do not know.
 

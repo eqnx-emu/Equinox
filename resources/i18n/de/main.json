@@ -205,6 +205,9 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "Auto-Bitrate",
+        "adaptive_bitrate_on": "Solstice auf diesem PC senkt jetzt die Bitrate, wenn das Netzwerk hakt, und hebt sie wieder bis zu deiner Einstellung an.",
+        "adaptive_bitrate_off": "Die Bitrate bleibt bei deiner Einstellung.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",

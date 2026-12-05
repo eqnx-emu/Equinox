@@ -153,6 +153,13 @@ bool Settings::set_host_addresses(const Host& host, const std::string& address,
     return true;
 }
 
+void Settings::set_adaptive_bitrate(const Host& host, bool on) {
+    if (Host* existing = find_host(m_hosts, host)) {
+        existing->adaptiveBitrate = on;
+        save();
+    }
+}
+
 void Settings::add_favorite(const Host& host, const App& app) {
     if (Host* existing = find_host(m_hosts, host)) {
         auto app_it = std::find_if(existing->favorites.begin(), existing->favorites.end(), [app](auto h){
@@ -270,6 +277,8 @@ void Settings::load() {
                                 host.mac = json_string_value(mac);
                             }
                         }
+
+                        host.adaptiveBitrate = json_is_true(json_object_get(json, "adaptive_bitrate"));
 
                         if (json_t* favorites = json_object_get(json, "favorites")) {
                             size_t size = json_array_size(favorites);
@@ -719,6 +728,7 @@ void Settings::save() {
                     json_object_set_new(json, "remote_address", json_string(host.remoteAddress.c_str()));
                     json_object_set_new(json, "hostname", json_string(host.hostname.c_str()));
                     json_object_set_new(json, "mac", json_string(host.mac.c_str()));
+                    json_object_set_new(json, "adaptive_bitrate", json_boolean(host.adaptiveBitrate));
                     if (json_t* apps = json_array()) {
                         for (auto app: host.favorites) {
                             if (json_t* jsonApp = json_object()) {

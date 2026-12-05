@@ -99,6 +99,7 @@ class Settings : public Singleton<Settings> {
     bool set_host_addresses(const Host& host, const std::string& address,
                             const std::string& remoteAddress);
 
+    void set_adaptive_bitrate(const Host& host, bool on);
     void add_favorite(const Host& host, const App& app);
     void remove_favorite(const Host& host, int app_id);
     bool is_favorite(const Host& host, int app_id);
