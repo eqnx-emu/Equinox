@@ -54,6 +54,43 @@ TEST_CASE("set_host_addresses keeps only a remote address") {
     CHECK(hosts[0].preferred_address() == "home.example.com");
 }
 
+TEST_CASE("ipv4_of reads an address with or without a port") {
+    CHECK(ipv4_of("192.168.0.10") == 0xC0A8000Au);
+    CHECK(ipv4_of("100.101.102.103:47989") == 0x64656667u);
+    CHECK_FALSE(ipv4_of("gaming-pc"));
+    CHECK_FALSE(ipv4_of("192.168.0"));
+    CHECK_FALSE(ipv4_of("192.168.0.256"));
+    CHECK_FALSE(ipv4_of("192.168.0.10x"));
+    CHECK_FALSE(ipv4_of("fe80::1"));
+}
+
+TEST_CASE("is_remote_address: public, Tailscale and names are for away from home") {
+    CHECK(is_remote_address("203.0.113.7"));
+    CHECK(is_remote_address("100.101.102.103"));
+    CHECK(is_remote_address("gaming-pc"));
+    CHECK(is_remote_address("gaming-pc:47989"));
+    CHECK(is_remote_address("pc.tail1234.ts.net"));
+    CHECK_FALSE(is_remote_address("192.168.0.10"));
+    CHECK_FALSE(is_remote_address("10.0.0.2:47989"));
+    CHECK_FALSE(is_remote_address("172.16.5.4"));
+    CHECK_FALSE(is_remote_address("fe80::1"));
+    CHECK_FALSE(is_remote_address(""));
+}
+
+TEST_CASE("with_saved_remote keeps a typed Tailscale address or name of a PC found again") {
+    const std::vector<Host> saved{pc("aa", "192.168.0.10", "100.101.102.103"), pc("bb", "192.168.0.11", "gaming-pc")};
+    const Host again = with_saved_remote(pc("aa", "192.168.0.20", "203.0.113.7"), saved);
+    CHECK(again.address == "192.168.0.20");
+    CHECK(again.remoteAddress == "100.101.102.103");
+    CHECK(with_saved_remote(pc("bb", "192.168.0.11", "203.0.113.7"), saved).remoteAddress == "gaming-pc");
+}
+
+TEST_CASE("with_saved_remote takes the public IP the search found") {
+    const std::vector<Host> saved{pc("aa", "192.168.0.10", "198.51.100.1")};
+    CHECK(with_saved_remote(pc("aa", "192.168.0.10", "203.0.113.7"), saved).remoteAddress == "203.0.113.7");
+    CHECK(with_saved_remote(pc("cc", "192.168.0.12", "203.0.113.7"), saved).remoteAddress == "203.0.113.7");
+}
+
 TEST_CASE("address_check: same MAC saves, another MAC or no answer asks") {
     CHECK(address_check("AA", {}) == AddressCheck::Same);  // nothing new to check
     CHECK(address_check("AA", {{"192.168.0.11", true, "AA"}}) == AddressCheck::Same);
@@ -70,4 +107,37 @@ TEST_CASE("address_check: same MAC saves, another MAC or no answer asks") {
 TEST_CASE("address_check: a PC saved without a MAC is asked about, not called another PC") {
     CHECK(address_check("", {{"192.168.0.11", true, "AA"}}) == AddressCheck::NoAnswer);
     CHECK(address_check("", {{"192.168.0.11", false, ""}}) == AddressCheck::NoAnswer);
+}
+
+TEST_CASE("a zeroed MAC, as over Tailscale, does not tell PCs apart") {
+    const std::string zero = "00:00:00:00:00:00";
+    CHECK_FALSE(known_mac(zero));
+    CHECK_FALSE(known_mac(""));
+    CHECK(known_mac("30:9c:23:02:e9:f7"));
+    // The PC saved at home answers over Tailscale with no MAC: still that PC.
+    CHECK(hosts_match(pc("30:9c:23:02:e9:f7", "192.168.0.10", "100.101.102.103"),
+                      pc(zero, "100.101.102.103", "")));
+    // Two PCs without a MAC are told apart by address.
+    CHECK_FALSE(hosts_match(pc(zero, "192.168.0.10", ""), pc(zero, "192.168.0.20", "")));
+    CHECK(address_check("AA", {{"100.101.102.103", true, zero}}) == AddressCheck::NoAnswer);
+}
+
+TEST_CASE("tailscale_remote takes the PC's Tailscale address for away from home") {
+    // Nothing, or the public IP a search found, gives way.
+    CHECK(tailscale_remote(pc("AA", "192.168.0.10", ""), "100.101.102.103") == "100.101.102.103");
+    CHECK(tailscale_remote(pc("AA", "192.168.0.10", "203.0.113.7"), "100.101.102.103") == "100.101.102.103");
+    // An older Tailscale address of the PC is replaced.
+    CHECK(tailscale_remote(pc("AA", "192.168.0.10", "100.64.0.9"), "100.101.102.103") == "100.101.102.103");
+    // The home address's port comes along.
+    CHECK(tailscale_remote(pc("AA", "192.168.0.10:48000", ""), "100.101.102.103") == "100.101.102.103:48000");
+}
+
+TEST_CASE("tailscale_remote keeps a typed name and refuses other addresses") {
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", "my-pc.tailnet.ts.net"), "100.101.102.103"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", "100.101.102.103"), "100.101.102.103"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10:48000", "100.101.102.103:48000"), "100.101.102.103"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "192.168.0.10"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "8.8.8.8"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "100.101.102.103:1"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), ""));
 }

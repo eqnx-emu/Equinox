@@ -79,7 +79,7 @@ void DiscoverManager::loop() {
                     if (!host.hostname.empty()) {
                         it->hostname = host.hostname;
                     }
-                    if (!host.mac.empty()) {
+                    if (known_mac(host.mac)) {
                         it->mac = host.mac;
                     }
                 }

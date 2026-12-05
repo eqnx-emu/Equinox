@@ -143,7 +143,7 @@
         "edit_remote_hint": "IP or name for away from home. Empty: none",
         "edit_checking": "Checking the new address…",
         "edit_other_pc": "Another PC answered at the new address. Save it anyway?",
-        "edit_no_answer": "The PC did not answer at the new address. Save it anyway?",
+        "edit_no_answer": "Could not confirm it is this PC at the new address. Save it anyway?",
         "edit_save_anyway": "Save anyway",
         "edit_no_address": "Enter at least one address.",
         "edit_gone": "This PC is no longer saved.",
