@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -13,7 +14,10 @@ class FrameWaits {
         float avg = 0, p95 = 0;
     };
 
+    // Read only in debug mode: without it, the oldest are let go.
     void add(std::chrono::nanoseconds wait) {
+        if (waits.size() >= kKept)
+            waits.clear();
         waits.push_back(std::chrono::duration<float, std::milli>(wait).count());
     }
 
@@ -33,5 +37,6 @@ class FrameWaits {
     }
 
   private:
+    static constexpr size_t kKept = 256;  // about 4 s at 60 fps
     std::vector<float> waits;
 };

@@ -31,3 +31,12 @@ TEST_CASE("one held frame shows in the percentile, not much in the average") {
     CHECK(s->avg == doctest::Approx(8.283).epsilon(0.01));
     CHECK(s->p95 == doctest::Approx(8));
 }
+
+TEST_CASE("never read, it stays small") {
+    FrameWaits waits;
+    for (int i = 0; i < 10000; i++)
+        waits.add(std::chrono::milliseconds(i < 9990 ? 100 : 1));
+    const auto s = waits.take();
+    REQUIRE(s.has_value());
+    CHECK(s->avg < 100);
+}
