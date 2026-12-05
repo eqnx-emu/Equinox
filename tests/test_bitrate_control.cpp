@@ -48,15 +48,39 @@ TEST_CASE("a floor above the user's choice keeps the user's choice") {
     CHECK(control.current() == 3000);
 }
 
-TEST_CASE("a round trip that stays higher becomes the normal one within a minute") {
+TEST_CASE("a round trip that stays higher costs one cut") {
     BitrateControl control(10000, 3000);
     control.second(0, 5);
-    for (int i = 0; i < 30; i++)
+    int lowest = 10000;
+    for (int i = 0; i < 30; i++) {
         control.second(0, 60);
-    CHECK(control.current() == 3000);
-    for (int i = 0; i < 60; i++)
-        control.second(0, 60);
-    CHECK(control.current() > 3000);
+        lowest = std::min(lowest, control.current());
+    }
+    CHECK(lowest == 8000);
+    CHECK(control.current() > 8000);
+}
+
+TEST_CASE("after a cut, a round trip rising further or coming back cuts again") {
+    BitrateControl control(10000, 3000);
+    control.second(0, 5);
+    control.second(0, 60);
+    REQUIRE(control.second(0, 60) == 8000);
+    CHECK(control.second(0, 91) == 0);
+    CHECK(control.second(0, 91) == 6400);
+    control.second(0, 5);
+    control.second(0, 60);
+    CHECK(control.second(0, 60) == 5120);
+}
+
+TEST_CASE("a failed request puts it back on what the host encodes at") {
+    BitrateControl control(10000, 3000);
+    control.second(5, 1);
+    REQUIRE(control.second(5, 1) == 8000);
+    control.answered(0, 10000);
+    CHECK(control.current() == 10000);
+    for (int i = 0; i < 20; i++)
+        control.second(0, 1);
+    CHECK(control.current() == 10000);
 }
 
 TEST_CASE("the host's answer is what counts, and a smaller one lowers the ceiling") {

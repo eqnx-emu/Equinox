@@ -6,9 +6,10 @@
 
 // Picks the stream's bitrate from what the network did each second: 20% less
 // after two bad seconds in a row (more than 2% loss, or the round trip 30 ms
-// above the best one of the last minute), 5% more after ten good ones. Never
-// above the bitrate the user chose, never below the least recommended for the
-// video.
+// above the best one of the last minute), 5% more after ten good ones. After a
+// cut for the round trip, it only counts as bad again 30 ms above the one of the
+// cut, so a route that stays slower costs one cut. Never above the bitrate the
+// user chose, never below the least recommended for the video.
 class BitrateControl {
   public:
     BitrateControl(int ceilingKbps, int floorKbps)
@@ -16,19 +17,22 @@ class BitrateControl {
 
     // One second of the stream. The new bitrate when it changes, else 0.
     int second(double lossPct, uint32_t rttMs) {
-        // A minute, so a route that stays slower (Wi-Fi, a relay) becomes the
-        // new normal instead of cutting forever.
         recentRtt.push_back(rttMs);
         if (recentRtt.size() > 60)
             recentRtt.pop_front();
+        if (rttMs + 30 < cutRtt)
+            cutRtt = 0;
         const uint32_t bestRtt = *std::min_element(recentRtt.begin(), recentRtt.end());
-        const bool bad = lossPct > 2.0 || rttMs > bestRtt + 30;
+        const bool slow = rttMs > std::max(bestRtt, cutRtt) + 30;
+        const bool bad = lossPct > 2.0 || slow;
         badSeconds = bad ? badSeconds + 1 : 0;
         goodSeconds = bad ? 0 : goodSeconds + 1;
         int next = kbps;
         if (badSeconds >= 2) {
             next = std::max(floor, kbps * 4 / 5);
             badSeconds = 0;
+            if (slow)
+                cutRtt = rttMs;
         } else if (goodSeconds >= 10) {
             next = std::min(ceiling, kbps + std::max(1, kbps / 20));
             goodSeconds = 0;
@@ -54,5 +58,6 @@ class BitrateControl {
     const int floor;
     int kbps;
     std::deque<uint32_t> recentRtt;
+    uint32_t cutRtt = 0;
     int badSeconds = 0, goodSeconds = 0;
 };
