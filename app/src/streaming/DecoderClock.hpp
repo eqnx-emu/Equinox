@@ -5,12 +5,15 @@
 
 // Picks the clock of the hardware decoder: only as high as the stream needs,
 // at the top as soon as decoding a frame takes most of the time between two.
+// Pinned, it stays at the top: a lower clock saves battery but each frame
+// takes longer to decode, which adds to the delay. Settings > Video >
+// Advanced lets the two be compared on the console.
 class DecoderClock {
   public:
     // The driver lowers it to the highest clock it has. Same value FFmpeg asks for.
     static constexpr uint32_t kHighest = 4294966296u;
 
-    explicit DecoderClock(int fps = 60) : fps(std::max(fps, 1)) {}
+    explicit DecoderClock(int fps = 60, bool pinned = false) : fps(std::max(fps, 1)), pinned(pinned) {}
 
     // After each frame, with the clock it was decoded at, in Hz. Returns the
     // clock to ask for, or 0 to keep this one.
@@ -29,11 +32,11 @@ class DecoderClock {
         worst = std::max(worst, cycles);
 
         const double frameCycles = (double)clock / fps;
-        if (clock < top && cycles > kTooBusy * frameCycles) {
+        if (clock < top && (pinned || cycles > kTooBusy * frameCycles)) {
             worst = waited = 0;
             return kHighest;
         }
-        if (++waited < kCalmSeconds * fps)
+        if (pinned || ++waited < kCalmSeconds * fps)
             return 0;
         const double wanted = std::max(worst * fps / kBusy, kLowest);
         worst = waited = 0;
@@ -54,6 +57,7 @@ class DecoderClock {
     static constexpr double kLowest = 180e6;  // FFmpeg's own floor for 720p and 1080p
 
     int fps;
+    bool pinned;
     uint32_t top = 0, asked = 0, frames = 0, framesAtTop = 0;
     double clockSum = 0;
     double last[kSmoothed] = {};

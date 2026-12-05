@@ -94,6 +94,23 @@ TEST_CASE("one late frame is not a slow decoder") {
     CHECK(d.changes == 0);
 }
 
+TEST_CASE("pinned, a light stream keeps the highest clock") {
+    Decoder d;
+    d.rule = DecoderClock(Decoder::kFps, true);
+    d.run(60, 1.6);
+    CHECK(d.clock == 716800000);
+    CHECK(d.changes == 0);
+}
+
+TEST_CASE("pinned, a lower clock goes back to the top at once") {
+    Decoder d;
+    d.rule = DecoderClock(Decoder::kFps, true);
+    d.rule.decoded(716800000, 1000);
+    d.clock = 384000000;
+    d.run(1.0 / Decoder::kFps, 1.6);
+    CHECK(d.clock == 716800000);
+}
+
 TEST_CASE("tells the average clock and the time at the top") {
     DecoderClock rule(60);
     CHECK(rule.averageMhz() == 0);

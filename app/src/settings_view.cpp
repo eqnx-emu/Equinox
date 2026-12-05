@@ -380,6 +380,10 @@ void SettingsView::videoAdvanced() {
     choice("threads", "settings/decoder_threads"_i18n, {"settings/zero_threads"_i18n, "2", "3", "4"},
            placeOf(threads, s.decoder_threads()),
            [](int i) { Settings::instance().set_decoder_threads(threads[i]); }, about("decoder"));
+#if defined(PLATFORM_SWITCH) || defined(EQX_FAKE_EMU)
+    toggle("decoder_clock", "settings/decoder_clock_max"_i18n, s.decoder_clock_max(),
+           [](bool on) { Settings::instance().set_decoder_clock_max(on); }, about("decoder_clock_max"));
+#endif
 
     toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
            about("usops"));
