@@ -25,11 +25,11 @@ class VSock;
 namespace tailscale {
 
 // From the UI thread. Starting and stopping run on a thread of their own,
-// one at a time; a request while one runs is ignored (status() says it).
-void turn(bool on);
+// one at a time; a request while one runs is refused (false).
+bool turn(bool on);
 // Stops, deletes the node keys from the SD card and starts again, with a new
 // login link. The tailnet still lists the console: it is removed there.
-void signOut();
+bool signOut();
 // Before main() returns: waits for the above, then stops. No thread may
 // outlive it.
 void stop();

@@ -110,6 +110,7 @@
             "account": "Tailscale-Konto",
             "starting": "Verbinde…",
             "stopping": "Trenne…",
+            "busy": "Tailscale verbindet oder trennt noch: versuche es gleich noch einmal.",
             "sign_in": "Anmelden",
             "sign_in_info": "Scanne den Code mit dem Handy oder öffne diesen Link auf einem anderen Gerät und melde dich bei deinem Tailscale-Konto an:\n{}",
             "connected": "Verbunden",

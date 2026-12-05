@@ -178,6 +178,7 @@
             "account": "Conta do Tailscale",
             "starting": "Conectando…",
             "stopping": "Desconectando…",
+            "busy": "O Tailscale ainda está conectando ou desconectando: tente de novo em instantes.",
             "sign_in": "Entrar",
             "sign_in_info": "Leia o código com o celular, ou abra este link em outro aparelho, e entre na sua conta do Tailscale:\n{}",
             "connected": "Conectado",

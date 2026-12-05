@@ -110,6 +110,7 @@
             "account": "Tailscale 账户",
             "starting": "正在连接…",
             "stopping": "正在断开…",
+            "busy": "Tailscale 仍在连接或断开，请稍后再试。",
             "sign_in": "登录",
             "sign_in_info": "用手机扫描二维码，或在其他设备上打开此链接，登录你的 Tailscale 账户：\n{}",
             "connected": "已连接",

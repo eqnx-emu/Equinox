@@ -110,6 +110,7 @@
             "account": "Tailscale 帳戶",
             "starting": "正在連線…",
             "stopping": "正在中斷連線…",
+            "busy": "Tailscale 仍在連線或中斷連線，請稍後再試。",
             "sign_in": "登入",
             "sign_in_info": "用手機掃描 QR 碼，或在其他裝置上開啟此連結，登入你的 Tailscale 帳戶：\n{}",
             "connected": "已連線",

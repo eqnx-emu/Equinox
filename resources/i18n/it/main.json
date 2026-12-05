@@ -110,6 +110,7 @@
             "account": "Account Tailscale",
             "starting": "Connessione…",
             "stopping": "Disconnessione…",
+            "busy": "Tailscale si sta ancora connettendo o disconnettendo: riprova tra un momento.",
             "sign_in": "Accedi",
             "sign_in_info": "Inquadra il codice con il telefono, o apri questo link su un altro dispositivo, e accedi al tuo account Tailscale:\n{}",
             "connected": "Connesso",

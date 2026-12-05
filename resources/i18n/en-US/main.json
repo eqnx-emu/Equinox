@@ -178,6 +178,7 @@
             "account": "Tailscale account",
             "starting": "Connecting…",
             "stopping": "Disconnecting…",
+            "busy": "Tailscale is still connecting or disconnecting: try again in a moment.",
             "sign_in": "Sign in",
             "sign_in_info": "Scan the code with your phone, or open this link on another device, and sign in to your Tailscale account:\n{}",
             "connected": "Connected",

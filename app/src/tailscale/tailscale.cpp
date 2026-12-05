@@ -474,17 +474,19 @@ void stopEngine() {
         g_thread.join();
     // A wrapped call that took the layer before it went null may still be
     // inside it: freed once none is, else kept until the app exits.
-    for (int i = 0; i < 300 && tailscale::inFlight; i++) {
+    int inside = tailscale::inFlight;
+    for (int i = 0; i < 300 && inside; i++) {
         g_runtime->NotifyAll();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        inside = tailscale::inFlight;
     }
-    if (tailscale::inFlight == 0) {
+    if (inside == 0) {
         g_vsock.reset();
         g_runtime.reset();
         tsnx_driver_free(g_driver);
         tsnx_engine_free(g_engine);
     } else {
-        writeLog("kept the engine: " + std::to_string(tailscale::inFlight.load()) + " calls still inside it");
+        writeLog("kept the engine: " + std::to_string(inside) + " calls still inside it");
         g_vsock.release();
         g_runtime.release();
     }
@@ -502,10 +504,10 @@ void stopEngine() {
     writeLog("stopped");
 }
 
-// From the UI thread; ignored while another job runs.
-void aside(int busy, std::function<void()> job) {
+// From the UI thread; false, and nothing done, while another job runs.
+bool aside(int busy, std::function<void()> job) {
     if (g_busy)
-        return;
+        return false;
     if (g_worker.joinable())
         g_worker.join(); // the last job, already done
     if (!g_hooked) {
@@ -519,19 +521,15 @@ void aside(int busy, std::function<void()> job) {
         g_busy = 0;
         g_changes++;
     });
+    return true;
 }
 
 } // namespace
 
-void tailscale::turn(bool on) {
-    if (on)
-        aside(1, startEngine);
-    else
-        aside(2, stopEngine);
-}
+bool tailscale::turn(bool on) { return on ? aside(1, startEngine) : aside(2, stopEngine); }
 
-void tailscale::signOut() {
-    aside(2, [] {
+bool tailscale::signOut() {
+    return aside(2, [] {
         stopEngine();
         std::remove(kStatePath.c_str());
         writeLog("signed out: node keys deleted");
@@ -558,7 +556,15 @@ tailscale::Status tailscale::status() {
     s.running = g_running;
     s.starting = g_busy == 1;
     s.stopping = g_busy == 2;
-    s.sysmodule = sysmoduleRunning();
+    // At most one ask every 5 s, as while the engine runs.
+    static uint64_t asked = 0;
+    static bool sysmodule = false;
+    const uint64_t now = armTicksToNs(armGetSystemTick());
+    if (!asked || now - asked >= 5'000'000'000ull) {
+        sysmodule = sysmoduleRunning();
+        asked = now;
+    }
+    s.sysmodule = sysmodule;
     return s;
 }
 

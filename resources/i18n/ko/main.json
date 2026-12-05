@@ -110,6 +110,7 @@
             "account": "Tailscale 계정",
             "starting": "연결 중…",
             "stopping": "연결 해제 중…",
+            "busy": "Tailscale이 아직 연결 또는 연결 해제 중입니다. 잠시 후 다시 시도하세요.",
             "sign_in": "로그인",
             "sign_in_info": "휴대폰으로 코드를 스캔하거나 다른 기기에서 이 링크를 열어 Tailscale 계정에 로그인하세요:\n{}",
             "connected": "연결됨",

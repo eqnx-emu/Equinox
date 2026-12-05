@@ -626,7 +626,8 @@ void SettingsView::away() {
         toggle("away", "settings/away/title"_i18n, on, [](bool on) {
             Settings::instance().set_away_from_home(on);
             Settings::instance().save();
-            tailscale::turn(on);
+            if (!tailscale::turn(on))
+                Application::notify("settings/away/busy"_i18n);
         }, "settings/away/info"_i18n);
     if (!on)
         return;
@@ -659,7 +660,8 @@ void SettingsView::away() {
                 auto* dialog = new Dialog("settings/away/sign_out_confirm"_i18n);
                 dialog->addButton("common/cancel"_i18n, [] {});
                 dialog->addButton("settings/away/sign_out"_i18n, [this, token] {
-                    tailscale::signOut();
+                    if (!tailscale::signOut())
+                        Application::notify("settings/away/busy"_i18n);
                     if (*token)
                         fill();
                 });
