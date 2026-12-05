@@ -3,6 +3,7 @@
 //  Equinox
 //
 
+#include "MoonlightSession.hpp"
 #include "favorites_wall.hpp"
 
 #include "BoxArtManager.hpp"
@@ -804,8 +805,12 @@ void FavoritesWall::draw(NVGcontext* vg, float x, float y, float, float, Style, 
     layout();
     if (!dragging)
         look::spring(scroll, speed, goal, 130, dt);
-    loadCovers();
-    loadPicture();
+    // A stream that just ended is still being torn down: decoding covers
+    // meanwhile has crashed and frozen the console.
+    if (!MoonlightSession::activeSession()) {
+        loadCovers();
+        loadPicture();
+    }
     if (!settled) {
         showSelected();
         scroll = goal;
