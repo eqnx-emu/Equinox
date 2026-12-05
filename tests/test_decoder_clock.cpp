@@ -111,6 +111,17 @@ TEST_CASE("pinned, a lower clock goes back to the top at once") {
     CHECK(d.clock == 716800000);
 }
 
+TEST_CASE("pinned, a clock the driver keeps below the top is asked for once") {
+    DecoderClock rule(60, true);
+    rule.decoded(716800000, 1000);
+    CHECK(rule.decoded(614400000, 1000) == DecoderClock::kHighest);
+    CHECK(rule.decoded(614400000, 1000) == 0);
+    CHECK(rule.decoded(614400000, 1000) == 0);
+    CHECK(rule.decoded(576000000, 1000) == DecoderClock::kHighest);
+    rule.decoded(716800000, 1000);
+    CHECK(rule.decoded(576000000, 1000) == DecoderClock::kHighest);
+}
+
 TEST_CASE("tells the average clock and the time at the top") {
     DecoderClock rule(60);
     CHECK(rule.averageMhz() == 0);

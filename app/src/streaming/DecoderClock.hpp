@@ -13,7 +13,7 @@ class DecoderClock {
     // The driver lowers it to the highest clock it has. Same value FFmpeg asks for.
     static constexpr uint32_t kHighest = 4294966296u;
 
-    explicit DecoderClock(int fps = 60, bool pinned = false) : fps(std::max(fps, 1)), pinned(pinned) {}
+    explicit DecoderClock(int fps = 60, bool atTop = false) : fps(std::max(fps, 1)), pinned(atTop) {}
 
     // After each frame, with the clock it was decoded at, in Hz. Returns the
     // clock to ask for, or 0 to keep this one.
@@ -31,12 +31,23 @@ class DecoderClock {
             cycles += frame / kSmoothed;
         worst = std::max(worst, cycles);
 
+        if (pinned) {
+            // Asked once per clock the driver drops to: if it keeps one below
+            // the top (heat, power), asking every frame would only block here.
+            if (clock == top)
+                refused = 0;
+            if (clock == top || clock == refused)
+                return 0;
+            refused = clock;
+            return kHighest;
+        }
+
         const double frameCycles = (double)clock / fps;
-        if (clock < top && (pinned || cycles > kTooBusy * frameCycles)) {
+        if (clock < top && cycles > kTooBusy * frameCycles) {
             worst = waited = 0;
             return kHighest;
         }
-        if (pinned || ++waited < kCalmSeconds * fps)
+        if (++waited < kCalmSeconds * fps)
             return 0;
         const double wanted = std::max(worst * fps / kBusy, kLowest);
         worst = waited = 0;
@@ -58,6 +69,7 @@ class DecoderClock {
 
     int fps;
     bool pinned;
+    uint32_t refused = 0;
     uint32_t top = 0, asked = 0, frames = 0, framesAtTop = 0;
     double clockSum = 0;
     double last[kSmoothed] = {};

@@ -380,7 +380,8 @@ void SettingsView::videoAdvanced() {
     choice("threads", "settings/decoder_threads"_i18n, {"settings/zero_threads"_i18n, "2", "3", "4"},
            placeOf(threads, s.decoder_threads()),
            [](int i) { Settings::instance().set_decoder_threads(threads[i]); }, about("decoder"));
-#if defined(PLATFORM_SWITCH) || defined(EQX_FAKE_EMU)
+// Only the deko3d build on the Switch picks the decoder clock.
+#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
     toggle("decoder_clock", "settings/decoder_clock_max"_i18n, s.decoder_clock_max(),
            [](bool on) { Settings::instance().set_decoder_clock_max(on); }, about("decoder_clock_max"));
 #endif
