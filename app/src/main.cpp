@@ -103,7 +103,9 @@ int main(int argc, char* argv[]) {
     preferSwitchCore(0);
 
     // Keep the main thread above others so that the program stays responsive
-    // when doing software decoding
+    // when doing software decoding. Only the stream threads (0x1F,
+    // moonlight-common-c) and the input poll (0x1E, InputManager.cpp) go above
+    // it, so that a busy UI frame cannot delay them.
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x20);
 
     // auto at = appletGetAppletType();

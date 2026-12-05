@@ -27,7 +27,8 @@ one, or what the network allows when the PC adjusts it), `kbps_real`, `w`, `h`, 
 `recv_ms`, `dec_ms`, `queue_ms`, `render_ms`, `total_ms` (estimated end-to-end), `poor` (bool),
 `idr` (keyframe requests this second), `dec_mhz`.
 
-Controller: `poll_ms` (real interval between polls, average), `send_ms` (read to send, average).
+Controller: `poll_ms` (real interval between polls, average), `poll_max_ms` (longest interval
+since the last sample), `send_ms` (read to send, average).
 
 Console: `cpu` (array, % busy per core), `mem_used_mb`, `mem_total_mb` (the app's),
 `cpu_mhz`, `gpu_mhz`, `emc_mhz`, `temp_c`, `bat_pct`, `charging` (bool), `bat_mv`, `docked` (bool).

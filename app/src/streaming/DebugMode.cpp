@@ -334,8 +334,10 @@ std::string DebugMode::sample(int64_t nowMs) {
 
     const auto& polls = MoonlightInputManager::instance().pollStats();
     const uint64_t count = polls.polls, pollUs = polls.interval_us, workUs = polls.work_us;
+    const uint64_t maxUs = polls.max_interval_us.exchange(0);
     if (const uint64_t newPolls = grewBy(count, lastPolls); newPolls && s) {
         line.num("poll_ms", grewBy(pollUs, lastPollUs) / 1000.0 / newPolls, 2)
+            .num("poll_max_ms", maxUs / 1000.0, 2)
             .num("send_ms", grewBy(workUs, lastWorkUs) / 1000.0 / newPolls, 3);
     }
     lastPolls = count;
@@ -416,7 +418,7 @@ std::string DebugMode::sample(int64_t nowMs) {
 
 void DebugMode::sampleLoop() {
 #ifdef __SWITCH__
-    // Below the UI (0x2C), the input poll (0x2B) and the decoder.
+    // Below the UI (0x20), the stream threads (0x1F) and the input poll (0x1E).
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
     console.start();
 #endif
@@ -483,7 +485,8 @@ void DebugMode::sampleLoop() {
 // PC that is away only slows this one down.
 void DebugMode::sendLoop() {
 #ifdef __SWITCH__
-    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3C);
+    // The lowest hbloader allows (0x3C is refused).
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
 #endif
     for (;;) {
         std::vector<Outgoing> work;
