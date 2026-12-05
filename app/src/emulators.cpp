@@ -49,6 +49,7 @@ struct RunnerInstall {
     const emu::Console* console = nullptr;
     bool first = false;
     bool quiet = false; // one of updateAll's: its notice speaks for all
+    bool paused = false; // by a full card
     bool submitted = false;
     bool cancelled = false; // Cancel while the manifest was being fetched
     std::string title, prefix, line;
@@ -65,9 +66,10 @@ std::map<std::string, std::shared_ptr<RunnerInstall>>& runnerInstalls() {
 struct UpdateRound {
     size_t asking = 0;
     bool offline = true; // nobody answered
-    std::vector<std::string> loading, silent, old, failed;
+    std::vector<std::string> loading, silent, old;
 };
 UpdateRound updateRound;
+std::vector<std::string> failedUpdates; // downloads of it that did not work
 
 std::string joined(const std::vector<std::string>& names) {
     std::string line;
@@ -411,13 +413,13 @@ void begin(const emu::Console& target, bool quiet) {
 
 // Once the last of updateAll's downloads ended: the ones that did not work.
 void tellFailed() {
-    if (updateRound.failed.empty())
+    if (failedUpdates.empty())
         return;
     for (const auto& [slug, install] : runnerInstalls())
-        if (install->quiet)
+        if (install->quiet && !install->paused)
             return;
-    showError(brls::getStr("emu/update_failed", joined(updateRound.failed)));
-    updateRound.failed.clear();
+    showError(brls::getStr("emu/update_failed", joined(failedUpdates)));
+    failedUpdates.clear();
 }
 
 void watchTasks() {
@@ -453,6 +455,7 @@ void watchTasks() {
 
         switch (event.state) {
         case emu::DlState::Running: {
+            install->paused = false;
             const int percent =
                 std::clamp((int)(event.progress * 100), 0, 100);
             setInstallLine(*install, install->title + "\n" + install->prefix +
@@ -468,9 +471,9 @@ void watchTasks() {
         case emu::DlState::Paused:
             // A full card paused everything; the Add choice resumes this one.
             // The downloads say it once for all of them.
-            if (event.result == emu::DlResult::Disk)
-                closeInstallDialog(*install,
-                                   install->quiet ? nullptr : showFailure(emu::RunnerError::Disk, ""));
+            install->paused = event.result == emu::DlResult::Disk;
+            if (install->paused)
+                closeInstallDialog(*install, install->quiet ? tellFailed : showFailure(emu::RunnerError::Disk, ""));
             tell(*console, Emulators::Event::Changed);
             break;
         case emu::DlState::Failed: {
@@ -482,7 +485,7 @@ void watchTasks() {
                                               ? event.install->code
                                               : emu::RunnerError::BadManifest;
             if (install->quiet) {
-                updateRound.failed.push_back(console->name);
+                failedUpdates.push_back(console->name);
                 closeInstallDialog(*install, tellFailed);
                 tell(*console, Emulators::Event::Changed);
                 break;
@@ -502,17 +505,18 @@ void watchTasks() {
             // Installed, even if Cancel was pressed as it ended: the shelf
             // follows what is on the SD card.
             const bool background = !installDialogOpen(*install);
-            const bool first = install->first;
-            closeInstallDialog(*install, [console, first, background] {
+            const bool first = install->first, quiet = install->quiet;
+            closeInstallDialog(*install, [console, first, quiet, background] {
                 emu::ensureFolders(emu::pathsFor(*console));
                 tell(*console, first && !background ? Emulators::Event::Opened
                                                     : Emulators::Event::Changed);
-                if (background)
+                if (quiet)
+                    tellFailed();
+                else if (background)
                     Application::notify(brls::getStr(
                         "emu/installed_background", console->name));
                 else if (!first)
                     Application::notify("emu/updated"_i18n);
-                tellFailed();
             });
             break;
         }
