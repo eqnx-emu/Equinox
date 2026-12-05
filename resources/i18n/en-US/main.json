@@ -107,7 +107,7 @@
         "no_ip": "Can't obtain IP address"
     },
     "error": {
-        "applet_not_supported": "In applet mode (opened from the Album), Equinox has too little memory to stream.\n\nMake a Home menu icon with sphaira:\n1. In the Homebrew tab, pick Equinox.\n2. Press  (Homebrew Options) and choose Install Forwarder. If it asks, choose Enable.\n3. Open Equinox from the new icon.\n\nOr hold  while starting any game, then open Equinox from the homebrew menu.",
+        "applet_not_supported": "In applet mode (opened from the Album), Equinox has too little memory to stream.\n\nMake a Home menu icon with sphaira:\n1. In the Homebrew tab, pick Equinox.\n2. Press  (Options) and choose Install Forwarder. If it asks, choose Enable.\n3. Open Equinox from the new icon.\n\nOr hold  while starting any game, then open Equinox from the homebrew menu.",
         "dialog_header": "Error",
         "host_not_found": "Host PC not found...",
         "ip_not_obtained": "Can't obtain IP address...",
