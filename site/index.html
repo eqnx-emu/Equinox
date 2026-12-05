@@ -56,7 +56,7 @@
     .btn-main:hover { background: var(--w); color: var(--i); }
 
     header.hero { position: relative; overflow: hidden; padding: 72px 0 min(20vw, 200px); }
-    header.hero::before { content: "EQUINOX"; position: absolute; right: 0; bottom: -.12em; color: var(--l); font: 900 min(26vw, 260px)/.8 var(--head); }
+    header.hero::before { content: "EQUINOX"; content: "EQUINOX" / ""; position: absolute; right: 0; bottom: -.12em; color: var(--l); font: 900 min(26vw, 260px)/.8 var(--head); }
     .hero .wrap { position: relative; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr); gap: 56px; align-items: center; }
     .lead { max-width: 580px; margin-bottom: 32px; }
     .cta { display: flex; flex-wrap: wrap; gap: 14px; }
@@ -290,7 +290,8 @@
             card.</p></li>
           <li><h3>Games on the HOME Menu</h3><p>Select a PC favorite and press X to install a forwarder that starts the stream straight
             away.</p></li>
-          <li><h3>Settings that say what they cost</h3><p>Video settings tell you when a choice uses more battery or adds delay.</p></li>
+          <li><h3>Settings that say what they cost</h3><p>Video settings tell you when a choice uses more battery,
+            and how long each frame pacing option holds a frame.</p></li>
           <li><h3>Your pairings carry over</h3><p>Settings live where Moonlight-Switch keeps them, so your PCs and favorites are
             already there.</p></li>
         </ul>
@@ -332,7 +333,8 @@
         <div>
           <h2 id="solstice-title">Made to pair with Solstice.</h2>
           <p class="sub"><a href="https://eqnx-emu.github.io/Solstice/">Solstice</a> is the Windows host I build alongside Equinox.
-            With it, your games see a Switch 2 Pro Controller with gyro and HD rumble, and the connection test runs on its speed test.
+            With its controller driver, your games see a Switch 2 Pro Controller with gyro and HD rumble, and the connection test runs on
+            its speed test.
             Equinox still works with Sunshine, and Solstice with any Moonlight client.</p>
           <div class="cta">
             <a class="btn" href="https://eqnx-emu.github.io/Solstice/">Get Solstice for Windows</a>
