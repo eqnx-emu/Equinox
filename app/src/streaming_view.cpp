@@ -353,6 +353,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         postDebug();
         handleMarkCombo();
     }
+    adaptBitrate();
 
     if (session->connection_status_is_poor()) {
         // moonlight-common-c reports "poor" for any late frame, including ones
@@ -734,6 +735,17 @@ void StreamingView::handleOverlayCombo() {
         }
     }
 #endif
+}
+
+// Once a second, the loss and round trip for the bitrate adjustment.
+void StreamingView::adaptBitrate() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - bitrateTime < std::chrono::seconds(1) || !session->is_active())
+        return;
+    bitrateTime = now;
+    uint32_t rtt = 0, variance = 0;
+    if (LiGetEstimatedRttInfo(&rtt, &variance))
+        session->adapt_bitrate(session->session_stats()->video_decode_stats.current_loss_percent, rtt);
 }
 
 // What debug mode samples, twice a second from the stats the stream keeps.

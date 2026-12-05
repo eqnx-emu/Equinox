@@ -326,6 +326,13 @@ void HostsView::openOptions() {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
         add("capacity/action"_i18n, [link] { link->openCapacityTest(); });
     }
+    const bool adapts = Settings::instance().hosts()[at].adaptiveBitrate;
+    add("hosts/adaptive_bitrate"_i18n,
+        [link, adapts] {
+            Settings::instance().set_adaptive_bitrate(link->getHost(), !adapts);
+            brls::Application::notify(adapts ? "hosts/adaptive_bitrate_off"_i18n : "hosts/adaptive_bitrate_on"_i18n);
+        },
+        adapts ? "hints/on"_i18n : "hints/off"_i18n);
     add("host/rename"_i18n, [link] { link->rename(); });
     add("host/edit_connection"_i18n, [link] { link->editConnection(); });
     add("home/host_remove"_i18n, [link] { link->remove(); });

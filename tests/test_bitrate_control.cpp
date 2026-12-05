@@ -1,0 +1,47 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest/doctest.h"
+
+#include "BitrateControl.hpp"
+
+TEST_CASE("two bad seconds in a row cut the bitrate by a fifth") {
+    BitrateControl control(10000, 3000);
+    CHECK(control.second(0, 5) == 0);
+    CHECK(control.second(3, 5) == 0);
+    CHECK(control.second(3, 5) == 8000);
+    CHECK(control.second(0, 5) == 0);
+}
+
+TEST_CASE("a round trip 30 ms above the best one counts as bad") {
+    BitrateControl control(10000, 3000);
+    control.second(0, 10);
+    CHECK(control.second(0, 40) == 0);
+    CHECK(control.second(0, 41) == 0);
+    CHECK(control.second(0, 41) == 8000);
+}
+
+TEST_CASE("ten good seconds raise it by 5%, up to the user's choice") {
+    BitrateControl control(10000, 3000);
+    control.second(5, 1);
+    control.second(5, 1);
+    REQUIRE(control.current() == 8000);
+    for (int i = 0; i < 9; i++)
+        CHECK(control.second(0, 1) == 0);
+    CHECK(control.second(0, 1) == 8400);
+    for (int i = 0; i < 40; i++)
+        control.second(0, 1);
+    CHECK(control.current() == 10000);
+}
+
+TEST_CASE("never below the floor") {
+    BitrateControl control(10000, 7000);
+    for (int i = 0; i < 20; i++)
+        control.second(10, 1);
+    CHECK(control.current() == 7000);
+}
+
+TEST_CASE("a floor above the user's choice keeps the user's choice") {
+    BitrateControl control(3000, 5000);
+    for (int i = 0; i < 4; i++)
+        CHECK(control.second(10, 1) == 0);
+    CHECK(control.current() == 3000);
+}

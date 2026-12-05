@@ -205,6 +205,9 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自动码率",
+        "adaptive_bitrate_on": "此电脑上的 Solstice 会在网络不佳时降低码率，并恢复到你的设置。",
+        "adaptive_bitrate_off": "码率保持为你的设置。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",

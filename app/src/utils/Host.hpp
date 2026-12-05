@@ -15,6 +15,8 @@ struct Host {
     std::string hostname;
     std::string mac;
     std::vector<App> favorites;
+    // Solstice lowers and raises the bitrate with the network (off by default).
+    bool adaptiveBitrate = false;
 
     [[nodiscard]] std::vector<std::string> connection_addresses() const {
         std::vector<std::string> addresses;

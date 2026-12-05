@@ -205,6 +205,9 @@
     },
     "title": "달빛",
     "hosts": {
+        "adaptive_bitrate": "자동 비트레이트",
+        "adaptive_bitrate_on": "이 PC의 Solstice가 네트워크가 불안정하면 비트레이트를 낮추고 설정값까지 다시 올립니다.",
+        "adaptive_bitrate_off": "비트레이트가 설정값으로 유지됩니다.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",

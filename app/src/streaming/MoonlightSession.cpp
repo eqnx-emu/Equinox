@@ -221,6 +221,7 @@ void MoonlightSession::handle_connection_terminated(int error_code) {
     }
 
     log_stream(error_code ? "lost(" + std::to_string(error_code) + ")" : "host");
+    m_bitrate.reset();
     if (error_code)
         DebugMode::instance().event("error", m_debug_end);
 
@@ -546,6 +547,15 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                 DebugMode::instance().streamStarted(host, httpsPort, hostApp,
                                                                     debug_video());
                             }
+                            if (!hold->ended && !m_config_override && adapts_bitrate()) {
+                                const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? AV1
+                                                         : (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265
+                                                                                                     : H264;
+                                m_bitrate = std::make_unique<BitrateAdapter>(
+                                    host, httpsPort, m_config.bitrate,
+                                    min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
+                                                                 m_stream_fps, codec));
+                            }
                             callback(GSResult<bool>::success(true));
                         });
                     });
@@ -596,6 +606,13 @@ std::string MoonlightSession::debug_video() const {
     return video.bare();
 }
 
+bool MoonlightSession::adapts_bitrate() const {
+    for (const Host& host : Settings::instance().hosts())
+        if (host.has_address(m_address))
+            return host.adaptiveBitrate;
+    return false;
+}
+
 void MoonlightSession::stop(int terminate_app) {
     if (m_stop_requested)
         return;
@@ -608,6 +625,7 @@ void MoonlightSession::stop(int terminate_app) {
     }
 
     log_stream("stopped");
+    m_bitrate.reset();
     LiStopConnection();
 }
 

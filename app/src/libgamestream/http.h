@@ -42,6 +42,10 @@ int http_request(const std::string& url, Data* data, HTTPRequestTimeout timeout,
                  long connect_timeout = HTTPConnectTimeout);
 
 
+// GET `url` on the connection http_ping keeps open to that host; the body
+// goes to *reply. Same results as http_post_lines.
+int http_get_kept(const std::string& url, long timeout_s, std::string* reply);
+
 // POST `body` (JSON lines) to `url`. Returns GS_OK when the host answers
 // status 200, GS_NOT_SUPPORTED when it has no such endpoint (HTTP or XML 404),
 // GS_FAILED otherwise. Once *cancel becomes true the request is aborted.

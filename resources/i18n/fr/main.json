@@ -205,6 +205,9 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "Débit automatique",
+        "adaptive_bitrate_on": "Solstice sur ce PC baisse maintenant le débit quand le réseau peine et le remonte jusqu'à votre réglage.",
+        "adaptive_bitrate_off": "Le débit reste à votre réglage.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
