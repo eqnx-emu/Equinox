@@ -53,7 +53,7 @@ void rebind_server_info(SERVER_DATA& server) {
 }
 
 std::string host_key(const Host& host) {
-    if (!host.mac.empty()) {
+    if (known_mac(host.mac)) {
         return "mac:" + host.mac;
     }
     if (!host.address.empty()) {
@@ -84,7 +84,7 @@ void merge_discovered_host(std::vector<Host>& hosts, const Host& host) {
     if (!host.hostname.empty()) {
         it->hostname = host.hostname;
     }
-    if (!host.mac.empty()) {
+    if (known_mac(host.mac)) {
         it->mac = host.mac;
     }
 }
@@ -146,7 +146,7 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
 
         SERVER_DATA serverData{};
         const int status = gs_init(&serverData, address);
-        if (status == GS_OK && !mac.empty() && !serverData.mac.empty() && serverData.mac != mac) {
+        if (status == GS_OK && known_mac(mac) && known_mac(serverData.mac) && serverData.mac != mac) {
             error = "Another PC answered at " + address;
             continue;
         }
@@ -160,6 +160,33 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
     }
 
     return false;
+}
+
+// A Solstice host tells its Tailscale address to a client at home; it is kept
+// as the PC's outside address. Asked once per PC each run.
+void learn_tailscale_address(const Host& host, SERVER_DATA server) {
+    static std::mutex askedMutex;
+    static std::set<std::string> asked;
+    {
+        std::lock_guard<std::mutex> lock(askedMutex);
+        if (!asked.insert(host_key(host)).second)
+            return;
+    }
+    brls::async([host, server]() mutable {
+        rebind_server_info(server);
+        std::string address;
+        if (gs_tailscale_address(&server, &address) != GS_OK || address.empty())
+            return;
+        brls::sync([host, address] {
+            for (const Host& saved : Settings::instance().hosts()) {
+                if (!hosts_match(saved, host))
+                    continue;
+                if (const auto remote = tailscale_remote(saved, address))
+                    Settings::instance().set_host_addresses(saved, saved.address, *remote);
+                return;
+            }
+        });
+    });
 }
 
 constexpr int WAKE_POLL_ATTEMPTS = 20;
@@ -480,7 +507,7 @@ void GameStreamClient::cache_server_data(const std::string& address,
     std::lock_guard<std::mutex> lock(m_mutex);
     m_server_data[address] = data;
     rebind_server_info(m_server_data[address]);
-    if (!data.mac.empty()) {
+    if (known_mac(data.mac)) {
         m_active_addresses["mac:" + data.mac] = address;
     }
     if (!activeKey.empty()) {
@@ -545,8 +572,14 @@ void GameStreamClient::forget_active_address(const Host& host) {
 
 void GameStreamClient::connect(const Host& host,
                                ServerCallback<SERVER_DATA>& callback) {
-    connect_to_addresses(host.connection_addresses(), host_key(host), host.mac,
-                         callback);
+    connect_to_addresses(
+        host.connection_addresses(), host_key(host), host.mac,
+        [this, host, callback](GSResult<SERVER_DATA> result) {
+            if (result.isSuccess() && !host.address.empty() &&
+                active_address(host) == host.address)
+                learn_tailscale_address(host, result.value());
+            callback(result);
+        });
 }
 
 void GameStreamClient::pair(const std::string& address, const std::string& pin,

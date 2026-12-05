@@ -158,6 +158,15 @@ cmake -B build/switch -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON
 make -C build/switch Moonlight.nro -j$(nproc)
 ```
 
+#### Tailscale (prototype)
+
+`-DEQX_TAILSCALE=ON` builds in a Tailscale client, so a PC is reached at its tailnet
+address or name from anywhere. It links the engine of [tailscale-nx](https://github.com/eqnx-emu/tailscale-nx)
+as a prebuilt library of a fixed version and SHA-256 (no Rust needed); a local package from
+its `make embed-lib` goes in with `-DEQX_TAILSCALE_URL=file:///path/to/tailscale-nx-embed-<version>.tar.gz`.
+It starts only when `sdmc:/equinox/tailscale/tailscale.ini` exists; see
+[app/src/tailscale/tailscale.cpp](app/src/tailscale/tailscale.cpp). Off by default.
+
 ### Windows (development only)
 
 The Windows build exists to test the interface without a console; it is not a release
@@ -220,6 +229,9 @@ Equinox exists thanks to:
   [FFmpeg](https://github.com/averne/FFmpeg).
 - [Cooler3D](https://github.com/Cooler3Ds) for help with the deko3d renderer and performance.
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
+- The optional Tailscale client is [tailscale-nx](https://github.com/UnderwaterOverground/tailscale-nx)
+  by UnderwaterOverground (engine BSD-3-Clause, socket layer GPL-2.0-or-later), built from
+  [our fork](https://github.com/eqnx-emu/tailscale-nx); its package carries the notices.
 - [ForTheUsers](https://fortheusers.org) for the Homebrew App Store, where the ports come from.
   Its repository's content is under CC BY-SA.
 - Console icons are from the RetroSystem theme of

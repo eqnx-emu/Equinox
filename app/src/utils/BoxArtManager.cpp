@@ -10,19 +10,10 @@
 namespace fs = std::filesystem;
 
 namespace {
-// Hosts report 00:00:00:00:00:00 when they can't read the interface (VMs,
-// VPNs): that says nothing about which PC it is.
-bool usable_mac(const std::string& mac) {
-    for (char c : mac)
-        if (c != '0' && c != ':' && c != '-')
-            return true;
-    return false;
-}
-
 // Folder name for a PC: its MAC when known (stable across address
 // changes), otherwise its address or name, kept to filename-safe characters.
 std::string host_folder(const Host& host) {
-    std::string source = usable_mac(host.mac)    ? host.mac
+    std::string source = known_mac(host.mac)    ? host.mac
                          : !host.address.empty() ? host.address
                                                  : host.hostname;
     std::string folder;
