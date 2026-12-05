@@ -150,7 +150,7 @@ void SwitchView::fill() {
         RoomItem item;
         item.key = std::to_string(game.id);
         item.row.title = game.title;
-        item.row.value = game.here ? "" : "switch/missing"_i18n;
+        item.row.sub = game.here ? "" : "switch/missing"_i18n;
         item.hint = "home/open"_i18n;
         item.pick = [this, game] { open(game); };
         item.info = [game] {
