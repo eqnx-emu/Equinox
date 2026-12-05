@@ -125,6 +125,7 @@
     "hints": {
         "back": "Back",
         "off": "Off",
+        "not_set": "Not set",
         "ok": "OK",
         "on": "On",
         "submit": "Done"

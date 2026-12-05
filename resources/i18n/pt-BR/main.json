@@ -125,6 +125,7 @@
     "hints": {
         "back": "Voltar",
         "off": "Desligado",
+        "not_set": "Não definido",
         "ok": "OK",
         "on": "Ligado",
         "submit": "Done"

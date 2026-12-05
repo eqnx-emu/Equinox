@@ -600,7 +600,7 @@ void SettingsView::system() {
     // sends it.
     const std::string account = emu::ssDevConfigured() ? "settings/screenscraper_note"_i18n
                                                        : "settings/screenscraper_no_dev"_i18n;
-    const std::string none = "hints/off"_i18n;
+    const std::string none = "hints/not_set"_i18n;
     text("ss_user", section + ": " + "settings/screenscraper_user"_i18n, s.screenscraper_user().empty() ? none : s.screenscraper_user(),
          s.screenscraper_user(), [](const std::string& typed) { Settings::instance().set_screenscraper_user(typed); },
          account);
