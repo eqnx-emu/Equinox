@@ -22,6 +22,14 @@ void showError(const std::string& message, const std::function<void(void)>& cb) 
     showAlert("error/dialog_header"_i18n + "\n\n" + message, cb);
 }
 
+void showRetry(const std::string& message, const std::function<void(void)>& retry) {
+    auto alert = new brls::Dialog("error/dialog_header"_i18n + "\n\n" + message);
+    alert->addButton("app_list/retry"_i18n, [retry] { retry(); });
+    alert->addButton("common/close"_i18n, [] {});
+    alert->setCancelable(false);
+    alert->open();
+}
+
 bool isDialogClosing(brls::Dialog* dialog) {
     // Focus leaves the dialog as soon as its activity starts to pop.
     View* focus = Application::getCurrentFocus();

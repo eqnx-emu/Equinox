@@ -98,6 +98,16 @@ void HostLink::refresh() {
                 return;
             }
 
+            // Without pairing, its games and the one it runs are unknown.
+            paired = result.value().paired;
+            if (!paired) {
+                known = remembered = false;
+                error = "error/not_paired"_i18n;
+                forgetSnapshot(this->host);
+                applyState(HostState::ONLINE);
+                return;
+            }
+
             const int currentGame = result.value().currentGame;
             supports4K = result.value().supports4K;
             if (currentGame == 0) {
@@ -187,7 +197,7 @@ std::string HostLink::statusText() const {
     case HostState::FETCHING:
         return "hosts/status_fetching"_i18n;
     case HostState::ONLINE:
-        return "hosts/status_online"_i18n;
+        return paired ? "hosts/status_online"_i18n : "hosts/status_unpaired"_i18n;
     case HostState::RUNNING:
         return "hosts/running_caption"_i18n + " " +
                (runningApp.name.empty() ? "hosts/running_loading"_i18n : runningApp.name);

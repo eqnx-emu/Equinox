@@ -48,7 +48,7 @@ class HomeView : public brls::Box {
     static void hostsChanged();
     static void streamEnded();
     // A PC was paired from the add PC screen: back to its games.
-    static void hostAdded();
+    static void hostAdded(const Host& host);
 
   private:
     inline static HomeView* instance = nullptr;

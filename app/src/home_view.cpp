@@ -615,14 +615,16 @@ void HomeView::streamEnded() {
     instance->pcs.refresh();
 }
 
-void HomeView::hostAdded() {
+void HomeView::hostAdded(const Host& host) {
     if (!instance)
         return;
-    const auto show = [] {
+    const auto show = [host] {
         if (!instance)
             return;
         instance->pcs.rebuild();
-        instance->pcs.choose(Settings::instance().hosts().size() - 1);
+        const auto& hosts = Settings::instance().hosts();
+        const auto at = std::find_if(hosts.begin(), hosts.end(), [&](const Host& saved) { return hosts_match(saved, host); });
+        instance->pcs.choose(at == hosts.end() ? hosts.size() - 1 : at - hosts.begin());
         instance->go(instance->main, instance->main.find("pc"), true);
     };
     if (instance->presenting && instance->frame)
