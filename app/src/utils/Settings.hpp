@@ -132,6 +132,10 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
+    // Tailscale inside Equinox (EQX_TAILSCALE builds): runs while on.
+    [[nodiscard]] bool away_from_home() const { return m_away_from_home; }
+    void set_away_from_home(bool on) { m_away_from_home = on; }
+
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
     [[nodiscard]] const std::string& screenscraper_password() const { return m_screenscraper_password; }
@@ -371,6 +375,7 @@ class Settings : public Singleton<Settings> {
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    bool m_away_from_home = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;

@@ -2,15 +2,18 @@
 //  tailscale.cpp
 //  Equinox
 //
-//  sdmc:/equinox/tailscale/tailscale.ini, one key=value per line:
+//  The node keys stay in sdmc:/equinox/tailscale/state; signing out deletes
+//  it. test.log next to it gets, every 2 s while a stream runs, the engine's
+//  CPU, its path to the PC and the stream's loss and round trip; never a key
+//  or the login link.
+//
+//  For tests only, tailscale.ini there changes how it starts, one key=value
+//  per line:
 //    control_url=https://controlplane.tailscale.com   (or a headscale server)
 //    auth_key=tskey-auth-...    optional; without it a login link is shown
 //    hostname=equinox
 //    ca_cert=sdmc:/equinox/tailscale/ca.der   optional, for a test server
 //    core=2                     optional: keep the engine on that core
-//  The node keys stay in state next to it, and test.log gets, every 2 s
-//  while a stream runs, the engine's CPU, its path to the PC and the stream's
-//  loss and round trip.
 //
 
 #include "tailscale.hpp"
@@ -26,9 +29,11 @@
 #include <sys/stat.h>
 
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -51,6 +56,7 @@ extern "C" [[noreturn]] void tsnx_platform_panic(const uint8_t* msg, size_t len)
 }
 
 std::atomic<tsnx::VSock*> tailscale::layer{nullptr};
+std::atomic<int> tailscale::inFlight{0};
 
 namespace {
 
@@ -96,13 +102,25 @@ std::unique_ptr<tsnx::VSock> g_vsock;
 TsnxEngine* g_engine = nullptr;
 TsnxDriver* g_driver = nullptr;
 std::thread g_thread;
+// Starting and stopping run here, one at a time, off the UI thread: stopping
+// waits for the engine's thread and for calls still inside the socket layer.
+std::thread g_worker;
+std::atomic<int> g_busy{0}; // 1 starting, 2 stopping
+std::atomic<bool> g_running{false};
+// False from stop on: a call blocked on a tailnet socket gives up within 1 s.
+std::atomic<bool> g_alive{false};
 AppletHookCookie g_hook;
+bool g_hooked = false;
 std::atomic<bool> g_woke{false};
 std::atomic<uint32_t> g_ip{0}, g_mask{0};
 
 // "a.b.c.d name\n" per node, from the engine (MagicDNS).
 std::mutex g_hostsMutex;
 std::string g_hosts;
+
+std::mutex g_statusMutex;
+tailscale::Status g_status;
+std::atomic<unsigned> g_changes{0};
 
 std::mutex g_logMutex;
 
@@ -149,26 +167,52 @@ void onEvent(void*, const TsnxEvent* ev) {
         }
         case TSNX_EVENT_LOGIN_URL: {
             logLater("login needed: the link is on screen");
-            const std::string url = ev->text ? ev->text : "";
-            brls::sync([url] {
-                auto* dialog = new brls::Dialog("Tailscale\n\n" + url);
-                dialog->addButton("OK", [] {});
-                dialog->open();
-            });
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.loginUrl = ev->text ? ev->text : "";
+            g_status.authorized = false;
+            g_changes++;
             return;
+        }
+        case TSNX_EVENT_AUTHORIZED: {
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.loginUrl.clear();
+            g_status.authorized = true;
+            g_changes++;
+            break;
         }
         case TSNX_EVENT_PEERS:
         case TSNX_EVENT_ADDRESSES: {
             std::string hosts(4096, '\0');
             hosts.resize(std::min(hosts.size() - 1, tsnx_engine_hosts(g_engine, hosts.data(), hosts.size())));
-            std::lock_guard<std::mutex> lock(g_hostsMutex);
-            g_hosts = std::move(hosts);
+            {
+                std::lock_guard<std::mutex> lock(g_hostsMutex);
+                g_hosts = std::move(hosts);
+            }
+            if (ev->kind == TSNX_EVENT_ADDRESSES && ev->text) {
+                const std::string text = ev->text;
+                std::lock_guard<std::mutex> lock(g_statusMutex);
+                g_status.address = text.substr(0, text.find(' '));
+                g_changes++;
+            }
+            break;
+        }
+        case TSNX_EVENT_PEER_PATH: {
+            const std::string text = ev->text ? ev->text : "";
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.peer = text.substr(0, text.find_first_of(" ."));
+            g_status.path = (int)ev->value;
+            g_changes++;
             break;
         }
         default: break;
     }
+    // Text only from the events whose text is addresses and node names: an
+    // error's is free text from the control server.
+    const bool withText = ev->kind == TSNX_EVENT_ADDRESSES || ev->kind == TSNX_EVENT_ENDPOINTS ||
+                          ev->kind == TSNX_EVENT_PEER_PATH;
     if (const char* name = eventName(ev->kind))
-        logLater(std::string(name) + ": " + (ev->text ? ev->text : "") + " (" + std::to_string(ev->value) + ")");
+        logLater(std::string(name) + ": " + (withText && ev->text ? ev->text : "") + " (" +
+                 std::to_string(ev->value) + ")");
 }
 
 void onApplet(AppletHookType hook, void*) {
@@ -265,6 +309,8 @@ void onTick(TsnxDriver* d) {
     });
 }
 
+bool sysmoduleRunning();
+
 // Between rounds, without the lock: the network check is an IPC.
 void afterTick() {
     static uint64_t lastCheck = 0;
@@ -277,6 +323,11 @@ void afterTick() {
         ip = mask = 0;
     g_mask = mask;
     g_ip = ip;
+    // The sysmodule started after us: it carries the app's sockets now.
+    if (sysmoduleRunning() && !g_busy) {
+        logLater("the tailscale-nx sysmodule runs: stopping ours");
+        brls::sync([] { tailscale::turn(false); });
+    }
 }
 
 uint64_t consoleTime() {
@@ -291,6 +342,16 @@ uint64_t consoleTime() {
 std::vector<uint8_t> readFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// Whether the tailscale-nx sysmodule's service (tsnx:ctl) is there, through
+// Atmosphere's HasService (65100): sm's GetService would wait for it.
+bool sysmoduleRunning() {
+    const SmServiceName name = smEncodeName("tsnx:ctl");
+    u8 has = 0;
+    const Result rc = hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, name, has)
+                                                  : serviceDispatchInOut(smGetServiceSession(), 65100, name, has);
+    return R_SUCCEEDED(rc) && (has & 1);
 }
 
 } // namespace
@@ -318,10 +379,13 @@ bool tailscale::resolve(const char* name, uint32_t* ip) {
     return false;
 }
 
-void tailscale::start() {
+namespace {
+
+void startEngine() {
     Config cfg;
-    if (g_runtime || !readConfig(cfg))
+    if (g_runtime || sysmoduleRunning())
         return;
+    readConfig(cfg);
     mkdir(kDir.c_str(), 0777);
     writeLog("starting: control " + cfg.control_url + ", hostname " + cfg.hostname);
 
@@ -380,31 +444,128 @@ void tailscale::start() {
         tsnx_ssl_exit();
         return;
     }
-    g_vsock = std::make_unique<tsnx::VSock>(realSockets(), *g_runtime);
+    g_vsock = std::make_unique<tsnx::VSock>(tailscale::realSockets(), *g_runtime);
     // A wildcard UDP socket (the stream's) gets a tailnet side only once it
     // sends there: streams at home stay as they were.
     g_vsock->SetEagerDualUdp(false);
-    appletHook(&g_hook, onApplet, nullptr);
+    g_alive = true;
+    g_vsock->SetAliveCheck([] { return g_alive.load(); });
     const int core = cfg.core;
     g_thread = std::thread([core] {
         if (core >= 0)
             svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core);
         g_runtime->Run(onTick, afterTick);
     });
-    layer = g_vsock.get();
+    tailscale::layer = g_vsock.get();
+    g_running = true;
 }
 
-void tailscale::stop() {
+void stopEngine() {
     if (!g_runtime)
         return;
-    layer = nullptr;
-    appletUnhook(&g_hook);
+    g_running = false;
+    tailscale::layer = nullptr;
+    g_alive = false;
+    g_vsock->CloseAll();
+    // Closes the engine's sockets: a later start gets its UDP port back.
+    g_runtime->Suspend(tsnx::Runtime::kStopping, std::chrono::seconds(2));
     g_runtime->Stop();
     if (g_thread.joinable())
         g_thread.join();
-    // The socket layer, runtime, driver and engine stay allocated until the
-    // app exits: a wrapped call in another thread may still be inside them.
-    g_vsock.release();
-    g_runtime.release();
+    // A wrapped call that took the layer before it went null may still be
+    // inside it: freed once none is, else kept until the app exits.
+    int inside = tailscale::inFlight;
+    for (int i = 0; i < 300 && inside; i++) {
+        g_runtime->NotifyAll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        inside = tailscale::inFlight;
+    }
+    if (inside == 0) {
+        g_vsock.reset();
+        g_runtime.reset();
+        tsnx_driver_free(g_driver);
+        tsnx_engine_free(g_engine);
+    } else {
+        writeLog("kept the engine: " + std::to_string(inside) + " calls still inside it");
+        g_vsock.release();
+        g_runtime.release();
+    }
+    g_driver = nullptr;
+    g_engine = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        g_status = {};
+        g_changes++;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_hostsMutex);
+        g_hosts.clear();
+    }
     writeLog("stopped");
 }
+
+// From the UI thread; false, and nothing done, while another job runs.
+bool aside(int busy, std::function<void()> job) {
+    if (g_busy)
+        return false;
+    if (g_worker.joinable())
+        g_worker.join(); // the last job, already done
+    if (!g_hooked) {
+        appletHook(&g_hook, onApplet, nullptr);
+        g_hooked = true;
+    }
+    g_busy = busy;
+    g_changes++;
+    g_worker = std::thread([job = std::move(job)] {
+        job();
+        g_busy = 0;
+        g_changes++;
+    });
+    return true;
+}
+
+} // namespace
+
+bool tailscale::turn(bool on) { return on ? aside(1, startEngine) : aside(2, stopEngine); }
+
+bool tailscale::signOut() {
+    return aside(2, [] {
+        stopEngine();
+        std::remove(kStatePath.c_str());
+        writeLog("signed out: node keys deleted");
+        g_busy = 1;
+        g_changes++;
+        startEngine();
+    });
+}
+
+void tailscale::stop() {
+    if (g_worker.joinable())
+        g_worker.join();
+    stopEngine();
+    if (g_hooked)
+        appletUnhook(&g_hook);
+}
+
+tailscale::Status tailscale::status() {
+    Status s;
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        s = g_status;
+    }
+    s.running = g_running;
+    s.starting = g_busy == 1;
+    s.stopping = g_busy == 2;
+    // At most one ask every 5 s, as while the engine runs.
+    static uint64_t asked = 0;
+    static bool sysmodule = false;
+    const uint64_t now = armTicksToNs(armGetSystemTick());
+    if (!asked || now - asked >= 5'000'000'000ull) {
+        sysmodule = sysmoduleRunning();
+        asked = now;
+    }
+    s.sysmodule = sysmodule;
+    return s;
+}
+
+unsigned tailscale::changes() { return g_changes; }

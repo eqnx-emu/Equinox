@@ -191,7 +191,8 @@ int main(int argc, char* argv[]) {
 
     DownloadService::instance().start();
 #ifdef EQX_TAILSCALE
-    tailscale::start();
+    if (Settings::instance().away_from_home())
+        tailscale::turn(true);
 #endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();

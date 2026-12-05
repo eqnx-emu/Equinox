@@ -103,6 +103,29 @@
         "title": "Mauseingabemodus"
     },
     "settings": {
+        "away": {
+            "section": "Netzwerk",
+            "title": "Unterwegs spielen",
+            "info": "Erreiche deinen PC von überall über Tailscale, dem diese Konsole selbst beitritt. Melde dich mit demselben Tailscale-Konto wie am PC an. Zu Hause versucht Equinox weiterhin zuerst die lokale Adresse des PCs.",
+            "account": "Tailscale-Konto",
+            "starting": "Verbinde…",
+            "stopping": "Trenne…",
+            "busy": "Tailscale verbindet oder trennt noch: versuche es gleich noch einmal.",
+            "sign_in": "Anmelden",
+            "sign_in_info": "Scanne den Code mit dem Handy oder öffne diesen Link auf einem anderen Gerät und melde dich bei deinem Tailscale-Konto an:\n{}",
+            "connected": "Verbunden",
+            "direct": "direkt",
+            "relay": "über Relay",
+            "path": "Weg zu {}: {}.",
+            "no_path": "Der Weg zum PC erscheint, sobald Equinox ihn über Tailscale erreicht.",
+            "address": "Diese Konsole in Tailscale: {}",
+            "failed": "Nicht gestartet",
+            "failed_info": "Tailscale konnte nicht starten. Details stehen in equinox/tailscale/test.log auf der SD-Karte.",
+            "sysmodule": "Das tailscale-nx-Sysmodul läuft auf dieser Konsole: Equinox nutzt es und startet kein eigenes Tailscale.",
+            "sign_out": "Abmelden",
+            "sign_out_info": "Löscht den Tailscale-Schlüssel dieser Konsole von der SD-Karte. Um wieder unterwegs zu spielen, melde dich erneut an. Die Konsole bleibt in der Tailscale-Verwaltung aufgeführt: Entferne sie dort.",
+            "sign_out_confirm": "Tailscale auf dieser Konsole abmelden? Der Schlüssel wird von der SD-Karte gelöscht."
+        },
         "audio_backend": "Audio driver",
         "av1": "AV1 (Experimentell)",
         "buttons": {

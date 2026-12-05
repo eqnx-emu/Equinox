@@ -115,11 +115,35 @@ class RealSockets final : public tsnx::Backend {
     static tsnx::Result R(int64_t r) { return {r, r < 0 ? errno : 0}; }
 };
 
-// Null: straight to libnx (not running, or the engine's own call).
-tsnx::VSock* layer() {
-    tsnx::VSock* v = tailscale::layer.load(std::memory_order_acquire);
-    return v && !tsnx::Runtime::InInternal() ? v : nullptr;
-}
+// The layer for one wrapped call, counted in tailscale::inFlight while held
+// so stop frees it only once no call is inside. Null: straight to libnx (not
+// running, or the engine's own call), uncounted. A call on a socket with no
+// tailnet side leaves it before the real call, which can block for long.
+struct Layer {
+    tsnx::VSock* v;
+    Layer() {
+        tailscale::inFlight++;
+        v = tailscale::layer.load();
+        if (!v || tsnx::Runtime::InInternal()) {
+            v = nullptr;
+            tailscale::inFlight--;
+        }
+    }
+    ~Layer() { leave(); }
+    void leave() {
+        if (v)
+            tailscale::inFlight--;
+        v = nullptr;
+    }
+    // Leaves unless fd has a tailnet side.
+    tsnx::VSock* forFd(int fd) {
+        if (v && !v->IsVirtual(fd))
+            leave();
+        return v;
+    }
+    Layer(const Layer&) = delete;
+    Layer& operator=(const Layer&) = delete;
+};
 
 template <class T> T ret(const tsnx::Result& r) {
     if (r.ret < 0)
@@ -146,7 +170,19 @@ tsnx::Backend& tailscale::realSockets() {
 
 #define WRAP(type, name, params, args, call)    \
     extern "C" type __wrap_##name params {      \
-        tsnx::VSock* v = layer();               \
+        const Layer use;                        \
+        tsnx::VSock* v = use.v;                 \
+        if (!v)                                 \
+            return __real_##name args;          \
+        return ret<type>(call);                 \
+    }
+
+// Calls on one socket that the layer only passes to libnx when it has no
+// tailnet side.
+#define WRAP_FD(type, name, params, args, call) \
+    extern "C" type __wrap_##name params {      \
+        Layer use;                              \
+        tsnx::VSock* v = use.forFd(fd);         \
         if (!v)                                 \
             return __real_##name args;          \
         return ret<type>(call);                 \
@@ -157,29 +193,45 @@ WRAP(int, close, (int fd), (fd), v->Close(fd))
 WRAP(int, connect, (int fd, const sockaddr* a, socklen_t l), (fd, a, l), v->Connect(fd, a, l))
 WRAP(int, bind, (int fd, const sockaddr* a, socklen_t l), (fd, a, l), v->Bind(fd, a, l))
 WRAP(int, listen, (int fd, int b), (fd, b), v->Listen(fd, b))
-WRAP(int, accept, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->Accept(fd, a, l))
-WRAP(ssize_t, send, (int fd, const void* b, size_t n, int f), (fd, b, n, f), v->Send(fd, b, n, f))
+WRAP_FD(int, accept, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->Accept(fd, a, l))
+WRAP_FD(ssize_t, send, (int fd, const void* b, size_t n, int f), (fd, b, n, f), v->Send(fd, b, n, f))
 WRAP(ssize_t, sendto, (int fd, const void* b, size_t n, int f, const sockaddr* a, socklen_t l), (fd, b, n, f, a, l),
      v->SendTo(fd, b, n, f, a, l))
-WRAP(ssize_t, recv, (int fd, void* b, size_t n, int f), (fd, b, n, f), v->Recv(fd, b, n, f))
-WRAP(ssize_t, recvfrom, (int fd, void* b, size_t n, int f, sockaddr* a, socklen_t* l), (fd, b, n, f, a, l),
-     v->RecvFrom(fd, b, n, f, a, l))
-WRAP(int, poll, (pollfd * fds, nfds_t n, int t), (fds, n, t), v->Poll(fds, n, t))
-WRAP(int, shutdown, (int fd, int h), (fd, h), v->Shutdown(fd, h))
-WRAP(int, getsockname, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->GetSockName(fd, a, l))
-WRAP(int, getpeername, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->GetPeerName(fd, a, l))
-WRAP(int, getsockopt, (int fd, int lv, int n, void* val, socklen_t* l), (fd, lv, n, val, l),
-     v->GetSockOpt(fd, lv, n, val, l))
+WRAP_FD(ssize_t, recv, (int fd, void* b, size_t n, int f), (fd, b, n, f), v->Recv(fd, b, n, f))
+WRAP_FD(ssize_t, recvfrom, (int fd, void* b, size_t n, int f, sockaddr* a, socklen_t* l), (fd, b, n, f, a, l),
+        v->RecvFrom(fd, b, n, f, a, l))
+WRAP_FD(int, shutdown, (int fd, int h), (fd, h), v->Shutdown(fd, h))
+WRAP_FD(int, getsockname, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->GetSockName(fd, a, l))
+WRAP_FD(int, getpeername, (int fd, sockaddr* a, socklen_t* l), (fd, a, l), v->GetPeerName(fd, a, l))
+WRAP_FD(int, getsockopt, (int fd, int lv, int n, void* val, socklen_t* l), (fd, lv, n, val, l),
+        v->GetSockOpt(fd, lv, n, val, l))
+
+// A set with a tailnet socket waits in the layer (on both sides, in slices);
+// one without goes to libnx uncounted.
+extern "C" int __wrap_poll(pollfd* fds, nfds_t n, int t) {
+    Layer use;
+    bool any = false;
+    for (nfds_t i = 0; use.v && i < n && !any; i++)
+        any = use.v->IsVirtual(fds[i].fd);
+    if (!any) {
+        use.leave();
+        return __real_poll(fds, n, t);
+    }
+    return ret<int>(use.v->Poll(fds, n, t));
+}
 WRAP(int, setsockopt, (int fd, int lv, int n, const void* val, socklen_t l), (fd, lv, n, val, l),
      v->SetSockOpt(fd, lv, n, val, l))
 
 // enet sends and receives with sendmsg/recvmsg: over the tailnet, as one
 // buffer through sendto/recvfrom (no control data there).
 extern "C" ssize_t __wrap_sendmsg(int fd, const msghdr* m, int flags) {
-    tsnx::VSock* v = layer();
+    Layer use;
+    tsnx::VSock* v = use.v;
     const auto* to = static_cast<const sockaddr*>(m->msg_name);
-    if (!v || !(toTailnet(to) || (!to && v->IsVirtual(fd))))
+    if (!v || !(toTailnet(to) || (!to && v->IsVirtual(fd)))) {
+        use.leave();
         return __real_sendmsg(fd, m, flags);
+    }
     std::vector<char> buf;
     for (size_t i = 0; i < (size_t)m->msg_iovlen; i++) {
         const auto* base = static_cast<const char*>(m->msg_iov[i].iov_base);
@@ -189,8 +241,9 @@ extern "C" ssize_t __wrap_sendmsg(int fd, const msghdr* m, int flags) {
 }
 
 extern "C" ssize_t __wrap_recvmsg(int fd, msghdr* m, int flags) {
-    tsnx::VSock* v = layer();
-    if (!v || !v->IsVirtual(fd))
+    Layer use;
+    tsnx::VSock* v = use.forFd(fd);
+    if (!v)
         return __real_recvmsg(fd, m, flags);
     size_t total = 0;
     for (size_t i = 0; i < (size_t)m->msg_iovlen; i++)
@@ -213,15 +266,17 @@ extern "C" ssize_t __wrap_recvmsg(int fd, msghdr* m, int flags) {
 }
 
 extern "C" ssize_t __wrap_read(int fd, void* b, size_t n) {
-    tsnx::VSock* v = layer();
-    if (!v || !v->IsVirtual(fd))
+    Layer use;
+    tsnx::VSock* v = use.forFd(fd);
+    if (!v)
         return __real_read(fd, b, n);
     return ret<ssize_t>(v->Recv(fd, b, n, 0));
 }
 
 extern "C" ssize_t __wrap_write(int fd, const void* b, size_t n) {
-    tsnx::VSock* v = layer();
-    if (!v || !v->IsVirtual(fd))
+    Layer use;
+    tsnx::VSock* v = use.forFd(fd);
+    if (!v)
         return __real_write(fd, b, n);
     return ret<ssize_t>(v->Send(fd, b, n, 0));
 }
@@ -231,7 +286,8 @@ extern "C" int __wrap_fcntl(int fd, int cmd, ...) {
     va_start(ap, cmd);
     const int arg = va_arg(ap, int); // every command used on sockets takes an int
     va_end(ap);
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (!v)
         return __real_fcntl(fd, cmd, arg);
     return ret<int>(v->Fcntl(fd, cmd, arg));
@@ -242,19 +298,23 @@ extern "C" int __wrap_ioctl(int fd, int req, ...) {
     va_start(ap, req);
     void* arg = va_arg(ap, void*);
     va_end(ap);
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (v && req == (int)FIONBIO && arg)
         v->NoteNonBlocking(fd, *static_cast<int*>(arg) != 0);
     return __real_ioctl(fd, req, arg);
 }
 
 extern "C" int __wrap_select(int nfds, fd_set* r, fd_set* w, fd_set* e, timeval* tv) {
-    tsnx::VSock* v = layer();
+    Layer use;
+    tsnx::VSock* v = use.v;
     bool any = false;
     for (int fd = 0; v && fd < nfds && !any; fd++)
         any = ((r && FD_ISSET(fd, r)) || (w && FD_ISSET(fd, w))) && v->IsVirtual(fd);
-    if (!any)
+    if (!any) {
+        use.leave();
         return __real_select(nfds, r, w, e, tv);
+    }
     std::vector<pollfd> p;
     for (int fd = 0; fd < nfds; fd++) {
         short ev = 0;
@@ -294,7 +354,7 @@ extern "C" int __wrap_select(int nfds, fd_set* r, fd_set* w, fd_set* e, timeval*
 extern "C" int __wrap_getaddrinfo(const char* node, const char* service, const addrinfo* hints, addrinfo** res) {
     uint32_t ip = 0;
     const bool v4 = !hints || hints->ai_family == AF_UNSPEC || hints->ai_family == AF_INET;
-    if (!node || !v4 || !layer() || !tailscale::resolve(node, &ip))
+    if (!node || !v4 || !Layer().v || !tailscale::resolve(node, &ip))
         return __real_getaddrinfo(node, service, hints, res);
     auto* answer = static_cast<OwnAnswer*>(calloc(1, sizeof(OwnAnswer)));
     if (!answer)

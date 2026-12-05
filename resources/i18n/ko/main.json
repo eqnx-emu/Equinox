@@ -103,6 +103,29 @@
         "title": "마우스 입력 모드"
     },
     "settings": {
+        "away": {
+            "section": "네트워크",
+            "title": "외부에서 플레이",
+            "info": "이 콘솔이 직접 참여하는 Tailscale을 통해 어디서든 PC에 연결합니다. PC와 같은 Tailscale 계정으로 로그인하세요. 집에서는 Equinox가 계속 PC의 로컬 주소를 먼저 시도합니다.",
+            "account": "Tailscale 계정",
+            "starting": "연결 중…",
+            "stopping": "연결 해제 중…",
+            "busy": "Tailscale이 아직 연결 또는 연결 해제 중입니다. 잠시 후 다시 시도하세요.",
+            "sign_in": "로그인",
+            "sign_in_info": "휴대폰으로 코드를 스캔하거나 다른 기기에서 이 링크를 열어 Tailscale 계정에 로그인하세요:\n{}",
+            "connected": "연결됨",
+            "direct": "직접",
+            "relay": "릴레이 경유",
+            "path": "{}까지의 경로: {}.",
+            "no_path": "Equinox가 Tailscale로 PC에 연결하면 PC까지의 경로가 표시됩니다.",
+            "address": "Tailscale에서 이 콘솔: {}",
+            "failed": "실행되지 않음",
+            "failed_info": "Tailscale을 시작하지 못했습니다. 자세한 내용은 SD 카드의 equinox/tailscale/test.log에 있습니다.",
+            "sysmodule": "이 콘솔에서 tailscale-nx sysmodule이 실행 중입니다. Equinox는 이를 사용하며 자체 Tailscale을 시작하지 않습니다.",
+            "sign_out": "로그아웃",
+            "sign_out_info": "이 콘솔의 Tailscale 키를 SD 카드에서 삭제합니다. 외부에서 다시 플레이하려면 다시 로그인하세요. 콘솔은 Tailscale 관리 화면에 계속 표시됩니다. 거기서 삭제하세요.",
+            "sign_out_confirm": "이 콘솔에서 Tailscale에서 로그아웃할까요? 키가 SD 카드에서 삭제됩니다."
+        },
         "audio_backend": "오디오 드라이버",
         "av1": "AV1 (실험용)",
         "buttons": {

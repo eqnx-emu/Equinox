@@ -103,6 +103,29 @@
         "title": "Modo de entrada ratón"
     },
     "settings": {
+        "away": {
+            "section": "Red",
+            "title": "Jugar fuera de casa",
+            "info": "Conéctate a tu PC desde cualquier lugar con Tailscale, al que esta consola se une por sí misma. Inicia sesión con la misma cuenta de Tailscale que el PC. En casa, Equinox sigue probando primero la dirección local del PC.",
+            "account": "Cuenta de Tailscale",
+            "starting": "Conectando…",
+            "stopping": "Desconectando…",
+            "busy": "Tailscale aún se está conectando o desconectando: inténtalo de nuevo en un momento.",
+            "sign_in": "Iniciar sesión",
+            "sign_in_info": "Escanea el código con el móvil, o abre este enlace en otro dispositivo, e inicia sesión en tu cuenta de Tailscale:\n{}",
+            "connected": "Conectado",
+            "direct": "directo",
+            "relay": "por relay",
+            "path": "Camino hasta {}: {}.",
+            "no_path": "El camino hasta el PC aparece cuando Equinox lo alcanza por Tailscale.",
+            "address": "Esta consola en Tailscale: {}",
+            "failed": "No se inició",
+            "failed_info": "Tailscale no pudo iniciarse. Los detalles están en equinox/tailscale/test.log en la tarjeta SD.",
+            "sysmodule": "El sysmodule tailscale-nx está activo en esta consola: Equinox lo usa y no inicia su propio Tailscale.",
+            "sign_out": "Cerrar sesión",
+            "sign_out_info": "Borra de la tarjeta SD la clave de Tailscale de esta consola. Para volver a jugar fuera de casa, inicia sesión de nuevo. La consola sigue en la lista del panel de Tailscale: quítala allí.",
+            "sign_out_confirm": "¿Cerrar sesión de Tailscale en esta consola? La clave se borra de la tarjeta SD."
+        },
         "audio_backend": "Audio driver",
         "av1": "AV1 (Experimental)",
         "buttons": {

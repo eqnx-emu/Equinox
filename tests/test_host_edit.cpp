@@ -141,3 +141,16 @@ TEST_CASE("tailscale_remote keeps a typed name and refuses other addresses") {
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "100.101.102.103:1"));
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), ""));
 }
+
+TEST_CASE("at home the local address is tried before the Tailscale one") {
+    // The order connect() and wake-up try them in, one after the other.
+    Host home = pc("AA", "192.168.0.10:48000", "");
+    home.remoteAddress = tailscale_remote(home, "100.101.102.103").value();
+    CHECK(home.connection_addresses() == std::vector<std::string>{"192.168.0.10:48000", "100.101.102.103:48000"});
+    CHECK(home.preferred_address() == "192.168.0.10:48000");
+    // Found again by the search with a new local address: still first.
+    const Host again = with_saved_remote(pc("AA", "192.168.0.20", "203.0.113.7"), {home});
+    CHECK(again.connection_addresses() == std::vector<std::string>{"192.168.0.20", "100.101.102.103:48000"});
+    // Only a PC with no local address goes straight to Tailscale.
+    CHECK(pc("AA", "", "100.101.102.103").connection_addresses() == std::vector<std::string>{"100.101.102.103"});
+}
