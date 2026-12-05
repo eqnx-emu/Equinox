@@ -81,6 +81,8 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
     // and sending, in microseconds.
     struct PollStats {
         std::atomic<uint64_t> polls{0}, interval_us{0}, work_us{0};
+        // The longest gap since a reader last took it with exchange(0).
+        mutable std::atomic<uint64_t> max_interval_us{0};
     };
     const PollStats& pollStats() const { return polls; }
 

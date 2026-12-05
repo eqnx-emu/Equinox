@@ -438,7 +438,7 @@ void MoonlightInputManager::startControllerPolling() {
     if (pollRunning.exchange(true))
         return;
     announcedControllerCount = -1;
-    polls.polls = polls.interval_us = polls.work_us = 0;
+    polls.polls = polls.interval_us = polls.work_us = polls.max_interval_us = 0;
 #ifdef __SWITCH__
     // Motion is read on the poll thread at HID rate, right before it is sent,
     // instead of once per UI frame ahead of the vsync latch.
@@ -460,8 +460,10 @@ void MoonlightInputManager::stopControllerPolling() {
 
 void MoonlightInputManager::controllerPollLoop() {
 #ifdef __SWITCH__
-    // Run just above the UI thread (0x2C) so a busy frame cannot delay input.
-    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+    // A lower number runs first. The UI thread is at 0x20 (main.cpp) and the
+    // stream threads at 0x1F (moonlight-common-c), so input goes above both:
+    // a busy frame or a slow decode must not delay a controller read.
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x1E);
 #endif
     // HID refreshes controller state every ~5 ms; 4 ms keeps us just ahead.
     constexpr auto pollInterval = std::chrono::milliseconds(4);
@@ -478,7 +480,10 @@ void MoonlightInputManager::controllerPollLoop() {
             switchInputManager()->pollControllerSensors();
 #endif
             if (last != Clock::time_point{}) {
-                polls.interval_us += micros(start - last);
+                const uint64_t interval = micros(start - last);
+                polls.interval_us += interval;
+                if (interval > polls.max_interval_us)
+                    polls.max_interval_us = interval;
                 polls.work_us += micros(Clock::now() - start);
                 polls.polls++;
             }

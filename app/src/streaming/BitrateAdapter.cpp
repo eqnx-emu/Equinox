@@ -63,7 +63,10 @@ void BitrateAdapter::shutdown() {
 
 void BitrateAdapter::run() {
 #ifdef __SWITCH__
-    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3C);
+    // The lowest priority hbloader allows. 0x3C was refused, so the thread
+    // kept the priority of its creator, the UI's 0x20; it only sleeps and
+    // waits on HTTP, so it can run after everything else.
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
 #endif
     for (;;) {
         std::shared_ptr<Shared> s;
