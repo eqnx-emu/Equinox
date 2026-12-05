@@ -147,6 +147,7 @@ class GameStreamClient : public Singleton<GameStreamClient> {
                            const std::string& activeKey = "");
     void connect_to_addresses(const std::vector<std::string>& addresses,
                               const std::string& activeKey,
+                              const std::string& mac,
                               ServerCallback<SERVER_DATA>& callback);
 
     std::map<std::string, SERVER_DATA> m_server_data;

@@ -6,7 +6,7 @@
 #include "home_view.hpp"
 
 #include "about_tab.hpp"
-#include "favorites_view.hpp"
+#include "favorites_wall.hpp"
 #include "look.hpp"
 #include "room_frame.hpp"
 #include "settings_view.hpp"
@@ -20,6 +20,7 @@
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
 #include "ports_view.hpp"
+#include "switch_view.hpp"
 #else
 class DownloadsRefresh {};
 #endif
@@ -36,6 +37,7 @@ namespace {
 constexpr float kSide = 64, kTabBase = 66, kTabSize = 36, kTabGap = 30, kTopHeight = 92;
 constexpr float kTabButton = kHintSquare + kTabGap; // L and R, around the tabs
 constexpr float kSwipe = 90;
+constexpr float kEmulatorsUp = 56; // the last row shows too
 
 bool isInside(View* view, View* ancestor) {
     for (View* v = view; v; v = v->hasParent() ? v->getParent() : nullptr)
@@ -59,9 +61,11 @@ HomeView::HomeView() {
     setHideHighlight(true);
     setHideClickAnimation(true);
 
+    main.rooms.push_back({"home", [this] { return makeFavorites(); }, [this] { favorites->lookAgain(); }});
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
+    main.rooms.push_back({"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
     main.rooms.push_back({"emulators", [this] { return makeEmulators(); }, [this] { fillEmulators(); }});
     for (const emu::Console& console : emu::consoles()) {
         const emu::Console* target = &console;
@@ -71,12 +75,6 @@ HomeView::HomeView() {
 #if defined(EQX_EMU_UI)
     main.rooms.push_back({"ports", [] { return new PortsView(); }, nullptr});
 #endif
-    main.rooms.push_back({"favorites",
-                          [this] { return favorites = new FavoritesView(); },
-                          [this] {
-                              favorites->getDetails()->back();
-                              favorites->fill();
-                          }});
 #if defined(EQX_EMU_UI)
     main.rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
     downloads = std::make_unique<DownloadsRefresh>([this] {
@@ -91,10 +89,12 @@ HomeView::HomeView() {
     main.rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
 
     pcs.onChanged = [this] {
-        if (auto* page = dynamic_cast<PcGamesView*>(main.rooms[0].page))
+        if (auto* page = dynamic_cast<PcGamesView*>(main.rooms[main.find("pc")].page))
             page->fill();
         if (auto* page = dynamic_cast<HostsView*>(hosts.rooms[0].page))
             page->fill();
+        if (favorites)
+            favorites->pcsChanged();
     };
     pcs.rebuild();
 
@@ -407,8 +407,15 @@ View* HomeView::getDefaultFocus() {
 
 // MARK: - Rooms
 
+View* HomeView::makeFavorites() {
+    favorites = new FavoritesWall(pcs);
+    favorites->onEmpty = [this] { go(main, main.find("pc"), true); };
+    return favorites;
+}
+
 View* HomeView::makeEmulators() {
     emulators = new RoomMenu();
+    emulators->raise(kEmulatorsUp);
     fillEmulators();
     emulators->select(consoles.rooms[consoles.at()].id);
     return emulators;
@@ -445,6 +452,24 @@ void HomeView::fillEmulators() {
                             info.text = brls::getStr("emu/roms_folder", paths.roms);
                             return info;
                         }});
+    }
+    const auto& all = emu::consoles();
+    if (std::any_of(all.begin(), all.end(), Emulators::installed)) {
+        RoomItem item;
+        item.key = "update";
+        item.row = {"emu/update_all"_i18n, "", Emulators::updateAllState(), false, true};
+        item.pick = [] { Emulators::updateAll(); };
+        item.info = [] {
+            RoomInfo info;
+            for (const emu::Console& console : emu::consoles()) {
+                if (!Emulators::installed(console))
+                    continue;
+                const std::string notice = Emulators::notice(console);
+                info.text += emuRunnerLine(console) + (notice.empty() ? "" : "  ·  " + notice) + "\n";
+            }
+            return info;
+        };
+        rows.push_back(std::move(item));
     }
     emulators->setItems(std::move(rows));
 #endif
@@ -574,14 +599,6 @@ void HomeView::closeHosts() {
         instance->goUp();
 }
 
-void HomeView::openFavorites(int hostIndex) {
-    if (!instance)
-        return;
-    instance->go(instance->main, instance->main.find("favorites"), true);
-    instance->showPage(instance->here());
-    instance->favorites->showHost(hostIndex);
-}
-
 void HomeView::hostsChanged() {
     brls::sync([] {
         if (instance)
@@ -590,9 +607,12 @@ void HomeView::hostsChanged() {
 }
 
 void HomeView::streamEnded() {
-    RoomDetails::endDive();
-    if (instance)
-        instance->pcs.refresh();
+    Dive::end();
+    if (!instance)
+        return;
+    if (instance->favorites)
+        instance->favorites->lookAgain();
+    instance->pcs.refresh();
 }
 
 void HomeView::hostAdded() {
@@ -603,7 +623,7 @@ void HomeView::hostAdded() {
             return;
         instance->pcs.rebuild();
         instance->pcs.choose(Settings::instance().hosts().size() - 1);
-        instance->go(instance->main, 0, true);
+        instance->go(instance->main, instance->main.find("pc"), true);
     };
     if (instance->presenting && instance->frame)
         instance->frame->popContentView(show);
@@ -618,9 +638,9 @@ void HomeView::resumeConsole() {
     if (!console)
         return;
     if (token->origin == emu::Origin::Favorites) {
-        go(main, main.find("favorites"), false);
+        go(main, main.find("home"), false);
         showPage(here());
-        favorites->resume(*token);
+        favorites->select(token->console, token->romFile);
         return;
     }
     // Removed meanwhile: its room says so.
@@ -633,6 +653,12 @@ void HomeView::resumeConsole() {
         showPage(room);
         room.make = make;
     }
+    // Once the app runs: launching closes it.
+    if (token->play)
+        brls::sync([console, file = token->romFile] {
+            launchWhenCoversIdle(*console, emu::romEntryFor(emu::pathsFor(*console).roms, file), emu::Origin::Shelf,
+                                 -1, std::make_shared<bool>(true), [] {});
+        });
 #endif
 }
 

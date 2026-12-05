@@ -35,6 +35,23 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_debug_log
+    test_debug_log.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/DebugLog.cpp")
+target_include_directories(test_debug_log PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_bitrate_control test_bitrate_control.cpp)
+target_include_directories(test_bitrate_control PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_shown_frames test_shown_frames.cpp)
+target_include_directories(test_shown_frames PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_stage_retry test_stage_retry.cpp)
 target_include_directories(test_stage_retry PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
@@ -248,6 +265,29 @@ add_executable(test_updater
 target_include_directories(test_updater PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_switch_games
+    test_switch_games.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/SwitchGames.cpp")
+target_include_directories(test_switch_games PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_switch_games PRIVATE ${Z_LIB})
+
+add_executable(test_played
+    test_played.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/Played.cpp")
+target_include_directories(test_played PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_switch_favorites
+    test_switch_favorites.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/SwitchFavorites.cpp")
+target_include_directories(test_switch_favorites PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_switch_favorites PRIVATE ${JANSSON_LIB})
 
 find_library(CURL_LIB curl)
 if(CURL_LIB)

@@ -126,9 +126,9 @@ std::optional<std::string> launchLine(const std::string& runner, const Console& 
     return std::nullopt;
 }
 
-std::optional<std::string> resumeArg(int argc, const char* const* argv) {
+std::optional<std::string> resumeArg(int argc, const char* const* argv, const char* flag) {
     for (int i = 1; i < argc; ++i) {
-        if (!argv[i] || std::strcmp(argv[i], "--resume") != 0) continue;
+        if (!argv[i] || std::strcmp(argv[i], flag) != 0) continue;
         std::string value;
         for (int j = i + 1; j < argc && argv[j] && std::strncmp(argv[j], "--", 2) != 0; ++j) {
             if (!value.empty()) value.push_back(' ');
@@ -138,6 +138,13 @@ std::optional<std::string> resumeArg(int argc, const char* const* argv) {
         return value;
     }
     return std::nullopt;
+}
+
+std::string shortcutArgs(const Console& console, const RomEntry& rom) {
+    ResumeToken token;
+    token.console = console.slug;
+    token.romFile = rom.fileName;
+    return std::string(kPlayFlag) + " " + quoted(encodeToken(token));
 }
 
 }  // namespace emu

@@ -16,53 +16,6 @@
 using namespace brls;
 using namespace brls::literals;
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#endif
-
-
-namespace {
-std::string strip_ipv4_port(const std::string& address) {
-    const auto firstColon = address.find(':');
-    if (firstColon == std::string::npos) {
-        return address;
-    }
-
-    if (address.find(':', firstColon + 1) != std::string::npos) {
-        return address;
-    }
-
-    return address.substr(0, firstColon);
-}
-
-bool is_private_ipv4(const in_addr& address) {
-    const uint32_t value = ntohl(address.s_addr);
-    const uint8_t a = (value >> 24) & 0xFF;
-    const uint8_t b = (value >> 16) & 0xFF;
-
-    return a == 10 || a == 127 || (a == 169 && b == 254) ||
-           (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
-}
-
-bool should_store_manual_address_as_remote(const std::string& address) {
-    const auto hostPart = strip_ipv4_port(address);
-    if (hostPart.empty()) {
-        return false;
-    }
-
-    in_addr parsed{};
-    if (inet_pton(AF_INET, hostPart.c_str(), &parsed) != 1) {
-        return false;
-    }
-
-    return !is_private_ipv4(parsed);
-}
-}
-
 AddHostTab::AddHostTab() : RoomMenu(true) {
     if (GameStreamClient::can_find_host()) {
         registerAction("add_host/search_refresh"_i18n, ControllerButton::BUTTON_X, [this](View*) {
@@ -80,7 +33,8 @@ void AddHostTab::fill() {
     for (const Host& host : found) {
         const std::string address = host.preferred_address();
         items.push_back({address, {host.hostname, address}, "add_host/connect"_i18n,
-                         [this, host] { connectHost(host); }, nullptr, [host, address] {
+                         [this, host] { connectHost(with_saved_remote(host, Settings::instance().hosts())); },
+                         nullptr, [host, address] {
                              RoomInfo info;
                              info.placeholder = host.hostname;
                              info.facts = address;
@@ -107,7 +61,7 @@ void AddHostTab::askAddress() {
             typed = text;
             fill();
             Host host;
-            (should_store_manual_address_as_remote(text) ? host.remoteAddress : host.address) = text;
+            (is_remote_address(text) ? host.remoteAddress : host.address) = text;
             connectHost(host);
         },
         "add_host/host_ip"_i18n, "192.168.1.109:47989", 255, typed, 0);
@@ -160,7 +114,8 @@ void AddHostTab::connectHost(const Host& host) {
                 if (result.isSuccess()) {
                     Host pairedHost = host;
                     pairedHost.hostname = result.value().hostname;
-                    pairedHost.mac = result.value().mac;
+                    if (known_mac(result.value().mac))
+                        pairedHost.mac = result.value().mac;
 
                     if (result.value().paired) {
                         showAlert("add_host/paired_error"_i18n, [pairedHost] {

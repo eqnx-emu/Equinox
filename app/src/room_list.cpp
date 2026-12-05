@@ -18,7 +18,7 @@ constexpr float kLeft = 64;
 constexpr float kBig = 74, kBigMin = 46, kSmall = 34;
 constexpr float kCompactBig = 44, kCompactSmall = 27;
 constexpr float kPanStep = 46;
-// How far from the selected row the others reach.
+// How far from the middle the rows reach.
 constexpr float kAbove = 236, kBelow = 224;
 // A long title: seconds still at each end, and pixels a second between them.
 constexpr float kSlideWait = 1.2f, kSlideSpeed = 110;
@@ -167,7 +167,7 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const float down = rowY(d, !item.value.empty());
         const float base = y + down;
         // The rows end before the line on top and the floor.
-        const float room = clamp01((down - anchor + kAbove) / 34) * clamp01((anchor + kBelow - down) / 34);
+        const float room = clamp01((down - middle + kAbove) / 34) * clamp01((middle + kBelow - down) / 34);
         const float alpha = look::mix(item.off ? 0.45f : 0.74f, item.off ? 0.6f : 1, big) * clamp01(reach - far) * room;
         const float small = compact ? kCompactSmall : kSmall, large = compact ? kCompactBig : kBig;
 

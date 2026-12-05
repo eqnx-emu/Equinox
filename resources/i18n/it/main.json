@@ -83,7 +83,8 @@
         "unable": "Impossibile",
         "wake_up_error": "Impossibile risvegliare l'host",
         "wake_up_message": "Inviando messaggio di risveglio",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Qualità per questo PC"
     },
     "mapping_layout_editor": {
         "remove": "Rimuovi layout",
@@ -103,6 +104,29 @@
         "title": "Modalità input del mouse"
     },
     "settings": {
+        "away": {
+            "section": "Rete",
+            "title": "Gioca fuori casa",
+            "info": "Raggiungi il tuo PC da ovunque con Tailscale, a cui questa console si collega da sola. Accedi con lo stesso account Tailscale del PC. A casa, Equinox prova sempre prima l'indirizzo locale del PC.",
+            "account": "Account Tailscale",
+            "starting": "Connessione…",
+            "stopping": "Disconnessione…",
+            "busy": "Tailscale si sta ancora connettendo o disconnettendo: riprova tra un momento.",
+            "sign_in": "Accedi",
+            "sign_in_info": "Inquadra il codice con il telefono, o apri questo link su un altro dispositivo, e accedi al tuo account Tailscale:\n{}",
+            "connected": "Connesso",
+            "direct": "diretto",
+            "relay": "tramite relay",
+            "path": "Percorso verso {}: {}.",
+            "no_path": "Il percorso verso il PC appare quando Equinox lo raggiunge tramite Tailscale.",
+            "address": "Questa console su Tailscale: {}",
+            "failed": "Non avviato",
+            "failed_info": "Tailscale non è riuscito ad avviarsi. I dettagli sono in equinox/tailscale/test.log sulla scheda SD.",
+            "sysmodule": "Il sysmodule tailscale-nx è attivo su questa console: Equinox lo usa e non avvia il proprio Tailscale.",
+            "sign_out": "Esci",
+            "sign_out_info": "Elimina dalla scheda SD la chiave Tailscale di questa console. Per giocare di nuovo fuori casa, accedi di nuovo. La console resta nell'elenco del pannello di Tailscale: rimuovila da lì.",
+            "sign_out_confirm": "Uscire da Tailscale su questa console? La chiave viene eliminata dalla scheda SD."
+        },
         "audio_backend": "Audio driver",
         "av1": "AV1 (Experimental)",
         "buttons": {
@@ -117,6 +141,12 @@
         },
         "debug": "Debug",
         "debugging_view": "Mostra visualizzazione di debug",
+        "debug_mode": "Modalità debug",
+        "debug_mark": "Segna questo momento",
+        "debug_marked": "Momento segnato nel registro di debug",
+        "info": {
+            "debug_mode": "Registra ogni secondo come vanno lo streaming e la console (FPS, ritardi, rete, processore, memoria, batteria) per trovare i problemi dopo aver giocato.\n\nDurante uno streaming i dati vanno a Solstice sul PC, la cui pagina Debug li mostra. Senza streaming, o con un PC senza Solstice, restano sulla scheda SD in equinox/debug.\n\nMentre giochi, tieni premuti entrambi gli stick per un secondo per segnare un momento. Usa un po' di processore e di spazio sulla scheda: lasciala spenta quando non stai facendo test."
+        },
         "decoder_threads": "Threads del decodificatore",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
@@ -178,7 +208,12 @@
         "video_bitrate": "Bitrate Video",
         "video_codec": "Codec Video",
         "volume_amplification": "Consenti l'amplificazione del volume",
-        "zero_threads": "0 (Non usare threads)"
+        "zero_threads": "0 (Non usare threads)",
+        "pc_title": "Qualità · {}",
+        "pc_own": "Impostazioni proprie",
+        "info": {
+            "pc_own": "Disattivato: questo PC trasmette con risoluzione, FPS e bitrate di Impostazioni > Video. Attivato: tiene i propri, partendo da quelli. Il test di connessione li imposta per il PC testato."
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -199,10 +234,26 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "Bitrate automatico",
+        "adaptive_bitrate_on": "Solstice su questo PC ora abbassa il bitrate quando la rete fatica e lo rialza fino alla tua impostazione.",
+        "adaptive_bitrate_off": "Il bitrate resta alla tua impostazione.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "home": {
+        "emulator": "Emulatore"
+    },
+    "switch": {
+        "loading": "Lettura dei giochi…",
+        "empty": "Nessun gioco installato",
+        "empty_text": "I giochi su scheda o scaricati su questa Switch compaiono qui.",
+        "failed": "La console non ha elencato i suoi giochi.",
+        "missing": "Non sulla console",
+        "missing_text": "Inserisci la scheda di gioco o scarica di nuovo il gioco dal menu HOME.",
+        "open_message": "Aprire {}? Equinox verrà chiuso.",
+        "cannot_open": "La console non ha aperto questo gioco."
     },
     "ports": {
         "title": "Ports",
@@ -223,6 +274,16 @@
         "bad_package": "Il pacchetto dell’Homebrew App Store è danneggiato o non è più disponibile. Riprova più tardi."
     },
     "emu": {
+        "update_all": "Aggiorna emulatori",
+        "update_looking": "Ricerca…",
+        "update_running": "Download in corso",
+        "update_one": "1 aggiornamento",
+        "update_many": "{} aggiornamenti",
+        "update_loading": "Download in corso: {}",
+        "update_none": "È tutto aggiornato",
+        "update_silent": "Nessuna risposta per: {}",
+        "update_old": "Aggiorna Equinox per ricevere: {}",
+        "update_failed": "Aggiornamento non riuscito: {}",
         "title": "Emulatori",
         "video": {
             "title": "Video",
@@ -246,5 +307,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Impostazioni consigliate applicate a {}"
     }
 }

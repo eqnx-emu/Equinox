@@ -4,6 +4,7 @@
 //
 
 #include "settings_view.hpp"
+#include "DebugMode.hpp"
 
 #include "Settings.hpp"
 #include "StreamCapacity.hpp"
@@ -18,6 +19,10 @@
 #include "streaming_view.hpp"
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
+#ifdef EQX_TAILSCALE
+#include "qrcodegen.hpp"
+#include "tailscale/tailscale.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -40,25 +45,33 @@ constexpr int kRiskyKbps = 80000, kLagKbps = 120000;
 std::string mbps(int kbps) { return fmt::format("{:.1f}", kbps / 1000.0f); }
 
 // Same native-size source as MoonlightSession::start.
-int minRecommended() {
+int minRecommended(const StreamChoice& c) {
     const Settings& s = Settings::instance();
-    const bool native = s.resolution() == -1;
-    auto [w, h] = stream_size_for(s.resolution(), native ? Application::windowWidth : 0,
+    const bool native = c.resolution == -1;
+    auto [w, h] = stream_size_for(c.resolution, native ? Application::windowWidth : 0,
                                   native ? Application::windowHeight : 0, s.native_resolution_scale());
-    return min_recommended_bitrate_kbps(w, h, s.fps(), s.video_codec());
+    return min_recommended_bitrate_kbps(w, h, c.fps, s.video_codec());
 }
 
 // Below the minimum the picture suffers, then an ideal range, then values the
 // network may not keep up with. High resolutions push the limits up so the
 // ideal range never vanishes.
-std::string bitrateAdvice() {
-    const int kbps = Settings::instance().bitrate(), least = minRecommended();
+std::string bitrateAdvice(const StreamChoice& c) {
+    const int kbps = c.bitrate, least = minRecommended(c);
     const int risky = std::max(kRiskyKbps, least * 2);
     const char* zone = kbps < least                                ? "settings/bitrate_below_min"
                        : kbps < risky                              ? "settings/bitrate_ideal"
                        : kbps < std::max(kLagKbps, risky * 3 / 2) ? "settings/bitrate_risky"
                                                                    : "settings/bitrate_lag";
     return brls::getStr("settings/bitrate_min_hint", mbps(kbps), mbps(least)) + " · " + brls::getStr(zone);
+}
+
+const std::vector<int> kRates{30, 40, 60, 120};
+const std::vector<int> kHeights{-1, 360, 480, 540, 720, 1080, 1440};
+
+std::vector<std::string> rateNames() { return {"30", "40", "60", "120"}; }
+std::vector<std::string> heightNames() {
+    return {"settings/resolution_native"_i18n, "360p", "480p", "540p", "720p", "1080p", "1440p"};
 }
 
 std::string about(const std::string& setting) { return brls::getStr("settings/info/" + setting); }
@@ -78,6 +91,51 @@ std::string buttonNames(const std::vector<ControllerButton>& buttons) {
 
 } // namespace
 
+#ifdef EQX_TAILSCALE
+// The login link as a QR code, for a phone to open.
+class QrView : public View {
+  public:
+    void show(const std::string& text) {
+        modules.clear();
+        size = 0;
+        if (text.empty())
+            return;
+        try {
+            const auto code = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::LOW);
+            size = code.getSize();
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    modules.push_back(code.getModule(x, y));
+        } catch (const std::exception&) {
+            modules.clear(); // no code: the link is still written next to it
+            size = 0;
+        }
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, Style, FrameContext*) override {
+        if (!size)
+            return;
+        const int quiet = 2;
+        const float cell = std::floor(std::min(width, height) / (size + 2 * quiet));
+        const float side = cell * (size + 2 * quiet), left = x + (width - side) / 2;
+        nvgBeginPath(vg);
+        nvgRect(vg, left, y, side, side);
+        nvgFillColor(vg, nvgRGB(255, 255, 255));
+        nvgFill(vg);
+        nvgBeginPath(vg);
+        for (int i = 0; i < size * size; i++)
+            if (modules[i])
+                nvgRect(vg, left + (quiet + i % size) * cell, y + (quiet + i / size) * cell, cell, cell);
+        nvgFillColor(vg, nvgRGB(0, 0, 0));
+        nvgFill(vg);
+    }
+
+  private:
+    std::vector<bool> modules;
+    int size = 0;
+};
+#endif
+
 const std::vector<std::string>& SettingsView::groups() {
     static const std::vector<std::string> ids{"video", "audio", "controls", "shortcuts", "input", "system"};
     return ids;
@@ -95,6 +153,20 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         preview->setMarginTop(0);
         preview->setMarginLeft(0);
         addView(preview);
+#ifdef EQX_TAILSCALE
+        qr = new QrView();
+        qr->setPositionType(PositionType::ABSOLUTE);
+        qr->setPositionTop(20);
+        qr->setPositionLeft(616);
+        qr->setWidth(560);
+        qr->setHeight(300);
+        addView(qr);
+        watch.setCallback([this] {
+            if (tailscale::changes() != seen)
+                fill();
+        });
+        watch.start(500);
+#endif
     }
     if (group == "controls") {
         registerAction("common/edit"_i18n, BUTTON_Y, [this](View*) {
@@ -105,10 +177,19 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
     onMove = [this] {
         if (preview)
             preview->setAlpha(Settings::instance().show_metrics() && selected().rfind("metric", 0) == 0 ? 1 : 0);
+#ifdef EQX_TAILSCALE
+        if (qr)
+            qr->setAlpha(selected() == "away_account" ? 1 : 0);
+#endif
         const int layout = Settings::instance().get_current_mapping_layout();
         const auto& all = *Settings::instance().get_mapping_laouts();
         setActionAvailable(BUTTON_Y, selected() == "layout" && layout < (int)all.size() && all[layout].editable);
     };
+    fill();
+}
+
+SettingsView::SettingsView(const Host& pc) : group("pc"), stream(nullptr), pc(pc) {
+    getAppletFrameItem()->title = brls::getStr("settings/pc_title", pc.hostname);
     fill();
 }
 
@@ -117,6 +198,8 @@ SettingsView::~SettingsView() { Settings::instance().save(); }
 void SettingsView::build() {
     if (stream)
         playing();
+    else if (pc)
+        pcStream();
     else if (group == "video")
         video();
     else if (group == "audio")
@@ -193,9 +276,8 @@ void SettingsView::video() {
     Settings& s = Settings::instance();
     section = "settings/quality"_i18n;
 
-    static const std::vector<int> rates{30, 40, 60, 120};
-    choice("fps", "settings/fps"_i18n, {"30", "40", "60", "120"}, placeOf(rates, s.fps(), 2),
-           [](int i) { Settings::instance().set_fps(rates[i]); },
+    choice("fps", "settings/fps"_i18n, rateNames(), placeOf(kRates, s.fps(), 2),
+           [](int i) { Settings::instance().set_fps(kRates[i]); },
            s.fps() > 60 ? "settings/fps_battery"_i18n : "");
 
     // Maps to frames_queue_size: 1 = no jitter reserve, 2 = one frame,
@@ -203,19 +285,17 @@ void SettingsView::video() {
     const std::vector<std::string> pacings{"settings/frame_pacing_latency"_i18n, "settings/frame_pacing_balanced"_i18n,
                                            "settings/frame_pacing_smooth"_i18n};
     // Average milliseconds in AVFrameQueue before a 60 Hz screen draws the
-    // frame, simulated for each of `rates`.
+    // frame, simulated for each of `kRates`.
     static const int waits[][3] = {{10, 60, 95}, {10, 45, 70}, {10, 30, 45}, {5, 30, 35}};
-    const int rate = placeOf(rates, s.fps(), 2);
-    std::string wait = brls::getStr("settings/frame_pacing_wait", rates[rate]);
+    const int rate = placeOf(kRates, s.fps(), 2);
+    std::string wait = brls::getStr("settings/frame_pacing_wait", kRates[rate]);
     for (int i = 0; i < 3; i++)
         wait += "\n" + pacings[i] + ": " + std::to_string(waits[rate][i]) + " ms";
     choice("frame_pacing", "settings/frame_pacing"_i18n, pacings, std::clamp(s.frames_queue_size(), 1, 3) - 1,
            [](int i) { Settings::instance().set_frames_queue_size(i + 1); }, wait + "\n\n" + about("frame_pacing"));
 
-    static const std::vector<int> heights{-1, 360, 480, 540, 720, 1080, 1440};
-    choice("resolution", "settings/resolution"_i18n,
-           {"settings/resolution_native"_i18n, "360p", "480p", "540p", "720p", "1080p", "1440p"},
-           placeOf(heights, s.resolution()), [](int i) { Settings::instance().set_resolution(heights[i]); },
+    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, s.resolution()),
+           [](int i) { Settings::instance().set_resolution(kHeights[i]); },
            s.resolution() > 720 ? "settings/resolution_battery"_i18n : "");
 
     static const std::vector<int> scales{50, 75, 100, 200};
@@ -246,9 +326,49 @@ void SettingsView::video() {
         about("use_hw_decoding"), nullptr, nullptr, -1, true);
 
     amount("bitrate", "settings/video_bitrate"_i18n, {s.bitrate(), 500, kMaxKbps, 1000, mbps(s.bitrate()) + " Mbps"},
-           [](int kbps) { Settings::instance().set_bitrate(kbps); }, bitrateAdvice() + "\n\n" + about("bitrate"));
+           [](int kbps) { Settings::instance().set_bitrate(kbps); },
+           bitrateAdvice(s.global_stream()) + "\n\n" + about("bitrate"));
 
     image();
+}
+
+// Off: the PC follows Settings > Video, whose values show greyed out. On:
+// it starts from them and keeps its own.
+void SettingsView::pcStream() {
+    Settings& s = Settings::instance();
+    const Host host = *pc;
+    const std::optional<StreamChoice> own = s.host_stream(host);
+    const StreamChoice c = own.value_or(s.global_stream());
+    toggle("own", "settings/pc_own"_i18n, own.has_value(),
+           [host](bool on) {
+               Settings& s = Settings::instance();
+               s.set_host_stream(host, on ? std::optional(s.global_stream()) : std::nullopt);
+           },
+           about("pc_own"));
+
+    const std::string rate = rateNames()[placeOf(kRates, c.fps, 2)];
+    const std::string height = heightNames()[placeOf(kHeights, c.resolution, 5)];
+    const std::string bitrate = mbps(c.bitrate) + " Mbps";
+    if (!own) {
+        add("fps", "settings/fps"_i18n, rate, about("pc_own"), nullptr, nullptr, -1, true);
+        add("resolution", "settings/resolution"_i18n, height, about("pc_own"), nullptr, nullptr, -1, true);
+        add("bitrate", "settings/video_bitrate"_i18n, bitrate, about("pc_own"), nullptr, nullptr, -1, true);
+        return;
+    }
+    const auto change = [host, c](auto edit) {
+        StreamChoice next = c;
+        edit(next);
+        Settings::instance().set_host_stream(host, next);
+    };
+    choice("fps", "settings/fps"_i18n, rateNames(), placeOf(kRates, c.fps, 2),
+           [change](int i) { change([i](StreamChoice& n) { n.fps = kRates[i]; }); },
+           c.fps > 60 ? "settings/fps_battery"_i18n : "");
+    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, c.resolution, 5),
+           [change](int i) { change([i](StreamChoice& n) { n.resolution = kHeights[i]; }); },
+           c.resolution > 720 ? "settings/resolution_battery"_i18n : "");
+    amount("bitrate", "settings/video_bitrate"_i18n, {c.bitrate, 500, kMaxKbps, 1000, bitrate},
+           [change](int kbps) { change([kbps](StreamChoice& n) { n.bitrate = kbps; }); },
+           bitrateAdvice(c) + "\n\n" + about("bitrate"));
 }
 
 void SettingsView::image() {
@@ -448,6 +568,9 @@ void SettingsView::playing() {
         leave([game] { Application::pushActivity(new Activity(new StreamingInputOverlay(game))); }), nullptr);
     add("disconnect", "streaming/disconnect"_i18n, "", "", leave([game] { game->terminate(false); }), nullptr);
     add("terminate", "streaming/terminate"_i18n, "", "", leave([game] { game->terminate(true); }), nullptr);
+    if (DebugMode::instance().on())
+        add("debug_mark", "settings/debug_mark"_i18n, "", "", leave([] { DebugMode::instance().mark(); }),
+            nullptr);
 
     const int loudest = s.get_volume_amplification() ? 500 : 100;
     amount("volume", "streaming/volume"_i18n, {s.get_volume(), 0, loudest, 5, std::to_string(s.get_volume()) + "%"},
@@ -477,6 +600,9 @@ void SettingsView::system() {
            });
     toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
            [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
+#ifdef EQX_TAILSCALE
+    away();
+#endif
 
     section = "settings/screenscraper"_i18n;
     // The account is kept either way; a build without the developer key never
@@ -536,6 +662,74 @@ void SettingsView::system() {
         Settings::instance().set_write_log(on);
         Application::enableDebuggingView(on);
     });
+    toggle("debug_mode", "settings/debug_mode"_i18n, s.debug_mode(), [](bool on) {
+        Settings::instance().set_debug_mode(on);
+        DebugMode::instance().apply(on);
+    }, about("debug_mode"));
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
 }
+
+#ifdef EQX_TAILSCALE
+// Tailscale inside Equinox: on, the console signs in with a link (never a
+// typed key) and reaches the PC at its Tailscale address away from home.
+void SettingsView::away() {
+    section = "settings/away/section"_i18n;
+    seen = tailscale::changes();
+    const bool on = Settings::instance().away_from_home();
+    const tailscale::Status ts = tailscale::status();
+    const bool busy = ts.starting || ts.stopping;
+    const std::string doing = ts.stopping ? "settings/away/stopping"_i18n : "settings/away/starting"_i18n;
+    if (busy)
+        add("away", "settings/away/title"_i18n, doing, "settings/away/info"_i18n, nullptr, nullptr, -1, true);
+    else
+        toggle("away", "settings/away/title"_i18n, on, [](bool on) {
+            if (!tailscale::turn(on)) {
+                Application::notify("settings/away/busy"_i18n);
+                return;
+            }
+            Settings::instance().set_away_from_home(on);
+            Settings::instance().save();
+        }, "settings/away/info"_i18n);
+    if (!on)
+        return;
+
+    const std::string title = "settings/away/account"_i18n;
+    qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
+    if (ts.sysmodule) {
+        add("away_account", title, "tailscale-nx", "settings/away/sysmodule"_i18n, nullptr, nullptr);
+    } else if (busy) {
+        add("away_account", title, doing, "settings/away/info"_i18n, nullptr, nullptr);
+    } else if (!ts.running) {
+        add("away_account", title, "settings/away/failed"_i18n, "settings/away/failed_info"_i18n, nullptr, nullptr);
+    } else if (!ts.loginUrl.empty()) {
+        figures = false;  // the code is there
+        add("away_account", title, "settings/away/sign_in"_i18n, brls::getStr("settings/away/sign_in_info", ts.loginUrl),
+            nullptr, nullptr);
+        figures = true;
+    } else if (!ts.authorized) {
+        add("away_account", title, "settings/away/starting"_i18n, "settings/away/info"_i18n, nullptr, nullptr);
+    } else {
+        const std::string path = ts.path == 1 ? "settings/away/direct"_i18n : "settings/away/relay"_i18n;
+        std::string info = ts.path < 0 ? "settings/away/no_path"_i18n : brls::getStr("settings/away/path", ts.peer, path);
+        if (!ts.address.empty())
+            info += "\n\n" + brls::getStr("settings/away/address", ts.address);
+        add("away_account", title, "settings/away/connected"_i18n + (ts.path < 0 ? "" : " · " + path), info, nullptr,
+            nullptr);
+        std::shared_ptr<bool> token = alive;
+        add("away_sign_out", "settings/away/sign_out"_i18n, "", "settings/away/sign_out_info"_i18n,
+            [this, token] {
+                auto* dialog = new Dialog("settings/away/sign_out_confirm"_i18n);
+                dialog->addButton("common/cancel"_i18n, [] {});
+                dialog->addButton("settings/away/sign_out"_i18n, [this, token] {
+                    if (!tailscale::signOut())
+                        Application::notify("settings/away/busy"_i18n);
+                    if (*token)
+                        fill();
+                });
+                dialog->open();
+            },
+            nullptr);
+    }
+}
+#endif

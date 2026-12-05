@@ -58,7 +58,7 @@
         "too_slow": "Conexão lenta demais para fazer stream",
         "start_failed": "O host recusou iniciar o stream de teste",
         "apply_all": "Aplicar configuração recomendada",
-        "applied_all": "Configuração recomendada aplicada",
+        "applied_pc": "Configuração recomendada aplicada a {}",
         "reco_title": "Configuração recomendada",
         "reco_bitrate": "Bitrate",
         "reco_resolution": "Resolução",
@@ -117,10 +117,10 @@
         "stream_start_ports": "Confira se o firewall do PC libera: {}"
     },
     "forwarder": {
-        "install_failed": "Falha ao instalar o forwarder\n0x{:X}",
-        "installed": "Forwarder instalado",
-        "make": "Criar forwarder",
-        "making": "Criando forwarder…"
+        "install_failed": "Não foi possível criar o atalho\n0x{:X}",
+        "installed": "Atalho criado no menu HOME",
+        "make": "Criar atalho",
+        "making": "Criando o atalho…"
     },
     "hints": {
         "back": "Voltar",
@@ -143,7 +143,7 @@
         "edit_remote_hint": "IP ou nome para fora de casa. Vazio: nenhum",
         "edit_checking": "Conferindo o endereço novo…",
         "edit_other_pc": "Outro PC respondeu no endereço novo. Salvar assim mesmo?",
-        "edit_no_answer": "O PC não respondeu no endereço novo. Salvar assim mesmo?",
+        "edit_no_answer": "Não deu para confirmar que é este PC no endereço novo. Salvar assim mesmo?",
         "edit_save_anyway": "Salvar assim mesmo",
         "edit_no_address": "Informe pelo menos um endereço.",
         "edit_gone": "Este PC não está mais salvo.",
@@ -151,7 +151,8 @@
         "unable": "Impossível",
         "wake_up_error": "Não foi possível despertar o host",
         "wake_up_message": "Despertando",
-        "wake_up_waiting": "Esperando o PC acordar ({}/{})"
+        "wake_up_waiting": "Esperando o PC acordar ({}/{})",
+        "stream": "Qualidade deste PC"
     },
     "mapping_layout_editor": {
         "remove": "Remover layout",
@@ -171,6 +172,29 @@
         "title": "Modo mouse"
     },
     "settings": {
+        "away": {
+            "section": "Rede",
+            "title": "Jogar fora de casa",
+            "info": "Acesse seu PC de qualquer lugar pelo Tailscale, que este console usa por conta própria. Entre com a mesma conta do Tailscale do PC. Em casa, o Equinox continua tentando primeiro o endereço local do PC.",
+            "account": "Conta do Tailscale",
+            "starting": "Conectando…",
+            "stopping": "Desconectando…",
+            "busy": "O Tailscale ainda está conectando ou desconectando: tente de novo em instantes.",
+            "sign_in": "Entrar",
+            "sign_in_info": "Leia o código com o celular, ou abra este link em outro aparelho, e entre na sua conta do Tailscale:\n{}",
+            "connected": "Conectado",
+            "direct": "direto",
+            "relay": "via relay",
+            "path": "Caminho até {}: {}.",
+            "no_path": "O caminho até o PC aparece quando o Equinox falar com ele pelo Tailscale.",
+            "address": "Este console no Tailscale: {}",
+            "failed": "Não iniciou",
+            "failed_info": "O Tailscale não iniciou. Os detalhes estão em equinox/tailscale/test.log no cartão SD.",
+            "sysmodule": "O sysmodule tailscale-nx está rodando neste console: o Equinox usa ele e não inicia o próprio Tailscale.",
+            "sign_out": "Sair da conta",
+            "sign_out_info": "Apaga do cartão SD a chave do Tailscale deste console. Para jogar fora de casa de novo, entre de novo. O console continua na lista do painel do Tailscale: remova-o lá.",
+            "sign_out_confirm": "Sair do Tailscale neste console? A chave é apagada do cartão SD."
+        },
         "info": {
             "action": "Sobre a opção",
             "frame_pacing": "Define quantos quadros ficam guardados antes de aparecer na tela.\n\nMenor latência mostra cada quadro assim que ele chega: o controle responde mais rápido, mas a imagem pode dar pequenos trancos se a rede oscilar.\n\nMais suave guarda alguns quadros de reserva: o movimento fica mais fluido, com um atraso um pouco maior. Equilibrado fica no meio.",
@@ -184,7 +208,9 @@
             "dithering": "Espalha um ruído bem fino sobre a imagem para disfarçar faixas de cor, comuns em céus e degradês escuros.\n\nA barra controla a intensidade.",
             "upscaling": "Quando a transmissão chega numa resolução menor que a tela, usa o AMD FSR para aumentar a imagem com contornos mais definidos, em vez de só esticar.",
             "rcas": "Realça contornos e texturas para a imagem parecer mais nítida.\n\nExagerar pode deixar bordas serrilhadas. A barra controla a intensidade.",
-            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo exibidos.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%."
+            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo que o PC manda / que o Switch exibe.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%.",
+            "debug_mode": "Registra uma vez por segundo como a transmissão e o console estão indo (FPS, atrasos, rede, processador, memória, bateria), para achar problemas depois de jogar.\n\nDurante a transmissão os dados vão para o Solstice no PC, onde a página Debug os mostra. Sem transmissão, ou com um PC sem Solstice, ficam no cartão SD em equinox/debug.\n\nDurante o jogo, segure os dois analógicos pressionados por um segundo para marcar um momento. Usa um pouco de processador e de espaço no cartão: deixe desligado quando não estiver testando.",
+            "pc_own": "Desligado: este PC usa a resolução, o FPS e o bitrate de Configurações > Vídeo. Ligado: ele guarda os seus, a partir desses. O teste de conexão ajusta os do PC testado."
         },
         "audio_backend": "Audio driver",
         "bitrate_below_min": "abaixo do recomendado — imagem pode borrar em movimento",
@@ -251,6 +277,9 @@
             "solid": "Sólido"
         },
         "debugging_view": "Mostrar janela de debug",
+        "debug_mode": "Modo debug",
+        "debug_mark": "Marcar este momento",
+        "debug_marked": "Momento marcado no log de debug",
         "decoder_threads": "Decor Threads",
         "frame_pacing": "Ritmo de quadros",
         "frame_pacing_balanced": "Equilibrado",
@@ -340,7 +369,9 @@
                 "title": "Sistema",
                 "summary": "Tema, contas, métricas da transmissão e atualizações"
             }
-        }
+        },
+        "pc_title": "Qualidade · {}",
+        "pc_own": "Ajustes próprios"
     },
     "streaming": {
         "bad_connection": "Conexão ruim...",
@@ -394,6 +425,9 @@
         "action_retry": "Procurar de novo",
         "wake": "Acordar",
         "library": "Ver jogos",
+        "adaptive_bitrate": "Bitrate automático",
+        "adaptive_bitrate_on": "O Solstice neste PC agora baixa o bitrate quando a rede piora e sobe de volta até o seu ajuste.",
+        "adaptive_bitrate_off": "O bitrate fica no seu ajuste.",
         "steam_import": "Importar jogos da Steam",
         "steam_importing": "Importando os jogos da Steam...",
         "steam_import_result": "Jogos da Steam: {} adicionados, {} removidos. {} instalados neste PC.",
@@ -411,14 +445,19 @@
         "quitting": "Encerrando o jogo..."
     },
     "home": {
-        "favorites": "Favoritos",
+        "emulator": "Emulador",
+        "continue": "Continuar",
+        "running": "aberto no PC",
+        "played_today": "jogado hoje",
+        "played_yesterday": "jogado ontem",
+        "played_days": "jogado há {} dias",
+        "recent": "Jogados recentemente. Y favorita o jogo.",
         "settings": "Configurações",
         "about": "Sobre",
         "open": "Abrir",
         "fav_empty": "Nenhum favorito ainda",
         "fav_empty_detail": "Marque jogos com Y na biblioteca",
         "about_status": "Versão {}",
-        "host_favorites": "Favoritos deste PC",
         "host_resume": "Continuar {}",
         "host_quit": "Encerrar jogo",
         "host_remove": "Remover PC",
@@ -428,9 +467,17 @@
         "add_title": "Adicionar"
     },
     "favorites": {
-        "all": "Todos",
-        "change_filter": "Trocar filtro",
         "rom_gone": "não está no cartão SD"
+    },
+    "switch": {
+        "loading": "Lendo os jogos…",
+        "empty": "Nenhum jogo instalado",
+        "empty_text": "Os jogos em cartão ou baixados neste Switch aparecem aqui.",
+        "failed": "O console não listou os jogos.",
+        "missing": "Fora do console",
+        "missing_text": "Insira o cartão do jogo ou baixe o jogo de novo pelo Menu HOME.",
+        "open_message": "Abrir {}? Isso fecha o Equinox.",
+        "cannot_open": "O console não abriu este jogo."
     },
     "ports": {
         "title": "Ports",
@@ -451,6 +498,16 @@
         "bad_package": "O pacote da Homebrew App Store veio com defeito ou saiu do ar. Tente mais tarde."
     },
     "emu": {
+        "update_all": "Atualizar emuladores",
+        "update_looking": "Procurando…",
+        "update_running": "Baixando",
+        "update_one": "1 atualização",
+        "update_many": "{} atualizações",
+        "update_loading": "Baixando: {}",
+        "update_none": "Tudo atualizado",
+        "update_silent": "Sem resposta sobre: {}",
+        "update_old": "Atualize o Equinox para receber: {}",
+        "update_failed": "Não deu para atualizar: {}",
         "title": "Emuladores",
         "update_available": "Atualização disponível",
         "needs_newer_short": "Atualize o Equinox",

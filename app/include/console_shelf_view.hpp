@@ -47,11 +47,6 @@ void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
                           std::shared_ptr<bool> alive,
                           std::function<void()> onFail);
 
-// What is known about a console game outside its room (Favorites). Its facts
-// are complete once loadConsoleGameInfo has run `loaded`.
-RoomInfo consoleGameInfo(const emu::Console& console, const emu::RomEntry& rom);
-void loadConsoleGameInfo(const emu::Console& console, std::function<void()> loaded);
-
 class ConsoleShelfView : public brls::Box {
   public:
     // selectRom: file name of the game to land on (back from playing it).

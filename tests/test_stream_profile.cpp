@@ -75,3 +75,28 @@ TEST_CASE("the second start does not merge again") {
     CHECK(s.number("resolution") == -1);
     CHECK(s.number("bitrate") == 5000);
 }
+
+TEST_CASE("a PC's own stream choice is read back as written") {
+    json_t* json = stream_choice_json({720, 40, 12000});
+    const auto read = stream_choice_from_json(json);
+    json_decref(json);
+    REQUIRE(read);
+    CHECK(read->resolution == 720);
+    CHECK(read->fps == 40);
+    CHECK(read->bitrate == 12000);
+}
+
+TEST_CASE("a PC without a whole stream choice has none") {
+    CHECK_FALSE(stream_choice_from_json(nullptr));  // Moonlight-Switch hosts
+    Settings partial(R"({"resolution":720,"fps":60})");
+    CHECK_FALSE(stream_choice_from_json(partial.json));
+    Settings wrong(R"({"resolution":"720","fps":60,"bitrate":10000})");
+    CHECK_FALSE(stream_choice_from_json(wrong.json));
+    Settings zero(R"({"resolution":720,"fps":0,"bitrate":10000})");
+    CHECK_FALSE(stream_choice_from_json(zero.json));
+    Settings negative(R"({"resolution":-2,"fps":60,"bitrate":-1})");
+    CHECK_FALSE(stream_choice_from_json(negative.json));
+    Settings native(R"({"resolution":-1,"fps":60,"bitrate":10000})");
+    REQUIRE(stream_choice_from_json(native.json));
+    CHECK(stream_choice_from_json(native.json)->resolution == -1);
+}

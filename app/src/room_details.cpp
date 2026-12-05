@@ -23,7 +23,7 @@ constexpr float kCoverWidth = 250, kCoverHeight = 250;
 constexpr float kAlone = 300, kFacts = 446, kText = 478, kTextBottom = 590;
 constexpr float kNote = 622; // over the hints
 constexpr float kTextSize = 20, kLineHeight = 1.32f;
-constexpr float kEnterSeconds = 0.35f, kDiveSeconds = 0.5f;
+constexpr float kEnterSeconds = 0.35f;
 constexpr Time kShotUsec = 4000000;
 constexpr float kStickDeadzone = 0.2f;
 
@@ -31,19 +31,8 @@ struct Frame {
     float x, y, w, h;
 };
 
-RoomDetails* diver = nullptr;
-
-Frame lerp(const Frame& a, const Frame& b, float k) {
-    return {look::mix(a.x, b.x, k), look::mix(a.y, b.y, k), look::mix(a.w, b.w, k), look::mix(a.h, b.h, k)};
-}
-
-// Fills the frame, cutting what does not fit.
 void fill(NVGcontext* vg, int texture, int tw, int th, const Frame& f, float alpha) {
-    const float k = std::max(f.w / tw, f.h / th), w = tw * k, h = th * k;
-    nvgBeginPath(vg);
-    nvgRect(vg, f.x, f.y, f.w, f.h);
-    nvgFillPaint(vg, nvgImagePattern(vg, f.x + (f.w - w) / 2, f.y + (f.h - h) / 2, w, h, 0, texture, alpha));
-    nvgFill(vg);
+    look::picture(vg, texture, tw, th, f.x, f.y, f.w, f.h, alpha);
 }
 
 // Two lines at most, broken between facts.
@@ -81,8 +70,6 @@ RoomDetails::RoomDetails() {
 
 RoomDetails::~RoomDetails() {
     *alive = false;
-    if (diver == this)
-        diver = nullptr;
     drop(cover);
     drop(shot);
 }
@@ -93,7 +80,8 @@ void RoomDetails::drop(Picture& picture) {
     picture.texture = 0;
 }
 
-void RoomDetails::load(Picture& picture, const std::string& path, int flags, float width) {
+void RoomDetails::load(Picture& picture, const std::string& path, int flags, float width,
+                       const std::function<std::string()>& read) {
     if (path == picture.path)
         return;
     picture.path = path;
@@ -105,8 +93,12 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags] {
-        DecodedImage image = decodeIfWanted(ticket, wanted, path, minW, 1);
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read] {
+        DecodedImage image;
+        if (!read)
+            image = decodeIfWanted(ticket, wanted, path, minW, 1);
+        else if (ticket->load() == wanted)
+            image = decodeImageData(read(), minW, 1);
         sync([token, target, ticket, wanted, image, flags] {
             if (!*token || ticket->load() != wanted)
                 return;
@@ -138,7 +130,7 @@ void RoomDetails::show(const RoomInfo& next, bool fresh) {
         drop(cover);
     if (fresh && !sameShots)
         drop(shot);
-    load(cover, info.cover, 0, info.cutOut ? kRight - kLeft : 0);
+    load(cover, info.cover, 0, info.cutOut ? kRight - kLeft : 0, info.readCover);
     load(shot, info.shots.empty() ? "" : info.shots[std::min(shotAt, info.shots.size() - 1)],
          info.pixels ? NVG_IMAGE_NEAREST : 0);
 }
@@ -152,42 +144,10 @@ void RoomDetails::nextShot() {
 }
 
 void RoomDetails::dive(std::function<void()> done) {
-    if (Settings::instance().reduce_motion() || (shot.texture <= 0 && cover.texture <= 0)) {
-        done();
-        return;
-    }
-    diveAt = getCPUTimeUsec();
-    diver = this;
-    afterDive = std::move(done);
-}
-
-void RoomDetails::back() {
-    diveAt = 0;
-    afterDive = nullptr;
-    if (diver == this)
-        diver = nullptr;
-}
-
-void RoomDetails::endDive() {
-    if (diver)
-        diver->back();
-}
-
-void RoomDetails::drawDive(NVGcontext* vg) {
-    if (!diver)
-        return;
-    const float k = std::min(1.0f, (getCPUTimeUsec() - diver->diveAt) / 1e6f / kDiveSeconds);
-    const Picture& picture = diver->shot.texture > 0 ? diver->shot : diver->cover;
-    if (picture.texture > 0) {
-        const float* m = diver->main;
-        fill(vg, picture.texture, picture.width, picture.height,
-             lerp({m[0], m[1], m[2], m[3]}, {0, 0, look::kWidth, look::kHeight}, k * k * (3 - 2 * k)), 1);
-    }
-    if (k >= 1 && diver->afterDive) {
-        auto done = std::move(diver->afterDive);
-        diver->afterDive = nullptr;
-        sync(done);
-    }
+    diving.start([this] {
+        const Picture& p = shot.texture > 0 ? shot : cover;
+        return Dive::Picture{p.texture, p.width, p.height, main[0], main[1], main[2], main[3]};
+    }, std::move(done));
 }
 
 void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, FrameContext*) {
@@ -206,7 +166,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         main[0] = x + f.x, main[1] = y + f.y, main[2] = f.w, main[3] = f.h;
     };
 
-    if (!diveAt && now - shotSince > kShotUsec)
+    if (!diving.on() && now - shotSince > kShotUsec)
         nextShot();
 
     nvgSave(vg);

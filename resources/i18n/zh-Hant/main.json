@@ -83,7 +83,8 @@
         "unable": "不可用",
         "wake_up_error": "無法喚醒主機",
         "wake_up_message": "發送喚醒請求",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "此電腦的畫質"
     },
     "mapping_layout_editor": {
         "remove": "移除佈局",
@@ -103,6 +104,29 @@
         "title": "滑鼠輸入模式"
     },
     "settings": {
+        "away": {
+            "section": "網路",
+            "title": "在外遊玩",
+            "info": "透過本機自行加入的 Tailscale，從任何地方連線到你的電腦。請使用與電腦相同的 Tailscale 帳戶登入。在家時，Equinox 仍會先嘗試電腦的本機位址。",
+            "account": "Tailscale 帳戶",
+            "starting": "正在連線…",
+            "stopping": "正在中斷連線…",
+            "busy": "Tailscale 仍在連線或中斷連線，請稍後再試。",
+            "sign_in": "登入",
+            "sign_in_info": "用手機掃描 QR 碼，或在其他裝置上開啟此連結，登入你的 Tailscale 帳戶：\n{}",
+            "connected": "已連線",
+            "direct": "直連",
+            "relay": "經中繼",
+            "path": "到 {} 的路徑：{}。",
+            "no_path": "Equinox 透過 Tailscale 連線到電腦後會顯示路徑。",
+            "address": "本機在 Tailscale 上的位址：{}",
+            "failed": "未執行",
+            "failed_info": "Tailscale 無法啟動。詳情見 SD 卡上的 equinox/tailscale/test.log。",
+            "sysmodule": "本機正在執行 tailscale-nx 系統模組：Equinox 會使用它，不再啟動自己的 Tailscale。",
+            "sign_out": "登出",
+            "sign_out_info": "從 SD 卡刪除本機的 Tailscale 金鑰。若要再次在外遊玩，請重新登入。本機仍會列在 Tailscale 管理主控台中，請在那裡移除。",
+            "sign_out_confirm": "要在本機登出 Tailscale 嗎？金鑰將從 SD 卡刪除。"
+        },
         "audio_backend": "音頻驅動",
         "av1": "AV1 (實驗性)",
         "buttons": {
@@ -117,6 +141,12 @@
         },
         "debug": "除錯",
         "debugging_view": "顯示除錯畫面",
+        "debug_mode": "偵錯模式",
+        "debug_mark": "標記此刻",
+        "debug_marked": "已在偵錯記錄中標記",
+        "info": {
+            "debug_mode": "每秒記錄一次串流與主機的狀態（影格率、延遲、網路、處理器、記憶體、電池），方便玩完後找出問題。\n\n串流時資料會傳送到電腦上的 Solstice，可在它的 Debug 頁面查看。沒有串流，或電腦執行的不是 Solstice 時，資料會留在 SD 卡的 equinox/debug 中。\n\n遊戲時同時按住兩個搖桿一秒即可標記此刻。會使用少量處理器與 SD 卡空間：不測試時請關閉。"
+        },
         "decoder_threads": "解碼器執行緒",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
@@ -178,7 +208,12 @@
         "video_bitrate": "影片位元率",
         "video_codec": "影片解碼器",
         "volume_amplification": "允許放大音量",
-        "zero_threads": "0（不使用執行緒）"
+        "zero_threads": "0（不使用執行緒）",
+        "pc_title": "畫質 · {}",
+        "pc_own": "個別設定",
+        "info": {
+            "pc_own": "關閉：此電腦使用「設定 > 影像」中的解析度、幀率和位元率串流。開啟：以這些為起點，保存此電腦自己的值。連線測試會為所測試的電腦設定這些值。"
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -199,10 +234,26 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自動位元率",
+        "adaptive_bitrate_on": "這台電腦上的 Solstice 會在網路不佳時降低位元率，並恢復到你的設定。",
+        "adaptive_bitrate_off": "位元率維持在你的設定。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "home": {
+        "emulator": "模擬器"
+    },
+    "switch": {
+        "loading": "正在讀取遊戲…",
+        "empty": "沒有已安裝的遊戲",
+        "empty_text": "遊戲卡帶或下載到此 Switch 的遊戲會顯示在這裡。",
+        "failed": "無法讀取主機的遊戲清單。",
+        "missing": "不在主機上",
+        "missing_text": "請插入遊戲卡帶，或從 HOME 選單重新下載遊戲。",
+        "open_message": "開啟 {}？這會關閉 Equinox。",
+        "cannot_open": "主機未能開啟此遊戲。"
     },
     "ports": {
         "title": "Ports",
@@ -223,6 +274,16 @@
         "bad_package": "Homebrew App Store 的套件已損毀或已下架。請稍後再試。"
     },
     "emu": {
+        "update_all": "更新模擬器",
+        "update_looking": "正在尋找…",
+        "update_running": "正在下載",
+        "update_one": "1 個更新",
+        "update_many": "{} 個更新",
+        "update_loading": "正在下載：{}",
+        "update_none": "全部為最新版本",
+        "update_silent": "沒有回應：{}",
+        "update_old": "請更新 Equinox 以取得：{}",
+        "update_failed": "無法更新：{}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -245,5 +306,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "已將建議設定套用到 {}"
     }
 }

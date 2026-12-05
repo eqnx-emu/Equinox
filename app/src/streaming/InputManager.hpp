@@ -76,6 +76,14 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
     static void leftMouseClick();
     static void rightMouseClick();
 
+    // Since the stream started, for the session log and debug mode: polls that
+    // read the controllers, the time between them and the time spent reading
+    // and sending, in microseconds.
+    struct PollStats {
+        std::atomic<uint64_t> polls{0}, interval_us{0}, work_us{0};
+    };
+    const PollStats& pollStats() const { return polls; }
+
   private:
     enum class DesktopScrollAxis {
         None,
@@ -105,6 +113,7 @@ class MoonlightInputManager : public Singleton<MoonlightInputManager> {
     std::atomic<int> announcedControllerCount = -1;
     std::atomic<bool> pollSpecialKey = false;
     std::mutex controllersMutex;
+    PollStats polls;
 
     brls::ControllerState mapController(brls::ControllerState controller);
     static short glfwKeyToVKKey(brls::BrlsKeyboardScancode key);

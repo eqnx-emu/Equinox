@@ -83,7 +83,8 @@
         "unable": "Не доступен",
         "wake_up_error": "Не удалось разбудить хост",
         "wake_up_message": "Пытаемся разбудить",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Качество для этого ПК"
     },
     "mapping_layout_editor": {
         "remove": "Удалить схему",
@@ -103,6 +104,29 @@
         "title": "Режим ввода мышью"
     },
     "settings": {
+        "away": {
+            "section": "Сеть",
+            "title": "Играть вне дома",
+            "info": "Подключайтесь к ПК откуда угодно через Tailscale, к которому эта консоль подключается сама. Войдите в тот же аккаунт Tailscale, что и на ПК. Дома Equinox по-прежнему сначала пробует локальный адрес ПК.",
+            "account": "Аккаунт Tailscale",
+            "starting": "Подключение…",
+            "stopping": "Отключение…",
+            "busy": "Tailscale ещё подключается или отключается: повторите через мгновение.",
+            "sign_in": "Войти",
+            "sign_in_info": "Отсканируйте код телефоном или откройте эту ссылку на другом устройстве и войдите в аккаунт Tailscale:\n{}",
+            "connected": "Подключено",
+            "direct": "напрямую",
+            "relay": "через ретранслятор",
+            "path": "Путь к {}: {}.",
+            "no_path": "Путь к ПК появится, когда Equinox подключится к нему через Tailscale.",
+            "address": "Эта консоль в Tailscale: {}",
+            "failed": "Не запущен",
+            "failed_info": "Не удалось запустить Tailscale. Подробности в equinox/tailscale/test.log на SD-карте.",
+            "sysmodule": "На этой консоли работает sysmodule tailscale-nx: Equinox использует его и не запускает свой Tailscale.",
+            "sign_out": "Выйти",
+            "sign_out_info": "Удаляет ключ Tailscale этой консоли с SD-карты. Чтобы снова играть вне дома, войдите снова. Консоль останется в списке в панели Tailscale: удалите её там.",
+            "sign_out_confirm": "Выйти из Tailscale на этой консоли? Ключ будет удалён с SD-карты."
+        },
         "audio_backend": "Аудио драйвер",
         "av1": "AV1 (Экспериментальный)",
         "buttons": {
@@ -117,6 +141,12 @@
         },
         "debug": "Отладка",
         "debugging_view": "Показать окно отладки",
+        "debug_mode": "Режим отладки",
+        "debug_mark": "Отметить этот момент",
+        "debug_marked": "Момент отмечен в журнале отладки",
+        "info": {
+            "debug_mode": "Раз в секунду записывает, как идут трансляция и консоль (частота кадров, задержки, сеть, процессор, память, батарея), чтобы после игры можно было найти проблемы.\n\nВо время трансляции данные уходят в Solstice на ПК, и их показывает его страница Debug. Без трансляции или с ПК без Solstice они остаются на SD-карте в equinox/debug.\n\nВо время игры удерживайте оба стика нажатыми одну секунду, чтобы отметить момент. Немного нагружает процессор и занимает место на карте: выключайте, когда не тестируете."
+        },
         "decoder_threads": "Потоки декодера",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
@@ -178,7 +208,12 @@
         "video_bitrate": "Битрейт видео",
         "video_codec": "Видео кодек",
         "volume_amplification": "Разрешить усиление громкости",
-        "zero_threads": "0 (Не использовать потоки)"
+        "zero_threads": "0 (Не использовать потоки)",
+        "pc_title": "Качество · {}",
+        "pc_own": "Свои настройки",
+        "info": {
+            "pc_own": "Выкл.: этот ПК транслирует с разрешением, FPS и битрейтом из Настройки > Видео. Вкл.: он хранит свои значения, начиная с этих. Проверка соединения задаёт их для проверенного ПК."
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -199,10 +234,26 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "Автобитрейт",
+        "adaptive_bitrate_on": "Solstice на этом ПК теперь снижает битрейт, когда сеть не справляется, и поднимает его обратно до вашей настройки.",
+        "adaptive_bitrate_off": "Битрейт остаётся на вашей настройке.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "home": {
+        "emulator": "Эмулятор"
+    },
+    "switch": {
+        "loading": "Чтение списка игр…",
+        "empty": "Игры не установлены",
+        "empty_text": "Здесь появляются игры с картриджа и загруженные на эту Switch.",
+        "failed": "Консоль не передала список игр.",
+        "missing": "Нет на консоли",
+        "missing_text": "Вставьте картридж или загрузите игру снова из меню HOME.",
+        "open_message": "Открыть {}? Equinox закроется.",
+        "cannot_open": "Консоль не открыла эту игру."
     },
     "ports": {
         "title": "Ports",
@@ -223,6 +274,16 @@
         "bad_package": "Пакет из Homebrew App Store повреждён или удалён. Попробуйте позже."
     },
     "emu": {
+        "update_all": "Обновить эмуляторы",
+        "update_looking": "Поиск…",
+        "update_running": "Загрузка",
+        "update_one": "Обновлений: 1",
+        "update_many": "Обновлений: {}",
+        "update_loading": "Загрузка: {}",
+        "update_none": "Всё обновлено",
+        "update_silent": "Нет ответа: {}",
+        "update_old": "Обновите Equinox, чтобы получить: {}",
+        "update_failed": "Не удалось обновить: {}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -245,5 +306,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Рекомендуемые настройки применены к {}"
     }
 }

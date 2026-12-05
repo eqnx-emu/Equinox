@@ -83,7 +83,8 @@
         "unable": "できません",
         "wake_up_error": "ホストを起動することができませんでしたt",
         "wake_up_message": "起を送信する",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "このPCの画質"
     },
     "mapping_layout_editor": {
         "remove": "Remove layout",
@@ -103,6 +104,29 @@
         "title": "マウス入力モード"
     },
     "settings": {
+        "away": {
+            "section": "ネットワーク",
+            "title": "外出先でプレイ",
+            "info": "このコンソールが自分で参加する Tailscale を通じて、どこからでも PC に接続します。PC と同じ Tailscale アカウントでサインインしてください。自宅では、Equinox は引き続き PC のローカルアドレスを先に試します。",
+            "account": "Tailscale アカウント",
+            "starting": "接続中…",
+            "stopping": "切断中…",
+            "busy": "Tailscale はまだ接続中または切断中です。しばらくしてからもう一度お試しください。",
+            "sign_in": "サインイン",
+            "sign_in_info": "スマートフォンでコードを読み取るか、別の端末でこのリンクを開き、Tailscale アカウントにサインインしてください:\n{}",
+            "connected": "接続済み",
+            "direct": "直接",
+            "relay": "リレー経由",
+            "path": "{} への経路: {}。",
+            "no_path": "Equinox が Tailscale で PC に接続すると、PC への経路が表示されます。",
+            "address": "Tailscale 上のこのコンソール: {}",
+            "failed": "起動していません",
+            "failed_info": "Tailscale を起動できませんでした。詳細は SD カードの equinox/tailscale/test.log にあります。",
+            "sysmodule": "このコンソールでは tailscale-nx sysmodule が動作中です。Equinox はそれを使い、独自の Tailscale は起動しません。",
+            "sign_out": "サインアウト",
+            "sign_out_info": "このコンソールの Tailscale キーを SD カードから削除します。外出先で再びプレイするには、もう一度サインインしてください。コンソールは Tailscale の管理画面に残ります。そこで削除してください。",
+            "sign_out_confirm": "このコンソールで Tailscale からサインアウトしますか?キーは SD カードから削除されます。"
+        },
         "audio_backend": "Audio driver",
         "av1": "AV1 (実験的)",
         "buttons": {
@@ -117,6 +141,12 @@
         },
         "debug": "デバッグ",
         "debugging_view": "デバッグビューを表示する",
+        "debug_mode": "デバッグモード",
+        "debug_mark": "この瞬間をマーク",
+        "debug_marked": "デバッグログにマークしました",
+        "info": {
+            "debug_mode": "ストリーミングと本体の状態（フレームレート、遅延、ネットワーク、プロセッサー、メモリー、バッテリー）を1秒ごとに記録し、遊んだ後で問題を探せるようにします。\n\nストリーミング中はデータがPCのSolsticeに送られ、そのDebugページで表示されます。ストリーミングしていないときや、PCがSolsticeでないときは、SDカードのequinox/debugに残ります。\n\nプレイ中に両方のスティックを1秒押し込むと、その瞬間をマークします。プロセッサーとSDカードの容量を少し使うので、テストしないときはオフにしてください。"
+        },
         "decoder_threads": "デコーダースレッド",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
@@ -178,7 +208,12 @@
         "video_bitrate": "ビデオビットレート",
         "video_codec": "ビデオコーデック",
         "volume_amplification": "ボリューム増幅を許可する",
-        "zero_threads": "0 (使用しないスレッド)"
+        "zero_threads": "0 (使用しないスレッド)",
+        "pc_title": "画質 · {}",
+        "pc_own": "個別設定",
+        "info": {
+            "pc_own": "オフ：このPCは「設定 > ビデオ」の解像度、FPS、ビットレートで配信します。オン：それを元に、このPC専用の値を保持します。接続テストはテストしたPCの値を設定します。"
+        }
     },
     "streaming": {
         "bad_connection": "Bad connection...",
@@ -199,10 +234,26 @@
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自動ビットレート",
+        "adaptive_bitrate_on": "このPCのSolsticeは、ネットワークが不安定なときにビットレートを下げ、設定値まで戻します。",
+        "adaptive_bitrate_off": "ビットレートは設定値のままです。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
+    },
+    "home": {
+        "emulator": "エミュ"
+    },
+    "switch": {
+        "loading": "ゲームを読み込み中…",
+        "empty": "ゲームがありません",
+        "empty_text": "ゲームカードや、このSwitchにダウンロードしたゲームがここに表示されます。",
+        "failed": "本体のゲーム一覧を取得できませんでした。",
+        "missing": "本体にありません",
+        "missing_text": "ゲームカードを挿入するか、HOMEメニューからもう一度ダウンロードしてください。",
+        "open_message": "{}を開きますか？Equinoxは終了します。",
+        "cannot_open": "このゲームを開けませんでした。"
     },
     "ports": {
         "title": "Ports",
@@ -223,6 +274,16 @@
         "bad_package": "Homebrew App Storeのパッケージが壊れているか、なくなっています。後でもう一度お試しください。"
     },
     "emu": {
+        "update_all": "エミュレータを更新",
+        "update_looking": "確認中…",
+        "update_running": "ダウンロード中",
+        "update_one": "更新1件",
+        "update_many": "更新{}件",
+        "update_loading": "ダウンロード中：{}",
+        "update_none": "すべて最新です",
+        "update_silent": "応答がありません：{}",
+        "update_old": "Equinoxの更新が必要です：{}",
+        "update_failed": "更新できませんでした：{}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -245,5 +306,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "{} に推奨設定を適用しました"
     }
 }

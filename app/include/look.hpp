@@ -23,7 +23,7 @@ struct Colors {
     NVGcolor wall, letters, floor, ink;
 };
 
-// room: "pc", "hosts", "emulators", a console's slug, "ports", "favorites",
+// room: "home", "pc", "switch", "hosts", "emulators", a console's slug, "ports",
 // "downloads", "settings".
 Colors colorsOf(const std::string& room);
 
@@ -31,7 +31,7 @@ Colors colorsOf(const std::string& room);
 // every view made from now on match it.
 void enter(const std::string& room);
 const std::string& current();
-// What is painted on the current room's wall.
+// The room's name, in capitals.
 std::string wallName(const std::string& room);
 
 void loadFonts();
@@ -46,6 +46,8 @@ float easeOut(float x);
 void spring(float& x, float& speed, float target, float stiffness, float dt);
 
 void rect(NVGcontext* vg, float x, float y, float w, float h, NVGcolor color);
+// Fills the place, cutting what does not fit. tw and th: the texture's size.
+void picture(NVGcontext* vg, int texture, float tw, float th, float x, float y, float w, float h, float alpha);
 // raster: the size the glyphs are made at; text that grows reuses them.
 // Returns the width.
 float text(NVGcontext* vg, const std::string& s, float x, float y, float size, int font,

@@ -40,6 +40,7 @@ struct Palette {
 };
 constexpr Palette kPalettes[] = {
     {"pc", 0xd63a22, 0xe04e36, 0xb02c17, 0xffffff},
+    {"switch", 0x3fd6a3, 0x5cdfb3, 0x22b584, 0x00261a},
     {"hosts", 0xff9d42, 0xffad60, 0xe58125, 0x2d1100},
     {"emulators", 0x7a2e8e, 0x8a3d9e, 0x5f206f, 0xffffff},
     {"ports", 0xb6d94c, 0xc3e163, 0x9cc033, 0x1c2600},
@@ -47,7 +48,7 @@ constexpr Palette kPalettes[] = {
     {"gba", 0xffc22b, 0xffcd50, 0xeba80c, 0x2a1a00},
     {"gbc", 0xff7aa8, 0xff8cb5, 0xee5f92, 0x33061a},
     {"ps1", 0x0b7f63, 0x17906f, 0x06634c, 0xffffff},
-    {"favorites", 0xf4f0e6, 0xe6e0d0, 0xd9d1bd, 0x1d1a14},
+    {"home", 0xf4f0e6, 0xe6e0d0, 0xd9d1bd, 0x1d1a14},
     {"downloads", 0x1cb0cc, 0x38bdd6, 0x1192ab, 0x00212a},
     {"settings", 0xb9a5f3, 0xc7b7f7, 0x9d87e2, 0x1b0e44},
 };
@@ -62,19 +63,25 @@ class WallLetters {
         ready = !file.empty() && stbtt_InitFont(&font, file.data(), 0);
     }
 
-    float width(const std::string& s, float size) const {
+    // 0 when it has a letter that the font lacks.
+    float width(const std::string& text, float size) const {
         if (!ready)
             return 0;
+        const std::vector<int> s = letters(text);
         float sum = 0;
-        for (size_t i = 0; i < s.size(); i++)
+        for (size_t i = 0; i < s.size(); i++) {
+            if (stbtt_FindGlyphIndex(&font, s[i]) == 0)
+                return 0;
             sum += advance(s, i);
+        }
         return sum * stbtt_ScaleForMappingEmToPixels(&font, size);
     }
 
     // Set the fill colour first.
-    void fill(NVGcontext* vg, const std::string& s, float x, float y, float size) const {
+    void fill(NVGcontext* vg, const std::string& text, float x, float y, float size) const {
         if (!ready)
             return;
+        const std::vector<int> s = letters(text);
         const float k = stbtt_ScaleForMappingEmToPixels(&font, size);
         for (size_t i = 0; i < s.size(); i++) {
             const std::vector<stbtt_vertex>& shape = outline(s[i]);
@@ -110,15 +117,26 @@ class WallLetters {
     std::vector<uint8_t> file;
     stbtt_fontinfo font{};
     bool ready = false;
-    mutable std::map<char, std::vector<stbtt_vertex>> outlines;
+    mutable std::map<int, std::vector<stbtt_vertex>> outlines;
 
-    float advance(const std::string& s, size_t i) const {
+    static std::vector<int> letters(const std::string& s) {
+        std::vector<int> out;
+        for (unsigned char c : s) {
+            if ((c & 0xC0) == 0x80 && !out.empty())
+                out.back() = out.back() << 6 | (c & 0x3F);
+            else
+                out.push_back(c < 0x80 ? c : c < 0xE0 ? c & 0x1F : c < 0xF0 ? c & 0x0F : c & 0x07);
+        }
+        return out;
+    }
+
+    float advance(const std::vector<int>& s, size_t i) const {
         int width = 0, bearing = 0;
         stbtt_GetCodepointHMetrics(&font, s[i], &width, &bearing);
         return width + (i + 1 < s.size() ? stbtt_GetCodepointKernAdvance(&font, s[i], s[i + 1]) : 0);
     }
 
-    const std::vector<stbtt_vertex>& outline(char c) const {
+    const std::vector<stbtt_vertex>& outline(int c) const {
         const auto found = outlines.find(c);
         if (found != outlines.end())
             return found->second;
@@ -136,29 +154,16 @@ const WallLetters& wallLetters() {
     return letters;
 }
 
-// "Configurações" painted with the plain letters the wall font has.
-std::string painted(const std::string& s) {
-    static const std::map<std::string, char> plain = {
-        {"Á", 'A'}, {"À", 'A'}, {"Â", 'A'}, {"Ã", 'A'}, {"Ä", 'A'}, {"Ç", 'C'}, {"É", 'E'}, {"È", 'E'},
-        {"Ê", 'E'}, {"Í", 'I'}, {"Ó", 'O'}, {"Ô", 'O'}, {"Õ", 'O'}, {"Ö", 'O'}, {"Ú", 'U'}, {"Ü", 'U'},
-        {"á", 'A'}, {"à", 'A'}, {"â", 'A'}, {"ã", 'A'}, {"ä", 'A'}, {"ç", 'C'}, {"é", 'E'}, {"è", 'E'},
-        {"ê", 'E'}, {"í", 'I'}, {"ó", 'O'}, {"ô", 'O'}, {"õ", 'O'}, {"ö", 'O'}, {"ú", 'U'}, {"ü", 'U'}};
-    std::string out;
-    for (size_t i = 0; i < s.size();) {
-        const unsigned char c = s[i];
-        if (c < 0x80) {
-            out += (char)std::toupper(c);
-            i++;
-            continue;
-        }
-        const size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
-        const auto found = plain.find(s.substr(i, length));
-        if (found == plain.end())
-            return ""; // another alphabet
-        out += found->second;
-        i += length;
+// "Configurações" in capitals.
+std::string capitals(std::string s) {
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = s[i], before = i > 0 ? s[i - 1] : 0;
+        if (c < 0x80)
+            s[i] = (char)std::toupper(c);
+        else if (before == 0xC3 && c >= 0xA0 && c != 0xB7 && c != 0xBF)
+            s[i] = (char)(c - 0x20); // à to þ
     }
-    return out;
+    return s;
 }
 
 } // namespace
@@ -230,13 +235,14 @@ const std::string& current() { return room; }
 std::string wallName(const std::string& id) {
     if (const emu::Console* console = emu::findConsole(id))
         return console->shortName;
-    return painted(id == "pc"          ? "PC"
-                   : id == "hosts"     ? "hosts/title"_i18n
-                   : id == "emulators" ? "emu/title"_i18n
-                   : id == "ports"     ? "ports/title"_i18n
-                   : id == "favorites" ? "home/favorites"_i18n
-                   : id == "downloads" ? "downloads/title"_i18n
-                                       : "home/settings"_i18n);
+    return capitals(id == "home"        ? "Home"
+                    : id == "pc"        ? "PC"
+                    : id == "switch"    ? "Switch"
+                    : id == "hosts"     ? "hosts/title"_i18n
+                    : id == "emulators" ? "emu/title"_i18n
+                    : id == "ports"     ? "ports/title"_i18n
+                    : id == "downloads" ? "downloads/title"_i18n
+                                        : "home/settings"_i18n);
 }
 
 void loadFonts() {
@@ -303,6 +309,14 @@ void rect(NVGcontext* vg, float x, float y, float w, float h, NVGcolor color) {
     nvgFill(vg);
 }
 
+void picture(NVGcontext* vg, int texture, float tw, float th, float x, float y, float w, float h, float alpha) {
+    const float k = std::max(w / tw, h / th), iw = tw * k, ih = th * k;
+    nvgBeginPath(vg);
+    nvgRect(vg, x, y, w, h);
+    nvgFillPaint(vg, nvgImagePattern(vg, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih, 0, texture, alpha));
+    nvgFill(vg);
+}
+
 float text(NVGcontext* vg, const std::string& s, float x, float y, float size, int font,
            NVGcolor color, int align, float raster) {
     if (raster <= 0)
@@ -363,6 +377,8 @@ std::vector<std::string> wrapped(NVGcontext* vg, const std::string& s, float siz
         }
         out.emplace_back(row.start, row.end);
         at = row.next;
+        while (*at == ' ')
+            at++;
     }
     return out;
 }
@@ -376,9 +392,9 @@ void drawRoom(NVGcontext* vg, const std::string& id, float x, float y, float shi
     const Colors c = colorsOf(id);
     rect(vg, x, y, kWidth + 1, kHeight, c.wall);
     const std::string name = wallName(id);
-    if (!name.empty()) {
-        const float at100 = wallLetters().width(name, 100);
-        const float size = std::min(820.0f, at100 > 0 ? 115000 / at100 : 0);
+    // Home has the games instead.
+    if (const float at100 = id == "home" ? 0 : wallLetters().width(name, 100); at100 > 0) {
+        const float size = std::min(820.0f, 115000 / at100);
         nvgSave(vg);
         nvgIntersectScissor(vg, x, y, kWidth, kFloor);
         nvgFillColor(vg, c.letters);

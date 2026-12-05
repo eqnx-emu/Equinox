@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "dive.hpp"
 #include "image_decode.hpp"
 
 #include <borealis.hpp>
@@ -18,6 +19,7 @@
 
 struct RoomInfo {
     std::string cover;               // a file, or empty
+    std::function<std::string()> readCover; // the cover is not a file: this reads it, off the UI thread
     bool cutOut = false;             // the cover has no background: alone, on no card
     std::vector<std::string> shots;  // screenshots, one after the other
     bool pixels = false;             // keep the shots' pixels sharp
@@ -40,10 +42,7 @@ class RoomDetails : public brls::View {
     // The picture grows until it fills the screen, then `done` runs. back()
     // undoes it when nothing took the screen.
     void dive(std::function<void()> done);
-    void back();
-    // Over everything else in the frame.
-    static void drawDive(NVGcontext* vg);
-    static void endDive();
+    void back() { diving.back(); }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -58,13 +57,14 @@ class RoomDetails : public brls::View {
     RoomInfo info;
     Picture cover, shot;
     size_t shotAt = 0;
-    brls::Time shownAt = 0, shotSince = 0, diveAt = 0, lastFrame = 0;
+    brls::Time shownAt = 0, shotSince = 0, lastFrame = 0;
     float scroll = 0;
     float main[4] = {};  // where the picture that grows was drawn
-    std::function<void()> afterDive;
+    Dive diving;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
-    void load(Picture& picture, const std::string& path, int flags, float width = 0);
+    void load(Picture& picture, const std::string& path, int flags, float width = 0,
+              const std::function<std::string()>& read = nullptr);
     void drop(Picture& picture);
     void nextShot();
 };

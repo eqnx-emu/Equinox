@@ -12,6 +12,7 @@
 #include "emu/Library.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emulators.hpp"
+#include "forwarder_maker.hpp"
 #include "helper.hpp"
 #include "options_sheet.hpp"
 
@@ -88,7 +89,7 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
     };
     registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
     registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
-    onMove = [this] { setActionAvailable(BUTTON_X, changeable(selected())); };
+    onMove = [this] { setActionAvailable(BUTTON_X, changeable(selected()) || playable(selected())); };
     onSettled = [this] { loadImage(); };
     refresher.now();
     loadCatalog();
@@ -195,6 +196,8 @@ bool PortsView::updateWaiting(const std::string& id) const {
 bool PortsView::changeable(const std::string& id) const {
     return installed.count(id) && !downloadOf(id) && !removing.count(id);
 }
+
+bool PortsView::playable(const std::string& id) const { return programs.count(id) && !removing.count(id); }
 
 RoomItem PortsView::itemOf(const ports::Port& port) {
     const std::string id = port.id;
@@ -366,13 +369,18 @@ void PortsView::remove(const ports::Port& port) {
 
 void PortsView::openOptions() {
     const ports::Port* port = ports::find(selected());
-    if (!port || !changeable(port->id))
+    if (!port)
         return;
     std::vector<OptionsSheet::Item> items;
-    if (updateWaiting(port->id))
-        items.push_back({brls::getStr("ports/update", packageOf(port->id)->version),
-                         [this, port] { install(port->id); }});
-    items.push_back({"ports/remove"_i18n, [this, port] { remove(*port); }});
+    if (playable(port->id))
+        items.push_back({"forwarder/make"_i18n,
+                         [port, program = programs[port->id]] { makeShortcut(shortcutTo(*port, program)); }});
+    if (changeable(port->id)) {
+        if (updateWaiting(port->id))
+            items.push_back({brls::getStr("ports/update", packageOf(port->id)->version),
+                             [this, port] { install(port->id); }});
+        items.push_back({"ports/remove"_i18n, [this, port] { remove(*port); }});
+    }
     OptionsSheet::open(port->title, std::move(items));
 }
 

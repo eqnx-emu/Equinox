@@ -39,8 +39,7 @@ PcGames::PcGames(std::string path) : path(std::move(path)) {
 }
 
 std::string PcGames::keyOf(const Host& host) {
-    // PCs that cannot read their network card all report 00:00:00:00:00:00.
-    return host.mac.find_first_not_of("0:-") != std::string::npos ? host.mac : "address:" + host.preferred_address();
+    return known_mac(host.mac) ? host.mac : "address:" + host.preferred_address();
 }
 
 std::vector<App> PcGames::get(const Host& host) const {

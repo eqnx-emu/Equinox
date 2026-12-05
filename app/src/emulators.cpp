@@ -48,6 +48,8 @@ std::atomic<bool> checkingUpdates{false};
 struct RunnerInstall {
     const emu::Console* console = nullptr;
     bool first = false;
+    bool quiet = false; // one of updateAll's: its notice speaks for all
+    bool paused = false; // by a full card
     bool submitted = false;
     bool cancelled = false; // Cancel while the manifest was being fetched
     std::string title, prefix, line;
@@ -58,6 +60,22 @@ struct RunnerInstall {
 std::map<std::string, std::shared_ptr<RunnerInstall>>& runnerInstalls() {
     static std::map<std::string, std::shared_ptr<RunnerInstall>> installs;
     return installs;
+}
+
+// What updateAll found so far. UI thread only.
+struct UpdateRound {
+    size_t asking = 0;
+    bool offline = true; // nobody answered
+    std::vector<std::string> loading, silent, old;
+};
+UpdateRound updateRound;
+std::vector<std::string> failedUpdates; // downloads of it that did not work
+
+std::string joined(const std::vector<std::string>& names) {
+    std::string line;
+    for (const std::string& name : names)
+        line += (line.empty() ? "" : ", ") + name;
+    return line;
 }
 
 // Translated reason for a failed install; curl's text only adds detail.
@@ -193,6 +211,7 @@ std::string runnerIdFor(const emu::Console& console) {
 }
 
 void watchTasks();
+void begin(const emu::Console& target, bool quiet);
 } // namespace
 
 std::string emuSizeText(uint64_t bytes) {
@@ -264,15 +283,46 @@ void Emulators::install(const emu::Console& target) {
         showInstallDialog(install);
         return;
     }
+    begin(target, false);
+}
 
+namespace {
+// The last answer tells the user about all of them.
+void answered(const emu::Console& console) {
+    UpdateRound& round = updateRound;
+    round.asking--;
+    tell(console, Emulators::Event::Changed);
+    if (round.asking > 0)
+        return;
+    if (round.offline) {
+        showError("emu/error_network"_i18n);
+        return;
+    }
+    std::string text;
+    const auto add = [&text](const char* key, const std::vector<std::string>& names) {
+        if (!names.empty())
+            text += (text.empty() ? "" : "\n") + brls::getStr(key, joined(names));
+    };
+    add("emu/update_loading", round.loading);
+    add("emu/update_silent", round.silent);
+    add("emu/update_old", round.old);
+    if (round.silent.empty() && round.old.empty())
+        Application::notify(text.empty() ? "emu/update_none"_i18n : text);
+    else
+        showAlert(text);
+}
+
+void begin(const emu::Console& target, bool quiet) {
     auto install = std::make_shared<RunnerInstall>();
     install->console = &target;
+    install->quiet = quiet;
     install->first = !isInstalled(target);
     install->title = brls::getStr(
         install->first ? "emu/installing" : "emu/updating", target.name);
     install->line = install->title;
     runnerInstalls()[target.slug] = install;
-    showInstallDialog(install);
+    if (!quiet)
+        showInstallDialog(install);
 
     // Ends the install before it has a task.
     auto finish = [install](std::function<void()> then) {
@@ -299,8 +349,29 @@ void Emulators::install(const emu::Console& target) {
                    : emu::RunnerAction::Install;
 
         brls::sync([install, finish, console, latest, code, error, action] {
-            if (install->cancelled)
+            if (install->cancelled) {
+                if (install->quiet)
+                    answered(*console);
                 return;
+            }
+            if (install->quiet) {
+                UpdateRound& round = updateRound;
+                round.offline &= !latest && code == emu::RunnerError::Network;
+                if (latest)
+                    latestManifests()[console->slug] = *latest;
+                const bool newer = latest && action == emu::RunnerAction::Update;
+                if (newer)
+                    round.loading.push_back(console->name);
+                else if (!latest)
+                    round.silent.push_back(console->name);
+                else if (action == emu::RunnerAction::NeedsNewerEquinox)
+                    round.old.push_back(console->name);
+                if (!newer) {
+                    finish(nullptr);
+                    answered(*console);
+                    return;
+                }
+            }
             if (!latest) {
                 finish([console, code, error] {
                     showError(brls::getStr("emu/install_error", console->name,
@@ -318,7 +389,7 @@ void Emulators::install(const emu::Console& target) {
             case emu::RunnerAction::UpToDate:
                 finish([console] {
                     Application::notify("emu/up_to_date"_i18n);
-                    tell(*console, Event::Changed);
+                    tell(*console, Emulators::Event::Changed);
                 });
                 return;
             default:
@@ -334,11 +405,23 @@ void Emulators::install(const emu::Console& target) {
             install->submitted = true;
             DownloadService::instance().submit(
                 emu::runnerTask(*console, manifest));
+            if (install->quiet)
+                answered(*console);
         });
     });
 }
 
-namespace {
+// Once the last of updateAll's downloads ended: the ones that did not work.
+void tellFailed() {
+    if (failedUpdates.empty())
+        return;
+    for (const auto& [slug, install] : runnerInstalls())
+        if (install->quiet && !install->paused)
+            return;
+    showError(brls::getStr("emu/update_failed", joined(failedUpdates)));
+    failedUpdates.clear();
+}
+
 void watchTasks() {
     static bool watching = false;
     if (watching)
@@ -372,6 +455,7 @@ void watchTasks() {
 
         switch (event.state) {
         case emu::DlState::Running: {
+            install->paused = false;
             const int percent =
                 std::clamp((int)(event.progress * 100), 0, 100);
             setInstallLine(*install, install->title + "\n" + install->prefix +
@@ -386,9 +470,11 @@ void watchTasks() {
             break;
         case emu::DlState::Paused:
             // A full card paused everything; the Add choice resumes this one.
-            if (event.result == emu::DlResult::Disk)
-                closeInstallDialog(*install,
-                                   showFailure(emu::RunnerError::Disk, ""));
+            // The downloads say it once for all of them.
+            install->paused = event.result == emu::DlResult::Disk;
+            if (install->paused)
+                closeInstallDialog(*install, install->quiet ? tellFailed : showFailure(emu::RunnerError::Disk, ""));
+            tell(*console, Emulators::Event::Changed);
             break;
         case emu::DlState::Failed: {
             runnerInstalls().erase(found);
@@ -398,6 +484,12 @@ void watchTasks() {
             const emu::RunnerError code = event.install
                                               ? event.install->code
                                               : emu::RunnerError::BadManifest;
+            if (install->quiet) {
+                failedUpdates.push_back(console->name);
+                closeInstallDialog(*install, tellFailed);
+                tell(*console, Emulators::Event::Changed);
+                break;
+            }
             closeInstallDialog(
                 *install,
                 showFailure(code, event.install ? event.install->error : ""));
@@ -406,18 +498,21 @@ void watchTasks() {
         case emu::DlState::Done: {
             runnerInstalls().erase(found);
             if (event.result != emu::DlResult::Done) {
-                closeInstallDialog(*install, nullptr); // cancelled
+                closeInstallDialog(*install, tellFailed); // cancelled
+                tell(*console, Emulators::Event::Changed);
                 break;
             }
             // Installed, even if Cancel was pressed as it ended: the shelf
             // follows what is on the SD card.
             const bool background = !installDialogOpen(*install);
-            const bool first = install->first;
-            closeInstallDialog(*install, [console, first, background] {
+            const bool first = install->first, quiet = install->quiet;
+            closeInstallDialog(*install, [console, first, quiet, background] {
                 emu::ensureFolders(emu::pathsFor(*console));
                 tell(*console, first && !background ? Emulators::Event::Opened
                                                     : Emulators::Event::Changed);
-                if (background)
+                if (quiet)
+                    tellFailed();
+                else if (background)
                     Application::notify(brls::getStr(
                         "emu/installed_background", console->name));
                 else if (!first)
@@ -429,6 +524,52 @@ void watchTasks() {
     });
 }
 } // namespace
+
+void Emulators::updateAll() {
+    if (updateRound.asking > 0)
+        return;
+    watchTasks();
+    updateRound = UpdateRound();
+    std::vector<const emu::Console*> targets;
+    for (const emu::Console& console : emu::consoles()) {
+        if (!isInstalled(console))
+            continue;
+        const auto found = runnerInstalls().find(console.slug);
+        if (found == runnerInstalls().end()) {
+            targets.push_back(&console);
+            continue;
+        }
+        // Already under way. One a full card paused goes on.
+        if (found->second->submitted)
+            DownloadService::instance().resume(emu::runnerId(console.slug));
+        updateRound.loading.push_back(console.name);
+        updateRound.offline = false;
+    }
+    if (targets.empty()) {
+        if (!updateRound.loading.empty())
+            Application::notify(brls::getStr("emu/update_loading", joined(updateRound.loading)));
+        return;
+    }
+    updateRound.asking = targets.size();
+    for (const emu::Console* console : targets)
+        begin(*console, true);
+    tell(*targets.front(), Event::Changed);
+}
+
+std::string Emulators::updateAllState() {
+    if (updateRound.asking > 0)
+        return "emu/update_looking"_i18n;
+    for (const emu::DlGroup& group : DownloadService::instance().overview().groups)
+        if (group.kind == emu::DlKind::Runner && group.running + group.queued > 0)
+            return "emu/update_running"_i18n;
+    const auto& all = emu::consoles();
+    const auto waiting = std::count_if(all.begin(), all.end(), [](const emu::Console& console) {
+        return isInstalled(console) && updateWaiting(console);
+    });
+    return waiting == 0   ? ""
+           : waiting == 1 ? "emu/update_one"_i18n
+                          : brls::getStr("emu/update_many", waiting);
+}
 
 void Emulators::remove(const emu::Console& target) {
     const emu::Console* console = &target;
