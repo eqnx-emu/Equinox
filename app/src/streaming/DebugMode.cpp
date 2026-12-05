@@ -334,10 +334,9 @@ std::string DebugMode::sample(int64_t nowMs) {
 
     const auto& polls = MoonlightInputManager::instance().pollStats();
     const uint64_t count = polls.polls, pollUs = polls.interval_us, workUs = polls.work_us;
-    const uint64_t maxUs = polls.max_interval_us.exchange(0);
     if (const uint64_t newPolls = grewBy(count, lastPolls); newPolls && s) {
         line.num("poll_ms", grewBy(pollUs, lastPollUs) / 1000.0 / newPolls, 2)
-            .num("poll_max_ms", maxUs / 1000.0, 2)
+            .num("poll_max_ms", polls.max_interval_us.exchange(0) / 1000.0, 2)
             .num("send_ms", grewBy(workUs, lastWorkUs) / 1000.0 / newPolls, 3);
     }
     lastPolls = count;
@@ -485,7 +484,8 @@ void DebugMode::sampleLoop() {
 // PC that is away only slows this one down.
 void DebugMode::sendLoop() {
 #ifdef __SWITCH__
-    // The lowest hbloader allows (0x3C is refused).
+    // The lowest hbloader allows. 0x3C was refused, so this thread kept the
+    // UI's 0x20 from its creator (start()); the upload can wait.
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
 #endif
     for (;;) {
