@@ -72,9 +72,6 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
         return false;
     }
 
-    Settings::instance().set_last_played(console.slug, rom.fileName, (int64_t)std::time(nullptr));
-    Settings::instance().save();
-
     ResumeToken token;
     token.console = console.slug;
     token.origin = origin;
@@ -98,6 +95,8 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
         showError("emu/cannot_launch"_i18n);
         return false;
     }
+    Settings::instance().set_last_played(console.slug, rom.fileName, (int64_t)std::time(nullptr));
+    Settings::instance().save();
 
     romfsExit();
     brls::Application::quit();

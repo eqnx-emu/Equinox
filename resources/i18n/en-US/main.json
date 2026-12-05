@@ -412,6 +412,12 @@
     },
     "home": {
         "emulator": "Emulator",
+        "continue": "Continue",
+        "running": "open on the PC",
+        "played_today": "played today",
+        "played_yesterday": "played yesterday",
+        "played_days": "played {} days ago",
+        "recent": "Played recently. Press Y to keep a game on Home.",
         "settings": "Settings",
         "about": "About",
         "open": "Open",

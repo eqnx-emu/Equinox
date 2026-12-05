@@ -92,6 +92,8 @@ HomeView::HomeView() {
             page->fill();
         if (auto* page = dynamic_cast<HostsView*>(hosts.rooms[0].page))
             page->fill();
+        if (favorites)
+            favorites->pcsChanged();
     };
     pcs.rebuild();
 
@@ -586,8 +588,11 @@ void HomeView::hostsChanged() {
 
 void HomeView::streamEnded() {
     Dive::end();
-    if (instance)
-        instance->pcs.refresh();
+    if (!instance)
+        return;
+    if (instance->favorites)
+        instance->favorites->lookAgain();
+    instance->pcs.refresh();
 }
 
 void HomeView::hostAdded() {

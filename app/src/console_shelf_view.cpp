@@ -274,27 +274,6 @@ std::string joinExtensions(const std::vector<std::string>& extensions) {
 }
 } // namespace
 
-RoomInfo consoleGameInfo(const emu::Console& console, const emu::RomEntry& rom) {
-    const emu::ConsolePaths where = emu::pathsFor(console);
-    ConsoleShelfView::Game game;
-    game.rom = rom;
-    readCoverState(where, game);
-    readGameData(where, game);
-    return roomInfo(where, game, gameDbs()[console.slug].get());
-}
-
-void loadConsoleGameInfo(const emu::Console& console, std::function<void()> loaded) {
-    if (gameDbs()[console.slug])
-        return;
-    brls::async([console = &console, loaded] {
-        std::shared_ptr<const emu::GameDb> db = loadGameDb(*console);
-        brls::sync([console, db, loaded] {
-            gameDbs()[console->slug] = db;
-            loaded();
-        });
-    });
-}
-
 void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
                           emu::Origin origin, int filter,
                           std::shared_ptr<bool> alive,

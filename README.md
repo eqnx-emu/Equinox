@@ -32,8 +32,8 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   from the SD card.
 - **New look.** One screen, with its own color, for PC games, each console, settings and more.
   L and R move between them.
-- **Home.** Equinox opens on the covers of your favorite games, from every PC, this
-  Switch and every emulator.
+- **Home.** Equinox opens on the last game you played. Press A to continue it. Your
+  favorite games follow, from every PC, this Switch and every emulator.
   Press Y on a game to add it.
 - **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
   PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).

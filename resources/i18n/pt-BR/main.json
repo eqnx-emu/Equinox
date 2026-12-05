@@ -412,6 +412,12 @@
     },
     "home": {
         "emulator": "Emulador",
+        "continue": "Continuar",
+        "running": "aberto no PC",
+        "played_today": "jogado hoje",
+        "played_yesterday": "jogado ontem",
+        "played_days": "jogado há {} dias",
+        "recent": "Jogados recentemente. Y favorita um jogo e o deixa na Home.",
         "settings": "Configurações",
         "about": "Sobre",
         "open": "Abrir",

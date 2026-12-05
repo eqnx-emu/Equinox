@@ -13,6 +13,7 @@
 #include "helper.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 using namespace brls;
 using namespace brls::literals;
@@ -38,13 +39,25 @@ bool isForwarder(const switchgames::Game& game) {
 
 void launch(uint64_t id) {
     DownloadService::instance().suspend([id] {
+        const std::string key = switchGameKey(id);
+        const int64_t before = Settings::instance().last_played("switch", key);
+        const auto played = [key](int64_t when) {
+            Settings::instance().set_last_played("switch", key, when);
+            Settings::instance().save();
+        };
+        // First: opening it closes Equinox.
+        played((int64_t)std::time(nullptr));
         if (!switchgames::open(id)) {
+            played(before);
             DownloadService::instance().resumeAll();
             showError("switch/cannot_open"_i18n);
             return;
         }
         // Still here: the player said no to closing another game.
-        brls::delay(kClosingMs, [] { DownloadService::instance().resumeAll(); });
+        brls::delay(kClosingMs, [played, before] {
+            played(before);
+            DownloadService::instance().resumeAll();
+        });
     });
 }
 } // namespace

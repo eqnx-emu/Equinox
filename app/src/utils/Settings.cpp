@@ -224,16 +224,16 @@ void Settings::toggle_switch_favorite(const SwitchFavorite& favorite) {
     save();
 }
 
-int64_t Settings::last_played(const std::string& console, const std::string& romFile) const {
-    auto it = m_local_played.find(console);
+int64_t Settings::last_played(const std::string& source, const std::string& game) const {
+    auto it = m_local_played.find(source);
     if (it == m_local_played.end())
         return 0;
-    auto game = it->second.find(romFile);
-    return game == it->second.end() ? 0 : game->second;
+    auto found = it->second.find(game);
+    return found == it->second.end() ? 0 : found->second;
 }
 
-void Settings::set_last_played(const std::string& console, const std::string& romFile, int64_t when) {
-    m_local_played[console][romFile] = when;
+void Settings::set_last_played(const std::string& source, const std::string& game, int64_t when) {
+    m_local_played[source][game] = when;
 }
 
 void Settings::load() {

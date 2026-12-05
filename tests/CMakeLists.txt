@@ -257,6 +257,13 @@ target_include_directories(test_switch_games PRIVATE
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_switch_games PRIVATE ${Z_LIB})
 
+add_executable(test_played
+    test_played.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/Played.cpp")
+target_include_directories(test_played PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_switch_favorites
     test_switch_favorites.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/SwitchFavorites.cpp")

@@ -118,10 +118,14 @@ class Settings : public Singleton<Settings> {
     void toggle_switch_favorite(const SwitchFavorite& favorite);
     bool is_switch_favorite(uint64_t id) const;
 
-    // When a console game was last opened (seconds since the epoch), 0 if
-    // never. Saved as "local_played": {"snes": {"<rom file>": <epoch>}}.
-    int64_t last_played(const std::string& console, const std::string& romFile) const;
-    void set_last_played(const std::string& console, const std::string& romFile, int64_t when);
+    // When a game was last opened (seconds since the epoch), 0 if never. Saved
+    // as "local_played": {"snes": {"<rom file>": <epoch>}}, where "pc" has
+    // PcGames::keyOf(host, app) and "switch" has the game's id.
+    int64_t last_played(const std::string& source, const std::string& game) const;
+    void set_last_played(const std::string& source, const std::string& game, int64_t when);
+    [[nodiscard]] const std::map<std::string, std::map<std::string, int64_t>>& played() const {
+        return m_local_played;
+    }
 
     // Library layout: 0 cartridge shelf, 1 list.
     [[nodiscard]] int library_view() const { return m_library_view; }

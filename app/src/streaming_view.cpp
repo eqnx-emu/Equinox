@@ -12,6 +12,7 @@
 #include "streaming_view.hpp"
 #include "AVFrameHolder.hpp"
 #include "InputManager.hpp"
+#include "PcGames.hpp"
 #include "click_gesture_recognizer.hpp"
 #include "helper.hpp"
 #include "ingame_overlay_view.hpp"
@@ -20,6 +21,7 @@
 #include <Limelight.h>
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <thread>
 #include <nanovg.h>
 
@@ -102,13 +104,19 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
                 GameStreamClient::instance().active_address(this->host));
 
             ASYNC_RETAIN
-            session->start([ASYNC_TOKEN](GSResult<bool> result) {
+            // The PC goes on with the game it runs, if any.
+            const int opened = running != 0 ? running : this->app.app_id;
+            session->start([ASYNC_TOKEN, opened](GSResult<bool> result) {
                 ASYNC_RELEASE
 
                 loader->setHidden(true);
                 if (!result.isSuccess()) {
                     showError(result.error(), [this]() { terminate(false); });
+                    return;
                 }
+                Settings::instance().set_last_played("pc", PcGames::keyOf(this->host, opened),
+                                                     (int64_t)std::time(nullptr));
+                Settings::instance().save();
             }, result.value().isSunshine());
         });
 
