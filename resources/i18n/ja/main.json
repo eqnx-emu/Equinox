@@ -117,6 +117,12 @@
         },
         "debug": "デバッグ",
         "debugging_view": "デバッグビューを表示する",
+        "debug_mode": "デバッグモード",
+        "debug_mark": "この瞬間をマーク",
+        "debug_marked": "デバッグログにマークしました",
+        "info": {
+            "debug_mode": "ストリーミングと本体の状態（フレームレート、遅延、ネットワーク、プロセッサー、メモリー、バッテリー）を1秒ごとに記録し、遊んだ後で問題を探せるようにします。\n\nストリーミング中はデータがPCのSolsticeに送られ、そのDebugページで表示されます。ストリーミングしていないときや、PCがSolsticeでないときは、SDカードのequinox/debugに残ります。\n\nプレイ中に両方のスティックを1秒押し込むと、その瞬間をマークします。プロセッサーとSDカードの容量を少し使うので、テストしないときはオフにしてください。"
+        },
         "decoder_threads": "デコーダースレッド",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",

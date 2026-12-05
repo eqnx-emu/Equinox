@@ -117,6 +117,12 @@
         },
         "debug": "Debug",
         "debugging_view": "Debugansicht anzeigen",
+        "debug_mode": "Debug-Modus",
+        "debug_mark": "Diesen Moment markieren",
+        "debug_marked": "Moment im Debug-Protokoll markiert",
+        "info": {
+            "debug_mode": "Zeichnet einmal pro Sekunde auf, wie es dem Stream und der Konsole geht (Bildrate, Verzögerungen, Netzwerk, Prozessor, Speicher, Akku), damit sich Probleme nach dem Spielen finden lassen.\n\nWährend eines Streams gehen die Daten an Solstice auf dem PC, dessen Debug-Seite sie anzeigt. Ohne Stream oder mit einem PC ohne Solstice bleiben sie auf der SD-Karte in equinox/debug.\n\nHalte beim Spielen beide Sticks eine Sekunde lang gedrückt, um einen Moment zu markieren. Braucht etwas Prozessorzeit und Platz auf der SD-Karte: lass ihn aus, wenn du nicht testest."
+        },
         "decoder_threads": "Decoder Threads",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",

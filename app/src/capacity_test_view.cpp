@@ -12,6 +12,7 @@
 //
 
 #include "capacity_test_view.hpp"
+#include "DebugMode.hpp"
 #include "AVFrameHolder.hpp"
 #include "StageRetry.hpp"
 #include "helper.hpp"
@@ -1011,6 +1012,14 @@ void CapacityTestView::finish() {
 
     verdict = summarize(latency, speedMbps, results, usedFallbackApp,
                         requested);
+    DebugMode::instance().event(
+        "capacity_test",
+        stagesSkipped    ? "skipped"
+        : verdict->best ? std::to_string(verdict->best->config.width) + "x" +
+                               std::to_string(verdict->best->config.height) + "@" +
+                               std::to_string(verdict->best->config.fps) + " " +
+                               std::to_string(verdict->best->config.bitrate_kbps) + "kbps"
+                         : "none");
 
     if (verdict->best) {
         bitrateValue->setText(brls::getStr(

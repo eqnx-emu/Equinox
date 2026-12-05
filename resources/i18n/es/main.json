@@ -117,6 +117,12 @@
         },
         "debug": "Debug",
         "debugging_view": "Mostrar la vista de debug",
+        "debug_mode": "Modo de depuración",
+        "debug_mark": "Marcar este momento",
+        "debug_marked": "Momento marcado en el registro de depuración",
+        "info": {
+            "debug_mode": "Registra una vez por segundo cómo van la transmisión y la consola (FPS, retrasos, red, procesador, memoria, batería) para encontrar problemas después de jugar.\n\nDurante una transmisión los datos van a Solstice en el PC, cuya página Debug los muestra. Sin transmisión, o con un PC sin Solstice, quedan en la tarjeta SD en equinox/debug.\n\nMientras juegas, mantén pulsados ambos sticks un segundo para marcar un momento. Usa algo de procesador y de espacio en la tarjeta: déjalo apagado cuando no estés probando."
+        },
         "decoder_threads": "Decoder Threads",
         "frame_pacing": "Ritmo de fotogramas",
         "frame_pacing_balanced": "Equilibrado",

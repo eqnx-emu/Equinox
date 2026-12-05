@@ -117,6 +117,12 @@
         },
         "debug": "调试",
         "debugging_view": "显示调试画面",
+        "debug_mode": "调试模式",
+        "debug_mark": "标记此刻",
+        "debug_marked": "已在调试日志中标记",
+        "info": {
+            "debug_mode": "每秒记录一次串流和主机的状态（帧率、延迟、网络、处理器、内存、电池），方便玩完后查找问题。\n\n串流时数据会发送到电脑上的 Solstice，在它的 Debug 页面中查看。没有串流，或电脑运行的不是 Solstice 时，数据保存在 SD 卡的 equinox/debug 中。\n\n游戏时同时按住两个摇杆一秒即可标记此刻。会占用少量处理器和 SD 卡空间：不测试时请关闭。"
+        },
         "decoder_threads": "解码器线程",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",

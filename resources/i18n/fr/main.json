@@ -117,6 +117,12 @@
         },
         "debug": "Debug",
         "debugging_view": "Afficher la vue Debug",
+        "debug_mode": "Mode débogage",
+        "debug_mark": "Marquer ce moment",
+        "debug_marked": "Moment marqué dans le journal de débogage",
+        "info": {
+            "debug_mode": "Enregistre chaque seconde l'état du streaming et de la console (images par seconde, délais, réseau, processeur, mémoire, batterie) pour retrouver les problèmes après avoir joué.\n\nPendant un streaming, les données vont à Solstice sur le PC, dont la page Debug les affiche. Sans streaming, ou avec un PC sans Solstice, elles restent sur la carte SD dans equinox/debug.\n\nEn jeu, maintenez les deux sticks enfoncés une seconde pour marquer un moment. Utilise un peu de processeur et d'espace sur la carte : laissez-le désactivé hors des tests."
+        },
         "decoder_threads": "Threads de décodage",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",

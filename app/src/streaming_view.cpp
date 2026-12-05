@@ -11,6 +11,7 @@
 
 #include "streaming_view.hpp"
 #include "AVFrameHolder.hpp"
+#include "DebugMode.hpp"
 #include "InputManager.hpp"
 #include "click_gesture_recognizer.hpp"
 #include "helper.hpp"
@@ -348,6 +349,10 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         handleInput();
     handleOverlayCombo();
     handleMouseInputCombo();
+    if (DebugMode::instance().on()) {
+        postDebug();
+        handleMarkCombo();
+    }
 
     if (session->connection_status_is_poor()) {
         // moonlight-common-c reports "poor" for any late frame, including ones
@@ -435,8 +440,8 @@ float StreamingView::estimatedLatencyMs(float* parts) {
         parts[0] = networkMs;
         parts[1] = queueMs;
     }
-    return networkMs + ds.current_receive_time + ds.current_decoding_time +
-           queueMs + rs.rendering_time;
+    return ds.current_host_latency + networkMs + ds.current_receive_time +
+           ds.current_decoding_time + queueMs + rs.rendering_time;
 }
 
 // The metrics chosen in Settings, refreshed four times a second.
@@ -486,9 +491,14 @@ std::string StreamingView::buildStatsText() {
                                   rtt, rttVariance);
     }
     statistics += fmt::format(
-        "Latency estimate: {:.1f} ms (net {:.1f} + recv {:.1f} + decode {:.1f} + queue {:.1f} + render {:.1f})\n",
-        totalMs, networkMs, ds.current_receive_time,
+        "Latency estimate: {:.1f} ms (host {:.1f} + net {:.1f} + recv {:.1f} + decode {:.1f} + queue {:.1f} + render {:.1f})\n",
+        totalMs, ds.current_host_latency, networkMs, ds.current_receive_time,
         ds.current_decoding_time, queueMs, rs.rendering_time);
+    if (ds.session_host_latency > 0) {
+        statistics += fmt::format("Host capture and encode: {:.2f} | {:.2f} ms (peak {:.1f} ms)\n",
+                                  ds.current_host_latency, ds.session_host_latency,
+                                  ds.session_host_latency_max);
+    }
 
     statistics += fmt::format(
                 "Estimated host PC frame rate: {:.{}f} FPS\n"
@@ -723,6 +733,70 @@ void StreamingView::handleOverlayCombo() {
         }
     }
 #endif
+}
+
+// What debug mode samples, twice a second from the stats the stream keeps.
+void StreamingView::postDebug() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - debugTime < std::chrono::milliseconds(500) || !session->is_active())
+        return;
+    debugTime = now;
+    const auto& ds = session->session_stats()->video_decode_stats;
+    const auto& rs = session->session_stats()->video_render_stats;
+    DebugStreamState s;
+    s.rx_fps = ds.current_received_fps;
+    s.dec_fps = ds.current_decoded_fps;
+    s.shown_fps = rs.rendered_fps;
+    s.net_lost = ds.network_dropped_frames;
+    s.queue_drop = AVFrameHolder::instance().getFrameDropStat();
+    s.idr = MoonlightSession::keyframe_requests();
+    s.kbps_ask = session->bitrate();
+    s.kbps_real = ds.current_bitrate_kbps;
+    s.w = session->stream_width();
+    s.h = session->stream_height();
+    s.fps = session->stream_fps();
+    const int format = session->video_format();
+    s.codec = (format & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
+              : (format & VIDEO_FORMAT_MASK_H265) ? "HEVC"
+                                                  : "H.264";
+    s.loss_pct = ds.current_loss_percent;
+    uint32_t rtt = 0, variance = 0;
+    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+        s.rtt_ms = rtt;
+        s.rtt_var_ms = variance;
+    }
+    s.host_ms = ds.current_host_latency;
+    s.host_ms_max = ds.current_host_latency_max;
+    s.recv_ms = ds.current_receive_time;
+    s.dec_ms = ds.current_decoding_time;
+    float parts[2];
+    s.total_ms = estimatedLatencyMs(parts);
+    s.queue_ms = parts[1];
+    s.render_ms = rs.rendering_time;
+    s.poor = session->connection_status_is_poor();
+    DebugMode::instance().post(s);
+}
+
+// Both sticks pressed in for a second: "marked by the user" in the debug log.
+// The overlay menu uses other buttons, and games rarely hold both.
+void StreamingView::handleMarkCombo() {
+    if (!this->focused)
+        return;
+    static ControllerState controller;
+    Application::getPlatform()->getInputManager()->updateUnifiedControllerState(&controller);
+    static std::chrono::steady_clock::time_point since;
+    static bool held = false, used = false;
+    const bool pressed = controller.buttons[BUTTON_LSB] && controller.buttons[BUTTON_RSB];
+    if (pressed && !held) {
+        held = true;
+        used = false;
+        since = std::chrono::steady_clock::now();
+    } else if (!pressed) {
+        held = false;
+    } else if (!used && std::chrono::steady_clock::now() - since >= std::chrono::seconds(1)) {
+        used = true;
+        DebugMode::instance().mark();
+    }
 }
 
 void StreamingView::handleMouseInputCombo() {

@@ -35,6 +35,13 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_debug_log
+    test_debug_log.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/DebugLog.cpp")
+target_include_directories(test_debug_log PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_stage_retry test_stage_retry.cpp)
 target_include_directories(test_stage_retry PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"

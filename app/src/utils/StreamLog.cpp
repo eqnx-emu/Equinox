@@ -7,11 +7,11 @@ std::string formatStreamSummary(const StreamSummary& s) {
     const uint64_t frames = uint64_t{s.received_frames} + s.lost_frames;
     const double lostPercent = frames ? 100.0 * s.lost_frames / frames : 0.0;
     const std::string buffer = s.receive_buffer > 0 ? std::to_string(s.receive_buffer) : "?";
-    char line[512];
+    char line[640];
     std::snprintf(line, sizeof line,
                   "%s v%s %s %dx%d@%d %s time=%llus asked=%.1fMbps got=%.1fMbps peak=%.1fMbps "
                   "frames=%u lost=%u(%.2f%%) idr=%u rfi=%u rfi_recovered=%u decoder_overflow=%u dropped=%zu "
-                  "decode=%.2fms nvdec=%.0fMHz nvdec_top=%.0f%% rtt=%ums rtt_max=%ums upscaling=%s rcvbuf=%s end=%s\n",
+                  "decode=%.2fms host=%.2fms host_max=%.1fms poll=%.2fms nvdec=%.0fMHz nvdec_top=%.0f%% rtt=%ums rtt_max=%ums upscaling=%s rcvbuf=%s end=%s\n",
                   s.date.c_str(), s.version.c_str(), s.handheld ? "handheld" : "docked", s.width,
                   s.height, s.fps, s.codec.c_str(), static_cast<unsigned long long>(s.seconds),
                   s.asked_kbps / 1000, s.average_kbps / 1000, s.peak_kbps / 1000,
@@ -20,6 +20,7 @@ std::string formatStreamSummary(const StreamSummary& s) {
                   static_cast<unsigned>(s.rfi_requests),
                   static_cast<unsigned>(s.rfi_recoveries),
                   static_cast<unsigned>(s.decoder_overflows), s.dropped_frames, s.decode_ms,
+                  s.host_ms, s.host_max_ms, s.poll_ms,
                   s.decoder_mhz, s.decoder_top_percent, static_cast<unsigned>(s.rtt_ms), static_cast<unsigned>(s.rtt_max_ms),
                   s.upscaling ? "on" : "off", buffer.c_str(), s.end.c_str());
     return line;

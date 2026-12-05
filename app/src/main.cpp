@@ -32,6 +32,7 @@
 #endif
 
 #include "MoonlightSession.hpp"
+#include "DebugMode.hpp"
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
 
 
@@ -185,6 +186,7 @@ int main(int argc, char* argv[]) {
     }
 
     brls::Application::enableDebuggingView(Settings::instance().write_log());
+    DebugMode::instance().apply(Settings::instance().debug_mode());
 
     DownloadService::instance().start();
 #if defined(PLATFORM_SWITCH)
@@ -198,6 +200,7 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    DebugMode::instance().shutdown();
 
     return EXIT_SUCCESS;
 }

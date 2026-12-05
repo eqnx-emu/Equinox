@@ -184,7 +184,8 @@
             "dithering": "Adds a very fine noise over the picture to hide color banding, common in skies and dark gradients.\n\nThe slider sets the strength.",
             "upscaling": "When the stream arrives at a lower resolution than the screen, AMD FSR enlarges it with sharper edges instead of just stretching it.",
             "rcas": "Brings out edges and textures so the picture looks sharper.\n\nToo much can make edges jagged. The slider sets the strength.",
-            "show_metrics": "Shows a summary of how the stream is doing in a corner of the screen while you play:\n\nFPS: frames shown per second.\nms: estimated delay between the PC and your screen.\nMbps: how much video is actually arriving.\nLoss: frames lost on the network. Turns orange from 1% and red from 5%."
+            "show_metrics": "Shows a summary of how the stream is doing in a corner of the screen while you play:\n\nFPS: frames shown per second.\nms: estimated delay between the PC and your screen.\nMbps: how much video is actually arriving.\nLoss: frames lost on the network. Turns orange from 1% and red from 5%.",
+            "debug_mode": "Records how the stream and the console are doing once a second (frame rate, delays, network, processor, memory, battery) so problems can be found after playing.\n\nDuring a stream the data goes to Solstice on the PC, where its Debug page shows it. Without a stream, or with a PC that does not run Solstice, it stays on the SD card in equinox/debug.\n\nWhile playing, hold both sticks pressed in for a second to mark a moment. It uses a little processor time and SD card space: leave it off when you are not testing."
         },
         "audio_backend": "Audio driver",
         "bitrate_below_min": "below recommended — image may blur in motion",
@@ -251,6 +252,9 @@
             "solid": "Solid"
         },
         "debugging_view": "Show debugging view",
+        "debug_mode": "Debug mode",
+        "debug_mark": "Mark this moment",
+        "debug_marked": "Moment marked in the debug log",
         "decoder_threads": "Decoder Threads",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",

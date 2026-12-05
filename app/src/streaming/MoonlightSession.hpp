@@ -74,12 +74,16 @@ class MoonlightSession {
     int bitrate() const { return m_config.bitrate; }
     bool started_handheld() const { return m_started_handheld; }
 
+    // Keyframes asked of the host during this connection.
+    static uint32_t keyframe_requests();
+
     SessionStats* session_stats() const {
         return (SessionStats*)&m_session_stats;
     }
 
   private:
     void release_downloads();
+    std::string debug_video() const;
     // Adds the connection that is ending to stream.log, once. UI thread, before
     // LiStopConnection clears the counters.
     void log_stream(const std::string& end);
@@ -140,4 +144,6 @@ class MoonlightSession {
     uint64_t m_last_stats_update_ms = 0;
     std::atomic<bool> m_log_due{false};  // connected and not in stream.log yet
     uint32_t m_rtt_ms = 0, m_rtt_max_ms = 0;
+    bool m_debug_started = false;  // debug mode has a session for this stream
+    std::string m_debug_end = "stopped";
 };

@@ -77,6 +77,9 @@ class StreamingView : public brls::Box {
 #endif
 
     void handleInput();
+    void postDebug();
+    std::chrono::steady_clock::time_point debugTime{};
+    void handleMarkCombo();
     void handleOverlayCombo();
     void handleMouseInputCombo();
     void addKeyboard();

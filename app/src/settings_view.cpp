@@ -4,6 +4,7 @@
 //
 
 #include "settings_view.hpp"
+#include "DebugMode.hpp"
 
 #include "Settings.hpp"
 #include "StreamCapacity.hpp"
@@ -448,6 +449,9 @@ void SettingsView::playing() {
         leave([game] { Application::pushActivity(new Activity(new StreamingInputOverlay(game))); }), nullptr);
     add("disconnect", "streaming/disconnect"_i18n, "", "", leave([game] { game->terminate(false); }), nullptr);
     add("terminate", "streaming/terminate"_i18n, "", "", leave([game] { game->terminate(true); }), nullptr);
+    if (DebugMode::instance().on())
+        add("debug_mark", "settings/debug_mark"_i18n, "", "", leave([] { DebugMode::instance().mark(); }),
+            nullptr);
 
     const int loudest = s.get_volume_amplification() ? 500 : 100;
     amount("volume", "streaming/volume"_i18n, {s.get_volume(), 0, loudest, 5, std::to_string(s.get_volume()) + "%"},
@@ -536,6 +540,10 @@ void SettingsView::system() {
         Settings::instance().set_write_log(on);
         Application::enableDebuggingView(on);
     });
+    toggle("debug_mode", "settings/debug_mode"_i18n, s.debug_mode(), [](bool on) {
+        Settings::instance().set_debug_mode(on);
+        DebugMode::instance().apply(on);
+    }, about("debug_mode"));
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
 }

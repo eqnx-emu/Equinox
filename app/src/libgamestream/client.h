@@ -80,6 +80,11 @@ struct SteamImportResult {
 // GS_NOT_SUPPORTED when the host has no such endpoint (not Solstice, or older).
 int gs_steam_import(PSERVER_DATA server, SteamImportResult* result);
 
+// Solstice: debug-mode lines for `session` (docs/debug-mode.md). GS_NOT_SUPPORTED
+// when the host has no such endpoint.
+int gs_debug_send(const std::string& address, unsigned short https_port,
+                  const std::string& session, const std::string& lines);
+
 // Latency/speed probes against the Solstice host (GS_NOT_SUPPORTED on 404).
 // Callers should discard one warm-up gs_ping before sampling so the TLS
 // handshake is not measured (the curl handle is reused between pings). Pass

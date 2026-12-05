@@ -184,7 +184,8 @@
             "dithering": "Espalha um ruído bem fino sobre a imagem para disfarçar faixas de cor, comuns em céus e degradês escuros.\n\nA barra controla a intensidade.",
             "upscaling": "Quando a transmissão chega numa resolução menor que a tela, usa o AMD FSR para aumentar a imagem com contornos mais definidos, em vez de só esticar.",
             "rcas": "Realça contornos e texturas para a imagem parecer mais nítida.\n\nExagerar pode deixar bordas serrilhadas. A barra controla a intensidade.",
-            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo exibidos.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%."
+            "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo exibidos.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%.",
+            "debug_mode": "Registra uma vez por segundo como a transmissão e o console estão indo (FPS, atrasos, rede, processador, memória, bateria), para achar problemas depois de jogar.\n\nDurante a transmissão os dados vão para o Solstice no PC, onde a página Debug os mostra. Sem transmissão, ou com um PC sem Solstice, ficam no cartão SD em equinox/debug.\n\nDurante o jogo, segure os dois analógicos pressionados por um segundo para marcar um momento. Usa um pouco de processador e de espaço no cartão: deixe desligado quando não estiver testando."
         },
         "audio_backend": "Audio driver",
         "bitrate_below_min": "abaixo do recomendado — imagem pode borrar em movimento",
@@ -251,6 +252,9 @@
             "solid": "Sólido"
         },
         "debugging_view": "Mostrar janela de debug",
+        "debug_mode": "Modo debug",
+        "debug_mark": "Marcar este momento",
+        "debug_marked": "Momento marcado no log de debug",
         "decoder_threads": "Decor Threads",
         "frame_pacing": "Ritmo de quadros",
         "frame_pacing_balanced": "Equilibrado",

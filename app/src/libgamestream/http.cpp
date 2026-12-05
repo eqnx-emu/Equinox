@@ -230,6 +230,47 @@ int http_ping(const std::string& url, float* rtt_ms,
     return GS_OK;
 }
 
+static long xml_status_code(const std::string& body);
+
+int http_post_lines(const std::string& url, const std::string& body, long timeout_s) {
+    auto curl = makeCurl();
+    if (!curl)
+        return GS_FAILED;
+    std::string reply;
+    curl_easy_setopt(curl, CURLOPT_VERBOSE, 0L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+                     +[](void* contents, size_t size, size_t nmemb, void* userp) {
+                         static_cast<std::string*>(userp)->append((const char*)contents, size * nmemb);
+                         return size * nmemb;
+                     });
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body.size());
+    curl_slist* headers = curl_slist_append(nullptr, "Content-Type: text/plain");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+
+    const CURLcode res = curl_easy_perform(curl);
+    int result = GS_FAILED;
+    if (res != CURLE_OK) {
+        gs_set_error(curl_easy_strerror(res));
+    } else {
+        result = status_to_result(curl);
+        const long xml = xml_status_code(reply);
+        if (result == GS_OK && xml == 404)
+            result = GS_NOT_SUPPORTED;
+        else if (result == GS_OK && xml != 200)
+            result = GS_FAILED;
+    }
+    curl_slist_free_all(headers);
+    freeCurl(curl);
+    return result;
+}
+
 namespace {
 struct SpeedState {
     const std::function<void(double, uint64_t)>* on_progress;
@@ -241,9 +282,11 @@ struct SpeedState {
     std::string head;
 };
 
+} // namespace
+
 // status_code from a GameStream XML reply (<root status_code="404" ...>),
 // or 0 when the body is not one.
-long xml_status_code(const std::string& body) {
+static long xml_status_code(const std::string& body) {
     if (body.find("<root") == std::string::npos)
         return 0;
     const std::string key = "status_code=\"";
@@ -252,7 +295,6 @@ long xml_status_code(const std::string& body) {
         return 0;
     return std::strtol(body.c_str() + at + key.size(), nullptr, 10);
 }
-} // namespace
 
 static size_t _write_count(void* contents, size_t size, size_t nmemb,
                            void* userp) {

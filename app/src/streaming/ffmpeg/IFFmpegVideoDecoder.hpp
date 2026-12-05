@@ -22,6 +22,11 @@ struct VideoDecodeStats {
     uint32_t total_reassembly_time;
     uint64_t total_decode_time; // microseconds; uint32 wraps after ~70 min of decode time
   uint32_t total_decoder_delay_time;
+    // The host's capture and encode time it sends with each frame
+    // (frameHostProcessingLatency), in tenths of a millisecond.
+    uint64_t current_host_latency_sum, total_host_latency_sum;
+    uint32_t current_host_latency_frames, total_host_latency_frames;
+    uint32_t current_host_latency_peak;
 
     float current_host_fps;
     float current_received_fps;
@@ -32,6 +37,12 @@ struct VideoDecodeStats {
     float current_decoder_delay;
     float current_bitrate_kbps; // video actually received
     float current_loss_percent; // frames lost on the network
+
+    // Milliseconds; 0 when the host does not send it.
+    float current_host_latency;
+    float current_host_latency_max;
+    float session_host_latency;
+    float session_host_latency_max;
 
     float session_receive_time;
     float session_decoding_time;
