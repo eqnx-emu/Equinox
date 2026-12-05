@@ -65,11 +65,28 @@ TEST_CASE("a round trip coming slowly down after a peak costs one cut") {
     control.second(0, 5);
     control.second(0, 200);
     REQUIRE(control.second(0, 200) == 8000);
+    int lowest = 8000;
     for (uint32_t rtt = 190; rtt > 5; rtt -= 10) {
-        control.second(0, rtt);
-        control.second(0, rtt);
+        for (int i = 0; i < 2; i++) {
+            control.second(0, rtt);
+            lowest = std::min(lowest, control.current());
+        }
     }
-    CHECK(control.current() >= 8000);
+    CHECK(lowest == 8000);
+}
+
+TEST_CASE("one dip of the round trip after a cut doesn't cost another") {
+    BitrateControl control(10000, 3000);
+    control.second(0, 5);
+    control.second(0, 91);
+    REQUIRE(control.second(0, 91) == 8000);
+    control.second(0, 40);
+    int lowest = 8000;
+    for (int i = 0; i < 20; i++) {
+        control.second(0, 75);
+        lowest = std::min(lowest, control.current());
+    }
+    CHECK(lowest == 8000);
 }
 
 TEST_CASE("after a cut, a round trip rising further or coming back cuts again") {
@@ -79,7 +96,8 @@ TEST_CASE("after a cut, a round trip rising further or coming back cuts again") 
     REQUIRE(control.second(0, 60) == 8000);
     CHECK(control.second(0, 91) == 0);
     CHECK(control.second(0, 91) == 6400);
-    control.second(0, 5);
+    for (int i = 0; i < 3; i++)
+        control.second(0, 5);
     control.second(0, 60);
     CHECK(control.second(0, 60) == 5120);
 }
