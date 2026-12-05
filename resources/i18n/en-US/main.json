@@ -346,29 +346,37 @@
         "groups": {
             "video": {
                 "title": "Video",
-                "summary": "Resolution, frame rate, codec and bitrate"
-            },
-            "audio": {
-                "title": "Audio",
-                "summary": "Audio driver, PC sound and volume"
+                "summary": "Resolution, frame rate and bitrate"
             },
             "controls": {
                 "title": "Controls",
-                "summary": "Button layout, dead zones and rumble"
+                "summary": "Buttons, shortcuts, sticks and rumble"
             },
-            "shortcuts": {
-                "title": "Shortcuts",
-                "summary": "Guide button, in-game overlay and mouse mode"
+            "audio": {
+                "title": "Audio",
+                "summary": "PC sound and volume"
             },
             "input": {
                 "title": "Keyboard and mouse",
                 "summary": "Keyboard type, touch mouse and pointer speed"
             },
+            "screen": {
+                "title": "Game screen",
+                "summary": "On-screen stats during a game"
+            },
+            "accounts": {
+                "title": "Accounts and services",
+                "summary": "ScreenScraper, SteamGridDB and more"
+            },
             "system": {
                 "title": "System",
-                "summary": "Theme, accounts, stream metrics and updates"
+                "summary": "Theme, debugging and updates"
             }
         },
+        "advanced": "Advanced",
+        "advanced_count": "{} options",
+        "next_game": "next game",
+        "more": "More settings",
         "pc_title": "Quality · {}",
         "pc_own": "Own settings"
     },

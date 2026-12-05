@@ -14,6 +14,7 @@
 #include "download_service.hpp"
 #include "emu/SsCredentials.hpp"
 #include "home_view.hpp"
+#include "ingame_overlay_view.hpp"
 #include "look.hpp"
 #include "streaming_input_overlay.hpp"
 #include "streaming_view.hpp"
@@ -137,13 +138,25 @@ class QrView : public View {
 #endif
 
 const std::vector<std::string>& SettingsView::groups() {
-    static const std::vector<std::string> ids{"video", "audio", "controls", "shortcuts", "input", "system"};
+    static const std::vector<std::string> ids{"video", "controls", "audio", "input", "screen", "accounts", "system"};
     return ids;
 }
 
 SettingsView::SettingsView(const std::string& group, StreamingView* stream) : group(group), stream(stream) {
-    getAppletFrameItem()->title = brls::getStr("settings/groups/" + group + "/title");
-    if (group == "system") {
+    // Where it is, as "Settings / Video / Advanced".
+    const size_t cut = group.rfind("_advanced");
+    const std::string owner = cut == std::string::npos ? group : group.substr(0, cut);
+    const bool inGroup = group != "stream" && group != "more";
+    const std::string title = inGroup ? brls::getStr("settings/groups/" + owner + "/title") : "";
+    getAppletFrameItem()->title = cut == std::string::npos ? title : "settings/advanced"_i18n;
+    if (inGroup) {
+        top = (stream ? "settings/more"_i18n : "home/settings"_i18n) + " / " + title;
+        if (cut != std::string::npos)
+            top += " / " + "settings/advanced"_i18n;
+    } else if (group == "more") {
+        top = "settings/more"_i18n;
+    }
+    if (group == "screen" && !stream) {
         preview = new MetricsPreview();
         preview->setPositionType(PositionType::ABSOLUTE);
         preview->setPositionTop(20);
@@ -153,7 +166,9 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         preview->setMarginTop(0);
         preview->setMarginLeft(0);
         addView(preview);
+    }
 #ifdef EQX_TAILSCALE
+    if (group == "accounts" && !stream) {
         qr = new QrView();
         qr->setPositionType(PositionType::ABSOLUTE);
         qr->setPositionTop(20);
@@ -166,15 +181,22 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
                 fill();
         });
         watch.start(500);
-#endif
     }
-    if (group == "controls") {
+#endif
+    if (group == "controls" && !stream) {
         registerAction("common/edit"_i18n, BUTTON_Y, [this](View*) {
             editLayout(Settings::instance().get_current_mapping_layout());
             return true;
         });
     }
-    onMove = [this] {
+    // The stream was set up with them, but the picture's adjustments change at once.
+    onMove = [this, path = top, waits = stream && owner == "video"] {
+        static const std::vector<std::string> live{"dithering", "dithering_strength", "upscaling", "rcas",
+                                                   "rcas_strength"};
+        if (waits)
+            top = std::find(live.begin(), live.end(), selected()) == live.end()
+                      ? path + " · " + "settings/next_game"_i18n
+                      : path;
         if (preview)
             preview->setAlpha(Settings::instance().show_metrics() && selected().rfind("metric", 0) == 0 ? 1 : 0);
 #ifdef EQX_TAILSCALE
@@ -196,22 +218,47 @@ SettingsView::SettingsView(const Host& pc) : group("pc"), stream(nullptr), pc(pc
 SettingsView::~SettingsView() { Settings::instance().save(); }
 
 void SettingsView::build() {
-    if (stream)
-        playing();
-    else if (pc)
+    if (pc)
         pcStream();
+    else if (group == "stream")
+        playing();
+    else if (group == "more")
+        more();
     else if (group == "video")
         video();
-    else if (group == "audio")
-        audio();
+    else if (group == "video_advanced")
+        videoAdvanced();
     else if (group == "controls")
         controls();
-    else if (group == "shortcuts")
-        shortcuts();
+    else if (group == "controls_advanced")
+        deadZones();
+    else if (group == "audio")
+        audio();
     else if (group == "input")
         input();
+    else if (group == "screen")
+        screen();
+    else if (group == "accounts")
+        accounts();
     else
         system();
+}
+
+void SettingsView::open(const std::string& next) {
+    if (stream)
+        Application::pushActivity(new Activity(new IngameOverlay(stream, next)));
+    else
+        HomeView::presentWithHeader(this, new SettingsView(next));
+}
+
+void SettingsView::advanced(const std::string& next, const std::function<void()>& rows) {
+    std::string names;
+    const std::vector<std::string> titles = titlesOf(rows);
+    for (const std::string& title : titles)
+        names += (names.empty() ? "" : "\n") + title;
+    section.clear();
+    add(next, "settings/advanced"_i18n, brls::getStr("settings/advanced_count", titles.size()), names,
+        [this, next] { open(next); }, nullptr);
 }
 
 // MARK: - Rows
@@ -280,6 +327,22 @@ void SettingsView::video() {
            [](int i) { Settings::instance().set_fps(kRates[i]); },
            s.fps() > 60 ? "settings/fps_battery"_i18n : "");
 
+    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, s.resolution()),
+           [](int i) { Settings::instance().set_resolution(kHeights[i]); },
+           s.resolution() > 720 ? "settings/resolution_battery"_i18n : "");
+
+    static const std::vector<int> scales{50, 75, 100, 200};
+    if (s.resolution() == -1)
+        choice("scale", "settings/resolution_scale"_i18n, {"0.5x", "0.75x", "1.0x", "2.0x"},
+               placeOf(scales, s.native_resolution_scale(), 2),
+               [](int i) { Settings::instance().set_native_resolution_scale(scales[i]); },
+               (s.native_resolution_scale() > 100 ? "settings/resolution_battery"_i18n + "\n\n" : "") +
+                   about("resolution_scale"));
+
+    amount("bitrate", "settings/video_bitrate"_i18n, {s.bitrate(), 500, kMaxKbps, 1000, mbps(s.bitrate()) + " Mbps"},
+           [](int kbps) { Settings::instance().set_bitrate(kbps); },
+           bitrateAdvice(s.global_stream()) + "\n\n" + about("bitrate"));
+
     // Maps to frames_queue_size: 1 = no jitter reserve, 2 = one frame,
     // 3+ = two frames.
     const std::vector<std::string> pacings{"settings/frame_pacing_latency"_i18n, "settings/frame_pacing_balanced"_i18n,
@@ -294,40 +357,32 @@ void SettingsView::video() {
     choice("frame_pacing", "settings/frame_pacing"_i18n, pacings, std::clamp(s.frames_queue_size(), 1, 3) - 1,
            [](int i) { Settings::instance().set_frames_queue_size(i + 1); }, wait + "\n\n" + about("frame_pacing"));
 
-    choice("resolution", "settings/resolution"_i18n, heightNames(), placeOf(kHeights, s.resolution()),
-           [](int i) { Settings::instance().set_resolution(kHeights[i]); },
-           s.resolution() > 720 ? "settings/resolution_battery"_i18n : "");
-
-    static const std::vector<int> scales{50, 75, 100, 200};
-    if (s.resolution() == -1)
-        choice("scale", "settings/resolution_scale"_i18n, {"0.5x", "0.75x", "1.0x", "2.0x"},
-               placeOf(scales, s.native_resolution_scale(), 2),
-               [](int i) { Settings::instance().set_native_resolution_scale(scales[i]); },
-               (s.native_resolution_scale() > 100 ? "settings/resolution_battery"_i18n + "\n\n" : "") +
-                   about("resolution_scale"));
-
     choice("virtual_display", "settings/virtual_display"_i18n,
            {"settings/virtual_display_default"_i18n, "hints/on"_i18n, "hints/off"_i18n}, s.virtual_display(),
            [](int i) { Settings::instance().set_virtual_display((VirtualDisplay)i); }, about("virtual_display"));
-    toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
-           about("usops"));
+
+    advanced("video_advanced", [this] { videoAdvanced(); });
+}
+
+void SettingsView::videoAdvanced() {
+    Settings& s = Settings::instance();
+    section = "settings/advanced"_i18n;
 
     static const std::vector<int> codecs{H264, H265};
     choice("codec", "settings/video_codec"_i18n, {getVideoCodecName(H264), getVideoCodecName(H265)},
            placeOf(codecs, s.video_codec()),
            [](int i) { Settings::instance().set_video_codec((VideoCodec)codecs[i]); }, about("codec"));
 
+    add("hw", "settings/use_hw_decoding"_i18n, s.use_hw_decoding() ? "hints/on"_i18n : "hints/off"_i18n,
+        about("use_hw_decoding"), nullptr, nullptr, -1, true);
+
     static const std::vector<int> threads{0, 2, 3, 4};
     choice("threads", "settings/decoder_threads"_i18n, {"settings/zero_threads"_i18n, "2", "3", "4"},
            placeOf(threads, s.decoder_threads()),
            [](int i) { Settings::instance().set_decoder_threads(threads[i]); }, about("decoder"));
 
-    add("hw", "settings/use_hw_decoding"_i18n, s.use_hw_decoding() ? "hints/on"_i18n : "hints/off"_i18n,
-        about("use_hw_decoding"), nullptr, nullptr, -1, true);
-
-    amount("bitrate", "settings/video_bitrate"_i18n, {s.bitrate(), 500, kMaxKbps, 1000, mbps(s.bitrate()) + " Mbps"},
-           [](int kbps) { Settings::instance().set_bitrate(kbps); },
-           bitrateAdvice(s.global_stream()) + "\n\n" + about("bitrate"));
+    toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
+           about("usops"));
 
     image();
 }
@@ -413,8 +468,16 @@ void SettingsView::controls() {
     section = "settings/keys"_i18n;
     toggle("swap", "settings/swap_ui"_i18n, s.swap_game_face_buttons(),
            [](bool on) { Settings::instance().set_swap_game_face_buttons(on); });
-    layouts();
+    // Its editor needs a screen of its own.
+    if (!stream)
+        layouts();
+    shortcuts();
+    feel();
+    advanced("controls_advanced", [this] { deadZones(); });
+}
 
+void SettingsView::deadZones() {
+    Settings& s = Settings::instance();
     section = "settings/deadzone/title"_i18n;
     const auto zone = [this](const std::string& key, float now, std::function<void(float)> set) {
         const int percent = (int)std::lround(now * 100);
@@ -426,8 +489,6 @@ void SettingsView::controls() {
          [](float value) { Settings::instance().set_deadzone_stick_left(value); });
     zone("stick_right", s.get_deadzone_stick_right(),
          [](float value) { Settings::instance().set_deadzone_stick_right(value); });
-
-    feel();
 }
 
 void SettingsView::feel() {
@@ -547,7 +608,7 @@ void SettingsView::input() {
            [](int value) { Settings::instance().set_mouse_speed_multiplier(value); });
 }
 
-// While a game streams.
+// While a game streams: what is quick to reach, then every group.
 void SettingsView::playing() {
     Settings& s = Settings::instance();
     StreamingView* game = stream;
@@ -566,11 +627,6 @@ void SettingsView::playing() {
     const int loudest = s.get_volume_amplification() ? 500 : 100;
     amount("volume", "streaming/volume"_i18n, {s.get_volume(), 0, loudest, 5, std::to_string(s.get_volume()) + "%"},
            [](int value) { Settings::instance().set_volume(value); });
-    image();
-    feel();
-    input();
-    shortcuts();
-
     toggle("metrics", "settings/show_metrics"_i18n, s.show_metrics(),
            [](bool on) { Settings::instance().set_show_metrics(on); });
     toggle("stats", "streaming/debug_info"_i18n, game->draw_stats, [game](bool on) { game->draw_stats = on; });
@@ -578,23 +634,45 @@ void SettingsView::playing() {
         Settings::instance().set_write_log(on);
         Application::enableDebuggingView(on);
     });
+    add("more", "settings/more"_i18n, "", "", [this] { open("more"); }, nullptr);
 }
 
-void SettingsView::system() {
-    Settings& s = Settings::instance();
-    section = "settings/interface"_i18n;
-    choice("theme", "settings/theme"_i18n, {"settings/themes/light"_i18n, "settings/themes/dark"_i18n},
-           s.dark_rooms() ? 1 : 0, [](int i) {
-               Settings::instance().set_dark_rooms(i == 1);
-               Settings::instance().save();
-               look::enter(look::current());
-           });
-    toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
-           [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
-#ifdef EQX_TAILSCALE
-    away();
-#endif
+void SettingsView::more() {
+    for (const std::string& id : groups()) {
+        const std::string key = "settings/groups/" + id;
+        add(id, brls::getStr(key + "/title"), "", brls::getStr(key + "/summary"), [this, id] { open(id); }, nullptr);
+    }
+}
 
+void SettingsView::screen() {
+    Settings& s = Settings::instance();
+    section = "settings/ingame"_i18n;
+    toggle("metrics", "settings/show_metrics"_i18n, s.show_metrics(),
+           [](bool on) { Settings::instance().set_show_metrics(on); }, about("show_metrics"));
+    figures = !s.show_metrics();  // the preview is there
+    if (s.show_metrics()) {
+        const std::pair<const char*, int> shown[] = {{"metric_fps", MetricsHud::FPS},
+                                                     {"metric_latency", MetricsHud::LATENCY},
+                                                     {"metric_bitrate", MetricsHud::BITRATE},
+                                                     {"metric_loss", MetricsHud::LOSS}};
+        for (const auto& [id, bit] : shown)
+            toggle(id, brls::getStr(std::string("settings/") + id), (s.metrics_mask() & bit) != 0,
+                   [bit = bit](bool on) {
+                       const int mask = Settings::instance().metrics_mask();
+                       Settings::instance().set_metrics_mask(on ? mask | bit : mask & ~bit);
+                   });
+        choice("metrics_position", "settings/metrics_position"_i18n, MetricsHud::positionNames(),
+               s.metrics_position(), [](int i) { Settings::instance().set_metrics_position(i); });
+        choice("metrics_color", "settings/metrics_color"_i18n, MetricsHud::colorNames(), s.metrics_color(),
+               [](int i) { Settings::instance().set_metrics_color(i); });
+        choice("metrics_background", "settings/metrics_background"_i18n, MetricsHud::backgroundNames(),
+               s.metrics_background(), [](int i) { Settings::instance().set_metrics_background(i); });
+    }
+    figures = true;
+}
+
+void SettingsView::accounts() {
+    Settings& s = Settings::instance();
     section = "settings/screenscraper"_i18n;
     // The account is kept either way; a build without the developer key never
     // sends it.
@@ -624,30 +702,24 @@ void SettingsView::system() {
          },
          "settings/steamgriddb_note"_i18n);
 
-    section = "settings/ingame"_i18n;
-    toggle("metrics", "settings/show_metrics"_i18n, s.show_metrics(),
-           [](bool on) { Settings::instance().set_show_metrics(on); }, about("show_metrics"));
-    figures = !s.show_metrics();  // the preview is there
-    if (s.show_metrics()) {
-        const std::pair<const char*, int> shown[] = {{"metric_fps", MetricsHud::FPS},
-                                                     {"metric_latency", MetricsHud::LATENCY},
-                                                     {"metric_bitrate", MetricsHud::BITRATE},
-                                                     {"metric_loss", MetricsHud::LOSS}};
-        for (const auto& [id, bit] : shown)
-            toggle(id, brls::getStr(std::string("settings/") + id), (s.metrics_mask() & bit) != 0,
-                   [bit = bit](bool on) {
-                       const int mask = Settings::instance().metrics_mask();
-                       Settings::instance().set_metrics_mask(on ? mask | bit : mask & ~bit);
-                   });
-        choice("metrics_position", "settings/metrics_position"_i18n, MetricsHud::positionNames(),
-               s.metrics_position(), [](int i) { Settings::instance().set_metrics_position(i); });
-        choice("metrics_color", "settings/metrics_color"_i18n, MetricsHud::colorNames(), s.metrics_color(),
-               [](int i) { Settings::instance().set_metrics_color(i); });
-        choice("metrics_background", "settings/metrics_background"_i18n, MetricsHud::backgroundNames(),
-               s.metrics_background(), [](int i) { Settings::instance().set_metrics_background(i); });
-    }
+#ifdef EQX_TAILSCALE
+    // Off, it would cut a game played away from home.
+    if (!stream)
+        away();
+#endif
+}
 
-    figures = true;
+void SettingsView::system() {
+    Settings& s = Settings::instance();
+    section = "settings/interface"_i18n;
+    choice("theme", "settings/theme"_i18n, {"settings/themes/light"_i18n, "settings/themes/dark"_i18n},
+           s.dark_rooms() ? 1 : 0, [](int i) {
+               Settings::instance().set_dark_rooms(i == 1);
+               Settings::instance().save();
+               look::enter(look::current());
+           });
+    toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
+           [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);
@@ -657,6 +729,8 @@ void SettingsView::system() {
         Settings::instance().set_debug_mode(on);
         DebugMode::instance().apply(on);
     }, about("debug_mode"));
+    if (stream)
+        return;
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
 }
@@ -686,7 +760,8 @@ void SettingsView::away() {
         return;
 
     const std::string title = "settings/away/account"_i18n;
-    qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
+    if (qr)
+        qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
     if (ts.sysmodule) {
         add("away_account", title, "tailscale-nx", "settings/away/sysmodule"_i18n, nullptr, nullptr);
     } else if (busy) {

@@ -346,29 +346,37 @@
         "groups": {
             "video": {
                 "title": "Vídeo",
-                "summary": "Resolução, FPS, codec e bitrate"
-            },
-            "audio": {
-                "title": "Áudio",
-                "summary": "Driver de áudio, som do PC e volume"
+                "summary": "Resolução, FPS e bitrate"
             },
             "controls": {
                 "title": "Controles",
-                "summary": "Botões, zonas mortas e vibração"
+                "summary": "Botões, atalhos, analógicos e vibração"
             },
-            "shortcuts": {
-                "title": "Atalhos",
-                "summary": "Tecla Guia, sobreposição em jogo e modo mouse"
+            "audio": {
+                "title": "Áudio",
+                "summary": "Som do PC e volume"
             },
             "input": {
                 "title": "Teclado e mouse",
                 "summary": "Tipo de teclado, mouse por toque e velocidade"
             },
+            "screen": {
+                "title": "Tela de jogo",
+                "summary": "Métricas na tela durante a partida"
+            },
+            "accounts": {
+                "title": "Contas e serviços",
+                "summary": "ScreenScraper, SteamGridDB e mais"
+            },
             "system": {
                 "title": "Sistema",
-                "summary": "Tema, contas, métricas da transmissão e atualizações"
+                "summary": "Tema, depuração e atualizações"
             }
         },
+        "advanced": "Avançado",
+        "advanced_count": "{} opções",
+        "next_game": "no próximo jogo",
+        "more": "Mais ajustes",
         "pc_title": "Qualidade · {}",
         "pc_own": "Ajustes próprios"
     },

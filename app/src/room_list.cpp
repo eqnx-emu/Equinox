@@ -19,7 +19,7 @@ constexpr float kBig = 74, kBigMin = 46, kSmall = 34;
 constexpr float kCompactBig = 44, kCompactSmall = 27;
 constexpr float kPanStep = 46;
 // How far from the middle the rows reach.
-constexpr float kAbove = 236, kBelow = 224;
+constexpr float kAbove = 220, kBelow = 224;
 // A long title: seconds still at each end, and pixels a second between them.
 constexpr float kSlideWait = 1.2f, kSlideSpeed = 110;
 

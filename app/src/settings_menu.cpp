@@ -66,6 +66,18 @@ void SettingsMenu::toggle(const std::string& key, const std::string& title, bool
     add(key, title, on ? "hints/on"_i18n : "hints/off"_i18n, info, flip, [flip](int) { flip(); });
 }
 
+std::vector<std::string> SettingsMenu::titlesOf(const std::function<void()>& more) {
+    const size_t before = rows.size();
+    const std::string keep = section;
+    more();
+    std::vector<std::string> titles;
+    for (size_t i = before; i < rows.size(); i++)
+        titles.push_back(rows[i].row.title);
+    rows.erase(rows.begin() + before, rows.end());
+    section = keep;
+    return titles;
+}
+
 void SettingsMenu::amount(const std::string& key, const std::string& title, const Amount& now,
                           std::function<void(int)> set, const std::string& info) {
     add(key, title, now.text, info, nullptr,

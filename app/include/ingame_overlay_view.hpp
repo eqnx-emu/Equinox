@@ -14,7 +14,8 @@
 // The settings that can change while a game streams, beside the game.
 class IngameOverlay : public brls::Box {
   public:
-    explicit IngameOverlay(StreamingView* streamView);
+    // group: what SettingsView shows; "stream" is the game's own menu.
+    explicit IngameOverlay(StreamingView* streamView, const std::string& group = "stream");
 
     bool isTranslucent() override { return true; }
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,

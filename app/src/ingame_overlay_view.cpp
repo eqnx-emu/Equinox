@@ -18,9 +18,9 @@ namespace {
 constexpr float kPanelWidth = 600, kTopHeight = 88;
 } // namespace
 
-IngameOverlay::IngameOverlay(StreamingView* streamView)
+IngameOverlay::IngameOverlay(StreamingView* streamView, const std::string& group)
     : Box(Axis::ROW), title(streamView->getHost().hostname + ": " + streamView->getApp().name) {
-    auto* menu = new SettingsView("stream", streamView);
+    auto* menu = new SettingsView(group, streamView);
     menu->getDetails()->setVisibility(Visibility::GONE);
     menu->setWidth(kPanelWidth);
     menu->setMarginTop(kTopHeight);
