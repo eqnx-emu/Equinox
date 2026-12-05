@@ -164,8 +164,9 @@ make -C build/switch Moonlight.nro -j$(nproc)
 address or name from anywhere. It links the engine of [tailscale-nx](https://github.com/eqnx-emu/tailscale-nx)
 as a prebuilt library of a fixed version and SHA-256 (no Rust needed); a local package from
 its `make embed-lib` goes in with `-DEQX_TAILSCALE_URL=file:///path/to/tailscale-nx-embed-<version>.tar.gz`.
-It starts only when `sdmc:/equinox/tailscale/tailscale.ini` exists; see
-[app/src/tailscale/tailscale.cpp](app/src/tailscale/tailscale.cpp). Off by default.
+It runs while Settings > System > "Play away from home" is on, where the console signs in
+with a link or QR code; see [app/src/tailscale/tailscale.cpp](app/src/tailscale/tailscale.cpp).
+Off by default.
 
 ### Windows (development only)
 
@@ -232,6 +233,9 @@ Equinox exists thanks to:
 - The optional Tailscale client is [tailscale-nx](https://github.com/UnderwaterOverground/tailscale-nx)
   by UnderwaterOverground (engine BSD-3-Clause, socket layer GPL-2.0-or-later), built from
   [our fork](https://github.com/eqnx-emu/tailscale-nx); its package carries the notices.
+  Its sign-in QR code is drawn with Project Nayuki's
+  [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (MIT,
+  [extern/qrcodegen](extern/qrcodegen/LICENSE)).
 - [ForTheUsers](https://fortheusers.org) for the Homebrew App Store, where the ports come from.
   Its repository's content is under CC BY-SA.
 - Console icons are from the RetroSystem theme of

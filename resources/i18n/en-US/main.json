@@ -171,6 +171,27 @@
         "title": "Mouse input mode"
     },
     "settings": {
+        "away": {
+            "section": "Network",
+            "title": "Play away from home",
+            "info": "Reach your PC from anywhere through Tailscale, which this console joins on its own. Sign in with the same Tailscale account as the PC. At home, Equinox still tries the PC's local address first.",
+            "account": "Tailscale account",
+            "starting": "Connecting…",
+            "sign_in": "Sign in",
+            "sign_in_info": "Scan the code with your phone, or open this link on another device, and sign in to your Tailscale account:\n{}",
+            "connected": "Connected",
+            "direct": "direct",
+            "relay": "via relay",
+            "path": "Path to {}: {}.",
+            "no_path": "The path to the PC shows once Equinox reaches it through Tailscale.",
+            "address": "This console on Tailscale: {}",
+            "failed": "Not running",
+            "failed_info": "Tailscale could not start. Details are in equinox/tailscale/test.log on the SD card.",
+            "sysmodule": "The tailscale-nx sysmodule is running on this console: Equinox uses it and does not start its own Tailscale.",
+            "sign_out": "Sign out",
+            "sign_out_info": "Deletes this console's Tailscale key from the SD card. To play away again, sign in again.",
+            "sign_out_confirm": "Sign out of Tailscale on this console? Its key is deleted from the SD card."
+        },
         "info": {
             "action": "About this option",
             "frame_pacing": "Sets how many frames are held before they reach the screen.\n\nLowest latency shows each frame as soon as it arrives: controls feel faster, but the picture can hitch if the network wobbles.\n\nSmoothest video keeps a few frames in reserve: motion is more fluid, with a little more delay. Balanced sits in between.",

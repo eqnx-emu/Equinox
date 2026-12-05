@@ -18,6 +18,10 @@
 #include "streaming_view.hpp"
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
+#ifdef EQX_TAILSCALE
+#include "qrcodegen.hpp"
+#include "tailscale/tailscale.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -78,6 +82,46 @@ std::string buttonNames(const std::vector<ControllerButton>& buttons) {
 
 } // namespace
 
+#ifdef EQX_TAILSCALE
+// The login link as a QR code, for a phone to open.
+class QrView : public View {
+  public:
+    void show(const std::string& text) {
+        modules.clear();
+        size = 0;
+        if (text.empty())
+            return;
+        const auto code = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::LOW);
+        size = code.getSize();
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                modules.push_back(code.getModule(x, y));
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, Style, FrameContext*) override {
+        if (!size)
+            return;
+        const int quiet = 2;
+        const float cell = std::floor(std::min(width, height) / (size + 2 * quiet));
+        const float side = cell * (size + 2 * quiet), left = x + (width - side) / 2;
+        nvgBeginPath(vg);
+        nvgRect(vg, left, y, side, side);
+        nvgFillColor(vg, nvgRGB(255, 255, 255));
+        nvgFill(vg);
+        nvgBeginPath(vg);
+        for (int i = 0; i < size * size; i++)
+            if (modules[i])
+                nvgRect(vg, left + (quiet + i % size) * cell, y + (quiet + i / size) * cell, cell, cell);
+        nvgFillColor(vg, nvgRGB(0, 0, 0));
+        nvgFill(vg);
+    }
+
+  private:
+    std::vector<bool> modules;
+    int size = 0;
+};
+#endif
+
 const std::vector<std::string>& SettingsView::groups() {
     static const std::vector<std::string> ids{"video", "audio", "controls", "shortcuts", "input", "system"};
     return ids;
@@ -95,6 +139,20 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         preview->setMarginTop(0);
         preview->setMarginLeft(0);
         addView(preview);
+#ifdef EQX_TAILSCALE
+        qr = new QrView();
+        qr->setPositionType(PositionType::ABSOLUTE);
+        qr->setPositionTop(20);
+        qr->setPositionLeft(616);
+        qr->setWidth(560);
+        qr->setHeight(300);
+        addView(qr);
+        watch.setCallback([this] {
+            if (tailscale::changes() != seen)
+                fill();
+        });
+        watch.start(500);
+#endif
     }
     if (group == "controls") {
         registerAction("common/edit"_i18n, BUTTON_Y, [this](View*) {
@@ -105,6 +163,10 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
     onMove = [this] {
         if (preview)
             preview->setAlpha(Settings::instance().show_metrics() && selected().rfind("metric", 0) == 0 ? 1 : 0);
+#ifdef EQX_TAILSCALE
+        if (qr)
+            qr->setAlpha(selected() == "away_account" ? 1 : 0);
+#endif
         const int layout = Settings::instance().get_current_mapping_layout();
         const auto& all = *Settings::instance().get_mapping_laouts();
         setActionAvailable(BUTTON_Y, selected() == "layout" && layout < (int)all.size() && all[layout].editable);
@@ -477,6 +539,9 @@ void SettingsView::system() {
            });
     toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
            [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
+#ifdef EQX_TAILSCALE
+    away();
+#endif
 
     section = "settings/screenscraper"_i18n;
     // The account is kept either way; a build without the developer key never
@@ -539,3 +604,59 @@ void SettingsView::system() {
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
 }
+
+#ifdef EQX_TAILSCALE
+// Tailscale inside Equinox: on, the console signs in with a link (never a
+// typed key) and reaches the PC at its Tailscale address away from home.
+void SettingsView::away() {
+    section = "settings/away/section"_i18n;
+    seen = tailscale::changes();
+    const bool on = Settings::instance().away_from_home();
+    toggle("away", "settings/away/title"_i18n, on, [](bool on) {
+        Settings::instance().set_away_from_home(on);
+        Settings::instance().save();
+        if (on)
+            tailscale::start();
+        else
+            tailscale::stop();
+    }, "settings/away/info"_i18n);
+    if (!on)
+        return;
+
+    const tailscale::Status ts = tailscale::status();
+    const std::string title = "settings/away/account"_i18n;
+    qr->show(ts.running ? ts.loginUrl : "");
+    if (ts.sysmodule) {
+        add("away_account", title, "tailscale-nx", "settings/away/sysmodule"_i18n, nullptr, nullptr);
+    } else if (!ts.running) {
+        add("away_account", title, "settings/away/failed"_i18n, "settings/away/failed_info"_i18n, nullptr, nullptr);
+    } else if (!ts.loginUrl.empty()) {
+        figures = false;  // the code is there
+        add("away_account", title, "settings/away/sign_in"_i18n, brls::getStr("settings/away/sign_in_info", ts.loginUrl),
+            nullptr, nullptr);
+        figures = true;
+    } else if (!ts.authorized) {
+        add("away_account", title, "settings/away/starting"_i18n, "settings/away/info"_i18n, nullptr, nullptr);
+    } else {
+        const std::string path = ts.path == 1 ? "settings/away/direct"_i18n : "settings/away/relay"_i18n;
+        std::string info = ts.path < 0 ? "settings/away/no_path"_i18n : brls::getStr("settings/away/path", ts.peer, path);
+        if (!ts.address.empty())
+            info += "\n\n" + brls::getStr("settings/away/address", ts.address);
+        add("away_account", title, "settings/away/connected"_i18n + (ts.path < 0 ? "" : " · " + path), info, nullptr,
+            nullptr);
+        std::shared_ptr<bool> token = alive;
+        add("away_sign_out", "settings/away/sign_out"_i18n, "", "settings/away/sign_out_info"_i18n,
+            [this, token] {
+                auto* dialog = new Dialog("settings/away/sign_out_confirm"_i18n);
+                dialog->addButton("common/cancel"_i18n, [] {});
+                dialog->addButton("settings/away/sign_out"_i18n, [this, token] {
+                    tailscale::signOut();
+                    if (*token)
+                        fill();
+                });
+                dialog->open();
+            },
+            nullptr);
+    }
+}
+#endif

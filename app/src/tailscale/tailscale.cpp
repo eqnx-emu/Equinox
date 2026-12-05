@@ -2,15 +2,18 @@
 //  tailscale.cpp
 //  Equinox
 //
-//  sdmc:/equinox/tailscale/tailscale.ini, one key=value per line:
+//  The node keys stay in sdmc:/equinox/tailscale/state; signing out deletes
+//  it. test.log next to it gets, every 2 s while a stream runs, the engine's
+//  CPU, its path to the PC and the stream's loss and round trip; never a key
+//  or the login link.
+//
+//  For tests only, tailscale.ini there changes how it starts, one key=value
+//  per line:
 //    control_url=https://controlplane.tailscale.com   (or a headscale server)
 //    auth_key=tskey-auth-...    optional; without it a login link is shown
 //    hostname=equinox
 //    ca_cert=sdmc:/equinox/tailscale/ca.der   optional, for a test server
 //    core=2                     optional: keep the engine on that core
-//  The node keys stay in state next to it, and test.log gets, every 2 s
-//  while a stream runs, the engine's CPU, its path to the PC and the stream's
-//  loss and round trip.
 //
 
 #include "tailscale.hpp"
@@ -26,6 +29,7 @@
 #include <sys/stat.h>
 
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -104,6 +108,10 @@ std::atomic<uint32_t> g_ip{0}, g_mask{0};
 std::mutex g_hostsMutex;
 std::string g_hosts;
 
+std::mutex g_statusMutex;
+tailscale::Status g_status;
+std::atomic<unsigned> g_changes{0};
+
 std::mutex g_logMutex;
 
 void writeLog(const std::string& line) {
@@ -149,20 +157,41 @@ void onEvent(void*, const TsnxEvent* ev) {
         }
         case TSNX_EVENT_LOGIN_URL: {
             logLater("login needed: the link is on screen");
-            const std::string url = ev->text ? ev->text : "";
-            brls::sync([url] {
-                auto* dialog = new brls::Dialog("Tailscale\n\n" + url);
-                dialog->addButton("OK", [] {});
-                dialog->open();
-            });
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.loginUrl = ev->text ? ev->text : "";
+            g_status.authorized = false;
+            g_changes++;
             return;
+        }
+        case TSNX_EVENT_AUTHORIZED: {
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.loginUrl.clear();
+            g_status.authorized = true;
+            g_changes++;
+            break;
         }
         case TSNX_EVENT_PEERS:
         case TSNX_EVENT_ADDRESSES: {
             std::string hosts(4096, '\0');
             hosts.resize(std::min(hosts.size() - 1, tsnx_engine_hosts(g_engine, hosts.data(), hosts.size())));
-            std::lock_guard<std::mutex> lock(g_hostsMutex);
-            g_hosts = std::move(hosts);
+            {
+                std::lock_guard<std::mutex> lock(g_hostsMutex);
+                g_hosts = std::move(hosts);
+            }
+            if (ev->kind == TSNX_EVENT_ADDRESSES && ev->text) {
+                const std::string text = ev->text;
+                std::lock_guard<std::mutex> lock(g_statusMutex);
+                g_status.address = text.substr(0, text.find(' '));
+                g_changes++;
+            }
+            break;
+        }
+        case TSNX_EVENT_PEER_PATH: {
+            const std::string text = ev->text ? ev->text : "";
+            std::lock_guard<std::mutex> lock(g_statusMutex);
+            g_status.peer = text.substr(0, text.find_first_of(" ."));
+            g_status.path = (int)ev->value;
+            g_changes++;
             break;
         }
         default: break;
@@ -293,6 +322,16 @@ std::vector<uint8_t> readFile(const std::string& path) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+// Whether the tailscale-nx sysmodule's service (tsnx:ctl) is there, through
+// Atmosphere's HasService (65100): sm's GetService would wait for it.
+bool sysmoduleRunning() {
+    const SmServiceName name = smEncodeName("tsnx:ctl");
+    u8 has = 0;
+    const Result rc = hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, name, has)
+                                                  : serviceDispatchInOut(smGetServiceSession(), 65100, name, has);
+    return R_SUCCEEDED(rc) && (has & 1);
+}
+
 } // namespace
 
 bool tailscale::resolve(const char* name, uint32_t* ip) {
@@ -320,8 +359,9 @@ bool tailscale::resolve(const char* name, uint32_t* ip) {
 
 void tailscale::start() {
     Config cfg;
-    if (g_runtime || !readConfig(cfg))
+    if (g_runtime || sysmoduleRunning())
         return;
+    readConfig(cfg);
     mkdir(kDir.c_str(), 0777);
     writeLog("starting: control " + cfg.control_url + ", hostname " + cfg.hostname);
 
@@ -399,6 +439,8 @@ void tailscale::stop() {
         return;
     layer = nullptr;
     appletUnhook(&g_hook);
+    // Closes the engine's sockets: a later start gets its UDP port back.
+    g_runtime->Suspend(tsnx::Runtime::kStopping, std::chrono::seconds(2));
     g_runtime->Stop();
     if (g_thread.joinable())
         g_thread.join();
@@ -406,5 +448,34 @@ void tailscale::stop() {
     // app exits: a wrapped call in another thread may still be inside them.
     g_vsock.release();
     g_runtime.release();
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        g_status = {};
+        g_changes++;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_hostsMutex);
+        g_hosts.clear();
+    }
     writeLog("stopped");
 }
+
+void tailscale::signOut() {
+    stop();
+    std::remove(kStatePath.c_str());
+    writeLog("signed out: node keys deleted");
+    start();
+}
+
+tailscale::Status tailscale::status() {
+    Status s;
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        s = g_status;
+    }
+    s.running = g_runtime != nullptr;
+    s.sysmodule = !s.running && sysmoduleRunning();
+    return s;
+}
+
+unsigned tailscale::changes() { return g_changes; }

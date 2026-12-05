@@ -103,6 +103,27 @@
         "title": "滑鼠輸入模式"
     },
     "settings": {
+        "away": {
+            "section": "網路",
+            "title": "在外遊玩",
+            "info": "透過本機自行加入的 Tailscale，從任何地方連線到你的電腦。請使用與電腦相同的 Tailscale 帳戶登入。在家時，Equinox 仍會先嘗試電腦的本機位址。",
+            "account": "Tailscale 帳戶",
+            "starting": "正在連線…",
+            "sign_in": "登入",
+            "sign_in_info": "用手機掃描 QR 碼，或在其他裝置上開啟此連結，登入你的 Tailscale 帳戶：\n{}",
+            "connected": "已連線",
+            "direct": "直連",
+            "relay": "經中繼",
+            "path": "到 {} 的路徑：{}。",
+            "no_path": "Equinox 透過 Tailscale 連線到電腦後會顯示路徑。",
+            "address": "本機在 Tailscale 上的位址：{}",
+            "failed": "未執行",
+            "failed_info": "Tailscale 無法啟動。詳情見 SD 卡上的 equinox/tailscale/test.log。",
+            "sysmodule": "本機正在執行 tailscale-nx 系統模組：Equinox 會使用它，不再啟動自己的 Tailscale。",
+            "sign_out": "登出",
+            "sign_out_info": "從 SD 卡刪除本機的 Tailscale 金鑰。若要再次在外遊玩，請重新登入。",
+            "sign_out_confirm": "要在本機登出 Tailscale 嗎？金鑰將從 SD 卡刪除。"
+        },
         "audio_backend": "音頻驅動",
         "av1": "AV1 (實驗性)",
         "buttons": {

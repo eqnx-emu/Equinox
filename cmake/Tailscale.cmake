@@ -40,8 +40,9 @@ endif ()
 string(TIMESTAMP _tsnx_build_unix "%s" UTC)
 target_sources(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/tailscale.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/sockets.cpp)
-target_include_directories(${PROJECT_NAME} PRIVATE "${_tsnx_dir}/include")
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/sockets.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/extern/qrcodegen/qrcodegen.cpp)
+target_include_directories(${PROJECT_NAME} PRIVATE "${_tsnx_dir}/include" ${CMAKE_CURRENT_SOURCE_DIR}/extern/qrcodegen)
 target_compile_definitions(${PROJECT_NAME} PRIVATE EQX_TAILSCALE TSNX_BUILD_UNIX=${_tsnx_build_unix})
 target_link_libraries(${PROJECT_NAME} PRIVATE "${_tsnx_dir}/lib/libtsnx_embed.a")
 foreach (_call socket close connect bind listen accept send sendto sendmsg recv recvfrom recvmsg

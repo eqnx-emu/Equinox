@@ -463,6 +463,10 @@ void Settings::load() {
                 m_dark_rooms = json_typeof(dark_rooms) == JSON_TRUE;
             }
 
+            if (json_t* away = json_object_get(settings, "away_from_home")) {
+                m_away_from_home = json_typeof(away) == JSON_TRUE;
+            }
+
             if (json_t* ss_user = json_object_get(settings, "screenscraper_user")) {
                 if (json_typeof(ss_user) == JSON_STRING)
                     m_screenscraper_user = json_string_value(ss_user);
@@ -762,6 +766,7 @@ void Settings::save() {
             json_object_set_new(settings, "library_sort", json_integer(m_library_sort));
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());
             json_object_set_new(settings, "dark_rooms", m_dark_rooms ? json_true() : json_false());
+            json_object_set_new(settings, "away_from_home", m_away_from_home ? json_true() : json_false());
             json_object_set_new(settings, "screenscraper_user", json_string(m_screenscraper_user.c_str()));
             json_object_set_new(settings, "screenscraper_password", json_string(m_screenscraper_password.c_str()));
             json_object_set_new(settings, "steamgriddb_key", json_string(m_steamgriddb_key.c_str()));
