@@ -13,6 +13,7 @@
 
 #include "pc_rooms.hpp"
 #include <borealis.hpp>
+#include <cstdint>
 
 #include <functional>
 #include <memory>
@@ -24,6 +25,9 @@ class FavoritesWall;
 class SwitchView;
 namespace emu {
 struct Console;
+}
+namespace Emulators {
+struct Disk;
 }
 
 class HomeView : public brls::Box {
@@ -107,7 +111,10 @@ class HomeView : public brls::Box {
     void openConsole(const emu::Console& console, bool animate);
     brls::View* makeFavorites();
     brls::View* makeEmulators();
+    // Reads the emulators off the UI thread, then fills the room.
     void fillEmulators();
+    void fillEmulators(const std::vector<Emulators::Disk>& disks);
+    uint64_t emulatorsRead = 0;
 
     // selectRom: file name of the game to land on.
     brls::View* makeConsole(const emu::Console& console, const std::string& selectRom = "");
