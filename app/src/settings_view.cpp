@@ -91,11 +91,16 @@ class QrView : public View {
         size = 0;
         if (text.empty())
             return;
-        const auto code = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::LOW);
-        size = code.getSize();
-        for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-                modules.push_back(code.getModule(x, y));
+        try {
+            const auto code = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::LOW);
+            size = code.getSize();
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    modules.push_back(code.getModule(x, y));
+        } catch (const std::exception&) {
+            modules.clear(); // no code: the link is still written next to it
+            size = 0;
+        }
     }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, Style, FrameContext*) override {
@@ -612,22 +617,26 @@ void SettingsView::away() {
     section = "settings/away/section"_i18n;
     seen = tailscale::changes();
     const bool on = Settings::instance().away_from_home();
-    toggle("away", "settings/away/title"_i18n, on, [](bool on) {
-        Settings::instance().set_away_from_home(on);
-        Settings::instance().save();
-        if (on)
-            tailscale::start();
-        else
-            tailscale::stop();
-    }, "settings/away/info"_i18n);
+    const tailscale::Status ts = tailscale::status();
+    const bool busy = ts.starting || ts.stopping;
+    const std::string doing = ts.stopping ? "settings/away/stopping"_i18n : "settings/away/starting"_i18n;
+    if (busy)
+        add("away", "settings/away/title"_i18n, doing, "settings/away/info"_i18n, nullptr, nullptr, -1, true);
+    else
+        toggle("away", "settings/away/title"_i18n, on, [](bool on) {
+            Settings::instance().set_away_from_home(on);
+            Settings::instance().save();
+            tailscale::turn(on);
+        }, "settings/away/info"_i18n);
     if (!on)
         return;
 
-    const tailscale::Status ts = tailscale::status();
     const std::string title = "settings/away/account"_i18n;
-    qr->show(ts.running ? ts.loginUrl : "");
+    qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
     if (ts.sysmodule) {
         add("away_account", title, "tailscale-nx", "settings/away/sysmodule"_i18n, nullptr, nullptr);
+    } else if (busy) {
+        add("away_account", title, doing, "settings/away/info"_i18n, nullptr, nullptr);
     } else if (!ts.running) {
         add("away_account", title, "settings/away/failed"_i18n, "settings/away/failed_info"_i18n, nullptr, nullptr);
     } else if (!ts.loginUrl.empty()) {

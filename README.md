@@ -166,7 +166,10 @@ as a prebuilt library of a fixed version and SHA-256 (no Rust needed); a local p
 its `make embed-lib` goes in with `-DEQX_TAILSCALE_URL=file:///path/to/tailscale-nx-embed-<version>.tar.gz`.
 It runs while Settings > System > "Play away from home" is on, where the console signs in
 with a link or QR code; see [app/src/tailscale/tailscale.cpp](app/src/tailscale/tailscale.cpp).
-Off by default.
+Off by default. "Sign out" deletes the console's keys from the SD card, but the tailnet still
+lists the console: remove it in the Tailscale admin console. When the tailscale-nx sysmodule
+runs (checked at start, every 5 s while running and on the settings screen), Equinox uses it
+instead and stops its own.
 
 ### Windows (development only)
 

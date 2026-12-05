@@ -109,6 +109,7 @@
             "info": "通过本机自行加入的 Tailscale，从任何地方连接你的电脑。请使用与电脑相同的 Tailscale 账户登录。在家时，Equinox 仍会先尝试电脑的本地地址。",
             "account": "Tailscale 账户",
             "starting": "正在连接…",
+            "stopping": "正在断开…",
             "sign_in": "登录",
             "sign_in_info": "用手机扫描二维码，或在其他设备上打开此链接，登录你的 Tailscale 账户：\n{}",
             "connected": "已连接",
@@ -121,7 +122,7 @@
             "failed_info": "Tailscale 无法启动。详情见 SD 卡上的 equinox/tailscale/test.log。",
             "sysmodule": "本机正在运行 tailscale-nx 系统模块：Equinox 会使用它，不再启动自己的 Tailscale。",
             "sign_out": "退出登录",
-            "sign_out_info": "从 SD 卡删除本机的 Tailscale 密钥。要再次在外游玩，请重新登录。",
+            "sign_out_info": "从 SD 卡删除本机的 Tailscale 密钥。要再次在外游玩，请重新登录。本机仍会列在 Tailscale 管理后台中，请在那里删除。",
             "sign_out_confirm": "要在本机退出 Tailscale 吗？密钥将从 SD 卡删除。"
         },
         "audio_backend": "音频驱动",

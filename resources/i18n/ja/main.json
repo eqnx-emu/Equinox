@@ -109,6 +109,7 @@
             "info": "このコンソールが自分で参加する Tailscale を通じて、どこからでも PC に接続します。PC と同じ Tailscale アカウントでサインインしてください。自宅では、Equinox は引き続き PC のローカルアドレスを先に試します。",
             "account": "Tailscale アカウント",
             "starting": "接続中…",
+            "stopping": "切断中…",
             "sign_in": "サインイン",
             "sign_in_info": "スマートフォンでコードを読み取るか、別の端末でこのリンクを開き、Tailscale アカウントにサインインしてください:\n{}",
             "connected": "接続済み",
@@ -121,7 +122,7 @@
             "failed_info": "Tailscale を起動できませんでした。詳細は SD カードの equinox/tailscale/test.log にあります。",
             "sysmodule": "このコンソールでは tailscale-nx sysmodule が動作中です。Equinox はそれを使い、独自の Tailscale は起動しません。",
             "sign_out": "サインアウト",
-            "sign_out_info": "このコンソールの Tailscale キーを SD カードから削除します。外出先で再びプレイするには、もう一度サインインしてください。",
+            "sign_out_info": "このコンソールの Tailscale キーを SD カードから削除します。外出先で再びプレイするには、もう一度サインインしてください。コンソールは Tailscale の管理画面に残ります。そこで削除してください。",
             "sign_out_confirm": "このコンソールで Tailscale からサインアウトしますか?キーは SD カードから削除されます。"
         },
         "audio_backend": "Audio driver",

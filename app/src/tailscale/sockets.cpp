@@ -115,11 +115,26 @@ class RealSockets final : public tsnx::Backend {
     static tsnx::Result R(int64_t r) { return {r, r < 0 ? errno : 0}; }
 };
 
-// Null: straight to libnx (not running, or the engine's own call).
-tsnx::VSock* layer() {
-    tsnx::VSock* v = tailscale::layer.load(std::memory_order_acquire);
-    return v && !tsnx::Runtime::InInternal() ? v : nullptr;
-}
+// The layer for one wrapped call, counted in tailscale::inFlight while held
+// so stop frees it only once no call is inside. Null: straight to libnx (not
+// running, or the engine's own call), uncounted.
+struct Layer {
+    tsnx::VSock* v;
+    Layer() {
+        tailscale::inFlight++;
+        v = tailscale::layer.load();
+        if (!v || tsnx::Runtime::InInternal()) {
+            v = nullptr;
+            tailscale::inFlight--;
+        }
+    }
+    ~Layer() {
+        if (v)
+            tailscale::inFlight--;
+    }
+    Layer(const Layer&) = delete;
+    Layer& operator=(const Layer&) = delete;
+};
 
 template <class T> T ret(const tsnx::Result& r) {
     if (r.ret < 0)
@@ -146,7 +161,8 @@ tsnx::Backend& tailscale::realSockets() {
 
 #define WRAP(type, name, params, args, call)    \
     extern "C" type __wrap_##name params {      \
-        tsnx::VSock* v = layer();               \
+        const Layer use;                        \
+        tsnx::VSock* v = use.v;                 \
         if (!v)                                 \
             return __real_##name args;          \
         return ret<type>(call);                 \
@@ -176,7 +192,8 @@ WRAP(int, setsockopt, (int fd, int lv, int n, const void* val, socklen_t l), (fd
 // enet sends and receives with sendmsg/recvmsg: over the tailnet, as one
 // buffer through sendto/recvfrom (no control data there).
 extern "C" ssize_t __wrap_sendmsg(int fd, const msghdr* m, int flags) {
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     const auto* to = static_cast<const sockaddr*>(m->msg_name);
     if (!v || !(toTailnet(to) || (!to && v->IsVirtual(fd))))
         return __real_sendmsg(fd, m, flags);
@@ -189,7 +206,8 @@ extern "C" ssize_t __wrap_sendmsg(int fd, const msghdr* m, int flags) {
 }
 
 extern "C" ssize_t __wrap_recvmsg(int fd, msghdr* m, int flags) {
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (!v || !v->IsVirtual(fd))
         return __real_recvmsg(fd, m, flags);
     size_t total = 0;
@@ -213,14 +231,16 @@ extern "C" ssize_t __wrap_recvmsg(int fd, msghdr* m, int flags) {
 }
 
 extern "C" ssize_t __wrap_read(int fd, void* b, size_t n) {
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (!v || !v->IsVirtual(fd))
         return __real_read(fd, b, n);
     return ret<ssize_t>(v->Recv(fd, b, n, 0));
 }
 
 extern "C" ssize_t __wrap_write(int fd, const void* b, size_t n) {
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (!v || !v->IsVirtual(fd))
         return __real_write(fd, b, n);
     return ret<ssize_t>(v->Send(fd, b, n, 0));
@@ -231,7 +251,8 @@ extern "C" int __wrap_fcntl(int fd, int cmd, ...) {
     va_start(ap, cmd);
     const int arg = va_arg(ap, int); // every command used on sockets takes an int
     va_end(ap);
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (!v)
         return __real_fcntl(fd, cmd, arg);
     return ret<int>(v->Fcntl(fd, cmd, arg));
@@ -242,14 +263,16 @@ extern "C" int __wrap_ioctl(int fd, int req, ...) {
     va_start(ap, req);
     void* arg = va_arg(ap, void*);
     va_end(ap);
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     if (v && req == (int)FIONBIO && arg)
         v->NoteNonBlocking(fd, *static_cast<int*>(arg) != 0);
     return __real_ioctl(fd, req, arg);
 }
 
 extern "C" int __wrap_select(int nfds, fd_set* r, fd_set* w, fd_set* e, timeval* tv) {
-    tsnx::VSock* v = layer();
+    const Layer use;
+    tsnx::VSock* v = use.v;
     bool any = false;
     for (int fd = 0; v && fd < nfds && !any; fd++)
         any = ((r && FD_ISSET(fd, r)) || (w && FD_ISSET(fd, w))) && v->IsVirtual(fd);
@@ -294,7 +317,7 @@ extern "C" int __wrap_select(int nfds, fd_set* r, fd_set* w, fd_set* e, timeval*
 extern "C" int __wrap_getaddrinfo(const char* node, const char* service, const addrinfo* hints, addrinfo** res) {
     uint32_t ip = 0;
     const bool v4 = !hints || hints->ai_family == AF_UNSPEC || hints->ai_family == AF_INET;
-    if (!node || !v4 || !layer() || !tailscale::resolve(node, &ip))
+    if (!node || !v4 || !Layer().v || !tailscale::resolve(node, &ip))
         return __real_getaddrinfo(node, service, hints, res);
     auto* answer = static_cast<OwnAnswer*>(calloc(1, sizeof(OwnAnswer)));
     if (!answer)

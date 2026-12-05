@@ -24,16 +24,18 @@ class VSock;
 
 namespace tailscale {
 
-void start();
-// Before main() returns: no thread may outlive it. Also when the person turns
-// it off: what the engine allocated then stays until the app exits.
-void stop();
+// From the UI thread. Starting and stopping run on a thread of their own,
+// one at a time; a request while one runs is ignored (status() says it).
+void turn(bool on);
 // Stops, deletes the node keys from the SD card and starts again, with a new
-// login link.
+// login link. The tailnet still lists the console: it is removed there.
 void signOut();
+// Before main() returns: waits for the above, then stops. No thread may
+// outlive it.
+void stop();
 
 struct Status {
-    bool sysmodule = false, running = false, authorized = false;
+    bool sysmodule = false, running = false, authorized = false, starting = false, stopping = false;
     std::string loginUrl, address, peer;
     // The last path to a peer (peer): 1 direct, 0 or 2 relayed, -1 none yet.
     int path = -1;
@@ -42,8 +44,10 @@ Status status();
 // Goes up on each change of status().
 unsigned changes();
 
-// For sockets.cpp: the socket layer while the engine runs, else null.
+// For sockets.cpp: the socket layer while the engine runs, else null, and
+// how many wrapped calls are inside it (counted before taking it).
 extern std::atomic<tsnx::VSock*> layer;
+extern std::atomic<int> inFlight;
 tsnx::Backend& realSockets();
 // The tailnet address (host order) of a MagicDNS name the engine knows.
 bool resolve(const char* name, uint32_t* ip);

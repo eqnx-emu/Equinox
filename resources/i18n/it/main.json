@@ -109,6 +109,7 @@
             "info": "Raggiungi il tuo PC da ovunque con Tailscale, a cui questa console si collega da sola. Accedi con lo stesso account Tailscale del PC. A casa, Equinox prova sempre prima l'indirizzo locale del PC.",
             "account": "Account Tailscale",
             "starting": "Connessione…",
+            "stopping": "Disconnessione…",
             "sign_in": "Accedi",
             "sign_in_info": "Inquadra il codice con il telefono, o apri questo link su un altro dispositivo, e accedi al tuo account Tailscale:\n{}",
             "connected": "Connesso",
@@ -121,7 +122,7 @@
             "failed_info": "Tailscale non è riuscito ad avviarsi. I dettagli sono in equinox/tailscale/test.log sulla scheda SD.",
             "sysmodule": "Il sysmodule tailscale-nx è attivo su questa console: Equinox lo usa e non avvia il proprio Tailscale.",
             "sign_out": "Esci",
-            "sign_out_info": "Elimina dalla scheda SD la chiave Tailscale di questa console. Per giocare di nuovo fuori casa, accedi di nuovo.",
+            "sign_out_info": "Elimina dalla scheda SD la chiave Tailscale di questa console. Per giocare di nuovo fuori casa, accedi di nuovo. La console resta nell'elenco del pannello di Tailscale: rimuovila da lì.",
             "sign_out_confirm": "Uscire da Tailscale su questa console? La chiave viene eliminata dalla scheda SD."
         },
         "audio_backend": "Audio driver",

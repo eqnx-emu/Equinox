@@ -177,6 +177,7 @@
             "info": "Reach your PC from anywhere through Tailscale, which this console joins on its own. Sign in with the same Tailscale account as the PC. At home, Equinox still tries the PC's local address first.",
             "account": "Tailscale account",
             "starting": "Connecting…",
+            "stopping": "Disconnecting…",
             "sign_in": "Sign in",
             "sign_in_info": "Scan the code with your phone, or open this link on another device, and sign in to your Tailscale account:\n{}",
             "connected": "Connected",
@@ -189,7 +190,7 @@
             "failed_info": "Tailscale could not start. Details are in equinox/tailscale/test.log on the SD card.",
             "sysmodule": "The tailscale-nx sysmodule is running on this console: Equinox uses it and does not start its own Tailscale.",
             "sign_out": "Sign out",
-            "sign_out_info": "Deletes this console's Tailscale key from the SD card. To play away again, sign in again.",
+            "sign_out_info": "Deletes this console's Tailscale key from the SD card. To play away again, sign in again. The console stays listed in your Tailscale admin console: remove it there.",
             "sign_out_confirm": "Sign out of Tailscale on this console? Its key is deleted from the SD card."
         },
         "info": {
