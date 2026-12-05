@@ -14,7 +14,9 @@
 
 // The stream as the UI thread last saw it. Counters grow during a connection.
 struct DebugStreamState {
-    float rx_fps = 0, dec_fps = 0, shown_fps = 0;
+    float rx_fps = 0, dec_fps = 0;
+    std::optional<float> shown_fps;  // none when the last sample is too old to tell
+    float gap_ms = 0;  // the longest wait for a new frame since the last sample
     uint64_t net_lost = 0, queue_drop = 0, idr = 0;
     int kbps_ask = 0;
     float kbps_real = 0;

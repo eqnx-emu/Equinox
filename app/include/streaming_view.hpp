@@ -79,6 +79,7 @@ class StreamingView : public brls::Box {
     void handleInput();
     void postDebug();
     std::chrono::steady_clock::time_point debugTime{};
+    size_t debugShown = 0;
     void adaptBitrate();
     std::chrono::steady_clock::time_point bitrateTime{};
     void handleMarkCombo();

@@ -222,7 +222,9 @@ void DebugMode::post(const DebugStreamState& state) {
     if (!running)
         return;
     std::lock_guard<std::mutex> guard(lock);
+    const float gap = stream ? std::max(stream->gap_ms, state.gap_ms) : state.gap_ms;
     stream = state;
+    stream->gap_ms = gap;
 }
 
 void DebugMode::event(std::string_view name, std::string_view message) {
@@ -291,6 +293,8 @@ std::string DebugMode::sample(int64_t nowMs) {
     {
         std::lock_guard<std::mutex> guard(lock);
         s = stream;
+        if (stream)
+            stream->gap_ms = 0;
     }
     if (s) {
         const DebugStreamState before = lastStream.value_or(DebugStreamState{});
@@ -300,6 +304,7 @@ std::string DebugMode::sample(int64_t nowMs) {
         line.num("rx_fps", s->rx_fps)
             .num("dec_fps", s->dec_fps)
             .num("shown_fps", s->shown_fps)
+            .num("gap_ms", s->gap_ms, 1)
             .whole("net_lost", (int64_t)grewBy(s->net_lost, before.net_lost))
             .whole("queue_drop", (int64_t)grewBy(s->queue_drop, before.queue_drop))
             .whole("kbps_ask", s->kbps_ask)

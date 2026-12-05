@@ -751,7 +751,8 @@ void StreamingView::adaptBitrate() {
 // What debug mode samples, twice a second from the stats the stream keeps.
 void StreamingView::postDebug() {
     const auto now = std::chrono::steady_clock::now();
-    if (now - debugTime < std::chrono::milliseconds(500) || !session->is_active())
+    const auto elapsed = now - debugTime;
+    if (elapsed < std::chrono::milliseconds(500) || !session->is_active())
         return;
     debugTime = now;
     const auto& ds = session->session_stats()->video_decode_stats;
@@ -759,7 +760,11 @@ void StreamingView::postDebug() {
     DebugStreamState s;
     s.rx_fps = ds.current_received_fps;
     s.dec_fps = ds.current_decoded_fps;
-    s.shown_fps = rs.rendered_fps;
+    const size_t shown = AVFrameHolder::instance().getShownFrameStat();
+    if (elapsed < std::chrono::seconds(2))
+        s.shown_fps = (shown - debugShown) / std::chrono::duration<float>(elapsed).count();
+    debugShown = shown;
+    s.gap_ms = std::chrono::duration<float, std::milli>(AVFrameHolder::instance().takeLongestGap()).count();
     s.net_lost = ds.network_dropped_frames;
     s.queue_drop = AVFrameHolder::instance().getFrameDropStat();
     s.idr = MoonlightSession::keyframe_requests();
