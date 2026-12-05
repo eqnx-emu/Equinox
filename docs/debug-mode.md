@@ -34,7 +34,7 @@ Network: `net` (`"wifi"`, `"ethernet"` or null), `wifi_bars` (0-3), `ts_path` (`
 `"peer_relay"` or null when Tailscale is off).
 
 Cost: `dbg_us` (time spent building this sample, microseconds), `dbg_send_us` (time the sending thread
-spent in its last round, microseconds), `dbg_queue` (lines of this session waiting to be sent).
+spent in its last round, microseconds), `dbg_queue` (bytes of this session waiting to be sent).
 
 ### `e`: an event
 `ev`: one of `stream_start`, `stream_end`, `error`, `reconnect`, `poor_on`, `poor_off`, `docked`,

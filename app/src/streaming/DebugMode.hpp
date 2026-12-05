@@ -83,7 +83,8 @@ class DebugMode : public Singleton<DebugMode> {
     std::string current;             // the session being written
     std::vector<Outgoing> outgoing;  // what the sender works on
 
-    std::atomic<uint64_t> senderUs{0}, queuedLines{0};
+    std::atomic<uint64_t> senderUs{0}, queuedBytes{0};
+    std::atomic<bool> cancelSend{false};  // aborts a request under way
 
     // The sampler's own, between two samples.
     std::optional<DebugStreamState> lastStream;

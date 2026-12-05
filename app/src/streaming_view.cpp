@@ -424,8 +424,9 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
-// Glass-to-glass estimate: half the round trip, then receive, decode, the
-// frames waiting in the queue and rendering. `parts` gets {network, queue}.
+// Glass-to-glass estimate: the host's capture and encode, half the round trip,
+// then receive, decode, the frames waiting in the queue and rendering. `parts`
+// gets {network, queue}.
 float StreamingView::estimatedLatencyMs(float* parts) {
     auto stats = session->session_stats();
     uint32_t rtt = 0, rttVariance = 0;

@@ -27,7 +27,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr uint64_t kCardCap = 20ull * 1024 * 1024;  // all debug files on the card
-constexpr size_t kRequestBytes = 256 * 1024;
+// Small enough to finish within the request timeout on weak Wi-Fi.
+constexpr size_t kRequestBytes = 64 * 1024;
 constexpr auto kFlush = std::chrono::seconds(5);
 
 std::string folder() { return std::string(emu::kDataRoot) + "/debug"; }
@@ -53,12 +54,15 @@ void prune(const std::string& keep) {
         fs::remove(folder() + "/" + name, error);
 }
 
-std::string readFrom(const std::string& path, uint64_t offset) {
+std::string readFrom(const std::string& path, uint64_t offset, size_t maxBytes) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
         return {};
     in.seekg((std::streamoff)offset);
-    return std::string(std::istreambuf_iterator<char>(in), {});
+    std::string data(maxBytes, '\0');
+    in.read(data.data(), (std::streamsize)maxBytes);
+    data.resize((size_t)in.gcount());
+    return data;
 }
 
 void append(const std::string& path, const std::string& lines) {
@@ -128,7 +132,8 @@ std::string firmware() {
 
 std::string model() {
     SetSysProductModel model = SetSysProductModel_Invalid;
-    setsysGetProductModel(&model);
+    if (R_FAILED(setsysGetProductModel(&model)))
+        return "";
     switch (model) {
     case SetSysProductModel_Nx: return "erista";
     case SetSysProductModel_Iowa: return "mariko";
@@ -169,6 +174,7 @@ void DebugMode::apply(bool on) {
             target.reset();
             targetChanges++;
         }
+        cancelSend = false;
         running = true;
         sampler = std::thread(&DebugMode::sampleLoop, this);
         sender = std::thread(&DebugMode::sendLoop, this);
@@ -183,6 +189,7 @@ void DebugMode::stopThreads() {
         std::lock_guard<std::mutex> guard(lock);
         stopping = true;
     }
+    cancelSend = true;
     wake.notify_all();
     if (sampler.joinable())
         sampler.join();
@@ -336,6 +343,9 @@ std::string DebugMode::sample(int64_t nowMs) {
     std::vector<double> cpu;
     lastIdle.resize(3);
     lastTicks.resize(3);
+    s32 ownCore = 0;
+    u64 ownMask = 0;
+    const bool restore = R_SUCCEEDED(svcGetThreadCoreMask(&ownCore, &ownMask, CUR_THREAD_HANDLE));
     for (int core = 0; core < 3; core++) {
         u64 idle = 0;
         if (R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core))) {
@@ -352,6 +362,8 @@ std::string DebugMode::sample(int64_t nowMs) {
         lastIdle[core] = idle;
         lastTicks[core] = ticks;
     }
+    if (restore)
+        svcSetThreadCoreMask(CUR_THREAD_HANDLE, ownCore, (u32)ownMask);
     line.list("cpu", cpu);
 
     u64 used = 0, total = 0;
@@ -393,7 +405,7 @@ std::string DebugMode::sample(int64_t nowMs) {
 
     line.num("dbg_us", microsSince(start), 0)
         .whole("dbg_send_us", (int64_t)senderUs.load())
-        .whole("dbg_queue", (int64_t)queuedLines.load());
+        .whole("dbg_queue", (int64_t)queuedBytes.load());
     return line.line();
 }
 
@@ -411,15 +423,20 @@ void DebugMode::sampleLoop() {
     for (;;) {
         std::optional<std::optional<Host>> switched;
         std::vector<std::string> newEvents;
+        bool stop = false;
         {
             std::lock_guard<std::mutex> guard(lock);
-            if (stopping)
-                break;
+            newEvents.swap(events);
+            stop = stopping;
             if (targetChanges != seenChanges) {
                 seenChanges = targetChanges;
                 switched = target;
             }
-            newEvents.swap(events);
+        }
+        if (stop) {
+            for (const auto& e : newEvents)
+                pending += e;
+            break;
         }
 
         const int64_t now = unixMs();
@@ -478,30 +495,32 @@ void DebugMode::sendLoop() {
         std::vector<std::string> done;
         bool refused = false;
         for (auto& file : work) {
-            const std::string data = readFrom(file.path, file.sent);
             const int requests = file.id == writing ? 4 : 1;
+            const std::string data = readFrom(file.path, file.sent, requests * kRequestBytes);
             size_t at = 0;
             int result = GS_OK;
-            for (int i = 0; i < requests && at < data.size(); i++) {
+            for (int i = 0; i < requests && at < data.size() && !cancelSend; i++) {
                 const size_t end = debugBatchEnd(data, at, kRequestBytes);
                 if (data[end - 1] != '\n')
                     break;  // a line still being written
                 result = gs_debug_send(file.host.address, file.host.httpsPort, file.id,
-                                       data.substr(at, end - at));
+                                       data.substr(at, end - at), &cancelSend);
                 if (result != GS_OK)
                     break;
                 at = end;
             }
             file.sent += at;
+            std::error_code sizeError;
+            const uint64_t size = fs::file_size(file.path, sizeError);
             if (file.id == writing)
-                queuedLines = (uint64_t)std::count(data.begin() + at, data.end(), '\n');
+                queuedBytes = size > file.sent ? size - file.sent : 0;
             if (result == GS_NOT_SUPPORTED) {
                 refused = true;  // Sunshine: the card keeps everything
                 break;
             }
             if (result != GS_OK)
                 break;  // the PC is away: try again next round
-            if (file.id != writing && at == data.size()) {
+            if (file.id != writing && !sizeError && file.sent >= size) {
                 std::error_code error;
                 fs::remove(file.path, error);
                 done.push_back(file.id);

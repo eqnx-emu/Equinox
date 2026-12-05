@@ -57,8 +57,8 @@ TEST_CASE("the summary is one line with every field") {
     CHECK(formatStreamSummary(s) ==
           "2026-12-02 19:20:11 v1.12.1 handheld 1280x720@60 HEVC time=125s "
           "asked=20.0Mbps got=18.2Mbps peak=25.1Mbps frames=7490 lost=10(0.13%) "
-          "idr=3 rfi=2 rfi_recovered=1 decoder_overflow=1 dropped=40 decode=1.25ms host=5.25ms host_max=11.5ms poll=4.25ms nvdec=448MHz nvdec_top=12% rtt=4ms rtt_max=31ms "
-          "upscaling=on rcvbuf=1048576 end=stopped\n");
+          "idr=3 rfi=2 rfi_recovered=1 decoder_overflow=1 dropped=40 decode=1.25ms nvdec=448MHz nvdec_top=12% rtt=4ms rtt_max=31ms "
+          "upscaling=on rcvbuf=1048576 host=5.25ms host_max=11.5ms poll=4.25ms end=stopped\n");
 }
 
 TEST_CASE("a stream without frames or a known buffer still makes a sane line") {

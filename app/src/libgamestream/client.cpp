@@ -733,10 +733,11 @@ int gs_ping(PSERVER_DATA server, float* rtt_ms, HTTPRequestTimeout timeout) {
 }
 
 int gs_debug_send(const std::string& address, unsigned short https_port,
-                  const std::string& session, const std::string& lines) {
+                  const std::string& session, const std::string& lines,
+                  const std::atomic<bool>* cancel) {
     return http_post_lines(
         build_probe_url(address, https_port, "/solstice/debug", unique_id, "session=" + session),
-        lines, HTTPRequestTimeoutMedium);
+        lines, HTTPRequestTimeoutMedium, cancel);
 }
 
 int gs_speedtest(

@@ -231,8 +231,10 @@ int http_ping(const std::string& url, float* rtt_ms,
 }
 
 static long xml_status_code(const std::string& body);
+static int _xferinfo_cancel(void* userp, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
 
-int http_post_lines(const std::string& url, const std::string& body, long timeout_s) {
+int http_post_lines(const std::string& url, const std::string& body, long timeout_s,
+                    const std::atomic<bool>* cancel) {
     auto curl = makeCurl();
     if (!curl)
         return GS_FAILED;
@@ -253,6 +255,11 @@ int http_post_lines(const std::string& url, const std::string& body, long timeou
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+    if (cancel) {
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _xferinfo_cancel);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void*)cancel);
+    }
 
     const CURLcode res = curl_easy_perform(curl);
     int result = GS_FAILED;

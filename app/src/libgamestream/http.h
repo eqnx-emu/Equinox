@@ -44,8 +44,9 @@ int http_request(const std::string& url, Data* data, HTTPRequestTimeout timeout,
 
 // POST `body` (JSON lines) to `url`. Returns GS_OK when the host answers
 // status 200, GS_NOT_SUPPORTED when it has no such endpoint (HTTP or XML 404),
-// GS_FAILED otherwise.
-int http_post_lines(const std::string& url, const std::string& body, long timeout_s);
+// GS_FAILED otherwise. Once *cancel becomes true the request is aborted.
+int http_post_lines(const std::string& url, const std::string& body, long timeout_s,
+                    const std::atomic<bool>* cancel = nullptr);
 
 // GET `url` and measure the round trip (request sent -> response complete) in
 // milliseconds. A libcurl handle is kept and reused between calls, so only the
