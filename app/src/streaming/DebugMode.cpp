@@ -18,6 +18,7 @@
 #include <random>
 
 #ifdef __SWITCH__
+#include <malloc.h>
 #include <switch.h>
 #endif
 
@@ -371,10 +372,14 @@ std::string DebugMode::sample(int64_t nowMs) {
         svcSetThreadCoreMask(CUR_THREAD_HANDLE, ownCore, (u32)ownMask);
     line.list("cpu", cpu);
 
-    u64 used = 0, total = 0;
-    if (R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
-        R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
-        line.whole("mem_used_mb", (int64_t)(used >> 20)).whole("mem_total_mb", (int64_t)(total >> 20));
+    // The process counts the whole heap newlib reserves at start, so it never
+    // moves: malloc says what is in use and how much of the heap it took.
+    const struct mallinfo heap = mallinfo();
+    line.whole("mem_used_mb", (int64_t)((size_t)heap.uordblks >> 20))
+        .whole("mem_heap_mb", (int64_t)((size_t)heap.arena >> 20));
+    u64 total = 0;
+    if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
+        line.whole("mem_total_mb", (int64_t)(total >> 20));
 
     line.num("cpu_mhz", console.mhz(console.cpu), 0)
         .num("gpu_mhz", console.mhz(console.gpu), 0)

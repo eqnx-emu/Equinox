@@ -29,7 +29,8 @@ one, or what the network allows when the PC adjusts it), `kbps_real`, `w`, `h`, 
 
 Controller: `poll_ms` (real interval between polls, average), `send_ms` (read to send, average).
 
-Console: `cpu` (array, % busy per core), `mem_used_mb`, `mem_total_mb` (the app's),
+Console: `cpu` (array, % busy per core), `mem_used_mb` (in use by malloc), `mem_heap_mb` (the part of the
+heap malloc has taken), `mem_total_mb` (what the app may use),
 `cpu_mhz`, `gpu_mhz`, `emc_mhz`, `temp_c`, `bat_pct`, `charging` (bool), `bat_mv`, `docked` (bool).
 
 Network: `net` (`"wifi"`, `"ethernet"` or null), `wifi_bars` (0-3), `ts_path` (`"direct"`, `"relay"`,
