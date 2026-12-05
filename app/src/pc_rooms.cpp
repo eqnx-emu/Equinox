@@ -117,11 +117,6 @@ PcGamesView::PcGamesView(PcShelf& shelf) : shelf(shelf) {
         }
         return true;
     });
-    registerAction("app_list/terminate"_i18n, BUTTON_BACK, [this](View*) {
-        if (const auto link = this->shelf.current())
-            link->quitRunningApp();
-        return true;
-    });
     registerAction("hosts/options"_i18n, BUTTON_START, [this](View*) {
         openOptions();
         return true;
@@ -162,7 +157,6 @@ void PcGamesView::applyActions() {
                                        ? "app_list/unstar"_i18n
                                        : "app_list/star"_i18n);
     setActionAvailable(BUTTON_Y, app != nullptr);
-    setActionAvailable(BUTTON_BACK, link && link->getState() == HostState::RUNNING);
     setActionAvailable(BUTTON_START, app || (link && link->online()));
 }
 
@@ -178,6 +172,9 @@ void PcGamesView::openOptions() {
 #endif
     if (link->online())
         items.push_back({"app_list/reload_app_list"_i18n, [link] { link->refresh(); }});
+    // Quitting asks first (HostLink::quitRunningApp).
+    if (link->getState() == HostState::RUNNING)
+        items.push_back({"home/host_quit"_i18n, [link] { link->quitRunningApp(); }});
     OptionsSheet::open(app ? app->name : link->getHost().hostname, std::move(items));
 }
 
@@ -267,11 +264,11 @@ void PcGamesView::fill() {
 // MARK: - HostsView
 
 HostsView::HostsView(PcShelf& shelf) : shelf(shelf) {
-    registerAction("hosts/options"_i18n, BUTTON_X, [this](View*) {
+    registerAction("hosts/options"_i18n, BUTTON_START, [this](View*) {
         openOptions();
         return true;
     });
-    onMove = [this] { setActionAvailable(BUTTON_X, index() < this->shelf.all().size()); };
+    onMove = [this] { setActionAvailable(BUTTON_START, index() < this->shelf.all().size()); };
     fill();
 }
 
