@@ -460,7 +460,9 @@ void StreamingView::drawMetrics(NVGcontext* vg, float width) {
             metricsFpsTime = now;
         }
         MetricsHud::Values values;
-        values.pcFps = ds.current_host_fps;
+        // The decoder publishes its numbers only when frames come: none for
+        // 2 s means none sent.
+        values.pcFps = LiGetMillis() - ds.measurement_start_timestamp < 2500 ? ds.current_host_fps : 0;
         values.shownFps = metricsShownFps;
         values.latencyMs = estimatedLatencyMs();
         values.bitrateMbps = ds.current_bitrate_kbps / 1000.0f;
