@@ -117,6 +117,7 @@ void SwitchView::readNext(std::vector<uint64_t> ids, size_t from) {
 }
 
 void SwitchView::fill() {
+    setActionAvailable(BUTTON_NAV_RIGHT, state == State::Ready && !games.empty());
     if (state != State::Ready) {
         const bool failed = state == State::Failed;
         RoomItem item;
@@ -193,7 +194,7 @@ void SwitchView::open(const switchgames::Game& game) {
                 fill();
             }
             if (!here) {
-                showError("switch/missing_text"_i18n);
+                showAlert("switch/missing_text"_i18n);
                 return;
             }
             auto* confirm = new Dialog(brls::getStr("switch/open_message", game.title));
