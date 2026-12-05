@@ -4,6 +4,7 @@
 #include <chrono>
 #include <functional>
 #include "Settings.hpp"
+#include "ShownFrames.hpp"
 #include <mutex>
 #include <queue>
 
@@ -96,12 +97,7 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     void get(const std::function<void(AVFrame*)>& fn) {
         bool fresh = false;
         auto frame = m_frame_queue.pop(&fresh);
-        if (fresh) {
-            const auto now = std::chrono::steady_clock::now();
-            if (shownFrames++)
-                longestGap = std::max(longestGap, now - lastShown);
-            lastShown = now;
-        }
+        shownFrames.drawn(fresh, std::chrono::steady_clock::now());
 
         if (frame) {
             fn(frame);
@@ -140,20 +136,11 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     [[nodiscard]] size_t getFrameQueuePlayoutResyncStat() const { return m_frame_queue.getPlayoutResyncStat(); }
     [[nodiscard]] double getFrameQueueEstimatedSourceFps() const { return m_frame_queue.getEstimatedSourceFps(); }
 
-    // New frames put on screen, not redraws of the last one. UI thread.
-    [[nodiscard]] size_t getShownFrameStat() const { return shownFrames; }
-    // The longest wait between two new frames since the last call, counting
-    // the one still going on.
-    std::chrono::nanoseconds takeLongestGap() {
-        const auto gap = shownFrames ? std::max(longestGap, std::chrono::steady_clock::now() - lastShown)
-                                     : std::chrono::nanoseconds{0};
-        longestGap = {};
-        return gap;
-    }
+    // UI thread.
+    [[nodiscard]] size_t getShownFrameStat() const { return shownFrames.count; }
+    std::chrono::nanoseconds takeLongestGap() { return shownFrames.takeLongestGap(std::chrono::steady_clock::now()); }
 
   private:
     AVFrameQueue m_frame_queue;
-    size_t shownFrames = 0;
-    std::chrono::steady_clock::time_point lastShown{};
-    std::chrono::nanoseconds longestGap{0};
+    ShownFrames shownFrames;
 };
