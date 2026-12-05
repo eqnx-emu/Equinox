@@ -47,9 +47,14 @@ void launch(uint64_t id) {
 // The game card may have gone in or out since the list was read.
 void openSwitchGame(uint64_t id, const std::string& title, std::shared_ptr<bool> alive,
                     std::function<void(bool here)> asked) {
+    static bool asking = false; // pressed again before the console answered
+    if (asking)
+        return;
+    asking = true;
     brls::async([id, title, alive, asked] {
         const bool here = switchgames::isPlayable(id);
         brls::sync([id, title, alive, asked, here] {
+            asking = false;
             if (!*alive)
                 return;
             asked(here);
