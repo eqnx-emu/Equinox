@@ -9,6 +9,8 @@
 #include <cstring>
 #include <iomanip>
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 
 using namespace brls;
@@ -58,12 +60,29 @@ std::string settings_temp_path(const std::string& working_dir) {
     return settings_file_path(working_dir) + ".tmp";
 }
 
+// Settings screens save when they close, changed or not: the card is only
+// written when the text differs from the last one written.
 bool save_settings_file(json_t* root, const std::string& working_dir) {
+    static std::string written, writtenPath;
     const std::string path = settings_file_path(working_dir);
     const std::string temp = settings_temp_path(working_dir);
     std::error_code ec;
 
-    if (json_dump_file(root, temp.c_str(), JSON_INDENT(4)) != 0) {
+    char* dumped = json_dumps(root, JSON_INDENT(4));
+    if (!dumped) {
+        brls::Logger::error("Settings: could not serialize");
+        return false;
+    }
+    const std::string text = dumped;
+    free(dumped);
+    if (text == written && path == writtenPath && fs::exists(path, ec))
+        return true;
+
+    FILE* file = fopen(temp.c_str(), "wb");
+    bool saved = file && fwrite(text.data(), 1, text.size(), file) == text.size();
+    if (file)
+        saved = fclose(file) == 0 && saved;
+    if (!saved) {
         brls::Logger::error("Settings: could not write {}", temp);
         fs::remove(temp, ec);
         return false;
@@ -81,6 +100,8 @@ bool save_settings_file(json_t* root, const std::string& working_dir) {
                             ec.message());
         return false;
     }
+    written = text;
+    writtenPath = path;
     return true;
 }
 }
@@ -481,6 +502,8 @@ void Settings::load() {
 
             if (json_t* debug_mode = json_object_get(settings, "debug_mode"))
                 m_debug_mode = json_typeof(debug_mode) == JSON_TRUE;
+            if (json_t* hold = json_object_get(settings, "hold_late_frame"))
+                m_hold_late_frame = json_typeof(hold) != JSON_FALSE;
 
             if (json_t* library_view = json_object_get(settings, "library_view")) {
                 if (json_typeof(library_view) == JSON_INTEGER)
@@ -517,6 +540,10 @@ void Settings::load() {
             if (json_t* sgdb_key = json_object_get(settings, "steamgriddb_key")) {
                 if (json_typeof(sgdb_key) == JSON_STRING)
                     m_steamgriddb_key = json_string_value(sgdb_key);
+            }
+
+            if (json_t* clock_max = json_object_get(settings, "decoder_clock_max")) {
+                m_decoder_clock_max = json_typeof(clock_max) == JSON_TRUE;
             }
 
             if (json_t* show_metrics = json_object_get(settings, "show_metrics")) {
@@ -789,6 +816,7 @@ void Settings::save() {
             json_object_set_new(settings, "bitrate", json_integer(m_bitrate));
             json_object_set_new(settings, "single_profile", json_true());
             json_object_set_new(settings, "decoder_threads", json_integer(m_decoder_threads));
+            json_object_set_new(settings, "decoder_clock_max", m_decoder_clock_max ? json_true() : json_false());
             json_object_set_new(settings, "frames_queue_size", json_integer(m_frames_queue_size));
             json_object_set_new(settings, "enable_hdr", m_enable_hdr ? json_true() : json_false());
             json_object_set_new(settings, "enable_upscaling", upscaling() ? json_true() : json_false());
@@ -804,6 +832,7 @@ void Settings::save() {
             json_object_set_new(settings, "play_audio", m_play_audio ? json_true() : json_false());
             json_object_set_new(settings, "write_log", m_write_log ? json_true() : json_false());
             json_object_set_new(settings, "debug_mode", m_debug_mode ? json_true() : json_false());
+            json_object_set_new(settings, "hold_late_frame", m_hold_late_frame ? json_true() : json_false());
             json_object_set_new(settings, "library_view", json_integer(m_library_view));
             json_object_set_new(settings, "library_sort", json_integer(m_library_sort));
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());

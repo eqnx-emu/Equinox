@@ -18,6 +18,7 @@
 #include <random>
 
 #ifdef __SWITCH__
+#include <malloc.h>
 #include <switch.h>
 #endif
 
@@ -321,9 +322,12 @@ std::string DebugMode::sample(int64_t nowMs) {
             .num("recv_ms", s->recv_ms, 2)
             .num("dec_ms", s->dec_ms, 2)
             .num("queue_ms", s->queue_ms, 2)
+            .num("wait_ms_avg", s->wait_ms_avg, 2)
+            .num("wait_ms_p95", s->wait_ms_p95, 2)
             .num("render_ms", s->render_ms, 2)
             .num("total_ms", s->total_ms)
             .flag("poor", s->poor)
+            .flag("hold_late", s->hold_late)
             .whole("idr", (int64_t)grewBy(s->idr, before.idr));
         if (lastStream && s->poor != lastStream->poor)
             event(s->poor ? "poor_on" : "poor_off");
@@ -336,6 +340,7 @@ std::string DebugMode::sample(int64_t nowMs) {
     const uint64_t count = polls.polls, pollUs = polls.interval_us, workUs = polls.work_us;
     if (const uint64_t newPolls = grewBy(count, lastPolls); newPolls && s) {
         line.num("poll_ms", grewBy(pollUs, lastPollUs) / 1000.0 / newPolls, 2)
+            .num("poll_max_ms", polls.max_interval_us.exchange(0) / 1000.0, 2)
             .num("send_ms", grewBy(workUs, lastWorkUs) / 1000.0 / newPolls, 3);
     }
     lastPolls = count;
@@ -371,10 +376,14 @@ std::string DebugMode::sample(int64_t nowMs) {
         svcSetThreadCoreMask(CUR_THREAD_HANDLE, ownCore, (u32)ownMask);
     line.list("cpu", cpu);
 
-    u64 used = 0, total = 0;
-    if (R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
-        R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
-        line.whole("mem_used_mb", (int64_t)(used >> 20)).whole("mem_total_mb", (int64_t)(total >> 20));
+    // The process counts the whole heap newlib reserves at start, so it never
+    // moves: malloc says what is in use and how much of the heap it took.
+    const struct mallinfo heap = mallinfo();
+    line.whole("mem_used_mb", (int64_t)((size_t)heap.uordblks >> 20))
+        .whole("mem_heap_mb", (int64_t)((size_t)heap.arena >> 20));
+    u64 total = 0;
+    if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
+        line.whole("mem_total_mb", (int64_t)(total >> 20));
 
     line.num("cpu_mhz", console.mhz(console.cpu), 0)
         .num("gpu_mhz", console.mhz(console.gpu), 0)
@@ -416,7 +425,7 @@ std::string DebugMode::sample(int64_t nowMs) {
 
 void DebugMode::sampleLoop() {
 #ifdef __SWITCH__
-    // Below the UI (0x2C), the input poll (0x2B) and the decoder.
+    // Below the UI (0x20), the stream threads (0x1F) and the input poll (0x1E).
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
     console.start();
 #endif
@@ -483,7 +492,9 @@ void DebugMode::sampleLoop() {
 // PC that is away only slows this one down.
 void DebugMode::sendLoop() {
 #ifdef __SWITCH__
-    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3C);
+    // The lowest hbloader allows. 0x3C was refused, so this thread kept the
+    // UI's 0x20 from its creator (start()); the upload can wait.
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
 #endif
     for (;;) {
         std::vector<Outgoing> work;

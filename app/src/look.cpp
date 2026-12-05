@@ -10,10 +10,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -51,6 +53,13 @@ constexpr Palette kPalettes[] = {
     {"home", 0xf4f0e6, 0xe6e0d0, 0xd9d1bd, 0x1d1a14},
     {"downloads", 0x1cb0cc, 0x38bdd6, 0x1192ab, 0x00212a},
     {"settings", 0xb9a5f3, 0xc7b7f7, 0x9d87e2, 0x1b0e44},
+};
+
+// White text with its coverage as alpha; left and top are from the pen.
+struct Bitmap {
+    int w = 0, h = 0;
+    float left = 0, top = 0;
+    std::vector<uint8_t> rgba;
 };
 
 // The names on the walls are up to 800 px tall, too big for the glyph atlas:
@@ -113,6 +122,54 @@ class WallLetters {
         }
     }
 
+    // The text at `size` pixels, for an image. Safe off the UI thread.
+    Bitmap raster(const std::string& text, float size) const {
+        Bitmap out;
+        if (!ready)
+            return out;
+        const std::vector<int> s = letters(text);
+        const float k = stbtt_ScaleForMappingEmToPixels(&font, size);
+        struct Glyph {
+            int c, x0, y0, x1, y1;
+            float shift;
+        };
+        std::vector<Glyph> glyphs;
+        int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
+        float pen = 0;
+        for (size_t i = 0; i < s.size(); i++) {
+            const int at = (int)std::floor(pen);
+            Glyph g{s[i], 0, 0, 0, 0, pen - at};
+            stbtt_GetCodepointBitmapBoxSubpixel(&font, s[i], k, k, g.shift, 0, &g.x0, &g.y0, &g.x1, &g.y1);
+            g.x0 += at;
+            g.x1 += at;
+            if (g.x1 > g.x0 && g.y1 > g.y0) {
+                glyphs.push_back(g);
+                left = std::min(left, g.x0), top = std::min(top, g.y0);
+                right = std::max(right, g.x1), bottom = std::max(bottom, g.y1);
+            }
+            pen += advance(s, i) * k;
+        }
+        if (glyphs.empty())
+            return out;
+        out.w = right - left, out.h = bottom - top;
+        out.left = (float)left, out.top = (float)top;
+        std::vector<uint8_t> alpha((size_t)out.w * out.h), glyph;
+        for (const Glyph& g : glyphs) {
+            const int w = g.x1 - g.x0, h = g.y1 - g.y0;
+            glyph.assign((size_t)w * h, 0);
+            stbtt_MakeCodepointBitmapSubpixel(&font, glyph.data(), w, h, w, k, k, g.shift, 0, g.c);
+            for (int row = 0; row < h; row++)
+                for (int col = 0; col < w; col++) {
+                    uint8_t& to = alpha[(size_t)(g.y0 - top + row) * out.w + (g.x0 - left + col)];
+                    to = std::max(to, glyph[(size_t)row * w + col]);
+                }
+        }
+        out.rgba.resize(alpha.size() * 4, 255);
+        for (size_t i = 0; i < alpha.size(); i++)
+            out.rgba[i * 4 + 3] = alpha[i];
+        return out;
+    }
+
   private:
     std::vector<uint8_t> file;
     stbtt_fontinfo font{};
@@ -154,6 +211,82 @@ const WallLetters& wallLetters() {
     return letters;
 }
 
+// Filling the outlines of a wall name costs every frame, over the stream too
+// in the in-game menu. Each name is drawn once into an image, off the UI
+// thread, and the image is tinted; until it is ready the outlines are filled.
+class WallImages {
+  public:
+    // False when the image is not ready: fill the outlines instead.
+    bool draw(NVGcontext* vg, const std::string& text, float x, float y, float size, NVGcolor color) {
+        const float scale = std::max(1.0f, Application::windowScale);
+        const Key key{text, (int)std::lround(size * scale)};
+        Entry& entry = entries[key];
+        entry.used = ++clock;
+        if (!entry.started) {
+            entry.started = true;
+            brls::async([this, key] {
+                auto bitmap = std::make_shared<Bitmap>(wallLetters().raster(key.first, (float)key.second));
+                brls::sync([this, key, bitmap] {
+                    if (const auto found = entries.find(key); found != entries.end())
+                        found->second.bitmap = bitmap;
+                });
+            });
+        }
+        if (!entry.image && entry.bitmap && !entry.bitmap->rgba.empty()) {
+            entry.image = nvgCreateImageRGBA(vg, entry.bitmap->w, entry.bitmap->h, 0, entry.bitmap->rgba.data());
+            entry.bitmap->rgba = {};
+            evict(vg);
+        }
+        if (!entry.image)
+            return false;
+        const Bitmap& b = *entry.bitmap;
+        const float left = x + b.left / scale, top = y + b.top / scale, w = b.w / scale, h = b.h / scale;
+        NVGpaint paint = nvgImagePattern(vg, left, top, w, h, 0, entry.image, 1);
+        paint.innerColor = paint.outerColor = color;
+        nvgBeginPath(vg);
+        nvgRect(vg, left, top, w, h);
+        nvgFillPaint(vg, paint);
+        nvgFill(vg);
+        return true;
+    }
+
+  private:
+    // A room change draws two or three walls at once. Images drawn in the
+    // last kRecent draws stay: nvgDeleteImage frees a texture at once, and
+    // this frame may still use it.
+    static constexpr size_t kKept = 3;
+    static constexpr uint64_t kRecent = 8;
+    using Key = std::pair<std::string, int>;
+    struct Entry {
+        bool started = false;
+        std::shared_ptr<Bitmap> bitmap;
+        int image = 0;
+        uint64_t used = 0;
+    };
+    std::map<Key, Entry> entries;
+    uint64_t clock = 0;
+
+    void evict(NVGcontext* vg) {
+        while (std::count_if(entries.begin(), entries.end(), [](const auto& e) { return e.second.image != 0; }) >
+               (long)kKept) {
+            auto oldest = entries.end();
+            for (auto it = entries.begin(); it != entries.end(); ++it)
+                if (it->second.image && clock - it->second.used >= kRecent &&
+                    (oldest == entries.end() || it->second.used < oldest->second.used))
+                    oldest = it;
+            if (oldest == entries.end())
+                return;
+            nvgDeleteImage(vg, oldest->second.image);
+            entries.erase(oldest);
+        }
+    }
+};
+
+WallImages& wallImages() {
+    static WallImages images;
+    return images;
+}
+
 // "Configurações" in capitals.
 std::string capitals(std::string s) {
     for (size_t i = 0; i < s.size(); i++) {
@@ -188,6 +321,11 @@ void enter(const std::string& id) {
     room = id;
     const Colors c = colorsOf(id);
     const NVGcolor muted = fade(c.ink, 0.78f), faint = fade(c.ink, 0.5f), line = fade(c.ink, 0.22f);
+    // Text at 4.5:1 or more on every wall: secondary text in solid ink, and
+    // under white ink the focus darkens the wall (the lighter letters colour
+    // left it at 4:1 in the PC and PS1 rooms).
+    const bool whiteInk = c.ink.r + c.ink.g + c.ink.b > 1.5f;
+    const NVGcolor focus = whiteInk ? nvgRGBf(c.wall.r * 0.75f, c.wall.g * 0.75f, c.wall.b * 0.75f) : c.letters;
     const std::pair<const char*, NVGcolor> values[] = {
         {"brls/background", c.wall},
         {"brls/text", c.ink},
@@ -195,7 +333,7 @@ void enter(const std::string& id) {
         {"brls/backdrop", nvgRGBA(8, 7, 14, 200)},
         {"brls/accent", c.ink},
         {"brls/click_pulse", fade(c.ink, 0.15f)},
-        {"brls/highlight/background", c.letters},
+        {"brls/highlight/background", focus},
         {"brls/highlight/color1", c.ink},
         {"brls/highlight/color2", c.ink},
         {"brls/applet_frame/separator", nvgRGBA(0, 0, 0, 0)},
@@ -204,7 +342,7 @@ void enter(const std::string& id) {
         {"brls/sidebar/separator", line},
         {"brls/header/border", line},
         {"brls/header/rectangle", c.ink},
-        {"brls/header/subtitle", muted},
+        {"brls/header/subtitle", c.ink},
         {"brls/button/primary_enabled_background", c.ink},
         {"brls/button/primary_disabled_background", faint},
         {"brls/button/primary_enabled_text", c.wall},
@@ -397,8 +535,11 @@ void drawRoom(NVGcontext* vg, const std::string& id, float x, float y, float shi
         const float size = std::min(820.0f, 115000 / at100);
         nvgSave(vg);
         nvgIntersectScissor(vg, x, y, kWidth, kFloor);
-        nvgFillColor(vg, c.letters);
-        wallLetters().fill(vg, name, x + kWidth / 2 - at100 * size / 200 + shift, y + 330 + size * 0.36f, size);
+        const float left = x + kWidth / 2 - at100 * size / 200 + shift, base = y + 330 + size * 0.36f;
+        if (!wallImages().draw(vg, name, left, base, size, c.letters)) {
+            nvgFillColor(vg, c.letters);
+            wallLetters().fill(vg, name, left, base, size);
+        }
         nvgRestore(vg);
     }
     rect(vg, x, y + kFloor, kWidth + 1, kHeight - kFloor, c.floor);

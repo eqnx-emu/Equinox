@@ -26,7 +26,10 @@ struct DebugStreamState {
     std::optional<uint32_t> rtt_ms, rtt_var_ms;
     float host_ms = 0, host_ms_max = 0;
     float recv_ms = 0, dec_ms = 0, queue_ms = 0, render_ms = 0, total_ms = 0;
+    // From the decoder to the screen, frames shown since the last sample.
+    std::optional<float> wait_ms_avg, wait_ms_p95;
     bool poor = false;
+    std::optional<bool> hold_late;  // lowest latency only
 };
 
 // Debug mode (Settings > Debug): a sample a second on a low-priority thread,

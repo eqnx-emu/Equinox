@@ -50,7 +50,6 @@
         "no_ip": "IPアドレスを取得できません"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "エラー",
         "host_not_found": "Host PC not found...",
         "ip_not_obtained": "Can't obtain IP address...",
@@ -214,6 +213,7 @@
         }
     },
     "streaming": {
+        "metrics_loss": "パケットロス",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",

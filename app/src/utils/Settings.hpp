@@ -282,6 +282,9 @@ class Settings : public Singleton<Settings> {
 
     void set_decoder_threads(int decoder_threads) { m_decoder_threads = decoder_threads; }
     [[nodiscard]] int decoder_threads() const { return m_decoder_threads; }
+    // The Switch's video decoder always at its highest clock (DecoderClock).
+    void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
+    [[nodiscard]] bool decoder_clock_max() const { return m_decoder_clock_max; }
 
     void set_frames_queue_size(int frames_queue_size) { m_frames_queue_size = frames_queue_size; }
     [[nodiscard]] int frames_queue_size() const { return m_frames_queue_size; }
@@ -300,6 +303,11 @@ class Settings : public Singleton<Settings> {
 
     void set_debug_mode(bool on) { m_debug_mode = on; }
     [[nodiscard]] bool debug_mode() const { return m_debug_mode; }
+
+    // Lowest latency pacing: show a late frame instead of dropping it, for at
+    // most a few draws. Only offered in debug mode, to compare the two.
+    void set_hold_late_frame(bool on) { m_hold_late_frame = on; }
+    [[nodiscard]] bool hold_late_frame() const { return m_hold_late_frame; }
 
     // Compact FPS / latency / bitrate / loss readout over the stream.
     void set_show_metrics(bool show) { m_show_metrics = show; }
@@ -424,12 +432,14 @@ class Settings : public Singleton<Settings> {
     int m_rcas_strength = 20;
     bool m_click_by_tap = false;
     int m_decoder_threads = 4;
+    bool m_decoder_clock_max = false;
     int m_frames_queue_size = 1;
     bool m_sops = false;
     VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;
     bool m_play_audio = false;
     bool m_write_log = false;
     bool m_debug_mode = false;
+    bool m_hold_late_frame = true;
     bool m_show_metrics = false;
     int m_metrics_mask = 15;
     int m_metrics_position = 2; // top right

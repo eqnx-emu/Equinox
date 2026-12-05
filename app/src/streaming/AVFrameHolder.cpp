@@ -17,6 +17,8 @@ constexpr auto kArrivalRateResetGap = std::chrono::milliseconds(500);
 constexpr double kArrivalRateSmoothing = 0.35;
 constexpr double kOccupancyCorrectionPerFrame = 0.01;
 constexpr double kMaximumOccupancyCorrection = 0.08;
+// Lowest latency: how many draws in a row the screen may stay a frame behind.
+constexpr size_t kLateHoldDraws = 4;
 
 void freeFrameQueue(std::queue<AVFrame*>& frames) {
     for (; !frames.empty(); frames.pop()) {
@@ -70,15 +72,15 @@ bool AVFrameQueue::push(AVFrame* item) {
     }
 
     queue.push(queuedFrame);
-    recordArrivalLocked(std::chrono::steady_clock::now());
+    arrivals.push(std::chrono::steady_clock::now());
+    recordArrivalLocked(arrivals.back());
     pushesSincePop++;
     maxPushBurstStat = std::max(maxPushBurstStat, pushesSincePop);
 
     if (queue.size() > limit) {
         const size_t keepFrames = targetBufferedFrames + 1;
         while (queue.size() > keepFrames) {
-            AVFrame* droppedFrame = queue.front();
-            queue.pop();
+            AVFrame* droppedFrame = takeFrontLocked();
             recycleFrame(freeQueue, droppedFrame);
             framesDroppedStat++;
             overflowDropStat++;
@@ -95,7 +97,8 @@ bool AVFrameQueue::pushTransferred(AVFrame* item) {
     return pushTransferredLocked(item);
 }
 
-AVFrame* AVFrameQueue::pop(bool* consumed) {
+AVFrame* AVFrameQueue::pop(bool* consumed,
+                           std::chrono::steady_clock::time_point* arrived) {
     std::lock_guard<std::mutex> lock(m_mutex);
 
     pushesSincePop = 0;
@@ -138,19 +141,33 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
                 fakeFrameUsedStat++;
                 emptyQueueStat++;
             }
+            behindDraws = 0;
             return bufferFrame;
         }
 
+        // Two frames by one draw are mostly a late one and the next on
+        // time, when the host's frames land near the vsync: dropping the
+        // late one also left the draw before it without a frame. With
+        // holdLate the older is shown, and the next late frame catches up;
+        // after kLateHoldDraws draws still behind, the rest is skipped. More
+        // than one extra frame, or a stream faster than the screen, is a
+        // backlog: skipped at once.
+        const bool oneLate = holdLate && queue.size() == 2 && streamFps <= 60;
+        behindDraws = oneLate ? behindDraws + 1 : 0;
+        const bool skip = !oneLate || behindDraws > kLateHoldDraws;
+        if (skip)
+            behindDraws = 0;
+
         recycleFrame(freeQueue, bufferFrame);
-        while (queue.size() > 1) {
-            AVFrame* stale = queue.front();
-            queue.pop();
+        while (skip && queue.size() > 1) {
+            AVFrame* stale = takeFrontLocked();
             recycleFrame(freeQueue, stale);
             framesDroppedStat++;
             pacingSkipStat++;
         }
-        bufferFrame = queue.front();
-        queue.pop();
+        if (arrived)
+            *arrived = arrivals.front();
+        bufferFrame = takeFrontLocked();
 
         if (consumed) {
             *consumed = true;
@@ -246,8 +263,9 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
 
     recycleFrame(freeQueue, bufferFrame);
     for (size_t i = 0; i < consumeCount; i++) {
-        AVFrame* item = queue.front();
-        queue.pop();
+        if (arrived)
+            *arrived = arrivals.front();
+        AVFrame* item = takeFrontLocked();
 
         if (i + 1 < consumeCount) {
             recycleFrame(freeQueue, item);
@@ -274,6 +292,12 @@ AVFrame* AVFrameQueue::acquireWriteFrame() {
 void AVFrameQueue::recycleWriteFrame(AVFrame*& frame) {
     std::lock_guard<std::mutex> lock(m_mutex);
     recycleFrame(freeQueue, frame);
+}
+
+void AVFrameQueue::setHoldLate(bool hold) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    holdLate = hold;
+    behindDraws = 0;
 }
 
 void AVFrameQueue::configure(size_t queueLimit, int configuredStreamFps,
@@ -386,15 +410,15 @@ bool AVFrameQueue::pushTransferredLocked(AVFrame* item) {
     }
 
     queue.push(item);
-    recordArrivalLocked(std::chrono::steady_clock::now());
+    arrivals.push(std::chrono::steady_clock::now());
+    recordArrivalLocked(arrivals.back());
     pushesSincePop++;
     maxPushBurstStat = std::max(maxPushBurstStat, pushesSincePop);
 
     if (queue.size() > limit) {
         const size_t keepFrames = targetBufferedFrames + 1;
         while (queue.size() > keepFrames) {
-            AVFrame* droppedFrame = queue.front();
-            queue.pop();
+            AVFrame* droppedFrame = takeFrontLocked();
             recycleFrame(freeQueue, droppedFrame);
             framesDroppedStat++;
             overflowDropStat++;
@@ -468,11 +492,17 @@ void AVFrameQueue::resetArrivalRateEstimatorLocked() {
     adaptiveFrameInterval = std::chrono::nanoseconds::zero();
 }
 
+AVFrame* AVFrameQueue::takeFrontLocked() {
+    AVFrame* frame = queue.front();
+    queue.pop();
+    arrivals.pop();
+    return frame;
+}
+
 void AVFrameQueue::trimToPlayoutWindowLocked() {
     const size_t keepFrames = targetBufferedFrames + 1;
     while (queue.size() > keepFrames) {
-        AVFrame* droppedFrame = queue.front();
-        queue.pop();
+        AVFrame* droppedFrame = takeFrontLocked();
         recycleFrame(freeQueue, droppedFrame);
         framesDroppedStat++;
         pacingSkipStat++;
@@ -511,4 +541,6 @@ void AVFrameQueue::cleanup() {
     freeFrameQueue(freeQueue);
     queue = {};
     freeQueue = {};
+    arrivals = {};
+    behindDraws = 0;
 }

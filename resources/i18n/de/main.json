@@ -50,7 +50,6 @@
         "no_ip": "IP Adresse kann nicht abgerufen werden"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "Fehler",
         "host_not_found": "Host nicht gefunden...",
         "ip_not_obtained": "IP Adresse kann nicht abgerufen werden...",
@@ -214,6 +213,7 @@
         }
     },
     "streaming": {
+        "metrics_loss": "Paketverlust",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",

@@ -50,7 +50,6 @@
         "no_ip": "無法獲取IP位址"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "錯誤",
         "host_not_found": "沒有找到主機……",
         "ip_not_obtained": "無法獲取IP位址……",
@@ -214,6 +213,7 @@
         }
     },
     "streaming": {
+        "metrics_loss": "丟包",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",

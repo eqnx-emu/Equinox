@@ -102,8 +102,10 @@ int main(int argc, char* argv[]) {
     // Keep the UI loop away from the hottest streaming worker core.
     preferSwitchCore(0);
 
-    // Keep the main thread above others so that the program stays responsive
-    // when doing software decoding
+    // Keep the main thread above the workers so that the program stays
+    // responsive when doing software decoding. Only the stream threads (0x1F,
+    // moonlight-common-c) and the input poll (0x1E, InputManager.cpp) go above
+    // it, so that a busy UI frame cannot delay them.
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x20);
 
     // auto at = appletGetAppletType();

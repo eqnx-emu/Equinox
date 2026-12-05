@@ -20,12 +20,14 @@ class AddHostTab : public RoomMenu {
     AddHostTab();
     ~AddHostTab() override;
 
+    // Connects to the PC and pairs it with a new PIN, unless it is paired.
+    static void connectHost(const Host& host);
+
   private:
     void fill();
     void findHost();
     void stopSearchHost();
     void askAddress();
-    void connectHost(const Host& host);
 
     std::vector<Host> found;
     std::string typed;

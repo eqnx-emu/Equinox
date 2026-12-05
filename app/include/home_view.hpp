@@ -25,6 +25,9 @@ class SwitchView;
 namespace emu {
 struct Console;
 }
+namespace Emulators {
+struct Disk;
+}
 
 class HomeView : public brls::Box {
   public:
@@ -48,7 +51,7 @@ class HomeView : public brls::Box {
     static void hostsChanged();
     static void streamEnded();
     // A PC was paired from the add PC screen: back to its games.
-    static void hostAdded();
+    static void hostAdded(const Host& host);
 
   private:
     inline static HomeView* instance = nullptr;
@@ -107,7 +110,9 @@ class HomeView : public brls::Box {
     void openConsole(const emu::Console& console, bool animate);
     brls::View* makeFavorites();
     brls::View* makeEmulators();
+    // Reads the emulators off the UI thread, then fills the room.
     void fillEmulators();
+    void fillEmulators(const std::vector<Emulators::Disk>& disks);
 
     // selectRom: file name of the game to land on.
     brls::View* makeConsole(const emu::Console& console, const std::string& selectRom = "");

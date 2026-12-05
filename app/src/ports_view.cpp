@@ -73,7 +73,7 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
         if (event.state == emu::DlState::Done && event.result == emu::DlResult::Done)
             readRecord(id);
     });
-    registerAction("hosts/options"_i18n, BUTTON_X, [this](View*) {
+    registerAction("hosts/options"_i18n, BUTTON_START, [this](View*) {
         openOptions();
         return true;
     });
@@ -89,7 +89,7 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
     };
     registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
     registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
-    onMove = [this] { setActionAvailable(BUTTON_X, changeable(selected()) || playable(selected())); };
+    onMove = [this] { setActionAvailable(BUTTON_START, changeable(selected()) || playable(selected())); };
     onSettled = [this] { loadImage(); };
     refresher.now();
     loadCatalog();

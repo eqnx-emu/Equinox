@@ -45,7 +45,7 @@ include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
 set(VERSION_MINOR "18")
-set(VERSION_ALTER "0")
+set(VERSION_ALTER "1")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
 set(PROJECT_AUTHOR "luizfbalves")
@@ -140,12 +140,16 @@ if (PLATFORM_SWITCH)
             ${PROJECT_RESOURCES}/font/onest_semibold.ttf
             ${PROJECT_RESOURCES}/font/onest_OFL.txt
             ${CMAKE_BINARY_DIR}/resources/font/
+        COMMAND ${CMAKE_COMMAND} -DI18N_DIR=${CMAKE_BINARY_DIR}/resources/i18n
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FillTranslations.cmake
         COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${PROJECT_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources
     )
     list(APPEND APP_PLATFORM_LIB dav1d z)
 else ()
     add_custom_target(${PROJECT_NAME}.data
             COMMAND "${CMAKE_COMMAND}" -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_CURRENT_BINARY_DIR}/resources
+            COMMAND "${CMAKE_COMMAND}" -DI18N_DIR=${CMAKE_CURRENT_BINARY_DIR}/resources/i18n
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FillTranslations.cmake
     )
     add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}.data)
 endif ()

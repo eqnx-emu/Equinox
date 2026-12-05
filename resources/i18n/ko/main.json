@@ -50,7 +50,6 @@
         "no_ip": "IP 주소를 얻을 수 없음"
     },
     "error": {
-        "applet_not_supported": "애플릿 모드는 지원되지 않습니다.\n\n제목 리디렉션을 사용하여 이 앱을 실행하세요. (기본적으로 를 누르고 게임을 시작함)",
         "dialog_header": "오류",
         "host_not_found": "호스트 PC를 찾을 수 없음...",
         "ip_not_obtained": "IP 주소를 얻을 수 없음...",
@@ -214,6 +213,7 @@
         }
     },
     "streaming": {
+        "metrics_loss": "패킷 손실",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",

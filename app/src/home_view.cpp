@@ -425,20 +425,43 @@ void HomeView::fillEmulators() {
 #if defined(EQX_EMU_UI)
     if (!emulators)
         return;
+    // Only the latest read fills the room, in any HomeView.
+    static uint64_t emulatorsRead = 0;
+    const uint64_t read = ++emulatorsRead;
+    brls::async([read] {
+        std::vector<Emulators::Disk> disks;
+        for (const emu::Console& console : emu::consoles())
+            disks.push_back(Emulators::readDisk(console));
+        brls::sync([read, disks] {
+            if (instance && emulatorsRead == read)
+                instance->fillEmulators(disks);
+        });
+    });
+#endif
+}
+
+void HomeView::fillEmulators(const std::vector<Emulators::Disk>& disks) {
+#if defined(EQX_EMU_UI)
+    if (!emulators)
+        return;
     std::vector<RoomItem> rows;
-    for (const emu::Console& console : emu::consoles()) {
+    const auto& all = emu::consoles();
+    for (size_t i = 0; i < all.size() && i < disks.size(); i++) {
+        const emu::Console& console = all[i];
+        const Emulators::Disk& disk = disks[i];
         const emu::Console* target = &console;
         const emu::ConsolePaths paths = emu::pathsFor(console);
-        const bool installed = Emulators::installed(console);
-        const int count = installed ? emu::readRomCount(paths) : -1;
-        const std::string notice = Emulators::notice(console);
+        const bool installed = Emulators::installed(console, disk);
+        const int count = installed ? disk.roms : -1;
+        const std::string notice = Emulators::notice(console, disk);
+        const std::string line = emuRunnerLine(console, disk.record);
         const std::string state = !installed        ? "emu/not_installed"_i18n
                                   : !notice.empty() ? notice
-                                  : count < 0       ? emuRunnerLine(console)
+                                  : count < 0       ? line
                                   : count == 1      ? "hosts/games_one"_i18n
                                                     : brls::getStr("hosts/games_count", count);
         rows.push_back({console.slug, {console.name, "", state, false, true}, "home/open"_i18n,
-                        [this, target] { openConsole(*target, true); }, nullptr, [target, paths, installed, count] {
+                        [this, target] { openConsole(*target, true); }, nullptr, [target, paths, installed, count, line] {
                             RoomInfo info;
                             const std::string photo = BRLS_RESOURCES + ("img/consoles/" + target->slug) + ".png";
                             info.cutOut = std::ifstream(photo).good();
@@ -448,24 +471,27 @@ void HomeView::fillEmulators() {
                                 info.big = std::to_string(count);
                             else
                                 info.placeholder = target->name;
-                            info.facts = installed ? emuRunnerLine(*target) : "emu/not_installed"_i18n;
+                            info.facts = installed ? line : "emu/not_installed"_i18n;
                             info.text = brls::getStr("emu/roms_folder", paths.roms);
                             return info;
                         }});
     }
-    const auto& all = emu::consoles();
-    if (std::any_of(all.begin(), all.end(), Emulators::installed)) {
+    bool any = false;
+    for (size_t i = 0; i < all.size() && i < disks.size(); i++)
+        any = any || Emulators::installed(all[i], disks[i]);
+    if (any) {
         RoomItem item;
         item.key = "update";
-        item.row = {"emu/update_all"_i18n, "", Emulators::updateAllState(), false, true};
+        item.row = {"emu/update_all"_i18n, "", Emulators::updateAllState(disks), false, true};
         item.pick = [] { Emulators::updateAll(); };
-        item.info = [] {
+        item.info = [disks] {
             RoomInfo info;
-            for (const emu::Console& console : emu::consoles()) {
-                if (!Emulators::installed(console))
+            const auto& all = emu::consoles();
+            for (size_t i = 0; i < all.size() && i < disks.size(); i++) {
+                if (!Emulators::installed(all[i], disks[i]))
                     continue;
-                const std::string notice = Emulators::notice(console);
-                info.text += emuRunnerLine(console) + (notice.empty() ? "" : "  ·  " + notice) + "\n";
+                const std::string notice = Emulators::notice(all[i], disks[i]);
+                info.text += emuRunnerLine(all[i], disks[i].record) + (notice.empty() ? "" : "  ·  " + notice) + "\n";
             }
             return info;
         };
@@ -615,14 +641,16 @@ void HomeView::streamEnded() {
     instance->pcs.refresh();
 }
 
-void HomeView::hostAdded() {
+void HomeView::hostAdded(const Host& host) {
     if (!instance)
         return;
-    const auto show = [] {
+    const auto show = [host] {
         if (!instance)
             return;
         instance->pcs.rebuild();
-        instance->pcs.choose(Settings::instance().hosts().size() - 1);
+        const auto& hosts = Settings::instance().hosts();
+        const auto at = std::find_if(hosts.begin(), hosts.end(), [&](const Host& saved) { return hosts_match(saved, host); });
+        instance->pcs.choose(at == hosts.end() ? hosts.size() - 1 : at - hosts.begin());
         instance->go(instance->main, instance->main.find("pc"), true);
     };
     if (instance->presenting && instance->frame)
