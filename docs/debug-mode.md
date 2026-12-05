@@ -24,7 +24,10 @@ Stream (null without a stream):
 `queue_drop` (frames dropped by the frame queue), `kbps_ask` (the bitrate the PC encodes at: the chosen
 one, or what the network allows when the PC adjusts it), `kbps_real`, `w`, `h`, `fps`, `codec`,
 `loss_pct`, `rtt_ms`, `rtt_var_ms`, `host_ms` (average frameHostProcessingLatency), `host_ms_max`,
-`recv_ms`, `dec_ms`, `queue_ms`, `render_ms`, `total_ms` (estimated end-to-end), `poor` (bool),
+`recv_ms`, `dec_ms`, `queue_ms` (frames in the queue after the draw × a frame time), `render_ms`,
+`total_ms` (estimated end-to-end), `wait_ms_avg` and `wait_ms_p95` (from the decoder to the screen, for
+the frames shown this second), `hold_late` (Lowest latency only: a late frame is shown instead of
+dropped, up to 4 draws behind; switched in the in-game menu in debug mode), `poor` (bool),
 `idr` (keyframe requests this second), `dec_mhz`.
 
 Controller: `poll_ms` (real interval between polls, average), `poll_max_ms` (longest interval

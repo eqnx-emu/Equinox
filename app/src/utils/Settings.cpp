@@ -502,6 +502,8 @@ void Settings::load() {
 
             if (json_t* debug_mode = json_object_get(settings, "debug_mode"))
                 m_debug_mode = json_typeof(debug_mode) == JSON_TRUE;
+            if (json_t* hold = json_object_get(settings, "hold_late_frame"))
+                m_hold_late_frame = json_typeof(hold) != JSON_FALSE;
 
             if (json_t* library_view = json_object_get(settings, "library_view")) {
                 if (json_typeof(library_view) == JSON_INTEGER)
@@ -830,6 +832,7 @@ void Settings::save() {
             json_object_set_new(settings, "play_audio", m_play_audio ? json_true() : json_false());
             json_object_set_new(settings, "write_log", m_write_log ? json_true() : json_false());
             json_object_set_new(settings, "debug_mode", m_debug_mode ? json_true() : json_false());
+            json_object_set_new(settings, "hold_late_frame", m_hold_late_frame ? json_true() : json_false());
             json_object_set_new(settings, "library_view", json_integer(m_library_view));
             json_object_set_new(settings, "library_sort", json_integer(m_library_sort));
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());
