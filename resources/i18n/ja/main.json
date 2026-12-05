@@ -127,7 +127,6 @@
             "sign_out_info": "このコンソールの Tailscale キーを SD カードから削除します。外出先で再びプレイするには、もう一度サインインしてください。コンソールは Tailscale の管理画面に残ります。そこで削除してください。",
             "sign_out_confirm": "このコンソールで Tailscale からサインアウトしますか?キーは SD カードから削除されます。"
         },
-        "audio_backend": "Audio driver",
         "av1": "AV1 (実験的)",
         "buttons": {
             "home": "Home",
@@ -140,7 +139,6 @@
             "title": "Dead zones"
         },
         "debug": "デバッグ",
-        "debugging_view": "デバッグビューを表示する",
         "debug_mode": "デバッグモード",
         "debug_mark": "この瞬間をマーク",
         "debug_marked": "デバッグログにマークしました",

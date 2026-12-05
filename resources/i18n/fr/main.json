@@ -127,7 +127,6 @@
             "sign_out_info": "Supprime de la carte SD la clé Tailscale de cette console. Pour rejouer hors de chez vous, reconnectez-vous. La console reste listée dans la console d'administration Tailscale : supprimez-la là-bas.",
             "sign_out_confirm": "Se déconnecter de Tailscale sur cette console ? La clé est supprimée de la carte SD."
         },
-        "audio_backend": "Driver audio",
         "av1": "AV1 (Expérimental)",
         "buttons": {
             "home": "Home",
@@ -140,7 +139,6 @@
             "title": "Dead zones"
         },
         "debug": "Debug",
-        "debugging_view": "Afficher la vue Debug",
         "debug_mode": "Mode débogage",
         "debug_mark": "Marquer ce moment",
         "debug_marked": "Moment marqué dans le journal de débogage",

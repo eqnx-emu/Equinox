@@ -127,7 +127,6 @@
             "sign_out_info": "Borra de la tarjeta SD la clave de Tailscale de esta consola. Para volver a jugar fuera de casa, inicia sesión de nuevo. La consola sigue en la lista del panel de Tailscale: quítala allí.",
             "sign_out_confirm": "¿Cerrar sesión de Tailscale en esta consola? La clave se borra de la tarjeta SD."
         },
-        "audio_backend": "Audio driver",
         "av1": "AV1 (Experimental)",
         "buttons": {
             "home": "Home",
@@ -140,7 +139,6 @@
             "title": "Dead zones"
         },
         "debug": "Debug",
-        "debugging_view": "Mostrar la vista de debug",
         "debug_mode": "Modo de depuración",
         "debug_mark": "Marcar este momento",
         "debug_marked": "Momento marcado en el registro de depuración",

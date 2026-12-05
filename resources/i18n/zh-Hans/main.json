@@ -127,7 +127,6 @@
             "sign_out_info": "从 SD 卡删除本机的 Tailscale 密钥。要再次在外游玩，请重新登录。本机仍会列在 Tailscale 管理后台中，请在那里删除。",
             "sign_out_confirm": "要在本机退出 Tailscale 吗？密钥将从 SD 卡删除。"
         },
-        "audio_backend": "音频驱动",
         "av1": "AV1 (实验性)",
         "buttons": {
             "home": "Home",
@@ -140,7 +139,6 @@
             "title": "Dead zones"
         },
         "debug": "调试",
-        "debugging_view": "显示调试画面",
         "debug_mode": "调试模式",
         "debug_mark": "标记此刻",
         "debug_marked": "已在调试日志中标记",

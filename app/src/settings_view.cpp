@@ -399,16 +399,7 @@ void SettingsView::image() {
 void SettingsView::audio() {
     Settings& s = Settings::instance();
     section = "settings/stream_settings"_i18n;
-#if defined(__SWITCH__)
-    choice("backend", "settings/audio_backend"_i18n, {"Audren"}, 0,
-           [](int) { Settings::instance().set_audio_backend(AUDREN); });
-#elif defined(__SDL3__)
-    choice("backend", "settings/audio_backend"_i18n, {"SDL3"}, 0,
-           [](int i) { Settings::instance().set_audio_backend((AudioBackend)i); });
-#elif defined(__SDL2__)
-    choice("backend", "settings/audio_backend"_i18n, {"SDL2"}, 0,
-           [](int i) { Settings::instance().set_audio_backend((AudioBackend)i); });
-#endif
+    // Each build has one audio driver: nothing to choose, so no row.
     toggle("pc_audio", "settings/paop"_i18n, s.play_audio(), [](bool on) { Settings::instance().set_play_audio(on); });
     toggle("amplify", "settings/volume_amplification"_i18n, s.get_volume_amplification(), [](bool on) {
         Settings::instance().set_volume_amplification(on);
@@ -658,7 +649,7 @@ void SettingsView::system() {
 
     figures = true;
     section = "settings/debug"_i18n;
-    toggle("log", "settings/debugging_view"_i18n, s.write_log(), [](bool on) {
+    toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);
         Application::enableDebuggingView(on);
     });

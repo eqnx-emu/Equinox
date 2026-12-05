@@ -212,7 +212,6 @@
             "debug_mode": "Records how the stream and the console are doing once a second (frame rate, delays, network, processor, memory, battery) so problems can be found after playing.\n\nDuring a stream the data goes to Solstice on the PC, where its Debug page shows it. Without a stream, or with a PC that does not run Solstice, it stays on the SD card in equinox/debug.\n\nWhile playing, hold both sticks pressed in for a second to mark a moment. It uses a little processor time and SD card space: leave it off when you are not testing.",
             "pc_own": "Off: this PC streams with the resolution, FPS and bitrate of Settings > Video. On: it keeps its own, starting from those. The connection test sets them for the PC it tested."
         },
-        "audio_backend": "Audio driver",
         "bitrate_below_min": "below recommended — image may blur in motion",
         "bitrate_ideal": "ideal",
         "bitrate_risky": "may lag",
@@ -276,7 +275,6 @@
             "translucent": "Translucent",
             "solid": "Solid"
         },
-        "debugging_view": "Show debugging view",
         "debug_mode": "Debug mode",
         "debug_mark": "Mark this moment",
         "debug_marked": "Moment marked in the debug log",
@@ -307,7 +305,7 @@
         "keys_mapping_switch": "Switch (PC sees a Switch controller)",
         "keys_mapping_title": "Keys mapping layout",
         "mouse": "Mouse",
-        "mouse_input": "Mouse input mode",
+        "mouse_input": "Mouse mode shortcut",
         "mouse_input_setup_message": "Press keys you'd like to use to open Mouse input mode:\n\n",
         "mouse_speed": "Mouse acceleration",
         "overlay": "Ingame overlay",
@@ -382,7 +380,7 @@
         "disconnect": "Disconnect",
         "esc": "ESC button",
         "keys": "Keys",
-        "mouse_input": "Enter mouse input mode",
+        "mouse_input": "Use mouse now",
         "options": "Options",
         "show_logs": "Show logs",
         "terminate": "Terminate app",
