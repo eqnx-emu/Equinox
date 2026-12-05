@@ -215,7 +215,7 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
     m_video_decode_stats_progress = {};
     m_video_decode_stats_cache = {};
     m_session_start = 0;
-    m_decoder_clock = DecoderClock(redraw_rate);
+    m_decoder_clock = DecoderClock(redraw_rate, Settings::instance().decoder_clock_max());
 #if defined(_WIN32) && defined(USE_D3D11_RENDERER)
     ffmpeg::decoder::resetD3D11State(m_d3d11);
 #endif
