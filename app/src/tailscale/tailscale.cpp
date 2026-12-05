@@ -118,6 +118,11 @@ void writeLog(const std::string& line) {
     }
 }
 
+// From the engine thread: the SD card write happens off its lock.
+void logLater(std::string line) {
+    brls::async([line = std::move(line)] { writeLog(line); });
+}
+
 const char* eventName(uint32_t kind) {
     switch (kind) {
         case TSNX_EVENT_AUTHORIZED: return "authorized";
@@ -139,12 +144,12 @@ void onEvent(void*, const TsnxEvent* ev) {
             uint8_t node[32];
             tsnx_engine_node_key(g_engine, node);
             if (tsnx_state_set_node(kStatePath.c_str(), node) != 0)
-                writeLog("could not save the new node key");
+                logLater("could not save the new node key");
             return;
         }
         case TSNX_EVENT_LOGIN_URL: {
-            writeLog("login needed: the link is on screen");
-            const std::string url = ev->text;
+            logLater("login needed: the link is on screen");
+            const std::string url = ev->text ? ev->text : "";
             brls::sync([url] {
                 auto* dialog = new brls::Dialog("Tailscale\n\n" + url);
                 dialog->addButton("OK", [] {});
@@ -163,7 +168,7 @@ void onEvent(void*, const TsnxEvent* ev) {
         default: break;
     }
     if (const char* name = eventName(ev->kind))
-        writeLog(std::string(name) + ": " + (ev->text ? ev->text : "") + " (" + std::to_string(ev->value) + ")");
+        logLater(std::string(name) + ": " + (ev->text ? ev->text : "") + " (" + std::to_string(ev->value) + ")");
 }
 
 void onApplet(AppletHookType hook, void*) {
@@ -190,12 +195,15 @@ std::string describePeers() {
 }
 
 // The engine thread's own CPU since the last call, in % of one core, and the
-// idle share of the core it ran on.
+// idle share of the core it runs on (the kernel counts idle per core: the
+// current one), when it stayed on that core.
 struct CpuMeter {
     uint64_t lastThread = 0, lastIdle = 0, lastTick = 0;
+    int lastCore = -1;
 
     std::string sample() {
         uint64_t thread = 0, idle = 0;
+        const int core = svcGetCurrentProcessorNumber();
         svcGetInfo(&thread, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
         svcGetInfo(&idle, InfoType_IdleTickCount, INVALID_HANDLE, UINT64_MAX);
         const uint64_t tick = armGetSystemTick();
@@ -203,14 +211,15 @@ struct CpuMeter {
         if (lastTick && tick > lastTick) {
             const double span = (double)(tick - lastTick);
             char text[80];
-            std::snprintf(text, sizeof text, "engine cpu %.1f%%, core %d idle %.0f%%",
-                          100.0 * (thread - lastThread) / span, svcGetCurrentProcessorNumber(),
-                          100.0 * (idle - lastIdle) / span);
+            int n = std::snprintf(text, sizeof text, "engine cpu %.1f%%", 100.0 * (thread - lastThread) / span);
+            if (core == lastCore)
+                std::snprintf(text + n, sizeof text - n, ", core %d idle %.0f%%", core, 100.0 * (idle - lastIdle) / span);
             out = text;
         }
         lastThread = thread;
         lastIdle = idle;
         lastTick = tick;
+        lastCore = core;
         return out;
     }
 };
@@ -222,7 +231,7 @@ void onTick(TsnxDriver* d) {
     const uint64_t now = armTicksToNs(armGetSystemTick());
     const uint32_t ip = g_ip.load();
     if (g_woke.exchange(false) || ip != lastIp) {
-        writeLog(ip ? "network up" : "network down");
+        logLater(ip ? "network up" : "network down");
         tsnx::VSock::SetLocalNet(ntohl(ip), (unsigned)__builtin_popcount(g_mask.load()));
         if (ip) {
             tsnx_engine_network_up(g_engine, tsnx_driver_now_ns());
@@ -237,7 +246,7 @@ void onTick(TsnxDriver* d) {
     lastLog = now;
     const std::string engine = cpu.sample() + "; " + describePeers();
     if (!streaming) {
-        writeLog(engine);
+        logLater(engine);
         return;
     }
     // The session belongs to the UI thread: its numbers are read there.
@@ -252,7 +261,7 @@ void onTick(TsnxDriver* d) {
                           s.current_bitrate_kbps, s.current_loss_percent, rtt, variance);
             line += text;
         }
-        brls::async([line] { writeLog(line); });
+        logLater(line);
     });
 }
 
@@ -353,6 +362,12 @@ void tailscale::start() {
         return;
     }
     g_driver = tsnx_driver_new(g_engine, onEvent, nullptr);
+    if (!g_driver) {
+        writeLog("driver init failed");
+        tsnx_engine_free(g_engine);
+        tsnx_ssl_exit();
+        return;
+    }
     // Tailscale's port: a fixed one keeps the router's mapping.
     if (tsnx_driver_open_udp(g_driver, 41641) != 0 && tsnx_driver_open_udp(g_driver, 0) != 0)
         writeLog("no UDP socket: relay only");
@@ -387,10 +402,9 @@ void tailscale::stop() {
     g_runtime->Stop();
     if (g_thread.joinable())
         g_thread.join();
-    g_vsock.reset();
-    g_runtime.reset();
-    tsnx_driver_free(g_driver);
-    tsnx_engine_free(g_engine);
-    tsnx_ssl_exit();
+    // The socket layer, runtime, driver and engine stay allocated until the
+    // app exits: a wrapped call in another thread may still be inside them.
+    g_vsock.release();
+    g_runtime.release();
     writeLog("stopped");
 }

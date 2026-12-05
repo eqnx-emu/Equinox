@@ -17,14 +17,16 @@ if (NOT PLATFORM_SWITCH)
 endif ()
 
 set(EQX_TAILSCALE_VERSION 1.4.2)
-set(EQX_TAILSCALE_SHA256 43c94848d2d7762ec44ca0c493548525764dc51cb899a57f75ffee9f0fa45d31)
+set(EQX_TAILSCALE_SHA256 8754812caf782312f07f99c4d458e753ea36f3f717b9c176486d518ff83d4d1a)
 set(EQX_TAILSCALE_URL
     "https://github.com/eqnx-emu/tailscale-nx/releases/download/embed-v${EQX_TAILSCALE_VERSION}/tailscale-nx-embed-${EQX_TAILSCALE_VERSION}.tar.gz"
     CACHE STRING "Where the tailscale-nx embed package comes from")
 
 set(_tsnx_name tailscale-nx-embed-${EQX_TAILSCALE_VERSION})
 set(_tsnx_archive "${CMAKE_BINARY_DIR}/${_tsnx_name}.tar.gz")
-set(_tsnx_dir "${CMAKE_BINARY_DIR}/${_tsnx_name}")
+# One folder per hash: a new package is never mixed with an older extract.
+set(_tsnx_root "${CMAKE_BINARY_DIR}/tailscale-nx-${EQX_TAILSCALE_SHA256}")
+set(_tsnx_dir "${_tsnx_root}/${_tsnx_name}")
 if (NOT EXISTS "${_tsnx_dir}/lib/libtsnx_embed.a")
     file(DOWNLOAD "${EQX_TAILSCALE_URL}" "${_tsnx_archive}"
         EXPECTED_HASH SHA256=${EQX_TAILSCALE_SHA256} STATUS _tsnx_status)
@@ -32,7 +34,7 @@ if (NOT EXISTS "${_tsnx_dir}/lib/libtsnx_embed.a")
     if (NOT _tsnx_code EQUAL 0)
         message(FATAL_ERROR "tailscale-nx: cannot get ${EQX_TAILSCALE_URL}: ${_tsnx_status}")
     endif ()
-    file(ARCHIVE_EXTRACT INPUT "${_tsnx_archive}" DESTINATION "${CMAKE_BINARY_DIR}")
+    file(ARCHIVE_EXTRACT INPUT "${_tsnx_archive}" DESTINATION "${_tsnx_root}")
 endif ()
 
 string(TIMESTAMP _tsnx_build_unix "%s" UTC)
