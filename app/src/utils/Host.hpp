@@ -37,8 +37,14 @@ struct Host {
     }
 };
 
+// Hosts report 00:00:00:00:00:00 when the connection's interface has no MAC
+// (VMs, VPNs such as Tailscale): that says nothing about which PC it is.
+inline bool known_mac(const std::string& mac) {
+    return mac.find_first_not_of("0:-") != std::string::npos;
+}
+
 inline bool hosts_match(const Host& lhs, const Host& rhs) {
-    if (!lhs.mac.empty() && !rhs.mac.empty())
+    if (known_mac(lhs.mac) && known_mac(rhs.mac))
         return lhs.mac == rhs.mac;
 
     for (const auto& address : lhs.connection_addresses()) {
@@ -109,6 +115,24 @@ inline Host with_saved_remote(Host found, const std::vector<Host>& saved) {
     return found;
 }
 
+// The address the official Tailscale app gave the PC, as its host reports it
+// at home, becomes its outside address (with the home address's port). A
+// name or a Tailscale address already there stays: the person typed it.
+inline std::optional<std::string> tailscale_remote(const Host& host,
+                                                   const std::string& tailscale) {
+    const auto ip = ipv4_of(tailscale);
+    if (!ip || !is_cgnat_ipv4(*ip) || tailscale.find(':') != std::string::npos)
+        return std::nullopt;
+    if (!host.remoteAddress.empty()) {
+        const auto saved = ipv4_of(host.remoteAddress);
+        if (!saved || is_cgnat_ipv4(*saved))
+            return std::nullopt;
+    }
+    const size_t colon = host.address.find(':');
+    const bool ipv4Port = colon != std::string::npos && host.address.find(':', colon + 1) == std::string::npos;
+    return tailscale + (ipv4Port ? host.address.substr(colon) : "");
+}
+
 // Sets both addresses of the saved PC that matches `host`; an empty one is
 // cleared. False, with nothing changed, when no saved PC matches or both
 // addresses would be empty.
@@ -143,9 +167,9 @@ inline AddressCheck address_check(const std::string& savedMac,
                                   const std::vector<AddressProbe>& probes) {
     AddressCheck result = AddressCheck::Same;
     for (const AddressProbe& p : probes) {
-        if (p.answered && !p.mac.empty() && !savedMac.empty() && p.mac != savedMac)
+        if (p.answered && known_mac(p.mac) && known_mac(savedMac) && p.mac != savedMac)
             return AddressCheck::OtherPc;
-        if (!p.answered || p.mac.empty() || savedMac.empty())
+        if (!p.answered || !known_mac(p.mac) || !known_mac(savedMac))
             result = AddressCheck::NoAnswer;
     }
     return result;

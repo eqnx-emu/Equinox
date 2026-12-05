@@ -677,6 +677,23 @@ int gs_steam_import(PSERVER_DATA server, SteamImportResult* result) {
     return GS_OK;
 }
 
+int gs_tailscale_address(PSERVER_DATA server, std::string* address) {
+    char url[4096];
+    snprintf(url, sizeof(url),
+             "https://%s:%u/solstice/tailscale?uniqueid=%s",
+             server->serverInfo.address, server->httpsPort, unique_id.c_str());
+
+    Data data;
+    int ret = http_request(url, &data, HTTPRequestTimeoutLow);
+    if (ret != GS_OK)
+        return ret;
+    if ((ret = xml_status(data)) != GS_OK)
+        return ret;
+    if (xml_search(data, "address", address) != GS_OK)
+        address->clear();
+    return GS_OK;
+}
+
 int gs_init(PSERVER_DATA server, const std::string address) {
     std::stringstream addressStream(address);
     std::string segment;

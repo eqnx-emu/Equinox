@@ -80,6 +80,10 @@ struct SteamImportResult {
 // GS_NOT_SUPPORTED when the host has no such endpoint (not Solstice, or older).
 int gs_steam_import(PSERVER_DATA server, SteamImportResult* result);
 
+// Solstice: the address the official Tailscale app gave the PC, empty when it
+// is not connected. GS_OK only from a host with the endpoint.
+int gs_tailscale_address(PSERVER_DATA server, std::string* address);
+
 // Latency/speed probes against the Solstice host (GS_NOT_SUPPORTED on 404).
 // Callers should discard one warm-up gs_ping before sampling so the TLS
 // handshake is not measured (the curl handle is reused between pings). Pass
