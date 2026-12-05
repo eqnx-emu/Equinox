@@ -557,7 +557,7 @@ void FavoritesWall::loadCovers() {
     for (const auto& tile : tiles) {
         const float x = tile->left - scroll;
         if (x < -look::kWidth || x > 2 * look::kWidth) {
-            if (tile->cover != Tile::Cover::Unread || tile->texture > 0)
+            if (tile->cover == Tile::Cover::Reading || tile->texture > 0)
                 tile->drop();
         } else if (tile->cover == Tile::Cover::Unread) {
             read(*tile);
