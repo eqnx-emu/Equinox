@@ -411,14 +411,12 @@
         "quitting": "Quitting the game..."
     },
     "home": {
-        "favorites": "Favorites",
         "settings": "Settings",
         "about": "About",
         "open": "Open",
         "fav_empty": "No favorites yet",
         "fav_empty_detail": "Star games in a library with Y",
         "about_status": "Version {}",
-        "host_favorites": "Favorites on this PC",
         "host_resume": "Resume {}",
         "host_quit": "Quit game",
         "host_remove": "Remove PC",
@@ -428,8 +426,6 @@
         "add_title": "Add"
     },
     "favorites": {
-        "all": "All",
-        "change_filter": "Change filter",
         "rom_gone": "not on the SD card"
     },
     "switch": {

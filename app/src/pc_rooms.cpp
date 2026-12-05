@@ -317,11 +317,6 @@ void HostsView::openOptions() {
         add("hosts/action_wake"_i18n, [link] { link->wake(); });
     if (link->getState() == HostState::UNREACHABLE)
         add("hosts/action_retry"_i18n, [link] { link->refresh(); });
-    const std::vector<App> favorites = Settings::instance().hosts()[at].favorites;
-    const size_t count = std::count_if(favorites.begin(), favorites.end(),
-                                       [](const App& app) { return !isHiddenApp(app.name); });
-    if (count > 0)
-        add("home/host_favorites"_i18n, [at] { HomeView::openFavorites((int)at); }, std::to_string(count));
     if (link->online()) {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
         add("capacity/action"_i18n, [link] { link->openCapacityTest(); });

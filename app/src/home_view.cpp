@@ -6,7 +6,7 @@
 #include "home_view.hpp"
 
 #include "about_tab.hpp"
-#include "favorites_view.hpp"
+#include "favorites_wall.hpp"
 #include "look.hpp"
 #include "room_frame.hpp"
 #include "settings_view.hpp"
@@ -60,6 +60,7 @@ HomeView::HomeView() {
     setHideHighlight(true);
     setHideClickAnimation(true);
 
+    main.rooms.push_back({"home", [this] { return makeFavorites(); }, [this] { favorites->lookAgain(); }});
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
@@ -73,12 +74,6 @@ HomeView::HomeView() {
 #if defined(EQX_EMU_UI)
     main.rooms.push_back({"ports", [] { return new PortsView(); }, nullptr});
 #endif
-    main.rooms.push_back({"favorites",
-                          [this] { return favorites = new FavoritesView(); },
-                          [this] {
-                              favorites->getDetails()->back();
-                              favorites->fill();
-                          }});
 #if defined(EQX_EMU_UI)
     main.rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
     downloads = std::make_unique<DownloadsRefresh>([this] {
@@ -93,7 +88,7 @@ HomeView::HomeView() {
     main.rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
 
     pcs.onChanged = [this] {
-        if (auto* page = dynamic_cast<PcGamesView*>(main.rooms[0].page))
+        if (auto* page = dynamic_cast<PcGamesView*>(main.rooms[main.find("pc")].page))
             page->fill();
         if (auto* page = dynamic_cast<HostsView*>(hosts.rooms[0].page))
             page->fill();
@@ -409,6 +404,12 @@ View* HomeView::getDefaultFocus() {
 
 // MARK: - Rooms
 
+View* HomeView::makeFavorites() {
+    favorites = new FavoritesWall(pcs);
+    favorites->onEmpty = [this] { go(main, main.find("pc"), true); };
+    return favorites;
+}
+
 View* HomeView::makeEmulators() {
     emulators = new RoomMenu();
     fillEmulators();
@@ -576,14 +577,6 @@ void HomeView::closeHosts() {
         instance->goUp();
 }
 
-void HomeView::openFavorites(int hostIndex) {
-    if (!instance)
-        return;
-    instance->go(instance->main, instance->main.find("favorites"), true);
-    instance->showPage(instance->here());
-    instance->favorites->showHost(hostIndex);
-}
-
 void HomeView::hostsChanged() {
     brls::sync([] {
         if (instance)
@@ -592,7 +585,7 @@ void HomeView::hostsChanged() {
 }
 
 void HomeView::streamEnded() {
-    RoomDetails::endDive();
+    Dive::end();
     if (instance)
         instance->pcs.refresh();
 }
@@ -605,7 +598,7 @@ void HomeView::hostAdded() {
             return;
         instance->pcs.rebuild();
         instance->pcs.choose(Settings::instance().hosts().size() - 1);
-        instance->go(instance->main, 0, true);
+        instance->go(instance->main, instance->main.find("pc"), true);
     };
     if (instance->presenting && instance->frame)
         instance->frame->popContentView(show);
@@ -620,9 +613,9 @@ void HomeView::resumeConsole() {
     if (!console)
         return;
     if (token->origin == emu::Origin::Favorites) {
-        go(main, main.find("favorites"), false);
+        go(main, main.find("home"), false);
         showPage(here());
-        favorites->resume(*token);
+        favorites->select(token->console, token->romFile);
         return;
     }
     // Removed meanwhile: its room says so.

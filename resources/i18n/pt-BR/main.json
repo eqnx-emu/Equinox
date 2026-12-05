@@ -411,14 +411,12 @@
         "quitting": "Encerrando o jogo..."
     },
     "home": {
-        "favorites": "Favoritos",
         "settings": "Configurações",
         "about": "Sobre",
         "open": "Abrir",
         "fav_empty": "Nenhum favorito ainda",
         "fav_empty_detail": "Marque jogos com Y na biblioteca",
         "about_status": "Versão {}",
-        "host_favorites": "Favoritos deste PC",
         "host_resume": "Continuar {}",
         "host_quit": "Encerrar jogo",
         "host_remove": "Remover PC",
@@ -428,8 +426,6 @@
         "add_title": "Adicionar"
     },
     "favorites": {
-        "all": "Todos",
-        "change_filter": "Trocar filtro",
         "rom_gone": "não está no cartão SD"
     },
     "switch": {

@@ -30,8 +30,10 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   falls back cleanly on Sunshine.
 - **In-app updates.** Checks for new releases and installs them when Equinox runs as an NRO
   from the SD card.
-- **New look.** One screen, with its own color, for PC games, each console, favorites and
-  settings. L and R move between them.
+- **New look.** One screen, with its own color, for PC games, each console, settings and more.
+  L and R move between them.
+- **Home.** Equinox opens on the covers of your favorite games, from every PC and console.
+  Press Y on a game to add it.
 - **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
   PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
@@ -93,7 +95,7 @@ Equinox can also run games on the console itself:
 3. Go back to the console's screen to see your games. Covers are fetched on their own.
 
 Saves and save states live in `sdmc:/equinox/saves/<folder>/` and
-`sdmc:/equinox/states/<folder>/`. Games can be added to Favorites like PC games. Removing the console keeps your games, saves
+`sdmc:/equinox/states/<folder>/`. Games can be added to Home with Y, like PC games. Removing the console keeps your games, saves
 and covers on the SD card. Equinox does not provide games or BIOS files.
 
 PlayStation games are disc images: keep a `.cue` next to its `.bin` tracks, and list the
@@ -121,11 +123,11 @@ Each port keeps its author's license. Most ports return to the Homebrew Menu, no
 ## Forwarders
 
 Equinox can install a forwarder on the HOME Menu that starts a stream straight away. Add the
-game to Favorites, select it and press X (*Make forwarder*).
+game to Home with Y, select it there and press X (*Make forwarder*).
 
 A forwarder passes these arguments to Equinox:
 - `--ip`: IP address of the host
-- `--appid`: ID of the game, which must be in Favorites (listed in `settings.json`)
+- `--appid`: ID of the game, which must be a favorite (listed in `settings.json`)
 - `--appname`: the game's name, without spaces
 
 Example: `--ip=192.168.1.101 --appid=1233211234 --appname=Steam`

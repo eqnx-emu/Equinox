@@ -22,6 +22,10 @@ struct PcGameInfo {
 // What is on disk. UI thread.
 PcGameInfo pcGameInfo(const Host& host, const AppInfo& app);
 
+// Asks the PC, which is on, for the game's cover when there is none on disk, then
+// runs `changed` on the UI thread if it came. Asked once per game while the app runs.
+void fetchPcCover(const Host& host, const AppInfo& app, std::function<void()> changed);
+
 // Fetches what is missing, off the UI thread, then runs `changed` on it if
 // anything came. Asked once per game while the app runs. online: the PC
 // answers, so it can give the cover.

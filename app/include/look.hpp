@@ -23,7 +23,7 @@ struct Colors {
     NVGcolor wall, letters, floor, ink;
 };
 
-// room: "pc", "switch", "hosts", "emulators", a console's slug, "ports", "favorites",
+// room: "home", "pc", "switch", "hosts", "emulators", a console's slug, "ports",
 // "downloads", "settings".
 Colors colorsOf(const std::string& room);
 
@@ -46,6 +46,8 @@ float easeOut(float x);
 void spring(float& x, float& speed, float target, float stiffness, float dt);
 
 void rect(NVGcontext* vg, float x, float y, float w, float h, NVGcolor color);
+// Fills the place, cutting what does not fit. tw and th: the texture's size.
+void picture(NVGcontext* vg, int texture, float tw, float th, float x, float y, float w, float h, float alpha);
 // raster: the size the glyphs are made at; text that grows reuses them.
 // Returns the width.
 float text(NVGcontext* vg, const std::string& s, float x, float y, float size, int font,
