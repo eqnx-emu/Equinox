@@ -529,7 +529,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                         // like the rest of the start path does.
                         const std::string hostApp = m_data.serverInfoAppVersion;
                         const unsigned short httpsPort = m_data.httpsPort;
-                        brls::sync([this, hold, callback, result, error, hostApp, httpsPort]() {
+                        const std::string host = m_data.address;  // without the port
+                        brls::sync([this, hold, callback, result, error, hostApp, httpsPort, host]() {
                             // A failed start ends the stream, so downloads go on.
                             if (result != 0) {
                                 hold->release();
@@ -542,7 +543,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                 DebugMode::instance().event("reconnect");
                             } else {
                                 m_debug_started = true;
-                                DebugMode::instance().streamStarted(m_address, httpsPort, hostApp,
+                                DebugMode::instance().streamStarted(host, httpsPort, hostApp,
                                                                     debug_video());
                             }
                             callback(GSResult<bool>::success(true));
