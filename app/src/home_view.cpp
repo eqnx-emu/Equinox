@@ -425,13 +425,15 @@ void HomeView::fillEmulators() {
 #if defined(EQX_EMU_UI)
     if (!emulators)
         return;
+    // Only the latest read fills the room, in any HomeView.
+    static uint64_t emulatorsRead = 0;
     const uint64_t read = ++emulatorsRead;
     brls::async([read] {
         std::vector<Emulators::Disk> disks;
         for (const emu::Console& console : emu::consoles())
             disks.push_back(Emulators::readDisk(console));
         brls::sync([read, disks] {
-            if (instance && instance->emulatorsRead == read)
+            if (instance && emulatorsRead == read)
                 instance->fillEmulators(disks);
         });
     });

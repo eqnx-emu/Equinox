@@ -47,8 +47,7 @@ void install(const emu::Console& console);
 // that have one. Says once how it went.
 void updateAll();
 // Looking, downloading, or how many updates are known; or empty.
-std::string updateAllState();
-// The same, from the disks of emu::consoles(), in that order.
+// disks: those of emu::consoles(), in that order.
 std::string updateAllState(const std::vector<Disk>& disks);
 // Asks first.
 void remove(const emu::Console& console);

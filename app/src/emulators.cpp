@@ -588,13 +588,6 @@ void Emulators::updateAll() {
     tell(*targets.front(), Event::Changed);
 }
 
-std::string Emulators::updateAllState() {
-    std::vector<Disk> disks;
-    for (const emu::Console& console : emu::consoles())
-        disks.push_back(readDisk(console));
-    return updateAllState(disks);
-}
-
 std::string Emulators::updateAllState(const std::vector<Disk>& disks) {
     if (updateRound.asking > 0)
         return "emu/update_looking"_i18n;

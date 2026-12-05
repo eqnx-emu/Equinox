@@ -63,7 +63,7 @@ std::string settings_temp_path(const std::string& working_dir) {
 // Settings screens save when they close, changed or not: the card is only
 // written when the text differs from the last one written.
 bool save_settings_file(json_t* root, const std::string& working_dir) {
-    static std::string written;
+    static std::string written, writtenPath;
     const std::string path = settings_file_path(working_dir);
     const std::string temp = settings_temp_path(working_dir);
     std::error_code ec;
@@ -75,7 +75,7 @@ bool save_settings_file(json_t* root, const std::string& working_dir) {
     }
     const std::string text = dumped;
     free(dumped);
-    if (text == written && fs::exists(path, ec))
+    if (text == written && path == writtenPath && fs::exists(path, ec))
         return true;
 
     FILE* file = fopen(temp.c_str(), "wb");
@@ -101,6 +101,7 @@ bool save_settings_file(json_t* root, const std::string& working_dir) {
         return false;
     }
     written = text;
+    writtenPath = path;
     return true;
 }
 }

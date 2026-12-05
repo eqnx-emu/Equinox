@@ -251,8 +251,11 @@ class WallImages {
     }
 
   private:
-    // A room change draws two or three walls at once.
+    // A room change draws two or three walls at once. Images drawn in the
+    // last kRecent draws stay: nvgDeleteImage frees a texture at once, and
+    // this frame may still use it.
     static constexpr size_t kKept = 3;
+    static constexpr uint64_t kRecent = 8;
     using Key = std::pair<std::string, int>;
     struct Entry {
         bool started = false;
@@ -268,8 +271,11 @@ class WallImages {
                (long)kKept) {
             auto oldest = entries.end();
             for (auto it = entries.begin(); it != entries.end(); ++it)
-                if (it->second.image && (oldest == entries.end() || it->second.used < oldest->second.used))
+                if (it->second.image && clock - it->second.used >= kRecent &&
+                    (oldest == entries.end() || it->second.used < oldest->second.used))
                     oldest = it;
+            if (oldest == entries.end())
+                return;
             nvgDeleteImage(vg, oldest->second.image);
             entries.erase(oldest);
         }
