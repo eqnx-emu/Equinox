@@ -42,6 +42,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/tailscale.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/sockets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/extern/qrcodegen/qrcodegen.cpp)
+# The engine's headers read a thread_local of the library: through libnx's
+# thread pointer, as the library does (Equinox builds without -mtp=soft).
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/tailscale.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/src/tailscale/sockets.cpp
+    PROPERTIES COMPILE_OPTIONS "-mtp=soft")
 target_include_directories(${PROJECT_NAME} PRIVATE "${_tsnx_dir}/include" ${CMAKE_CURRENT_SOURCE_DIR}/extern/qrcodegen)
 target_compile_definitions(${PROJECT_NAME} PRIVATE EQX_TAILSCALE TSNX_BUILD_UNIX=${_tsnx_build_unix})
 target_link_libraries(${PROJECT_NAME} PRIVATE "${_tsnx_dir}/lib/libtsnx_embed.a")
