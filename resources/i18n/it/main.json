@@ -127,7 +127,6 @@
             "sign_out_info": "Elimina dalla scheda SD la chiave Tailscale di questa console. Per giocare di nuovo fuori casa, accedi di nuovo. La console resta nell'elenco del pannello di Tailscale: rimuovila da lì.",
             "sign_out_confirm": "Uscire da Tailscale su questa console? La chiave viene eliminata dalla scheda SD."
         },
-        "audio_backend": "Audio driver",
         "av1": "AV1 (Experimental)",
         "buttons": {
             "home": "Home",
@@ -140,7 +139,6 @@
             "title": "Dead zones"
         },
         "debug": "Debug",
-        "debugging_view": "Mostra visualizzazione di debug",
         "debug_mode": "Modalità debug",
         "debug_mark": "Segna questo momento",
         "debug_marked": "Momento segnato nel registro di debug",

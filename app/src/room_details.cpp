@@ -234,7 +234,9 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             scroll += stick * 480 * dt;
         scroll = std::clamp(scroll, 0.0f, hidden);
         nvgSave(vg);
-        nvgIntersectScissor(vg, kLeft - 4, top, kRight - kLeft + 8, kTextBottom - top);
+        // Room above the first line for the accent of a capital, as in "É".
+        const float lift = std::max(0.0f, 8 - scroll);
+        nvgIntersectScissor(vg, kLeft - 4, top - lift, kRight - kLeft + 8, kTextBottom - top + lift);
         nvgFillColor(vg, still(0.92f));
         nvgTextBox(vg, kLeft, top - scroll, kRight - kLeft - 16, info.text.c_str(), nullptr);
         nvgRestore(vg);

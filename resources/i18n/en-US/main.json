@@ -125,6 +125,7 @@
     "hints": {
         "back": "Back",
         "off": "Off",
+        "not_set": "Not set",
         "ok": "OK",
         "on": "On",
         "submit": "Done"
@@ -201,7 +202,7 @@
             "resolution_scale": "Only applies when the resolution is set to Native. It multiplies the screen size used for the stream.\n\n0.5x and 0.75x are lighter on the network and the device. 2.0x asks for a picture larger than the screen: sharper, but much heavier.",
             "virtual_display": "Chooses what the PC streams from: a virtual display, created just for the game at the resolution asked for here, or the physical monitor.\n\nPC default follows what is set in Solstice. The choice applies the next time the game is opened, and needs Solstice with the virtual display driver.",
             "usops": "Changes the PC monitor's resolution to the stream's while you play.\n\nWith the virtual display this always happens.",
-            "codec": "The format the PC uses to compress the video before sending it.\n\nH.264 works everywhere. HEVC (H.265) gives the same quality with less bitrate, which helps on Wi-Fi. AV1 is the most efficient but needs a recent graphics card in the PC.\n\nIf the picture breaks up or the stream won't start, go back to H.264.",
+            "codec": "The format the PC uses to compress the video before sending it.\n\nH.264 works everywhere. HEVC (H.265) gives the same quality with less bitrate, which helps on Wi-Fi.\n\nIf the picture breaks up or the stream won't start, go back to H.264.",
             "decoder": "How many processor cores help decode the video.\n\nMore threads help at high resolutions but use more CPU. If unsure, keep the default.",
             "use_hw_decoding": "Uses the device's video chip to decode the stream instead of the processor. Everything runs lighter and with less delay.",
             "bitrate": "How much data the PC sends each second.\n\nA higher bitrate gives a cleaner picture, especially in fast scenes, but needs a better network. If the stream stutters or drops frames, lower it.\n\nThe recommended minimum for your resolution and FPS is shown next to the title.",
@@ -212,7 +213,6 @@
             "debug_mode": "Records how the stream and the console are doing once a second (frame rate, delays, network, processor, memory, battery) so problems can be found after playing.\n\nDuring a stream the data goes to Solstice on the PC, where its Debug page shows it. Without a stream, or with a PC that does not run Solstice, it stays on the SD card in equinox/debug.\n\nWhile playing, hold both sticks pressed in for a second to mark a moment. It uses a little processor time and SD card space: leave it off when you are not testing.",
             "pc_own": "Off: this PC streams with the resolution, FPS and bitrate of Settings > Video. On: it keeps its own, starting from those. The connection test sets them for the PC it tested."
         },
-        "audio_backend": "Audio driver",
         "bitrate_below_min": "below recommended — image may blur in motion",
         "bitrate_ideal": "ideal",
         "bitrate_risky": "may lag",
@@ -276,7 +276,6 @@
             "translucent": "Translucent",
             "solid": "Solid"
         },
-        "debugging_view": "Show debugging view",
         "debug_mode": "Debug mode",
         "debug_mark": "Mark this moment",
         "debug_marked": "Moment marked in the debug log",
@@ -307,7 +306,7 @@
         "keys_mapping_switch": "Switch (PC sees a Switch controller)",
         "keys_mapping_title": "Keys mapping layout",
         "mouse": "Mouse",
-        "mouse_input": "Mouse input mode",
+        "mouse_input": "Mouse mode shortcut",
         "mouse_input_setup_message": "Press keys you'd like to use to open Mouse input mode:\n\n",
         "mouse_speed": "Mouse acceleration",
         "overlay": "Ingame overlay",
@@ -382,7 +381,7 @@
         "disconnect": "Disconnect",
         "esc": "ESC button",
         "keys": "Keys",
-        "mouse_input": "Enter mouse input mode",
+        "mouse_input": "Use mouse now",
         "options": "Options",
         "show_logs": "Show logs",
         "terminate": "Terminate app",

@@ -127,7 +127,6 @@
             "sign_out_info": "이 콘솔의 Tailscale 키를 SD 카드에서 삭제합니다. 외부에서 다시 플레이하려면 다시 로그인하세요. 콘솔은 Tailscale 관리 화면에 계속 표시됩니다. 거기서 삭제하세요.",
             "sign_out_confirm": "이 콘솔에서 Tailscale에서 로그아웃할까요? 키가 SD 카드에서 삭제됩니다."
         },
-        "audio_backend": "오디오 드라이버",
         "av1": "AV1 (실험용)",
         "buttons": {
             "home": "홈",
@@ -140,7 +139,6 @@
             "title": "데드존"
         },
         "debug": "디버그",
-        "debugging_view": "디버깅 보기 표시",
         "debug_mode": "디버그 모드",
         "debug_mark": "이 순간 표시",
         "debug_marked": "디버그 기록에 표시했습니다",
