@@ -117,20 +117,21 @@ inline Host with_saved_remote(Host found, const std::vector<Host>& saved) {
 
 // The address the official Tailscale app gave the PC, as its host reports it
 // at home, becomes its outside address (with the home address's port). A
-// name or a Tailscale address already there stays: the person typed it.
+// name there stays: the person typed it. An older Tailscale address of this
+// PC gives way, since the PC itself tells the current one.
 inline std::optional<std::string> tailscale_remote(const Host& host,
                                                    const std::string& tailscale) {
     const auto ip = ipv4_of(tailscale);
     if (!ip || !is_cgnat_ipv4(*ip) || tailscale.find(':') != std::string::npos)
         return std::nullopt;
-    if (!host.remoteAddress.empty()) {
-        const auto saved = ipv4_of(host.remoteAddress);
-        if (!saved || is_cgnat_ipv4(*saved))
-            return std::nullopt;
-    }
+    if (!host.remoteAddress.empty() && !ipv4_of(host.remoteAddress))
+        return std::nullopt;
     const size_t colon = host.address.find(':');
     const bool ipv4Port = colon != std::string::npos && host.address.find(':', colon + 1) == std::string::npos;
-    return tailscale + (ipv4Port ? host.address.substr(colon) : "");
+    std::string remote = tailscale + (ipv4Port ? host.address.substr(colon) : "");
+    if (remote == host.remoteAddress)
+        return std::nullopt;
+    return remote;
 }
 
 // Sets both addresses of the saved PC that matches `host`; an empty one is

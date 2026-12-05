@@ -126,14 +126,16 @@ TEST_CASE("tailscale_remote takes the PC's Tailscale address for away from home"
     // Nothing, or the public IP a search found, gives way.
     CHECK(tailscale_remote(pc("AA", "192.168.0.10", ""), "100.101.102.103") == "100.101.102.103");
     CHECK(tailscale_remote(pc("AA", "192.168.0.10", "203.0.113.7"), "100.101.102.103") == "100.101.102.103");
+    // An older Tailscale address of the PC is replaced.
+    CHECK(tailscale_remote(pc("AA", "192.168.0.10", "100.64.0.9"), "100.101.102.103") == "100.101.102.103");
     // The home address's port comes along.
     CHECK(tailscale_remote(pc("AA", "192.168.0.10:48000", ""), "100.101.102.103") == "100.101.102.103:48000");
 }
 
-TEST_CASE("tailscale_remote keeps what the person typed and refuses other addresses") {
+TEST_CASE("tailscale_remote keeps a typed name and refuses other addresses") {
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", "my-pc.tailnet.ts.net"), "100.101.102.103"));
-    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", "100.64.0.9"), "100.101.102.103"));
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", "100.101.102.103"), "100.101.102.103"));
+    CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10:48000", "100.101.102.103:48000"), "100.101.102.103"));
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "192.168.0.10"));
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "8.8.8.8"));
     CHECK_FALSE(tailscale_remote(pc("AA", "192.168.0.10", ""), "100.101.102.103:1"));

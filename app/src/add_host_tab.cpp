@@ -114,7 +114,8 @@ void AddHostTab::connectHost(const Host& host) {
                 if (result.isSuccess()) {
                     Host pairedHost = host;
                     pairedHost.hostname = result.value().hostname;
-                    pairedHost.mac = result.value().mac;
+                    if (known_mac(result.value().mac))
+                        pairedHost.mac = result.value().mac;
 
                     if (result.value().paired) {
                         showAlert("add_host/paired_error"_i18n, [pairedHost] {
