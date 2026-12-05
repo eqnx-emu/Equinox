@@ -153,6 +153,9 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         top = (stream ? "settings/more"_i18n : "home/settings"_i18n) + " / " + title;
         if (cut != std::string::npos)
             top += " / " + "settings/advanced"_i18n;
+        // The stream was set up with them.
+        if (stream && owner == "video")
+            top += " · " + "settings/next_game"_i18n;
     } else if (group == "more") {
         top = "settings/more"_i18n;
     }
@@ -753,7 +756,8 @@ void SettingsView::away() {
         return;
 
     const std::string title = "settings/away/account"_i18n;
-    qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
+    if (qr)
+        qr->show(ts.running && !busy && !ts.sysmodule ? ts.loginUrl : "");
     if (ts.sysmodule) {
         add("away_account", title, "tailscale-nx", "settings/away/sysmodule"_i18n, nullptr, nullptr);
     } else if (busy) {
