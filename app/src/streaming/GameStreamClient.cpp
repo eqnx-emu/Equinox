@@ -120,7 +120,10 @@ std::string ipv4_port_suffix(const std::string& address) {
     return address.substr(firstColon);
 }
 
+// A PC with another MAC than `mac` (when both are known) does not count: away
+// from home, the local address can belong to someone else's PC.
 bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
+                               const std::string& mac,
                                std::string& connectedAddress,
                                SERVER_DATA& connectedServer,
                                std::string& error) {
@@ -143,6 +146,10 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
 
         SERVER_DATA serverData{};
         const int status = gs_init(&serverData, address);
+        if (status == GS_OK && !mac.empty() && !serverData.mac.empty() && serverData.mac != mac) {
+            error = "Another PC answered at " + address;
+            continue;
+        }
         if (status == GS_OK) {
             connectedAddress = address;
             connectedServer = serverData;
@@ -426,7 +433,7 @@ void GameStreamClient::wake_up_host(
                     on_progress(attempt + 1, WAKE_POLL_ATTEMPTS);
                 });
 
-            if (connect_to_addresses_sync(host.connection_addresses(),
+            if (connect_to_addresses_sync(host.connection_addresses(), host.mac,
                                           connectedAddress, connectedServer,
                                           error)) {
                 GameStreamClient::instance().cache_server_data(
@@ -483,7 +490,7 @@ void GameStreamClient::cache_server_data(const std::string& address,
 
 void GameStreamClient::connect_to_addresses(
     const std::vector<std::string>& addresses, const std::string& activeKey,
-    ServerCallback<SERVER_DATA>& callback) {
+    const std::string& mac, ServerCallback<SERVER_DATA>& callback) {
     if (std::none_of(addresses.begin(), addresses.end(),
                      [](const std::string& address) {
                          return !address.empty();
@@ -492,12 +499,12 @@ void GameStreamClient::connect_to_addresses(
         return;
     }
 
-    brls::async([this, addresses, activeKey, callback] {
+    brls::async([this, addresses, activeKey, mac, callback] {
         std::string connectedAddress;
         std::string error;
         SERVER_DATA connectedServer{};
-        connect_to_addresses_sync(addresses, connectedAddress, connectedServer,
-                                  error);
+        connect_to_addresses_sync(addresses, mac, connectedAddress,
+                                  connectedServer, error);
 
         if (!connectedAddress.empty())
             cache_server_data(connectedAddress, connectedServer, activeKey);
@@ -516,7 +523,7 @@ void GameStreamClient::connect_to_addresses(
 
 void GameStreamClient::connect(const std::string& address,
                                ServerCallback<SERVER_DATA>& callback) {
-    connect_to_addresses({address}, "", callback);
+    connect_to_addresses({address}, "", "", callback);
 }
 
 std::string GameStreamClient::active_address(const Host& host) const {
@@ -538,7 +545,8 @@ void GameStreamClient::forget_active_address(const Host& host) {
 
 void GameStreamClient::connect(const Host& host,
                                ServerCallback<SERVER_DATA>& callback) {
-    connect_to_addresses(host.connection_addresses(), host_key(host), callback);
+    connect_to_addresses(host.connection_addresses(), host_key(host), host.mac,
+                         callback);
 }
 
 void GameStreamClient::pair(const std::string& address, const std::string& pin,
