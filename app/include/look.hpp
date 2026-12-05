@@ -31,7 +31,7 @@ Colors colorsOf(const std::string& room);
 // every view made from now on match it.
 void enter(const std::string& room);
 const std::string& current();
-// What is painted on the current room's wall.
+// The room's name, in capitals.
 std::string wallName(const std::string& room);
 
 void loadFonts();
