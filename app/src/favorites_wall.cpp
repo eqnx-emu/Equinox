@@ -47,6 +47,9 @@ constexpr float kRowTop = kBase - kCoverHeight * (1 + kGrow) - kOutline;
 constexpr Time kSettleUsec = 160000;
 constexpr size_t kRecent = 12;
 
+// What the selected cover needs besides its width.
+float extraOf(float width) { return width * kGrow + 2 * kOutline; }
+
 std::string pcKey(const Host& host, int appId) { return "pc|" + host.hostname + "|" + PcGames::keyOf(host, appId); }
 
 std::string switchKey(uint64_t id) { return "switch|" + std::to_string(id); }
@@ -453,7 +456,7 @@ void FavoritesWall::layout() {
 }
 
 float FavoritesWall::lastScroll() const {
-    return tiles.empty() ? 0 : std::max(0.0f, tiles.back()->left + tiles.back()->w - kRow);
+    return tiles.empty() ? 0 : std::max(0.0f, tiles.back()->left + tiles.back()->w + extraOf(selected()->w) - kRow);
 }
 
 void FavoritesWall::moveTo(size_t index) {
@@ -468,7 +471,7 @@ void FavoritesWall::moveTo(size_t index) {
 
 void FavoritesWall::showSelected() {
     if (const Tile* tile = selected()) {
-        goal = std::clamp(goal, tile->left + tile->w + kPeek - kRow, tile->left - kPeek);
+        goal = std::clamp(goal, tile->left + tile->w + extraOf(tile->w) + kPeek - kRow, tile->left - kPeek);
         goal = std::clamp(goal, 0.0f, lastScroll());
     }
 }
@@ -708,7 +711,7 @@ void FavoritesWall::loadPicture() {
 
 Rect FavoritesWall::placeOf(const Tile& tile) {
     const float grown = 1 + kGrow * tile.big, w = tile.w * grown, h = tile.h * grown;
-    return Rect(getX() + kLeft + tile.left - scroll - (w - tile.w) / 2, getY() + kBase - h, w, h);
+    return Rect(getX() + kLeft + tile.left + tile.pushed - scroll, getY() + kBase - h, w, h);
 }
 
 Rect FavoritesWall::placeOf(const Picture& shown) {
@@ -822,8 +825,13 @@ void FavoritesWall::draw(NVGcontext* vg, float x, float y, float, float, Style, 
     drawPicture(vg);
     if (recent)
         look::text(vg, "home/recent"_i18n, x + kLeft + 2, y + 378, 20, look::textFont(), a(c.ink));
-    for (size_t i = 0; i < tiles.size(); i++)
-        tiles[i]->big += ((i == at ? 1 : 0) - tiles[i]->big) * (1 - std::exp(-dt * 16));
+    float pushed = 0;
+    for (size_t i = 0; i < tiles.size(); i++) {
+        Tile& tile = *tiles[i];
+        tile.big += ((i == at ? 1 : 0) - tile.big) * (1 - std::exp(-dt * 16));
+        tile.pushed = pushed + tile.big * kOutline;
+        pushed += tile.big * extraOf(tile.w);
+    }
     for (size_t i = 0; i < tiles.size(); i++)
         if (i != at)
             drawTile(vg, *tiles[i], false);

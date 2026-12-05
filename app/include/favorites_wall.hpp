@@ -63,7 +63,7 @@ class FavoritesWall : public brls::Box {
         int texture = 0;
         int width = 0, height = 0;    // of the cover, also once its texture is dropped
         float left = 0, w = 0, h = 0; // in the row, not selected
-        float big = 0;
+        float big = 0, pushed = 0;    // pushed: by the selected one
 
         ~Tile() { drop(); }
         void drop();
