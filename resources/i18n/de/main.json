@@ -204,6 +204,16 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "switch": {
+        "loading": "Spiele werden gelesen…",
+        "empty": "Keine Spiele installiert",
+        "empty_text": "Spiele auf Spielkarte oder auf diese Switch heruntergeladene Spiele erscheinen hier.",
+        "failed": "Die Konsole hat ihre Spiele nicht aufgelistet.",
+        "missing": "Nicht auf der Konsole",
+        "missing_text": "Lege die Spielkarte ein oder lade das Spiel im HOME-Menü erneut herunter.",
+        "open_message": "{} öffnen? Equinox wird dabei geschlossen.",
+        "cannot_open": "Die Konsole hat dieses Spiel nicht geöffnet."
+    },
     "ports": {
         "title": "Ports",
         "install": "Installieren",

@@ -204,6 +204,16 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "switch": {
+        "loading": "正在读取游戏…",
+        "empty": "没有已安装的游戏",
+        "empty_text": "游戏卡带或下载到此 Switch 的游戏会显示在这里。",
+        "failed": "无法读取主机的游戏列表。",
+        "missing": "不在主机上",
+        "missing_text": "请插入游戏卡带，或从 HOME 菜单重新下载游戏。",
+        "open_message": "打开 {}？这会关闭 Equinox。",
+        "cannot_open": "主机未能打开此游戏。"
+    },
     "ports": {
         "title": "Ports",
         "install": "安装",

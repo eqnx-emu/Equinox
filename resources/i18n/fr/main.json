@@ -204,6 +204,16 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "switch": {
+        "loading": "Lecture des jeux…",
+        "empty": "Aucun jeu installé",
+        "empty_text": "Les jeux sur carte ou téléchargés sur cette Switch s’affichent ici.",
+        "failed": "La console n’a pas donné la liste de ses jeux.",
+        "missing": "Absent de la console",
+        "missing_text": "Insérez la carte de jeu ou téléchargez de nouveau le jeu depuis le menu HOME.",
+        "open_message": "Ouvrir {} ? Cela ferme Equinox.",
+        "cannot_open": "La console n’a pas ouvert ce jeu."
+    },
     "ports": {
         "title": "Ports",
         "install": "Installer",

@@ -104,6 +104,11 @@ are not read; `.chd` saves space instead. Put the BIOS (`scph5501.bin` and the l
 games but not all. Discs are too big to identify by checksum on the console, so their
 covers and details are found by file name.
 
+## Games on the Switch
+
+The **Switch** screen lists the games installed on the console and opens them, which closes Equinox.
+It changes nothing on the console. The forwarders Equinox makes are left out.
+
 ## Ports
 
 The **Ports** screen installs, opens, updates and removes a short list of games ported to the

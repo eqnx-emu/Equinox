@@ -2,8 +2,9 @@
 //  home_view.hpp
 //  Equinox
 //
-//  The whole app as rooms side by side: the PC's games, the emulators, the
-//  ports, the favorites, the downloads and the settings. L and R walk between them.
+//  The whole app as rooms side by side: the PC's games, the ones installed on the
+//  Switch, the emulators, the ports, the favorites, the downloads and the settings.
+//  L and R walk between them.
 //  Below the PC room is every paired PC; below the emulators, one room per
 //  console, side by side too.
 //
@@ -20,6 +21,7 @@
 
 class DownloadsRefresh;
 class FavoritesView;
+class SwitchView;
 namespace emu {
 struct Console;
 }
@@ -79,6 +81,7 @@ class HomeView : public brls::Box {
     PcShelf pcs;
     FavoritesView* favorites = nullptr;
     RoomMenu* emulators = nullptr;
+    SwitchView* installed = nullptr;
 
     bool below = false;
     float depth = 0, depthSpeed = 0;

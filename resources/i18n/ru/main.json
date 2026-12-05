@@ -204,6 +204,16 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "switch": {
+        "loading": "Чтение списка игр…",
+        "empty": "Игры не установлены",
+        "empty_text": "Здесь появляются игры с картриджа и загруженные на эту Switch.",
+        "failed": "Консоль не передала список игр.",
+        "missing": "Нет на консоли",
+        "missing_text": "Вставьте картридж или загрузите игру снова из меню HOME.",
+        "open_message": "Открыть {}? Equinox закроется.",
+        "cannot_open": "Консоль не открыла эту игру."
+    },
     "ports": {
         "title": "Ports",
         "install": "Установить",

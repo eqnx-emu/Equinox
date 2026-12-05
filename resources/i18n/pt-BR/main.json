@@ -432,6 +432,16 @@
         "change_filter": "Trocar filtro",
         "rom_gone": "não está no cartão SD"
     },
+    "switch": {
+        "loading": "Lendo os jogos…",
+        "empty": "Nenhum jogo instalado",
+        "empty_text": "Os jogos em cartão ou baixados neste Switch aparecem aqui.",
+        "failed": "O console não listou os jogos.",
+        "missing": "Fora do console",
+        "missing_text": "Insira o cartão do jogo ou baixe o jogo de novo pelo Menu HOME.",
+        "open_message": "Abrir {}? Isso fecha o Equinox.",
+        "cannot_open": "O console não abriu este jogo."
+    },
     "ports": {
         "title": "Ports",
         "install": "Instalar",

@@ -23,7 +23,7 @@ struct Colors {
     NVGcolor wall, letters, floor, ink;
 };
 
-// room: "pc", "hosts", "emulators", a console's slug, "ports", "favorites",
+// room: "pc", "switch", "hosts", "emulators", a console's slug, "ports", "favorites",
 // "downloads", "settings".
 Colors colorsOf(const std::string& room);
 

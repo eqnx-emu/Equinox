@@ -40,6 +40,7 @@ struct Palette {
 };
 constexpr Palette kPalettes[] = {
     {"pc", 0xd63a22, 0xe04e36, 0xb02c17, 0xffffff},
+    {"switch", 0x3fd6a3, 0x5cdfb3, 0x22b584, 0x00261a},
     {"hosts", 0xff9d42, 0xffad60, 0xe58125, 0x2d1100},
     {"emulators", 0x7a2e8e, 0x8a3d9e, 0x5f206f, 0xffffff},
     {"ports", 0xb6d94c, 0xc3e163, 0x9cc033, 0x1c2600},
@@ -231,6 +232,7 @@ std::string wallName(const std::string& id) {
     if (const emu::Console* console = emu::findConsole(id))
         return console->shortName;
     return painted(id == "pc"          ? "PC"
+                   : id == "switch"    ? "Switch"
                    : id == "hosts"     ? "hosts/title"_i18n
                    : id == "emulators" ? "emu/title"_i18n
                    : id == "ports"     ? "ports/title"_i18n

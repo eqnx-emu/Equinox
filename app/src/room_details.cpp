@@ -93,7 +93,8 @@ void RoomDetails::drop(Picture& picture) {
     picture.texture = 0;
 }
 
-void RoomDetails::load(Picture& picture, const std::string& path, int flags, float width) {
+void RoomDetails::load(Picture& picture, const std::string& path, int flags, float width,
+                       const std::function<std::string()>& read) {
     if (path == picture.path)
         return;
     picture.path = path;
@@ -105,8 +106,12 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags] {
-        DecodedImage image = decodeIfWanted(ticket, wanted, path, minW, 1);
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read] {
+        DecodedImage image;
+        if (!read)
+            image = decodeIfWanted(ticket, wanted, path, minW, 1);
+        else if (ticket->load() == wanted)
+            image = decodeImageData(read(), minW, 1);
         sync([token, target, ticket, wanted, image, flags] {
             if (!*token || ticket->load() != wanted)
                 return;
@@ -138,7 +143,7 @@ void RoomDetails::show(const RoomInfo& next, bool fresh) {
         drop(cover);
     if (fresh && !sameShots)
         drop(shot);
-    load(cover, info.cover, 0, info.cutOut ? kRight - kLeft : 0);
+    load(cover, info.cover, 0, info.cutOut ? kRight - kLeft : 0, info.readCover);
     load(shot, info.shots.empty() ? "" : info.shots[std::min(shotAt, info.shots.size() - 1)],
          info.pixels ? NVG_IMAGE_NEAREST : 0);
 }

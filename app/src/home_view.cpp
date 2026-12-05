@@ -20,6 +20,7 @@
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
 #include "ports_view.hpp"
+#include "switch_view.hpp"
 #else
 class DownloadsRefresh {};
 #endif
@@ -62,6 +63,7 @@ HomeView::HomeView() {
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
+    main.rooms.push_back({"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
     main.rooms.push_back({"emulators", [this] { return makeEmulators(); }, [this] { fillEmulators(); }});
     for (const emu::Console& console : emu::consoles()) {
         const emu::Console* target = &console;

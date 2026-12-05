@@ -26,6 +26,8 @@ constexpr int kCoverMinH = 336;
 // Reads path as RGBA. An image larger than needed to cover minW x minH
 // pixels is scaled down to that, keeping its shape; 0 keeps it whole.
 DecodedImage decodeImageFile(const std::string& path, int minW = 0, int minH = 0);
+// The same, of a file already in memory.
+DecodedImage decodeImageData(const std::string& data, int minW = 0, int minH = 0);
 
 // Bumped by the view when it stops wanting the image being decoded.
 using ImageTicket = std::shared_ptr<std::atomic<unsigned>>;

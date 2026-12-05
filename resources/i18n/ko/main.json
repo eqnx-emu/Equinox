@@ -204,6 +204,16 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "switch": {
+        "loading": "게임을 읽는 중…",
+        "empty": "설치된 게임 없음",
+        "empty_text": "게임 카드나 이 Switch에 다운로드한 게임이 여기에 표시됩니다.",
+        "failed": "본체의 게임 목록을 가져오지 못했습니다.",
+        "missing": "본체에 없음",
+        "missing_text": "게임 카드를 넣거나 HOME 메뉴에서 게임을 다시 다운로드하세요.",
+        "open_message": "{}을(를) 열까요? Equinox가 종료됩니다.",
+        "cannot_open": "이 게임을 열지 못했습니다."
+    },
     "ports": {
         "title": "Ports",
         "install": "설치",
