@@ -13,12 +13,12 @@
 
 #include "BoxArtManager.hpp"
 #include "helper.hpp"
+#include "look.hpp"
 
 #if defined(EQX_EMU_UI)
 #include "emu/CoverName.hpp"
 #include "emu/LaunchLine.hpp"
 #include "emu/Library.hpp"
-#include "look.hpp"
 #endif
 
 using namespace brls::literals;
@@ -67,7 +67,8 @@ std::string buildForwarderArgs(const Host& host, const App& app) {
 
 Shortcut shortcutTo(const Host& host, const App& app) {
     return {app.name, host.hostname.empty() ? "Moonlight" : host.hostname, Settings::instance().launch_path(),
-            buildForwarderArgs(host, app), BoxArtManager::get_texture_path(host, app.app_id)};
+            buildForwarderArgs(host, app), BoxArtManager::get_texture_path(host, app.app_id),
+            look::colorsOf("pc").wall};
 }
 
 #if defined(EQX_EMU_UI)
