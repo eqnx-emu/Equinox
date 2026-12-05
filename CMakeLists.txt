@@ -277,6 +277,8 @@ elseif (USE_DEKO3D_RENDERER)
     add_definitions(-DUSE_DEKO3D_RENDERER)
 endif ()
 
+include(cmake/Tailscale.cmake)
+
 if (SUPPORT_UPSCALING)
     add_definitions(-DSUPPORT_UPSCALING)
 endif ()

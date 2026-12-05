@@ -32,6 +32,9 @@
 #endif
 
 #include "MoonlightSession.hpp"
+#ifdef EQX_TAILSCALE
+#include "tailscale/tailscale.hpp"
+#endif
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
 
 
@@ -187,6 +190,9 @@ int main(int argc, char* argv[]) {
     brls::Application::enableDebuggingView(Settings::instance().write_log());
 
     DownloadService::instance().start();
+#ifdef EQX_TAILSCALE
+    tailscale::start();
+#endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
 #endif
@@ -198,6 +204,9 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+#ifdef EQX_TAILSCALE
+    tailscale::stop();
+#endif
 
     return EXIT_SUCCESS;
 }
