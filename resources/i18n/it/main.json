@@ -50,7 +50,6 @@
         "no_ip": "Impossibile ottenere l'indirizzo IP"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "Errore",
         "host_not_found": "PC Host non trovato...",
         "ip_not_obtained": "Impossibile ottenere l'indirizzo IP...",

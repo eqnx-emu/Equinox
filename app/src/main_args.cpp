@@ -347,9 +347,12 @@ bool startFromLaunchRequest(LaunchRequest request, bool resetActivityStack) {
 bool canStartApp(int argc, char** argv) {
 #ifdef __SWITCH__
     AppletType at = appletGetAppletType();
+    // The applet gets too little memory to stream: say how to open Equinox
+    // as an application, then quit.
     if (at != AppletType_Application && at != AppletType_SystemApplication) {
         auto dialog = new Dialog("error/applet_not_supported"_i18n);
-        dialog->addButton("common/close"_i18n, [] {});
+        dialog->addButton("common/close"_i18n, [] { Application::quit(); });
+        dialog->setCancelable(false);
         dialog->open();
         return false;
     }

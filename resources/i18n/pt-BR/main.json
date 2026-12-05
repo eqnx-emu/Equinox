@@ -97,7 +97,7 @@
     "common": {
         "cancel": "Cancelar",
         "continue_background": "Continuar em segundo plano",
-        "close": "Close",
+        "close": "Fechar",
         "confirm": "Confirmar",
         "edit": "Editar",
         "remove": "Remover"
@@ -107,7 +107,7 @@
         "no_ip": "Não foi possível obter o endereço IP"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
+        "applet_not_supported": "No modo applet (aberto pelo Álbum), o Equinox tem pouca memória para o stream.\n\nCrie um ícone na tela inicial com o sphaira:\n1. Na aba Homebrew, escolha o Equinox.\n2. Aperte  (Opções do homebrew) e escolha Instalar atalho forwarder. Se ele pedir, escolha Habilitar.\n3. Abra o Equinox pelo novo ícone.\n\nOu segure  ao abrir qualquer jogo e abra o Equinox pelo menu de homebrew.",
         "dialog_header": "Erro",
         "host_not_found": "Host PC não encontrado...",
         "ip_not_obtained": "Não foi possível obter o endereço IP...",
