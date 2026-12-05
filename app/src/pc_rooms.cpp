@@ -212,6 +212,9 @@ void PcGamesView::fill() {
     } else if (link->getState() == HostState::UNREACHABLE) {
         rows.push_back({"retry", {"hosts/action_retry"_i18n, link->getHost().hostname}, "",
                         [link] { link->refresh(); }, nullptr, plain(link->statusText())});
+    } else if (!link->isPaired()) {
+        rows.push_back({"pair", {"hosts/action_pair"_i18n, link->getHost().hostname}, "",
+                        [link] { AddHostTab::connectHost(link->getHost()); }, nullptr, plain(link->getError())});
     } else if (!link->appsKnown()) {
         rows.push_back({"retry", {"app_list/retry"_i18n, link->getHost().hostname}, "",
                         [link] { link->refresh(); }, nullptr, plain(link->getError())});
@@ -287,6 +290,9 @@ void HostsView::fill() {
         } else if (state == HostState::UNREACHABLE) {
             item.hint = "hosts/action_retry"_i18n;
             item.pick = [link] { link->refresh(); };
+        } else if (link->online() && !link->isPaired()) {
+            item.hint = "hosts/action_pair"_i18n;
+            item.pick = [link] { AddHostTab::connectHost(link->getHost()); };
         } else {
             item.hint = "hosts/library"_i18n;
             item.pick = [this, i] {
@@ -333,7 +339,9 @@ void HostsView::openOptions() {
         add("hosts/action_wake"_i18n, [link] { link->wake(); });
     if (link->getState() == HostState::UNREACHABLE)
         add("hosts/action_retry"_i18n, [link] { link->refresh(); });
-    if (link->online()) {
+    if (link->online() && !link->isPaired())
+        add("hosts/action_pair"_i18n, [link] { AddHostTab::connectHost(link->getHost()); });
+    if (link->online() && link->isPaired()) {
         add("hosts/steam_import"_i18n, [link] { link->importSteamGames(); });
         add("capacity/action"_i18n, [link] { link->openCapacityTest(); });
     }

@@ -120,6 +120,20 @@ std::string ipv4_port_suffix(const std::string& address) {
     return address.substr(firstColon);
 }
 
+// A library or server error in plain words, with what to do next.
+static std::string friendly_error(const std::string& raw) {
+    const auto has = [&](const char* text) { return raw.find(text) != std::string::npos; };
+    if (has("not authorized") || has("Certificate verification") || has("HTTP error 401"))
+        return "error/not_paired"_i18n;
+    if (has("currently in a game"))
+        return "error/pc_in_game"_i18n;
+    if (has("MITM"))
+        return "error/wrong_pin"_i18n;
+    if (has("Timeout") || has("connect to server") || has("resolve host"))
+        return "error/pc_unreachable"_i18n;
+    return brls::getStr("error/pc_other", raw);
+}
+
 // A PC with another MAC than `mac` (when both are known) does not count: away
 // from home, the local address can belong to someone else's PC.
 bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
@@ -131,11 +145,11 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
                      [](const std::string& address) {
                          return !address.empty();
                      })) {
-        error = "Address is Empty";
+        error = "error/pc_unreachable"_i18n;
         return false;
     }
 
-    error = "Address is Empty";
+    error = "error/pc_unreachable"_i18n;
     connectedAddress.clear();
     connectedServer = SERVER_DATA{};
 
@@ -147,7 +161,7 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
         SERVER_DATA serverData{};
         const int status = gs_init(&serverData, address);
         if (status == GS_OK && known_mac(mac) && known_mac(serverData.mac) && serverData.mac != mac) {
-            error = "Another PC answered at " + address;
+            error = brls::getStr("error/other_pc", address);
             continue;
         }
         if (status == GS_OK) {
@@ -156,7 +170,7 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
             return true;
         }
 
-        error = gs_error();
+        error = friendly_error(gs_error());
     }
 
     return false;
@@ -479,8 +493,7 @@ void GameStreamClient::wake_up_host(
 
         brls::sync([callback, error] {
             callback(GSResult<bool>::failure(
-                error.empty() ? "Host did not come online after wake signal"
-                              : error));
+                error.empty() ? "error/pc_unreachable"_i18n : error));
         });
     });
 }
@@ -522,7 +535,7 @@ void GameStreamClient::connect_to_addresses(
                      [](const std::string& address) {
                          return !address.empty();
                      })) {
-        callback(GSResult<SERVER_DATA>::failure("Address is Empty"));
+        callback(GSResult<SERVER_DATA>::failure("error/pc_unreachable"_i18n));
         return;
     }
 
@@ -589,7 +602,7 @@ void GameStreamClient::pair(const std::string& address, const std::string& pin,
         [this, pin](const std::string& cachedAddress, SERVER_DATA& server,
                     ServerCallback<bool>& callback) {
             int status = gs_pair(&server, (char*)pin.c_str());
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
             if (status == GS_OK)
                 cache_server_data(cachedAddress, server);
 
@@ -618,7 +631,7 @@ void GameStreamClient::applist(const std::string& address,
 
             int status = gs_applist(&server, &list);
             if (status != GS_OK) {
-                const std::string error = gs_error();
+                const std::string error = friendly_error(gs_error());
                 brls::sync([callback, error] {
                     callback(GSResult<AppInfoList>::failure(error));
                 });
@@ -659,7 +672,7 @@ void GameStreamClient::app_boxart(const std::string& address, int app_id,
                  ServerCallback<Data>& callback) {
             Data data;
             int status = gs_app_boxart(&server, app_id, &data);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, data, status, error] {
                 if (status == GS_OK) {
@@ -684,7 +697,7 @@ void GameStreamClient::user_picture(const Host& host,
            ServerCallback<Data>& callback) {
             Data data;
             const int status = gs_user_picture(&server, &data);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, data, status, error] {
                 callback(status == GS_OK ? GSResult<Data>::success(data)
@@ -706,7 +719,7 @@ void GameStreamClient::start(const std::string& address,
                                       Settings::instance().sops(),
                                       Settings::instance().play_audio(), 0x1,
                                       Settings::instance().virtual_display());
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
             if (status == GS_OK)
                 cache_server_data(cachedAddress, server);
 
@@ -733,7 +746,7 @@ void GameStreamClient::quit(const std::string& address,
         [](const std::string& cachedAddress, SERVER_DATA& server,
            ServerCallback<bool>& callback) {
             int status = gs_quit_app(&server);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, error] {
                 if (status == GS_OK) {
@@ -758,7 +771,7 @@ void GameStreamClient::steam_import(
            ServerCallback<SteamImportResult>& callback) {
             SteamImportResult result;
             int status = gs_steam_import(&server, &result);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, result, error] {
                 if (status == GS_OK)
@@ -781,7 +794,7 @@ void GameStreamClient::ping(const std::string& address,
             int status = gs_ping(&server, &rtt,
                                  warmup ? HTTPRequestTimeoutMedium
                                         : HTTPRequestTimeoutLow);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, rtt, error] {
                 if (status == GS_OK) {
@@ -808,7 +821,7 @@ void GameStreamClient::speedtest(
                                        SERVER_DATA& server,
                                        ServerCallback<bool>& callback) {
             int status = gs_speedtest(&server, seconds, on_progress, cancel);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, error] {
                 if (status == GS_OK) {

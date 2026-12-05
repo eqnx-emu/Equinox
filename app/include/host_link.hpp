@@ -43,6 +43,8 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     bool showsApps() const {
         return known && (online() || (state == HostState::FETCHING && remembered));
     }
+    // False when the PC answers but no longer accepts this Switch.
+    bool isPaired() const { return paired; }
     // Why the games could not be read, or empty.
     const std::string& getError() const { return error; }
     std::string statusText() const;
@@ -77,6 +79,7 @@ class HostLink : public std::enable_shared_from_this<HostLink> {
     bool known = false;
     bool remembered = false;
     std::string error;
+    bool paired = true;
     bool supports4K = false;
     uint64_t refreshGeneration = 0;
     bool requestInFlight = false;

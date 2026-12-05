@@ -91,6 +91,7 @@ void HostLink::refresh() {
 
             if (!result.isSuccess()) {
                 remembered = false;
+                paired = true;
                 applyState(GameStreamClient::can_wake_up_host(this->host)
                                ? HostState::ASLEEP
                                : HostState::UNREACHABLE);
@@ -98,9 +99,13 @@ void HostLink::refresh() {
                 return;
             }
 
+            // PairStatus is only right over HTTPS, which also fails for other
+            // reasons: the app list says whether the PC still accepts this
+            // Switch, and the running game waits for it.
+            const bool maybeUnpaired = !result.value().paired;
             const int currentGame = result.value().currentGame;
             supports4K = result.value().supports4K;
-            if (currentGame == 0) {
+            if (currentGame == 0 || maybeUnpaired) {
                 applyState(HostState::ONLINE);
             } else {
                 runningApp = AppInfo{"", currentGame};
@@ -117,7 +122,7 @@ void HostLink::refresh() {
 
             // The app list gives the games, and the running one's name.
             GameStreamClient::instance().applist(
-                this->host, [this, self, generation, currentGame](
+                this->host, [this, self, generation, currentGame, maybeUnpaired](
                                 const GSResult<AppInfoList>& result) {
                     if (self.expired())
                         return;
@@ -141,6 +146,16 @@ void HostLink::refresh() {
                         known = false;
                     }
                     error = result.isSuccess() ? "" : result.error();
+                    paired = result.isSuccess() || error != "error/not_paired"_i18n;
+                    if (!paired) {
+                        forgetSnapshot(this->host);
+                        changed();
+                        return;
+                    }
+                    if (maybeUnpaired && currentGame != 0 && state == HostState::ONLINE) {
+                        runningApp = AppInfo{"", currentGame};
+                        state = HostState::RUNNING;
+                    }
 
                     if (currentGame == 0 || state != HostState::RUNNING) {
                         if (known)
@@ -187,7 +202,7 @@ std::string HostLink::statusText() const {
     case HostState::FETCHING:
         return "hosts/status_fetching"_i18n;
     case HostState::ONLINE:
-        return "hosts/status_online"_i18n;
+        return paired ? "hosts/status_online"_i18n : "hosts/status_unpaired"_i18n;
     case HostState::RUNNING:
         return "hosts/running_caption"_i18n + " " +
                (runningApp.name.empty() ? "hosts/running_loading"_i18n : runningApp.name);

@@ -472,7 +472,7 @@ void SettingsView::controls() {
     Settings& s = Settings::instance();
     section = "settings/keys"_i18n;
     toggle("swap", "settings/swap_ui"_i18n, s.swap_game_face_buttons(),
-           [](bool on) { Settings::instance().set_swap_game_face_buttons(on); });
+           [](bool on) { Settings::instance().set_swap_game_face_buttons(on); }, about("swap"));
     // Its editor needs a screen of its own.
     if (!stream)
         layouts();
@@ -519,7 +519,7 @@ void SettingsView::layouts() {
         Settings::instance().set_current_mapping_layout(next);
         fill();
     };
-    add("layout", title, names[std::clamp(now, 0, count - 1)], "",
+    add("layout", title, names[std::clamp(now, 0, count - 1)], about("layout"),
         [this, names, title, now, put] {
             std::vector<OptionsSheet::Item> options;
             for (int i = 0; i < (int)names.size(); i++)

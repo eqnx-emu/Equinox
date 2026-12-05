@@ -106,11 +106,9 @@ void AddHostTab::connectHost(const Host& host) {
     Dialog* loaderView = createLoadingDialog("add_host/try_connect"_i18n);
     loaderView->open();
 
-    ASYNC_RETAIN
     GameStreamClient::instance().connect(
-        host, [ASYNC_TOKEN, loaderView, host](const GSResult<SERVER_DATA>& result) {
-            ASYNC_RELEASE
-            loaderView->close([this, result, host] {
+        host, [loaderView, host](const GSResult<SERVER_DATA>& result) {
+            loaderView->close([result, host] {
                 if (result.isSuccess()) {
                     Host pairedHost = host;
                     pairedHost.hostname = result.value().hostname;
@@ -120,7 +118,7 @@ void AddHostTab::connectHost(const Host& host) {
                     if (result.value().paired) {
                         showAlert("add_host/paired_error"_i18n, [pairedHost] {
                             Settings::instance().add_host(pairedHost);
-                            HomeView::hostAdded();
+                            HomeView::hostAdded(pairedHost);
                         });
 
                         return;
@@ -153,25 +151,23 @@ void AddHostTab::connectHost(const Host& host) {
                         });
                     dialog->open();
 
-                    ASYNC_RETAIN
                     GameStreamClient::instance().pair(
                         pairedHost, pin,
-                        [ASYNC_TOKEN, pairedHost, dialog,
+                        [pairedHost, dialog,
                          cancelled](const GSResult<bool>& result) {
-                            ASYNC_RELEASE
                             if (*cancelled || isDialogClosing(dialog))
                                 return;
                             dialog->dismiss([result, pairedHost] {
                                 if (result.isSuccess()) {
                                     Settings::instance().add_host(pairedHost);
-                                    HomeView::hostAdded();
+                                    HomeView::hostAdded(pairedHost);
                                 } else {
-                                    showError(result.error(), [] {});
+                                    showRetry(result.error(), [pairedHost] { connectHost(pairedHost); });
                                 }
                             });
                         });
                 } else {
-                    showError(result.error(), [] {});
+                    showRetry(result.error(), [host] { connectHost(host); });
                 }
             });
         });

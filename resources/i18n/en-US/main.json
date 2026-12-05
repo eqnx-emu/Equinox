@@ -1,6 +1,6 @@
 {
     "about": {
-        "about": "Equinox is a game streaming client for the Nintendo Switch, built to pair with the Solstice host. It also works with Sunshine.",
+        "about": "Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice on your PC. It also works with Sunshine.",
         "link_github": "Equinox on GitHub",
         "thanks": "Special Thanks",
         "thanks_1": " Rock88 and his Moonlight-NX, lots of code was reused in this app",
@@ -17,15 +17,15 @@
     },
     "add_host": {
         "connect": "Connect",
-        "host_ip": "Host IP",
+        "host_ip": "IP address",
         "manual": "Manual",
-        "pair_postfix": " on your host device",
+        "pair_postfix": " in Solstice on your PC",
         "pair_prefix": "Pair up\n\nEnter ",
         "paired_error": "Already paired\nConfiguration has been updated",
         "search": "Search",
-        "search_error": "Search is unavailable",
+        "search_error": "Search is unavailable: enter the PC's IP address.",
         "search_refresh": "Refresh",
-        "try_connect": "Trying to connect to the host"
+        "try_connect": "Connecting to the PC…"
     },
     "app_list": {
         "reload_app_list": "Reload",
@@ -47,8 +47,8 @@
         "latency": "Latency",
         "speed": "Speed",
         "bitrate": "Bitrate",
-        "loading": "Loading host...",
-        "no_apps": "This host has no apps to stream.",
+        "loading": "Loading the PC…",
+        "no_apps": "This PC has no games to stream. Add one in Solstice and try again.",
         "plan": "Will test {}p{} · {} · app: {}",
         "intro": "Measures latency and download speed, then streams at increasing bitrates to find the highest one your setup sustains.",
         "start": "Start",
@@ -56,7 +56,7 @@
         "cancelling": "Cancelling...",
         "close": "Close",
         "too_slow": "Connection too slow to stream",
-        "start_failed": "The host refused to start the test stream",
+        "start_failed": "The PC refused to start the test stream. Check that Solstice is open and try again.",
         "apply_all": "Apply recommended settings",
         "applied_pc": "Recommended settings applied to {}",
         "reco_title": "Recommended settings",
@@ -68,7 +68,7 @@
         "latency_progress": "Latency {}/{}",
         "speed_progress": "Speed {} s — {} Mbps",
         "stage_progress": "Stage {}/{} — {} Mbps",
-        "not_supported": "Not supported by this host",
+        "not_supported": "Not supported by this PC",
         "pending": "—",
         "latency_value": "{} ms · {}",
         "latency_detail": "min {} · max {} · jitter {} ms · loss {}%",
@@ -103,18 +103,24 @@
         "remove": "Remove"
     },
     "discovery_manager": {
-        "no_host": "Host PC not found",
-        "no_ip": "Can't obtain IP address"
+        "no_host": "No PC found on the network. Check that it's on, Solstice is open and it's on the same Wi-Fi as the Switch, or enter its IP address.",
+        "no_ip": "The Switch is not on a network. Connect to Wi-Fi and try again."
     },
     "error": {
         "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "Error",
-        "host_not_found": "Host PC not found...",
+        "host_not_found": "PC not found…",
         "ip_not_obtained": "Can't obtain IP address...",
-        "stream_start": "Failed to start stream...",
-        "unknown_error": "Unknown problem has been occured...",
+        "stream_start": "Couldn't start the game. Check that the PC is on with Solstice open, and try again.",
+        "unknown_error": "The network search failed. Try again or enter the PC's IP address.",
         "stream_start_stage": "Could not start the stream: {} failed (error {})",
-        "stream_start_ports": "Check that the PC firewall allows: {}"
+        "stream_start_ports": "Check that the PC firewall allows: {}",
+        "pc_other": "{}\n\nTry again. If it keeps happening, restart Solstice on the PC.",
+        "other_pc": "Another PC answered at {}. Check the address in Options > Edit connection.",
+        "pc_unreachable": "Couldn't reach the PC. Check that it's on, Solstice is open, and it's on the same network as the Switch.",
+        "wrong_pin": "The PIN didn't match. Try again and enter the PIN shown here in Solstice.",
+        "pc_in_game": "The PC has a game open. Close it on the PC and try again.",
+        "not_paired": "This Switch is not paired with the PC. In Your PCs, pick the PC and choose Pair again."
     },
     "forwarder": {
         "install_failed": "Could not create the shortcut\n0x{:X}",
@@ -135,8 +141,8 @@
         "fetching": "Fetching...",
         "ready": "Ready",
         "rename": "Rename",
-        "rename_title": "Rename host",
-        "remove_message": "Are you sure you want to remove this host?",
+        "rename_title": "Rename PC",
+        "remove_message": "Are you sure you want to remove this PC?",
         "edit_connection": "Edit connection",
         "edit_local_title": "Local address",
         "edit_local_hint": "IP or name on your network. Empty: remote only",
@@ -150,7 +156,7 @@
         "edit_gone": "This PC is no longer saved.",
         "status": "Status",
         "unable": "Unable",
-        "wake_up_error": "Could not wake up the host",
+        "wake_up_error": "Could not wake up the PC. Check that Wake-on-LAN is on, or turn the PC on.",
         "wake_up_message": "Sending Wake Up",
         "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
         "stream": "Quality for this PC"
@@ -212,6 +218,8 @@
             "rcas": "Brings out edges and textures so the picture looks sharper.\n\nToo much can make edges jagged. The slider sets the strength.",
             "show_metrics": "Shows a summary of how the stream is doing in a corner of the screen while you play:\n\nFPS: frames per second the PC sends / the Switch shows.\nms: estimated delay between the PC and your screen.\nMbps: how much video is actually arriving.\nLoss: frames lost on the network. Turns orange from 1% and red from 5%.",
             "debug_mode": "Records how the stream and the console are doing once a second (frame rate, delays, network, processor, memory, battery) so problems can be found after playing.\n\nDuring a stream the data goes to Solstice on the PC, where its Debug page shows it. Without a stream, or with a PC that does not run Solstice, it stays on the SD card in equinox/debug.\n\nWhile playing, hold both sticks pressed in for a second to mark a moment. It uses a little processor time and SD card space: leave it off when you are not testing.",
+            "layout": "Switch: the PC sees a Switch controller and games show Nintendo buttons. Xbox: the PC sees an Xbox controller.",
+            "swap": "On: in games from the PC, pressing  sends  and pressing  sends .",
             "pc_own": "Off: this PC streams with the resolution, FPS and bitrate of Settings > Video. On: it keeps its own, starting from those. The connection test sets them for the PC it tested."
         },
         "bitrate_below_min": "below recommended — image may blur in motion",
@@ -305,8 +313,8 @@
         "keys_mapping_create_new": "+ Create new layout",
         "keys_mapping_default": "Xbox",
         "keys_mapping_new_title": "New layout",
-        "keys_mapping_switch": "Switch (PC sees a Switch controller)",
-        "keys_mapping_title": "Keys mapping layout",
+        "keys_mapping_switch": "Switch",
+        "keys_mapping_title": "Button layout",
         "mouse": "Mouse",
         "mouse_input": "Mouse mode shortcut",
         "mouse_input_setup_message": "Press keys you'd like to use to open Mouse input mode:\n\n",
@@ -333,7 +341,7 @@
         "swap_mouse_keys": "Swap mouse  and  buttons",
         "swap_mouse_scroll": "Swap mouse vertical scrolling direction",
         "swap_stick_to_dpad": "Use Stick as D-Pad",
-        "swap_ui": "Swap / and / in games",
+        "swap_ui": "Swap / and /",
         "system_button_duplication_error": "Another action already use this system button.",
         "touchscreen_mouse_mode": "Touchscreen mode",
         "use_hw_decoding": "Enable hardware acceleration",
@@ -383,7 +391,7 @@
         "pc_own": "Own settings"
     },
     "streaming": {
-        "bad_connection": "Bad connection...",
+        "bad_connection": "Bad connection: lower the bitrate",
         "decoder_overloaded": "Decoder overloaded...",
         "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "metrics_loss": "loss",
@@ -425,6 +433,7 @@
         "status_online": "Online",
         "status_asleep": "Off or asleep",
         "status_unreachable": "Out of reach",
+        "status_unpaired": "Not paired",
         "running_caption": "Running now",
         "running_loading": "Loading...",
         "running_unknown": "Unknown game",
@@ -432,6 +441,7 @@
         "action_resume": "Resume game",
         "action_wake": "Wake up",
         "action_retry": "Try again",
+        "action_pair": "Pair again",
         "wake": "Wake up",
         "library": "Games",
         "adaptive_bitrate": "Auto bitrate",

@@ -1,6 +1,6 @@
 {
     "about": {
-        "about": "Equinox é um cliente de streaming de jogos para Nintendo Switch, feito para funcionar com o host Solstice. Também funciona com Sunshine.",
+        "about": "Equinox é um cliente de streaming de jogos para Nintendo Switch, feito para funcionar com o Solstice no PC. Também funciona com Sunshine.",
         "link_github": "Equinox no GitHub",
         "thanks": "Agradecimentos Especiais",
         "thanks_1": " Rock88 e seu Moonlight-NX, muitos códigos foram reutilizados nesse aplicativo",
@@ -17,15 +17,15 @@
     },
     "add_host": {
         "connect": "Conectar",
-        "host_ip": "Host IP",
+        "host_ip": "Endereço IP",
         "manual": "Manual",
-        "pair_postfix": " no dispositivo host",
-        "pair_prefix": "Emparelhar\n\nPressione ",
-        "paired_error": "Emparelhado\nA configuração foi atualizada",
+        "pair_postfix": " no Solstice do PC",
+        "pair_prefix": "Parear\n\nDigite ",
+        "paired_error": "Já pareado\nA configuração foi atualizada.",
         "search": "Pesquisar",
-        "search_error": "Pesquisa indisponível",
+        "search_error": "Busca indisponível: digite o endereço IP do PC.",
         "search_refresh": "Atualizar",
-        "try_connect": "Tentando conectar ao host"
+        "try_connect": "Conectando ao PC…"
     },
     "app_list": {
         "reload_app_list": "Recarregar",
@@ -47,8 +47,8 @@
         "latency": "Latência",
         "speed": "Velocidade",
         "bitrate": "Bitrate",
-        "loading": "Carregando host...",
-        "no_apps": "Este host não tem apps para transmitir.",
+        "loading": "Carregando o PC…",
+        "no_apps": "Este PC não tem jogos para transmitir. Adicione um no Solstice e tente de novo.",
         "plan": "Vai testar {}p{} · {} · app: {}",
         "intro": "Mede a latência e a velocidade de download e depois transmite em bitrates crescentes para achar o maior que o seu setup aguenta.",
         "start": "Iniciar",
@@ -56,7 +56,7 @@
         "cancelling": "Cancelando...",
         "close": "Fechar",
         "too_slow": "Conexão lenta demais para fazer stream",
-        "start_failed": "O host recusou iniciar o stream de teste",
+        "start_failed": "O PC recusou iniciar o stream de teste. Confira se o Solstice está aberto e tente de novo.",
         "apply_all": "Aplicar configuração recomendada",
         "applied_pc": "Configuração recomendada aplicada a {}",
         "reco_title": "Configuração recomendada",
@@ -68,7 +68,7 @@
         "latency_progress": "Latência {}/{}",
         "speed_progress": "Velocidade {} s — {} Mbps",
         "stage_progress": "Etapa {}/{} — {} Mbps",
-        "not_supported": "Não suportado por este host",
+        "not_supported": "Não suportado por este PC",
         "pending": "—",
         "latency_value": "{} ms · {}",
         "latency_detail": "mín {} · máx {} · jitter {} ms · perda {}%",
@@ -97,24 +97,30 @@
     "common": {
         "cancel": "Cancelar",
         "continue_background": "Continuar em segundo plano",
-        "close": "Close",
+        "close": "Fechar",
         "confirm": "Confirmar",
         "edit": "Editar",
         "remove": "Remover"
     },
     "discovery_manager": {
-        "no_host": "Host PC não encontrado",
-        "no_ip": "Não foi possível obter o endereço IP"
+        "no_host": "Nenhum PC encontrado na rede. Confira se ele está ligado, com o Solstice aberto e no mesmo Wi-Fi do Switch, ou digite o endereço IP.",
+        "no_ip": "O Switch não está conectado a uma rede. Conecte ao Wi-Fi e tente de novo."
     },
     "error": {
         "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "Erro",
-        "host_not_found": "Host PC não encontrado...",
+        "host_not_found": "PC não encontrado…",
         "ip_not_obtained": "Não foi possível obter o endereço IP...",
-        "stream_start": "Falha ao iniciar stream...",
-        "unknown_error": "Ocorreu um problema desconhecido...",
+        "stream_start": "Não deu para iniciar o jogo. Confira se o PC está ligado, com o Solstice aberto, e tente de novo.",
+        "unknown_error": "A busca na rede falhou. Tente de novo ou digite o endereço IP do PC.",
         "stream_start_stage": "Não foi possível iniciar o stream: falha em {} (erro {})",
-        "stream_start_ports": "Confira se o firewall do PC libera: {}"
+        "stream_start_ports": "Confira se o firewall do PC libera: {}",
+        "pc_other": "{}\n\nTente de novo. Se continuar, reinicie o Solstice no PC.",
+        "other_pc": "Outro PC respondeu em {}. Confira o endereço em Opções > Editar conexão.",
+        "pc_unreachable": "Não deu para falar com o PC. Confira se ele está ligado, com o Solstice aberto e na mesma rede do Switch.",
+        "wrong_pin": "O PIN não confere. Tente de novo e digite no Solstice o PIN que aparece aqui.",
+        "pc_in_game": "O PC está com um jogo aberto. Feche o jogo no PC e tente de novo.",
+        "not_paired": "Este Switch não está pareado com o PC. Em Seus PCs, escolha o PC e Parear de novo."
     },
     "forwarder": {
         "install_failed": "Não foi possível criar o atalho\n0x{:X}",
@@ -128,15 +134,15 @@
         "not_set": "Não definido",
         "ok": "OK",
         "on": "Ligado",
-        "submit": "Done"
+        "submit": "Concluir"
     },
     "host": {
         "connect": "Conectar",
         "fetching": "Buscando...",
         "ready": "Pronto",
         "rename": "Renomear",
-        "rename_title": "Renomear host",
-        "remove_message": "Tem certeza que deseja remover esse host?",
+        "rename_title": "Renomear PC",
+        "remove_message": "Tem certeza que deseja remover este PC?",
         "edit_connection": "Editar conexão",
         "edit_local_title": "Endereço local",
         "edit_local_hint": "IP ou nome na sua rede. Vazio: só remoto",
@@ -150,7 +156,7 @@
         "edit_gone": "Este PC não está mais salvo.",
         "status": "Status",
         "unable": "Impossível",
-        "wake_up_error": "Não foi possível despertar o host",
+        "wake_up_error": "Não foi possível acordar o PC. Confira se o Wake-on-LAN está ligado nele, ou ligue o PC.",
         "wake_up_message": "Despertando",
         "wake_up_waiting": "Esperando o PC acordar ({}/{})",
         "stream": "Qualidade deste PC"
@@ -165,7 +171,7 @@
     },
     "mouse_input": {
         "delete": "Del",
-        "hide": "Hide hints",
+        "hide": "Ocultar dicas",
         "keyboard": "Teclado",
         "mouse": "Mouse",
         "scroll": "Rolagem",
@@ -176,7 +182,7 @@
         "away": {
             "section": "Rede",
             "title": "Jogar fora de casa",
-            "info": "Acesse seu PC de qualquer lugar pelo Tailscale, que este console usa por conta própria. Entre com a mesma conta do Tailscale do PC. Em casa, o Equinox continua tentando primeiro o endereço local do PC.",
+            "info": "Acesse seu PC de qualquer lugar pelo Tailscale, que este Switch usa por conta própria. Entre com a mesma conta do Tailscale do PC. Em casa, o Equinox continua tentando primeiro o endereço local do PC.",
             "account": "Conta do Tailscale",
             "starting": "Conectando…",
             "stopping": "Desconectando…",
@@ -185,16 +191,16 @@
             "sign_in_info": "Leia o código com o celular, ou abra este link em outro aparelho, e entre na sua conta do Tailscale:\n{}",
             "connected": "Conectado",
             "direct": "direto",
-            "relay": "via relay",
+            "relay": "via retransmissão",
             "path": "Caminho até {}: {}.",
             "no_path": "O caminho até o PC aparece quando o Equinox falar com ele pelo Tailscale.",
-            "address": "Este console no Tailscale: {}",
+            "address": "Este Switch no Tailscale: {}",
             "failed": "Não iniciou",
             "failed_info": "O Tailscale não iniciou. Os detalhes estão em equinox/tailscale/test.log no cartão SD.",
-            "sysmodule": "O sysmodule tailscale-nx está rodando neste console: o Equinox usa ele e não inicia o próprio Tailscale.",
+            "sysmodule": "O sysmodule tailscale-nx está rodando neste Switch: o Equinox usa ele e não inicia o próprio Tailscale.",
             "sign_out": "Sair da conta",
-            "sign_out_info": "Apaga do cartão SD a chave do Tailscale deste console. Para jogar fora de casa de novo, entre de novo. O console continua na lista do painel do Tailscale: remova-o lá.",
-            "sign_out_confirm": "Sair do Tailscale neste console? A chave é apagada do cartão SD."
+            "sign_out_info": "Apaga do cartão SD a chave do Tailscale deste Switch. Para jogar fora de casa de novo, entre de novo. O Switch continua na lista do painel do Tailscale: remova-o lá.",
+            "sign_out_confirm": "Sair do Tailscale neste Switch? A chave é apagada do cartão SD."
         },
         "info": {
             "action": "Sobre a opção",
@@ -211,7 +217,9 @@
             "upscaling": "Quando a transmissão chega numa resolução menor que a tela, usa o AMD FSR para aumentar a imagem com contornos mais definidos, em vez de só esticar.",
             "rcas": "Realça contornos e texturas para a imagem parecer mais nítida.\n\nExagerar pode deixar bordas serrilhadas. A barra controla a intensidade.",
             "show_metrics": "Mostra no canto da tela, durante o jogo, um resumo de como a transmissão está indo:\n\nFPS: quadros por segundo que o PC manda / que o Switch exibe.\nms: atraso estimado entre o PC e a sua tela.\nMbps: quanto vídeo está chegando de verdade.\nPerda: quadros que se perderam na rede. Fica laranja a partir de 1% e vermelha a partir de 5%.",
-            "debug_mode": "Registra uma vez por segundo como a transmissão e o console estão indo (FPS, atrasos, rede, processador, memória, bateria), para achar problemas depois de jogar.\n\nDurante a transmissão os dados vão para o Solstice no PC, onde a página Debug os mostra. Sem transmissão, ou com um PC sem Solstice, ficam no cartão SD em equinox/debug.\n\nDurante o jogo, segure os dois analógicos pressionados por um segundo para marcar um momento. Usa um pouco de processador e de espaço no cartão: deixe desligado quando não estiver testando.",
+            "debug_mode": "Registra uma vez por segundo como a transmissão e o Switch estão indo (FPS, atrasos, rede, processador, memória, bateria), para achar problemas depois de jogar.\n\nDurante a transmissão os dados vão para o Solstice no PC, onde a página Debug os mostra. Sem transmissão, ou com um PC sem Solstice, ficam no cartão SD em equinox/debug.\n\nDurante o jogo, segure os dois analógicos pressionados por um segundo para marcar um momento. Usa um pouco de processador e de espaço no cartão: deixe desligado quando não estiver testando.",
+            "layout": "Switch: o PC vê um controle de Switch e os jogos mostram os botões da Nintendo. Xbox: o PC vê um controle de Xbox.",
+            "swap": "Ligado: nos jogos do PC, apertar  envia  e apertar  envia .",
             "pc_own": "Desligado: este PC usa a resolução, o FPS e o bitrate de Configurações > Vídeo. Ligado: ele guarda os seus, a partir desses. O teste de conexão ajusta os do PC testado."
         },
         "bitrate_below_min": "abaixo do recomendado — imagem pode borrar em movimento",
@@ -230,7 +238,7 @@
             "stick_right": "Analógico direito",
             "title": "Zonas mortas"
         },
-        "debug": "Debug",
+        "debug": "Depuração",
         "ingame": "Durante o jogo",
         "interface": "Interface",
         "theme": "Tema",
@@ -288,7 +296,7 @@
         "frame_pacing_smooth": "Mais suave",
         "frame_pacing_wait": "Espera média de cada quadro, a {} FPS:",
         "fps": "FPS",
-        "fps_battery": "Acima de 60 FPS, o console gasta mais bateria.",
+        "fps_battery": "Acima de 60 FPS, o Switch gasta mais bateria.",
         "guide_key": "Tecla Guia (Clique imediato)",
         "guide_key_buttons": "Combinação de botões",
         "guide_key_setup_message": "Pressione as teclas que você gostaria de usar para o botão Guia:\n\n",
@@ -305,8 +313,8 @@
         "keys_mapping_create_new": "+ Criar novo layout",
         "keys_mapping_default": "Xbox",
         "keys_mapping_new_title": "Novo layout",
-        "keys_mapping_switch": "Switch (o PC vê um controle de Switch)",
-        "keys_mapping_title": "Layout de mapeamento das teclas",
+        "keys_mapping_switch": "Switch",
+        "keys_mapping_title": "Layout dos botões",
         "mouse": "Mouse",
         "mouse_input": "Atalho do modo mouse",
         "mouse_input_setup_message": "Pressione as teclas que você gostaria de usar para abrir o modo mouse:\n\n",
@@ -314,8 +322,8 @@
         "overlay": "Sobreposição em jogo",
         "overlay_buttons": "Combinação de botões",
         "overlay_setup_message": "Pressione as teclas que você gostaria de usar para abrir a Sobreposição:\n\n",
-        "overlay_time": "Segure para abrir em segundos",
-        "overlay_zero_time": "0 (Imediatamente)",
+        "overlay_time": "Tempo segurando (s)",
+        "overlay_zero_time": "0 (na hora)",
         "paop": "Reproduzir áudio no PC",
         "quality": "Qualidade",
         "request_hdr": "Request HDR Video",
@@ -333,7 +341,7 @@
         "swap_mouse_keys": "Inverter  e  no mouse",
         "swap_mouse_scroll": "Inverter a rolagem do mouse",
         "swap_stick_to_dpad": "Usar analógico como D-pad",
-        "swap_ui": "Trocar / e / nos jogos",
+        "swap_ui": "Trocar / e /",
         "system_button_duplication_error": "Outra ação já usa este botão do sistema.",
         "touchscreen_mouse_mode": "Mouse por toque",
         "use_hw_decoding": "Decodificação por hardware",
@@ -343,7 +351,7 @@
         "video_codec": "Codec de vídeo",
         "virtual_display": "Monitor virtual",
         "virtual_display_default": "Padrão do PC",
-        "volume_amplification": "Permitir amplificação de volume",
+        "volume_amplification": "Amplificar volume",
         "zero_threads": "0 (Não usar threads)",
         "groups": {
             "video": {
@@ -383,9 +391,9 @@
         "pc_own": "Ajustes próprios"
     },
     "streaming": {
-        "bad_connection": "Conexão ruim...",
+        "bad_connection": "Conexão ruim: baixe o bitrate",
         "decoder_overloaded": "Decodificador sobrecarregado...",
-        "profile_reconnect_hint": "Modo do console mudou: reconecte para usar a resolução da tela",
+        "profile_reconnect_hint": "Modo do Switch mudou: reconecte para usar a resolução da tela",
         "metrics_loss": "perda",
         "debug_info": "Informações de debug",
         "disconnect": "Desconectar",
@@ -425,6 +433,7 @@
         "status_online": "Online",
         "status_asleep": "Desligado ou dormindo",
         "status_unreachable": "Fora de alcance",
+        "status_unpaired": "Não pareado",
         "running_caption": "Rodando agora",
         "running_loading": "Carregando...",
         "running_unknown": "Jogo desconhecido",
@@ -432,6 +441,7 @@
         "action_resume": "Continuar jogo",
         "action_wake": "Acordar PC",
         "action_retry": "Procurar de novo",
+        "action_pair": "Parear de novo",
         "wake": "Acordar",
         "library": "Ver jogos",
         "adaptive_bitrate": "Bitrate automático",
@@ -482,11 +492,11 @@
         "loading": "Lendo os jogos…",
         "empty": "Nenhum jogo instalado",
         "empty_text": "Os jogos em cartão ou baixados neste Switch aparecem aqui.",
-        "failed": "O console não listou os jogos.",
-        "missing": "Fora do console",
+        "failed": "O Switch não listou os jogos.",
+        "missing": "Não está no Switch",
         "missing_text": "Insira o cartão do jogo ou baixe o jogo de novo pelo Menu HOME.",
         "open_message": "Abrir {}? Isso fecha o Equinox.",
-        "cannot_open": "O console não abriu este jogo."
+        "cannot_open": "O Switch não abriu este jogo."
     },
     "ports": {
         "title": "Ports",
