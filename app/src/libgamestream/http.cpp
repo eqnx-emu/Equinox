@@ -253,7 +253,8 @@ static int reply_result(CURL* curl, const std::string& reply) {
     return result;
 }
 
-int http_get_kept(const std::string& url, long timeout_s, std::string* reply) {
+int http_get_kept(const std::string& url, long timeout_s, std::string* reply,
+                  const std::atomic<bool>* cancel) {
     KeptHandle* handle = kept_handle(url);
     std::lock_guard<std::mutex> lock(handle->mutex);
     CURL*& curl = handle->curl;
@@ -271,8 +272,12 @@ int http_get_kept(const std::string& url, long timeout_s, std::string* reply) {
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _xferinfo_cancel);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void*)cancel);
     const CURLcode res = curl_easy_perform(curl);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, nullptr);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
     if (res != CURLE_OK) {
         gs_set_error(curl_easy_strerror(res));
         return GS_IO_ERROR;

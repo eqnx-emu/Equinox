@@ -1,6 +1,8 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include <algorithm>
+
 #include "BitrateControl.hpp"
 
 TEST_CASE("two bad seconds in a row cut the bitrate by a fifth") {
@@ -44,4 +46,28 @@ TEST_CASE("a floor above the user's choice keeps the user's choice") {
     for (int i = 0; i < 4; i++)
         CHECK(control.second(10, 1) == 0);
     CHECK(control.current() == 3000);
+}
+
+TEST_CASE("a round trip that stays higher becomes the normal one within a minute") {
+    BitrateControl control(10000, 3000);
+    control.second(0, 5);
+    for (int i = 0; i < 30; i++)
+        control.second(0, 60);
+    CHECK(control.current() == 3000);
+    for (int i = 0; i < 60; i++)
+        control.second(0, 60);
+    CHECK(control.current() > 3000);
+}
+
+TEST_CASE("the host's answer is what counts, and a smaller one lowers the ceiling") {
+    BitrateControl control(10000, 3000);
+    control.second(5, 1);
+    REQUIRE(control.second(5, 1) == 8000);
+    control.answered(8000, 8000);
+    for (int i = 0; i < 50; i++)
+        if (const int asked = control.second(0, 1))
+            control.answered(asked, std::min(asked, 9200));
+    CHECK(control.current() == 9200);
+    for (int i = 0; i < 20; i++)
+        CHECK(control.second(0, 1) == 0);
 }

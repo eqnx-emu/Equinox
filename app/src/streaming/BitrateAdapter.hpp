@@ -27,6 +27,9 @@ class BitrateAdapter {
     const unsigned short httpsPort;
     BitrateControl control;
     std::atomic<int> applied;
+    // The host's answer and what it was asked, for the UI thread's control.
+    std::atomic<int> answerAsked{0}, answerKbps{0};
+    std::atomic<bool> cancel{false};  // aborts a request under way at the end
     std::mutex lock;
     std::condition_variable wake;
     int wanted = 0;

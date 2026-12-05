@@ -740,11 +740,14 @@ int gs_debug_send(const std::string& address, unsigned short https_port,
         lines, HTTPRequestTimeoutMedium, cancel);
 }
 
-int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied) {
+int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
+                   const std::atomic<bool>* cancel) {
     std::string reply;
-    const int result = http_get_kept(
+    int result = http_get_kept(
         build_probe_url(address, https_port, "/solstice/bitrate", unique_id, "kbps=" + std::to_string(kbps)),
-        2, &reply);
+        2, &reply, cancel);
+    if (reply.find("status_code=\"501\"") != std::string::npos)
+        result = GS_NOT_SUPPORTED;
     const std::string key = "kbps=\"";
     const size_t at = reply.find(key);
     *applied = result == GS_OK && at != std::string::npos ? std::atoi(reply.c_str() + at + key.size()) : 0;
