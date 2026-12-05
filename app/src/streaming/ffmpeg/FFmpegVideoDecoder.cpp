@@ -513,8 +513,11 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_stats_window_start = statsNow;
             }
             if (statsNow - m_stats_window_start >= 500) {
+                // Rates over the whole window, from the frame that closed the
+                // last one: from this window's first frame, N frames would be
+                // divided by N - 1 intervals (61.4 fps for a 60 fps stream).
+                const uint64_t windowMs = std::max<uint64_t>(statsNow - m_stats_window_start, 1);
                 m_stats_window_start = statsNow;
-                // brls::Logger::debug("FPS: {}", frames / 5.0f);
 
                 m_video_decode_stats_cache = m_video_decode_stats_progress;
                 m_video_decode_stats_progress = {};
@@ -532,35 +535,24 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_video_decode_stats_cache.session_received_bytes += m_video_decode_stats_cache.current_received_bytes;
                 m_video_decode_stats_progress.session_received_bytes = m_video_decode_stats_cache.session_received_bytes;
 
-                uint64_t now = LiGetMillis();
+                const float seconds = (float)windowMs / 1000;
                 m_video_decode_stats_cache.current_host_fps =
-                    (float)m_video_decode_stats_cache.total_frames /
-                    ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.total_frames / seconds;
                 m_video_decode_stats_cache.current_received_fps =
-                        (float)m_video_decode_stats_cache.current_received_frames /
-                        ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.current_received_frames / seconds;
                 m_video_decode_stats_cache.current_decoded_fps =
-                        (float)m_video_decode_stats_cache.current_decoded_frames /
-                        ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.current_decoded_frames / seconds;
 
-                const uint64_t windowMs = std::max<uint64_t>(
-                    now - m_video_decode_stats_cache.measurement_start_timestamp, 1);
                 // bytes * 8 / ms = kbit/s
                 m_video_decode_stats_cache.current_bitrate_kbps =
                     (float)m_video_decode_stats_cache.current_received_bytes * 8.0f /
                     (float)windowMs;
-                m_video_decode_stats_cache.session_ms = now - m_session_start;
+                m_video_decode_stats_cache.session_ms = statsNow - m_session_start;
                 m_video_decode_stats_cache.session_decoder_mhz = m_decoder_clock.averageMhz();
                 m_video_decode_stats_cache.session_decoder_top_percent = m_decoder_clock.topPercent();
-                // The first frame after a pause closes a window of its own, a
-                // millisecond long: its bitrate means nothing.
-                if (windowMs >= 250)
-                    m_video_decode_stats_cache.session_peak_bitrate_kbps =
-                        std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
-                                 m_video_decode_stats_cache.current_bitrate_kbps);
+                m_video_decode_stats_cache.session_peak_bitrate_kbps =
+                    std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
+                             m_video_decode_stats_cache.current_bitrate_kbps);
                 m_video_decode_stats_progress.session_peak_bitrate_kbps =
                     m_video_decode_stats_cache.session_peak_bitrate_kbps;
                 m_video_decode_stats_cache.current_loss_percent =
