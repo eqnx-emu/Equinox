@@ -62,7 +62,9 @@ class StreamingView : public brls::Box {
     void drawMetrics(NVGcontext* vg, float width);
     float estimatedLatencyMs(float* parts = nullptr);
     std::vector<MetricsHud::Item> metricsItems;
-    std::chrono::steady_clock::time_point metricsTime{};
+    std::chrono::steady_clock::time_point metricsTime{}, metricsFpsTime{};
+    size_t metricsShown = 0;
+    float metricsShownFps = 0;
     std::string statsText;
     std::chrono::steady_clock::time_point statsTextTime{};
     float statsBounds[4] = {0, 0, 0, 0};

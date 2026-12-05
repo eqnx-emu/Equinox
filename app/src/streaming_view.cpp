@@ -452,9 +452,17 @@ void StreamingView::drawMetrics(NVGcontext* vg, float width) {
     if (metricsTime == std::chrono::steady_clock::time_point{} ||
         now - metricsTime >= std::chrono::milliseconds(250)) {
         const auto& ds = session->session_stats()->video_decode_stats;
-        const auto& rs = session->session_stats()->video_render_stats;
+        // Shown frames over a whole second: a quarter is too few to count.
+        const size_t shown = AVFrameHolder::instance().getShownFrameStat();
+        const std::chrono::duration<float> elapsed = now - metricsFpsTime;
+        if (elapsed.count() >= 1) {
+            metricsShownFps = elapsed.count() < 2 ? (shown - metricsShown) / elapsed.count() : 0;
+            metricsShown = shown;
+            metricsFpsTime = now;
+        }
         MetricsHud::Values values;
-        values.fps = rs.rendered_fps;
+        values.pcFps = ds.current_host_fps;
+        values.shownFps = metricsShownFps;
         values.latencyMs = estimatedLatencyMs();
         values.bitrateMbps = ds.current_bitrate_kbps / 1000.0f;
         values.lossPercent = ds.current_loss_percent;

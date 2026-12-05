@@ -29,7 +29,7 @@ std::vector<Item> items(const Values& v) {
     const int mask = Settings::instance().metrics_mask();
     std::vector<Item> list;
     if (mask & FPS)
-        list.push_back({fmt::format("{:.0f} FPS", v.fps)});
+        list.push_back({fmt::format("{:.0f}/{:.0f} FPS", v.pcFps, v.shownFps)});
     if (mask & LATENCY)
         list.push_back({fmt::format("{:.0f} ms", v.latencyMs)});
     if (mask & BITRATE)
@@ -181,7 +181,7 @@ void MetricsPreview::draw(NVGcontext* vg, float x, float y, float width,
     hill(0.72f, 0.5f, 0.0f, nvgRGB(58, 52, 104));
     hill(0.84f, 0.66f, 0.15f, nvgRGB(30, 30, 66));
 
-    MetricsHud::Values sample{60, 18, 44.8f, 0.0f};
+    MetricsHud::Values sample{60, 60, 18, 44.8f, 0.0f};
     MetricsHud::draw(vg, sx, sy, sw, sh, MetricsHud::items(sample),
                      sw / 1280 * 2.0f);
     nvgRestore(vg);
