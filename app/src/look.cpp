@@ -188,6 +188,11 @@ void enter(const std::string& id) {
     room = id;
     const Colors c = colorsOf(id);
     const NVGcolor muted = fade(c.ink, 0.78f), faint = fade(c.ink, 0.5f), line = fade(c.ink, 0.22f);
+    // Text at 4.5:1 or more on every wall: secondary text in solid ink, and
+    // under white ink the focus darkens the wall (the lighter letters colour
+    // left it at 4:1 in the PC and PS1 rooms).
+    const bool whiteInk = c.ink.r + c.ink.g + c.ink.b > 1.5f;
+    const NVGcolor focus = whiteInk ? nvgRGBf(c.wall.r * 0.75f, c.wall.g * 0.75f, c.wall.b * 0.75f) : c.letters;
     const std::pair<const char*, NVGcolor> values[] = {
         {"brls/background", c.wall},
         {"brls/text", c.ink},
@@ -195,7 +200,7 @@ void enter(const std::string& id) {
         {"brls/backdrop", nvgRGBA(8, 7, 14, 200)},
         {"brls/accent", c.ink},
         {"brls/click_pulse", fade(c.ink, 0.15f)},
-        {"brls/highlight/background", c.letters},
+        {"brls/highlight/background", focus},
         {"brls/highlight/color1", c.ink},
         {"brls/highlight/color2", c.ink},
         {"brls/applet_frame/separator", nvgRGBA(0, 0, 0, 0)},
@@ -204,7 +209,7 @@ void enter(const std::string& id) {
         {"brls/sidebar/separator", line},
         {"brls/header/border", line},
         {"brls/header/rectangle", c.ink},
-        {"brls/header/subtitle", muted},
+        {"brls/header/subtitle", c.ink},
         {"brls/button/primary_enabled_background", c.ink},
         {"brls/button/primary_disabled_background", faint},
         {"brls/button/primary_enabled_text", c.wall},

@@ -332,7 +332,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
     empty->setVisibility(Visibility::GONE);
     addView(empty);
 
-    registerAction("emu/more_options"_i18n, BUTTON_X, [this](View*) {
+    registerAction("emu/more_options"_i18n, BUTTON_START, [this](View*) {
         openMore();
         return true;
     });
