@@ -41,5 +41,18 @@ TEST_CASE("time the screen wasn't drawn is not a wait") {
     CHECK(frames.takeLongestGap(start + 30s) == 0ms);
     frames.drawn(false, start + 30s);
     frames.drawn(true, start + 30s + 16ms);
-    CHECK(frames.takeLongestGap(start + 30s + 16ms) == 16ms);
+    CHECK(frames.takeLongestGap(start + 30s + 16ms) == 0ms);
+    frames.drawn(true, start + 30s + 33ms);
+    CHECK(frames.takeLongestGap(start + 30s + 33ms) == 17ms);
+}
+
+TEST_CASE("the wait for a stream's first frame is not a gap") {
+    ShownFrames frames;
+    for (int i = 0; i <= 380; i++)
+        frames.drawn(false, start + i * 16ms);
+    CHECK(frames.takeLongestGap(start + 380 * 16ms) == 0ms);
+    frames.drawn(true, start + 381 * 16ms);
+    CHECK(frames.takeLongestGap(start + 381 * 16ms) == 0ms);
+    frames.drawn(true, start + 383 * 16ms);
+    CHECK(frames.takeLongestGap(start + 383 * 16ms) == 32ms);
 }
