@@ -18,6 +18,7 @@
 #include "emu/CoverStore.hpp"
 #include "emu/Library.hpp"
 #include "emu/PathUtf8.hpp"
+#include "switch_view.hpp"
 
 #include <filesystem>
 #include <system_error>
@@ -35,14 +36,17 @@ namespace {
 // Places in the room, in its 1280x720 space.
 constexpr float kLeft = 64, kRight = 1216;
 constexpr float kNameBase = 150, kNameSize = 58, kNameMin = 40, kSourceSize = 24;
-constexpr float kColumn = (kRight - kLeft) / 6, kRow = 188;
-constexpr float kTop = 184; // of the first row, when its game is selected
-constexpr float kCoverWidth = 168, kCoverHeight = 156, kGrow = 0.17f;
-constexpr float kCardWidth = 117; // of a game with no cover
+constexpr float kColumn = (kRight - kLeft) / 6, kRow = 192;
+constexpr float kTop = 176; // of the first row, when its game is selected
+constexpr float kCoverWidth = 168, kCoverHeight = 138, kGrow = 0.17f;
+constexpr float kCardWidth = 104; // of a game with no cover
+constexpr float kBadge = 25, kBadgeText = 19; // under the cover
 
 std::string pcKey(const Host& host, const App& app) {
     return "pc|" + host.mac + "|" + host.hostname + "|" + std::to_string(app.app_id);
 }
+
+std::string switchKey(uint64_t id) { return "switch|" + std::to_string(id); }
 
 std::string consoleKey(const std::string& console, const std::string& romFile) {
     return "rom|" + console + "|" + romFile;
@@ -80,7 +84,7 @@ FavoritesWall::FavoritesWall(PcShelf& pcs) : pcs(pcs) {
 
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
         if (status.state == GestureState::END)
-            tap(status.position.x - getX(), status.position.y - getY());
+            tap(status.position.x, status.position.y);
     }));
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
@@ -121,6 +125,7 @@ FavoritesWall::~FavoritesWall() {
 
 void FavoritesWall::fill() {
     const std::string was = selected() ? selected()->key : "";
+    const int columnsWere = columns();
     std::vector<std::unique_ptr<Tile>> old = std::move(tiles);
     tiles.clear();
     const auto add = [&](const std::string& key) -> Tile& {
@@ -139,18 +144,29 @@ void FavoritesWall::fill() {
             tile.app = AppInfo{app.name, app.app_id};
         }
 #if defined(EQX_EMU_UI)
+    for (const SwitchFavorite& favorite : Settings::instance().switch_favorites()) {
+        Tile& tile = add(switchKey(favorite.id));
+        tile.from = Tile::From::Switch;
+        tile.title = favorite.title;
+        tile.game = favorite.id;
+    }
     for (const emu::Console& console : emu::consoles())
         for (const LocalFavorite& favorite : Settings::instance().local_favorites()) {
             if (favorite.console != console.slug)
                 continue;
             Tile& tile = add(consoleKey(console.slug, favorite.romFile));
             tile.title = emu::displayName(favorite.title);
+            tile.from = Tile::From::Emulator;
             tile.console = &console;
             tile.rom.path = emu::pathsFor(console).roms + "/" + favorite.romFile;
             tile.rom.fileName = favorite.romFile;
             tile.rom.title = favorite.title;
         }
 #endif
+    // The covers were read for the other size.
+    if (columns() != columnsWere)
+        for (const auto& tile : tiles)
+            tile->cover = Tile::Cover::Unread;
     size_t next = tiles.empty() ? 0 : std::min(at, tiles.size() - 1);
     for (size_t i = 0; i < tiles.size(); i++)
         if (tiles[i]->key == was)
@@ -174,13 +190,15 @@ void FavoritesWall::select(const std::string& console, const std::string& romFil
 
 HostLink* FavoritesWall::linkOf(const Tile& tile) const {
     for (const auto& link : pcs.all())
-        if (!tile.console && link->getHost().mac == tile.host.mac && link->getHost().hostname == tile.host.hostname)
+        if (link->getHost().mac == tile.host.mac && link->getHost().hostname == tile.host.hostname)
             return link.get();
     return nullptr;
 }
 
 std::string FavoritesWall::sourceOf(const Tile& tile) const {
-    if (tile.console)
+    if (tile.from == Tile::From::Switch)
+        return std::string("Switch") + (tile.gone ? "  ·  " + "switch/missing"_i18n : "");
+    if (tile.from == Tile::From::Emulator)
         return tile.console->name + (tile.gone ? "  ·  " + "favorites/rom_gone"_i18n : "");
     const HostLink* link = linkOf(tile);
     const bool away = link && (link->getState() == HostState::ASLEEP || link->getState() == HostState::UNREACHABLE);
@@ -190,7 +208,7 @@ std::string FavoritesWall::sourceOf(const Tile& tile) const {
 void FavoritesWall::pick() {
     if (!selected())
         onEmpty();
-    else if (!selected()->gone)
+    else if (!selected()->gone || selected()->from == Tile::From::Switch)
         play(*selected());
 }
 
@@ -203,11 +221,19 @@ void FavoritesWall::play(Tile& tile) {
         return Dive::Picture{t->texture,   t->width,     t->height,         place.getMinX(),
                              place.getMinY(), place.getWidth(), place.getHeight()};
     };
-    if (!tile.console) {
+    if (tile.from == Tile::From::Pc) {
         dive.start(picture, [host = tile.host, game = tile.app] { HostLink::play(host, game); });
         return;
     }
 #if defined(EQX_EMU_UI)
+    if (tile.from == Tile::From::Switch) {
+        openSwitchGame(tile.game, tile.title, alive, [this, key = tile.key](bool here) {
+            for (const auto& t : tiles)
+                if (t->key == key)
+                    t->gone = !here;
+        });
+        return;
+    }
     if (launching)
         return;
     launching = true;
@@ -235,7 +261,9 @@ void FavoritesWall::unstar() {
     const Tile* tile = selected();
     if (!tile)
         return;
-    if (tile->console)
+    if (tile->from == Tile::From::Switch)
+        Settings::instance().toggle_switch_favorite({tile->game, tile->title});
+    else if (tile->from == Tile::From::Emulator)
         Settings::instance().toggle_local_favorite({tile->console->slug, tile->rom.fileName, tile->rom.title});
     else
         Settings::instance().remove_favorite(tile->host, tile->app.app_id);
@@ -244,7 +272,7 @@ void FavoritesWall::unstar() {
 
 void FavoritesWall::makeShortcut() {
 #if defined(PLATFORM_SWITCH)
-    if (!selected() || selected()->console)
+    if (!selected() || selected()->from != Tile::From::Pc)
         return;
     const Host host = selected()->host;
     const App app{selected()->app.name, selected()->app.app_id};
@@ -276,10 +304,12 @@ void FavoritesWall::moveTo(size_t index) {
 }
 
 void FavoritesWall::applyActions() {
-    updateActionHint(BUTTON_A, selected() ? "emu/play"_i18n : "PC");
-    setActionAvailable(BUTTON_A, !selected() || !selected()->gone);
+    updateActionHint(BUTTON_A, !selected()                                ? "PC"
+                               : selected()->from == Tile::From::Switch ? "home/open"_i18n
+                                                                        : "emu/play"_i18n);
+    setActionAvailable(BUTTON_A, !selected() || !selected()->gone || selected()->from == Tile::From::Switch);
     setActionAvailable(BUTTON_Y, selected());
-    setActionAvailable(BUTTON_X, selected() && !selected()->console);
+    setActionAvailable(BUTTON_X, selected() && selected()->from == Tile::From::Pc);
     Application::getGlobalHintsUpdateEvent()->fire();
 }
 
@@ -301,15 +331,21 @@ void FavoritesWall::tap(float x, float y) {
         pick();
         return;
     }
-    const int column = (int)std::floor((x - kLeft) / kColumn / scale());
-    const int row = (int)std::floor((y - kTop) / kRow / scale() + scroll);
-    const size_t index = row * columns() + column;
-    if (column < 0 || column >= columns() || row < top || row > top + 1 || row < 0 || index >= tiles.size())
-        return;
-    if (index == at)
+    const auto hit = [&](size_t i) {
+        const Rect place = placeOf(*tiles[i], i);
+        return (int)i / columns() >= top && x >= place.getMinX() && x < place.getMaxX() && y >= place.getMinY() &&
+               y < place.getMaxY() + kBadge;
+    };
+    // The selected one is over the others.
+    if (hit(at)) {
         pick();
-    else
-        moveTo(index);
+        return;
+    }
+    for (size_t i = 0; i < tiles.size(); i++)
+        if (hit(i)) {
+            moveTo(i);
+            return;
+        }
 }
 
 // MARK: - Covers
@@ -344,18 +380,26 @@ void FavoritesWall::read(Tile& tile) {
     const int height = (int)(kCoverHeight * scale() * (1 + kGrow) * Application::windowScale);
     std::string path;
     const emu::Console* console = tile.console;
-    if (!console)
+    const bool installed = tile.from == Tile::From::Switch;
+    if (tile.from == Tile::From::Pc)
         path = BoxArtManager::get_texture_path(tile.host, tile.app.app_id);
 #if defined(EQX_EMU_UI)
-    else
+    else if (console)
         path = emu::coverPath(emu::pathsFor(*console), tile.rom.title);
 #endif
-    reader.async([this, target = &tile, ticket = tile.ticket, wanted, height, path, console, rom = tile.rom] {
+    reader.async([this, target = &tile, ticket = tile.ticket, wanted, height, path, installed, game = tile.game, console,
+                  rom = tile.rom] {
         if (ticket->load() != wanted)
             return;
-        const DecodedImage image = decodeImageFile(path, 1, height);
+        DecodedImage image;
         bool gone = false, missed = false;
+        if (!installed)
+            image = decodeImageFile(path, 1, height);
 #if defined(EQX_EMU_UI)
+        if (installed) {
+            image = decodeImageData(switchgames::icon(game), 1, height);
+            gone = !switchgames::isPlayable(game);
+        }
         if (console) {
             std::error_code ec;
             gone = !std::filesystem::is_regular_file(emu::fromUtf8(rom.path), ec);
@@ -384,6 +428,8 @@ void FavoritesWall::read(Tile& tile) {
 }
 
 void FavoritesWall::ask(Tile& tile) {
+    if (tile.from == Tile::From::Switch)
+        return;
     if (tile.console) {
         tile.asked = true;
 #if defined(EQX_EMU_UI)
@@ -457,7 +503,15 @@ void FavoritesWall::draw(NVGcontext* vg, float x, float y, float, float, Style, 
             return;
         const Rect place = placeOf(tile, i);
         const float px = place.getMinX(), py = place.getMinY(), w = place.getWidth(), h = place.getHeight();
-        look::rect(vg, px + 8, py + 8, w, h, a(look::fade(c.floor, seen)));
+        look::rect(vg, px + 8, py + 8, w, h + kBadge, a(look::fade(c.floor, seen)));
+        const bool pc = tile.from == Tile::From::Pc, installed = tile.from == Tile::From::Switch;
+        const look::Colors badge = look::colorsOf(pc ? "pc" : installed ? "switch" : "emulators");
+        const std::string from = pc ? "PC" : installed ? "Switch" : "home/emulator"_i18n;
+        const float letters =
+            std::min(kBadgeText, kBadgeText * (w - 8) / look::measure(vg, from, kBadgeText, look::boldFont()));
+        look::rect(vg, px, py + h, w, kBadge, a(look::fade(badge.wall, seen)));
+        look::text(vg, from, px + w / 2, py + h + kBadge / 2 + letters * 0.35f, letters, look::boldFont(),
+                   a(look::fade(badge.ink, seen)), NVG_ALIGN_CENTER);
         if (tile.texture > 0) {
             look::picture(vg, tile.texture, tile.width, tile.height, px, py, w, h, getAlpha() * seen);
             return;

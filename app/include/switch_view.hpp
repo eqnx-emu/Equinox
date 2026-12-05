@@ -12,8 +12,17 @@
 #include "SwitchGames.hpp"
 #include "room_menu.hpp"
 
+#include <functional>
 #include <map>
+#include <memory>
+#include <string>
 #include <vector>
+
+// Opens the game when the user confirms it: it closes Equinox. `asked` says
+// before that whether the game is on the console. Neither happens once `alive`
+// is false.
+void openSwitchGame(uint64_t id, const std::string& title, std::shared_ptr<bool> alive,
+                    std::function<void(bool here)> asked);
 
 class SwitchView : public RoomMenu {
   public:
@@ -31,7 +40,7 @@ class SwitchView : public RoomMenu {
 
     void readNext(std::vector<uint64_t> ids, size_t from);
     void fill();
-    void open(const switchgames::Game& game);
+    void applyActions();
 };
 
 #endif // EQX_EMU_UI

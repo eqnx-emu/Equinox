@@ -44,6 +44,27 @@ void launch(uint64_t id) {
 }
 } // namespace
 
+// The game card may have gone in or out since the list was read.
+void openSwitchGame(uint64_t id, const std::string& title, std::shared_ptr<bool> alive,
+                    std::function<void(bool here)> asked) {
+    brls::async([id, title, alive, asked] {
+        const bool here = switchgames::isPlayable(id);
+        brls::sync([id, title, alive, asked, here] {
+            if (!*alive)
+                return;
+            asked(here);
+            if (!here) {
+                showAlert("switch/missing_text"_i18n);
+                return;
+            }
+            auto* confirm = new Dialog(brls::getStr("switch/open_message", title));
+            confirm->addButton("common/cancel"_i18n, [] {});
+            confirm->addButton("home/open"_i18n, [id] { launch(id); });
+            confirm->open();
+        });
+    });
+}
+
 SwitchView::SwitchView() {
     const auto page = [this](int direction) {
         return [this, direction](View*) {
@@ -53,6 +74,14 @@ SwitchView::SwitchView() {
     };
     registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
     registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
+    registerAction("app_list/star"_i18n, BUTTON_Y, [this](View*) {
+        for (const auto& [id, game] : games)
+            if (std::to_string(id) == selected())
+                Settings::instance().toggle_switch_favorite({id, game.title});
+        fill();
+        return true;
+    });
+    onMove = [this] { applyActions(); };
     load();
 }
 
@@ -152,8 +181,18 @@ void SwitchView::fill() {
         item.key = std::to_string(game.id);
         item.row.title = game.title;
         item.row.sub = game.here ? "" : "switch/missing"_i18n;
+        if (Settings::instance().is_switch_favorite(game.id))
+            item.row.sub += (item.row.sub.empty() ? "" : "  ·  ") + "app_list/favorite"_i18n;
         item.hint = "home/open"_i18n;
-        item.pick = [this, game] { open(game); };
+        item.pick = [this, game] {
+            openSwitchGame(game.id, game.title, alive, [this, id = game.id](bool here) {
+                const auto known = games.find(id);
+                if (known != games.end() && known->second.here != here) {
+                    known->second.here = here;
+                    fill();
+                }
+            });
+        };
         item.info = [game] {
             RoomInfo info;
             info.cover = "switch:" + std::to_string(game.id);
@@ -180,29 +219,12 @@ void SwitchView::fill() {
     setItems(std::move(rows));
 }
 
-// The game card may have gone in or out since the list was read.
-void SwitchView::open(const switchgames::Game& game) {
-    std::shared_ptr<bool> token = alive;
-    brls::async([this, token, game] {
-        const bool here = switchgames::isHere(game.id);
-        brls::sync([this, token, game, here] {
-            if (!*token)
-                return;
-            const auto known = games.find(game.id);
-            if (known != games.end() && known->second.here != here) {
-                known->second.here = here;
-                fill();
-            }
-            if (!here) {
-                showAlert("switch/missing_text"_i18n);
-                return;
-            }
-            auto* confirm = new Dialog(brls::getStr("switch/open_message", game.title));
-            confirm->addButton("common/cancel"_i18n, [] {});
-            confirm->addButton("home/open"_i18n, [id = game.id] { launch(id); });
-            confirm->open();
-        });
-    });
+void SwitchView::applyActions() {
+    const auto game = std::find_if(games.begin(), games.end(),
+                                   [this](const auto& g) { return std::to_string(g.first) == selected(); });
+    const bool favorite = game != games.end() && Settings::instance().is_switch_favorite(game->first);
+    updateActionHint(BUTTON_Y, favorite ? "app_list/unstar"_i18n : "app_list/star"_i18n);
+    setActionAvailable(BUTTON_Y, game != games.end());
 }
 
 #endif // EQX_EMU_UI

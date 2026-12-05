@@ -17,6 +17,11 @@
 
 namespace switchgames {
 
+bool isPlayable(uint64_t id) {
+    const auto ids = list();
+    return (!ids || std::find(ids->begin(), ids->end(), id) != ids->end()) && isHere(id);
+}
+
 void expandTitles(uint8_t* nacp) {
     constexpr size_t kEntry = 0x300, kSlots = 16, kPacked = 32, kFormat = 0x3215;
     if (nacp[kFormat] != 1) return;

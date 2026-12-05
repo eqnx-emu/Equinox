@@ -204,6 +204,9 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "エミュ"
+    },
     "switch": {
         "loading": "ゲームを読み込み中…",
         "empty": "ゲームがありません",

@@ -2,8 +2,8 @@
 //  favorites_wall.hpp
 //  Equinox
 //
-//  The Home room: the covers of the favorite games, from every PC and console.
-//  The selected one is bigger, and only its name shows.
+//  The Home room: the covers of the favorite games, from every PC, this Switch
+//  and every console. The selected one is bigger, and only its name shows.
 //
 
 #pragma once
@@ -41,15 +41,16 @@ class FavoritesWall : public brls::Box {
   private:
     struct Tile {
         std::string key, title;
-        // The game is of a PC or, when there is a console, of it.
+        enum class From { Pc, Switch, Emulator } from = From::Pc;
         Host host;
         AppInfo app;
+        uint64_t game = 0; // installed on the Switch
         const emu::Console* console = nullptr;
         emu::RomEntry rom;
 
         enum class Cover { Unread, Reading, Shown, None } cover = Cover::Unread;
         bool asked = false; // the network, for the cover
-        bool gone = false;  // the ROM is not on the card
+        bool gone = false;  // the game is not on the console
         ImageTicket ticket = makeImageTicket();
         int texture = 0, width = 0, height = 0;
         float big = 0;

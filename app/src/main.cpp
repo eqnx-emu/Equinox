@@ -150,7 +150,7 @@ int main(int argc, char* argv[]) {
     brls::Application::registerXMLView("HomeView", HomeView::create);
     brls::Application::registerXMLView("RoomFrame", RoomFrame::create);
 
-    look::enter("pc");
+    look::enter("home");
 
     // Add custom values to the style
     brls::getStyle().addMetric("about/padding_top_bottom", 50);

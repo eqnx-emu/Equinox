@@ -257,6 +257,14 @@ target_include_directories(test_switch_games PRIVATE
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_switch_games PRIVATE ${Z_LIB})
 
+add_executable(test_switch_favorites
+    test_switch_favorites.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/SwitchFavorites.cpp")
+target_include_directories(test_switch_favorites PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_switch_favorites PRIVATE ${JANSSON_LIB})
+
 find_library(CURL_LIB curl)
 if(CURL_LIB)
     add_executable(test_http_resumable

@@ -411,6 +411,7 @@
         "quitting": "Quitting the game..."
     },
     "home": {
+        "emulator": "Emulator",
         "settings": "Settings",
         "about": "About",
         "open": "Open",

@@ -22,6 +22,8 @@ struct Game {
 std::optional<std::vector<uint64_t>> list();
 Game read(uint64_t id);
 bool isHere(uint64_t id);
+// For a game that may have been uninstalled since it was listed. True when in doubt.
+bool isPlayable(uint64_t id);
 // JPEG, or empty.
 std::string icon(uint64_t id);
 // True when the console took the request: it closes Equinox.

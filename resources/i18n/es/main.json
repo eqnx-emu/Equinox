@@ -204,6 +204,9 @@
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "Emulador"
+    },
     "switch": {
         "loading": "Leyendo los juegos…",
         "empty": "No hay juegos instalados",

@@ -211,6 +211,19 @@ bool Settings::is_local_favorite(const std::string& console, const std::string& 
     return emu::isLocalFavorite(m_local_favorites, console, romFile);
 }
 
+bool Settings::is_switch_favorite(uint64_t id) const {
+    return std::any_of(m_switch_favorites.begin(), m_switch_favorites.end(),
+                       [id](const SwitchFavorite& f) { return f.id == id; });
+}
+
+void Settings::toggle_switch_favorite(const SwitchFavorite& favorite) {
+    if (is_switch_favorite(favorite.id))
+        std::erase_if(m_switch_favorites, [&](const SwitchFavorite& f) { return f.id == favorite.id; });
+    else
+        m_switch_favorites.push_back(favorite);
+    save();
+}
+
 int64_t Settings::last_played(const std::string& console, const std::string& romFile) const {
     auto it = m_local_played.find(console);
     if (it == m_local_played.end())
@@ -305,6 +318,7 @@ void Settings::load() {
         // Absent in settings written before console favorites existed.
         m_local_favorites =
             emu::parseLocalFavorites(json_object_get(root, "local_favorites"));
+        m_switch_favorites = parseSwitchFavorites(json_object_get(root, "switch_favorites"));
 
         bool merged = false;
         if (json_t* settings = json_object_get(root, "settings")) {
@@ -734,6 +748,7 @@ void Settings::save() {
 
         if (json_t* favorites = emu::localFavoritesJson(m_local_favorites))
             json_object_set_new(root, "local_favorites", favorites);
+        json_object_set_new(root, "switch_favorites", switchFavoritesJson(m_switch_favorites));
         
         if (json_t* settings = json_object()) {
             json_object_set_new(settings, "resolution", json_integer(m_resolution));

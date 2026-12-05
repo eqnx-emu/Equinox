@@ -11,6 +11,7 @@
 
 #include "Host.hpp"
 #include "VideoCodec.hpp"
+#include "SwitchFavorites.hpp"
 #include "emu/LocalFavorites.hpp"
 
 using LocalFavorite = emu::LocalFavorite;
@@ -111,6 +112,11 @@ class Settings : public Singleton<Settings> {
     // Adds the game, or removes it when already there, and saves.
     void toggle_local_favorite(const LocalFavorite& favorite);
     bool is_local_favorite(const std::string& console, const std::string& romFile) const;
+
+    // The same, of the games installed on the console: "switch_favorites".
+    [[nodiscard]] const std::vector<SwitchFavorite>& switch_favorites() const { return m_switch_favorites; }
+    void toggle_switch_favorite(const SwitchFavorite& favorite);
+    bool is_switch_favorite(uint64_t id) const;
 
     // When a console game was last opened (seconds since the epoch), 0 if
     // never. Saved as "local_played": {"snes": {"<rom file>": <epoch>}}.
@@ -367,6 +373,7 @@ class Settings : public Singleton<Settings> {
     std::vector<Host> m_hosts;
     std::map<std::string, std::map<std::string, int64_t>> m_local_played;
     std::vector<LocalFavorite> m_local_favorites;
+    std::vector<SwitchFavorite> m_switch_favorites;
     int m_library_view = 0;
     int m_library_sort = 0;
     bool m_reduce_motion = false;
