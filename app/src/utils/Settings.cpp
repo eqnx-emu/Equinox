@@ -9,6 +9,8 @@
 #include <cstring>
 #include <iomanip>
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 
 using namespace brls;
@@ -58,12 +60,29 @@ std::string settings_temp_path(const std::string& working_dir) {
     return settings_file_path(working_dir) + ".tmp";
 }
 
+// Settings screens save when they close, changed or not: the card is only
+// written when the text differs from the last one written.
 bool save_settings_file(json_t* root, const std::string& working_dir) {
+    static std::string written, writtenPath;
     const std::string path = settings_file_path(working_dir);
     const std::string temp = settings_temp_path(working_dir);
     std::error_code ec;
 
-    if (json_dump_file(root, temp.c_str(), JSON_INDENT(4)) != 0) {
+    char* dumped = json_dumps(root, JSON_INDENT(4));
+    if (!dumped) {
+        brls::Logger::error("Settings: could not serialize");
+        return false;
+    }
+    const std::string text = dumped;
+    free(dumped);
+    if (text == written && path == writtenPath && fs::exists(path, ec))
+        return true;
+
+    FILE* file = fopen(temp.c_str(), "wb");
+    bool saved = file && fwrite(text.data(), 1, text.size(), file) == text.size();
+    if (file)
+        saved = fclose(file) == 0 && saved;
+    if (!saved) {
         brls::Logger::error("Settings: could not write {}", temp);
         fs::remove(temp, ec);
         return false;
@@ -81,6 +100,8 @@ bool save_settings_file(json_t* root, const std::string& working_dir) {
                             ec.message());
         return false;
     }
+    written = text;
+    writtenPath = path;
     return true;
 }
 }

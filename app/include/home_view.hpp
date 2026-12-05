@@ -25,6 +25,9 @@ class SwitchView;
 namespace emu {
 struct Console;
 }
+namespace Emulators {
+struct Disk;
+}
 
 class HomeView : public brls::Box {
   public:
@@ -107,7 +110,9 @@ class HomeView : public brls::Box {
     void openConsole(const emu::Console& console, bool animate);
     brls::View* makeFavorites();
     brls::View* makeEmulators();
+    // Reads the emulators off the UI thread, then fills the room.
     void fillEmulators();
+    void fillEmulators(const std::vector<Emulators::Disk>& disks);
 
     // selectRom: file name of the game to land on.
     brls::View* makeConsole(const emu::Console& console, const std::string& selectRom = "");

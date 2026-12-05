@@ -10,6 +10,7 @@
 #include "download_service.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/PathUtf8.hpp"
+#include "emu/RomScan.hpp"
 #include "emu/RunnerInstaller.hpp"
 #include "helper.hpp"
 
@@ -103,11 +104,15 @@ std::string runnerErrorText(emu::RunnerError code, const std::string& detail) {
     }
 }
 
-bool isInstalled(const emu::Console& console) {
-    // A first install's files land before its task ends: the games wait.
+// A first install's files land before its task ends: the games wait.
+bool firstInstallRunning(const emu::Console& console) {
     auto install = runnerInstalls().find(console.slug);
-    if (install != runnerInstalls().end() && install->second->first &&
-        DownloadService::instance().active(emu::runnerId(console.slug)))
+    return install != runnerInstalls().end() && install->second->first &&
+           DownloadService::instance().active(emu::runnerId(console.slug));
+}
+
+bool isInstalled(const emu::Console& console) {
+    if (firstInstallRunning(console))
         return false;
     const emu::ConsolePaths paths = emu::pathsFor(console);
     std::error_code ec;
@@ -236,9 +241,13 @@ std::string emuScanNotice(size_t found) {
 }
 
 std::string emuRunnerLine(const emu::Console& console) {
+    return emuRunnerLine(console, emu::readInstalled(emu::pathsFor(console).installed));
+}
+
+std::string emuRunnerLine(const emu::Console& console, const std::optional<emu::Installed>& record) {
     std::string line = runnerName(runnerIdFor(console));
-    if (const auto installed = emu::readInstalled(emu::pathsFor(console).installed))
-        line += "  ·  v" + installed->version;
+    if (record)
+        line += "  ·  v" + record->version;
     return line;
 }
 
@@ -246,16 +255,40 @@ void Emulators::listen(Listener next) { listener = std::move(next); }
 
 bool Emulators::installed(const emu::Console& console) { return isInstalled(console); }
 
+Emulators::Disk Emulators::readDisk(const emu::Console& console) {
+    const emu::ConsolePaths paths = emu::pathsFor(console);
+    std::error_code ec;
+    Disk disk;
+    disk.runner = std::filesystem::is_regular_file(emu::fromUtf8(paths.runner), ec);
+    disk.record = emu::readInstalled(paths.installed);
+    if (disk.runner && disk.record)
+        disk.roms = emu::readRomCount(paths);
+    return disk;
+}
+
+bool Emulators::installed(const emu::Console& console, const Disk& disk) {
+    return !firstInstallRunning(console) && disk.runner && disk.record.has_value();
+}
+
 std::optional<emu::Manifest> Emulators::latest(const emu::Console& console) {
     const auto found = latestManifests().find(console.slug);
     return found == latestManifests().end() ? std::nullopt : std::optional<emu::Manifest>(found->second);
 }
 
 namespace {
-emu::RunnerAction pending(const emu::Console& console) {
+emu::RunnerAction pending(const emu::Console& console, const std::optional<emu::Installed>& record) {
     const auto manifest = Emulators::latest(console);
-    return manifest ? emu::decide(emu::readInstalled(emu::pathsFor(console).installed), *manifest, console.protocol)
-                    : emu::RunnerAction::UpToDate;
+    return manifest ? emu::decide(record, *manifest, console.protocol) : emu::RunnerAction::UpToDate;
+}
+
+emu::RunnerAction pending(const emu::Console& console) {
+    return pending(console, emu::readInstalled(emu::pathsFor(console).installed));
+}
+
+std::string noticeFor(emu::RunnerAction action) {
+    return action == emu::RunnerAction::Update              ? "emu/update_available"_i18n
+           : action == emu::RunnerAction::NeedsNewerEquinox ? "emu/needs_newer_short"_i18n
+                                                            : "";
 }
 } // namespace
 
@@ -263,11 +296,10 @@ bool Emulators::updateWaiting(const emu::Console& console) {
     return pending(console) == emu::RunnerAction::Update;
 }
 
-std::string Emulators::notice(const emu::Console& console) {
-    const emu::RunnerAction action = pending(console);
-    return action == emu::RunnerAction::Update              ? "emu/update_available"_i18n
-           : action == emu::RunnerAction::NeedsNewerEquinox ? "emu/needs_newer_short"_i18n
-                                                            : "";
+std::string Emulators::notice(const emu::Console& console) { return noticeFor(pending(console)); }
+
+std::string Emulators::notice(const emu::Console& console, const Disk& disk) {
+    return noticeFor(pending(console, disk.record));
 }
 
 void Emulators::install(const emu::Console& target) {
@@ -556,16 +588,17 @@ void Emulators::updateAll() {
     tell(*targets.front(), Event::Changed);
 }
 
-std::string Emulators::updateAllState() {
+std::string Emulators::updateAllState(const std::vector<Disk>& disks) {
     if (updateRound.asking > 0)
         return "emu/update_looking"_i18n;
     for (const emu::DlGroup& group : DownloadService::instance().overview().groups)
         if (group.kind == emu::DlKind::Runner && group.running + group.queued > 0)
             return "emu/update_running"_i18n;
     const auto& all = emu::consoles();
-    const auto waiting = std::count_if(all.begin(), all.end(), [](const emu::Console& console) {
-        return isInstalled(console) && updateWaiting(console);
-    });
+    size_t waiting = 0;
+    for (size_t i = 0; i < all.size() && i < disks.size(); i++)
+        if (installed(all[i], disks[i]) && pending(all[i], disks[i].record) == emu::RunnerAction::Update)
+            waiting++;
     return waiting == 0   ? ""
            : waiting == 1 ? "emu/update_one"_i18n
                           : brls::getStr("emu/update_many", waiting);
