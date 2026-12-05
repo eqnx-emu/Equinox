@@ -19,7 +19,8 @@ name is the console's (`client`).
 
 ### `s`: a sample from Equinox, once per second
 Stream (null without a stream):
-`rx_fps`, `dec_fps`, `shown_fps`, `net_lost` (frames lost on the network this second),
+`rx_fps`, `dec_fps`, `shown_fps` (new frames put on screen, not redraws of the last one),
+`gap_ms` (the longest wait for a new frame this second), `net_lost` (frames lost on the network this second),
 `queue_drop` (frames dropped by the frame queue), `kbps_ask`, `kbps_real`, `w`, `h`, `fps`, `codec`,
 `loss_pct`, `rtt_ms`, `rtt_var_ms`, `host_ms` (average frameHostProcessingLatency), `host_ms_max`,
 `recv_ms`, `dec_ms`, `queue_ms`, `render_ms`, `total_ms` (estimated end-to-end), `poor` (bool),
