@@ -144,7 +144,6 @@
         "info": {
             "debug_mode": "每秒記錄一次串流與主機的狀態（影格率、延遲、網路、處理器、記憶體、電池），方便玩完後找出問題。\n\n串流時資料會傳送到電腦上的 Solstice，可在它的 Debug 頁面查看。沒有串流，或電腦執行的不是 Solstice 時，資料會留在 SD 卡的 equinox/debug 中。\n\n遊戲時同時按住兩個搖桿一秒即可標記此刻。會使用少量處理器與 SD 卡空間：不測試時請關閉。"
         },
-        "decoder_threads": "解碼器執行緒",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
@@ -205,7 +204,6 @@
         "video_bitrate": "影片位元率",
         "video_codec": "影片解碼器",
         "volume_amplification": "允許放大音量",
-        "zero_threads": "0（不使用執行緒）",
         "pc_title": "畫質 · {}",
         "pc_own": "個別設定",
         "info": {
