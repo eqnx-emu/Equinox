@@ -8,6 +8,7 @@
 #if defined(EQX_EMU_UI)
 
 #include "emu/PathUtf8.hpp"
+#include "home_view.hpp"
 #include "options_sheet.hpp"
 
 #include <fmt/format.h>
@@ -87,8 +88,50 @@ bool active(TorrentState state) {
     return state == TorrentState::Queued || state == TorrentState::Verifying || state == TorrentState::Running;
 }
 
-// What a row says under its name: "Downloading · 61% · 5,2 MB/s · 4 peers".
-std::string rowState(const TorrentStatus& torrent) {
+bool installing(const InstallStatus& install) {
+    return install.state == InstallState::Queued || install.state == InstallState::Running;
+}
+
+std::string installStateText(const InstallStatus& install) {
+    switch (install.state) {
+    case InstallState::Queued:
+        return "torrents/install/state/queued"_i18n;
+    case InstallState::Running:
+        return "torrents/install/state/running"_i18n;
+    case InstallState::Done:
+        return install.alreadyInstalled ? "torrents/install/state/already"_i18n
+                                        : "torrents/install/state/done"_i18n;
+    case InstallState::Failed:
+        return "torrents/install/state/failed"_i18n;
+    case InstallState::Interrupted:
+        return "torrents/install/state/interrupted"_i18n;
+    }
+    return "";
+}
+
+int installPercent(const InstallStatus& install) {
+    if (install.state == InstallState::Done)
+        return 100;
+    if (install.bytesTotal == 0)
+        return 0;
+    return std::clamp(static_cast<int>(install.bytesDone * 100 / install.bytesTotal), 0, 99);
+}
+
+std::string targetText(InstallTarget target) {
+    return target == InstallTarget::Internal ? "torrents/install/internal"_i18n : "torrents/install/sd"_i18n;
+}
+
+// What a row says under its name: "Downloading · 61% · 5,2 MB/s · 4 peers",
+// or, once it is being installed, "Installing · 43% · 12,1 MB/s".
+std::string rowState(const TorrentStatus& torrent, const InstallStatus* install) {
+    if (install) {
+        std::string line = installStateText(*install);
+        if (install->state == InstallState::Running || (installing(*install) && install->bytesDone > 0))
+            line += kBetween + brls::getStr("downloads/percent", installPercent(*install));
+        if (install->state == InstallState::Running && install->writeBps > 0)
+            line += kBetween + speedText(install->writeBps);
+        return line;
+    }
     std::string line = stateText(torrent.state);
     if (torrent.state == TorrentState::Done)
         return line;
@@ -187,17 +230,93 @@ void add(const std::string& path) {
     chooseFiles(path, info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0);
 }
 
+// The .nsp and .nsz files of a finished torrent that are on the card, in the
+// order they install.
+std::vector<std::string> packagesOf(const std::string& id) {
+    std::vector<std::string> paths;
+    for (const TorrentFile& file : TorrentService::instance().finishedFiles(id))
+        if (InstallService::installable(file.path) && InstallService::sizeOf(file.path) > 0)
+            paths.push_back(file.path);
+    InstallService::order(paths);
+    return paths;
+}
+
+uint64_t bytesOf(const std::vector<std::string>& paths) {
+    uint64_t bytes = 0;
+    for (const std::string& path : paths)
+        bytes += InstallService::sizeOf(path);
+    return bytes;
+}
+
+// The installed game stays; the torrent leaves the list with its files.
+void deleteDownloaded(const InstallStatus& install) {
+    std::error_code ec;
+    for (const std::string& path : install.paths)
+        fs::remove_all(emu::fromUtf8(path), ec);
+    InstallService::instance().remove(install.id);
+    TorrentService::instance().clear(install.id);
+}
+
+void confirmDelete(const InstallStatus& install) {
+    auto* confirm = new Dialog(
+        brls::getStr("torrents/install/delete_message", install.name, sizeText(bytesOf(install.paths))));
+    confirm->addButton("torrents/install/delete_keep"_i18n, [] {});
+    confirm->addButton("torrents/install/delete_confirm"_i18n, [install] { deleteDownloaded(install); });
+    confirm->open();
+}
+
+void confirmCancelInstall(const InstallStatus& install) {
+    auto* confirm = new Dialog(brls::getStr("torrents/install/cancel_message", install.name));
+    confirm->addButton("torrents/install/keep"_i18n, [] {});
+    confirm->addButton("torrents/install/cancel"_i18n,
+                       [id = install.id] { InstallService::instance().remove(id); });
+    confirm->open();
+}
+
+// Checked before anything is written: the packages have to fit, beside the
+// download itself, which stays on the card until the user deletes it.
+void startInstall(const TorrentStatus& torrent, const std::vector<std::string>& paths, InstallTarget target) {
+    const uint64_t size = bytesOf(paths);
+    const uint64_t need = size + (target == InstallTarget::Internal ? InstallService::kInternalMargin : 0);
+    uint64_t free = 0;
+    if (InstallService::instance().freeSpace(target, free) && free < need) {
+        say(brls::getStr("torrents/install/no_space", targetText(target), sizeText(need), sizeText(free),
+                         sizeText(size)));
+        return;
+    }
+    if (!InstallService::instance().submit(torrent.id, torrent.name, paths, target))
+        say("torrents/install/state/failed"_i18n);
+}
+
+void chooseTarget(const TorrentStatus& torrent, const std::vector<std::string>& paths) {
+    std::vector<OptionsSheet::Item> items;
+    for (InstallTarget target : {InstallTarget::SdCard, InstallTarget::Internal}) {
+        uint64_t free = 0;
+        const bool known = InstallService::instance().freeSpace(target, free);
+        items.push_back({targetText(target), [torrent, paths, target] { startInstall(torrent, paths, target); },
+                         known ? brls::getStr("torrents/install/free", sizeText(free)) : ""});
+    }
+    OptionsSheet::open(brls::getStr("torrents/install/where", torrent.name), std::move(items));
+}
+
 } // namespace
 
 TorrentsView::TorrentsView() {
     token = TorrentService::instance().subscribe([this](const TorrentEvent&) { stale = true; });
+    installToken = InstallService::instance().subscribe([this](const InstallEvent&) { stale = true; });
 
     registerAction("downloads/action/cancel"_i18n, BUTTON_X, [this](View*) {
         if (const TorrentStatus* torrent = selectedTorrent()) {
-            if (torrent->state == TorrentState::Done)
+            const InstallStatus* install = installOf(torrent->id);
+            if (install && installing(*install)) {
+                confirmCancelInstall(*install);
+            } else if (torrent->state == TorrentState::Done) {
+                // An interrupted installation is cleaned up as it goes.
+                InstallService::instance().remove(torrent->id);
                 TorrentService::instance().clear(torrent->id);
-            else
+            } else {
                 confirmCancel(*torrent);
+            }
         }
         return true;
     });
@@ -217,7 +336,10 @@ TorrentsView::TorrentsView() {
     fill();
 }
 
-TorrentsView::~TorrentsView() { TorrentService::instance().unsubscribe(token); }
+TorrentsView::~TorrentsView() {
+    TorrentService::instance().unsubscribe(token);
+    InstallService::instance().unsubscribe(installToken);
+}
 
 void TorrentsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                         FrameContext* ctx) {
@@ -233,6 +355,11 @@ const TorrentStatus* TorrentsView::selectedTorrent() const {
     return nullptr;
 }
 
+const InstallStatus* TorrentsView::installOf(const std::string& id) const {
+    const auto it = installs.find(id);
+    return it == installs.end() ? nullptr : &it->second;
+}
+
 bool TorrentsView::resumesAll() const {
     const auto is = [this](auto&& test) { return std::any_of(shown.begin(), shown.end(), test); };
     return !is([](const TorrentStatus& t) { return active(t.state); }) &&
@@ -245,8 +372,10 @@ void TorrentsView::applyActions() {
         std::any_of(shown.begin(), shown.end(), [](const TorrentStatus& t) { return active(t.state); });
     updateActionHint(BUTTON_Y, resumesAll() ? "downloads/resume_all"_i18n : "downloads/pause_all"_i18n);
     setActionAvailable(BUTTON_Y, resumesAll() || anyActive);
-    updateActionHint(BUTTON_X, torrent && torrent->state == TorrentState::Done ? "torrents/remove"_i18n
-                                                                               : "downloads/action/cancel"_i18n);
+    const InstallStatus* install = torrent ? installOf(torrent->id) : nullptr;
+    updateActionHint(BUTTON_X, install && installing(*install)                  ? "torrents/install/cancel"_i18n
+                               : torrent && torrent->state == TorrentState::Done ? "torrents/remove"_i18n
+                                                                                 : "downloads/action/cancel"_i18n);
     setActionAvailable(BUTTON_X, torrent != nullptr);
 }
 
@@ -262,7 +391,38 @@ void TorrentsView::confirmCancel(const TorrentStatus& torrent) {
 // one) is one more row here.
 void TorrentsView::openFinished(const TorrentStatus& torrent) {
     std::vector<OptionsSheet::Item> items;
-    items.push_back({"torrents/remove"_i18n, [id = torrent.id] { TorrentService::instance().clear(id); },
+    InstallService& installer = InstallService::instance();
+    const InstallStatus* install = installOf(torrent.id);
+    const std::string id = torrent.id;
+    if (install && installing(*install)) {
+        const InstallStatus now = *install;
+        items.push_back({"torrents/install/cancel"_i18n, [now] { confirmCancelInstall(now); }});
+        OptionsSheet::open(torrent.name, std::move(items));
+        return;
+    }
+    if (install && install->state == InstallState::Interrupted) {
+        items.push_back({"torrents/install/resume"_i18n, [id] { InstallService::instance().retry(id); }});
+        items.push_back({"torrents/install/clean"_i18n, [id] { InstallService::instance().remove(id); },
+                         "torrents/install/clean_sub"_i18n});
+    } else if (install && install->state == InstallState::Failed) {
+        items.push_back({"torrents/install/again"_i18n, [id] { InstallService::instance().retry(id); }});
+    } else {
+        // Only .nsp and .nsz: without one, there is nothing to install here.
+        const std::vector<std::string> paths = packagesOf(id);
+        if (!paths.empty())
+            items.push_back({"torrents/install/action"_i18n, [torrent, paths] { chooseTarget(torrent, paths); },
+                             sizeText(bytesOf(paths))});
+    }
+    if (install && install->state == InstallState::Done) {
+        const InstallStatus done = *install;
+        items.push_back({"torrents/install/delete"_i18n, [done] { confirmDelete(done); },
+                         brls::getStr("torrents/install/delete_sub", sizeText(bytesOf(done.paths)))});
+    }
+    items.push_back({"torrents/remove"_i18n,
+                     [id, &installer] {
+                         installer.remove(id);
+                         TorrentService::instance().clear(id);
+                     },
                      "torrents/remove_sub"_i18n});
     OptionsSheet::open(torrent.name, std::move(items));
 }
@@ -295,6 +455,9 @@ void TorrentsView::fill() {
     stale = false;
     last = Clock::now();
     shown = TorrentService::instance().snapshot();
+    installs.clear();
+    for (InstallStatus& install : InstallService::instance().snapshot())
+        installs[install.id] = std::move(install);
 
     size_t running = 0, queued = 0, paused = 0;
     for (const TorrentStatus& torrent : shown) {
@@ -325,11 +488,19 @@ void TorrentsView::fill() {
             hint = "torrents/retry"_i18n;
         else if (state == TorrentState::Done)
             hint = "torrents/options"_i18n;
+        const InstallStatus* install = installOf(id);
+        const bool installFailed = install && install->state == InstallState::Failed;
+        if (installFailed)
+            hint = "torrents/retry"_i18n;
         rows.push_back({id,
-                        {torrent.name, rowState(torrent)},
+                        {torrent.name, rowState(torrent, install)},
                         hint,
-                        [this, torrent] {
+                        [this, torrent, installFailed] {
                             TorrentService& service = TorrentService::instance();
+                            if (installFailed) {
+                                InstallService::instance().retry(torrent.id);
+                                return;
+                            }
                             if (torrent.state == TorrentState::Done) {
                                 openFinished(torrent);
                                 return;
@@ -360,6 +531,29 @@ RoomInfo TorrentsView::infoOf(const std::string& id) const {
     for (const TorrentStatus& torrent : shown) {
         if (torrent.id != id)
             continue;
+        if (const InstallStatus* install = installOf(id)) {
+            // The installation, not the download: no network graph.
+            info.big = brls::getStr("downloads/percent", installPercent(*install));
+            info.progress = installPercent(*install) / 100.0f;
+            info.facts = installStateText(*install);
+            if (install->state == InstallState::Running && install->writeBps > 0)
+                info.facts += kBetween + speedText(install->writeBps);
+            const auto line = [&info](const std::string& name, const std::string& value) {
+                info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
+            };
+            if (install->state == InstallState::Failed)
+                line("torrents/tile/error"_i18n, install->error);
+            line("torrents/install/tile/target"_i18n, targetText(install->target));
+            if (install->paths.size() > 1)
+                line("torrents/install/tile/package"_i18n,
+                     brls::getStr("torrents/of",
+                                  std::min<size_t>(install->packagesDone + 1, install->paths.size()),
+                                  install->paths.size()));
+            line("torrents/tile/size"_i18n,
+                 brls::getStr("torrents/of", sizeText(install->bytesDone), sizeText(install->bytesTotal)));
+            line("torrents/tile/dest"_i18n, torrent.dest);
+            return info;
+        }
         info.big = percentText(torrent);
         info.progress = percentOf(torrent) / 100.0f;
         info.facts = stateText(torrent.state);
@@ -411,6 +605,61 @@ void watchTorrentDiskStops() {
         *said = true;
         Application::notify("torrents/disk_paused"_i18n);
     });
+}
+
+// MARK: - Installations
+
+void watchInstalls() {
+    static bool watching = false;
+    if (watching)
+        return;
+    watching = true;
+    // Never unsubscribed: it lives as long as the app.
+    InstallService::instance().subscribe([](const InstallEvent& event) {
+        const InstallStatus& install = event.status;
+        if (event.removed)
+            return;
+        if (install.state == InstallState::Failed) {
+            Application::notify(brls::getStr("torrents/install/failed_notice", install.name));
+            return;
+        }
+        if (install.state != InstallState::Done)
+            return;
+        HomeView::installedChanged();
+        if (install.alreadyInstalled) {
+            say(brls::getStr("torrents/install/already_message", install.name));
+            return;
+        }
+        // Keeping them is the first button: the one a hurried A presses.
+        auto* offer = new Dialog(
+            brls::getStr("torrents/install/done_message", install.name, sizeText(bytesOf(install.paths))));
+        offer->addButton("torrents/install/delete_keep"_i18n, [] {});
+        offer->addButton("torrents/install/delete_confirm"_i18n, [install] { deleteDownloaded(install); });
+        offer->open();
+    });
+}
+
+void offerInterruptedInstalls() {
+    std::vector<InstallStatus> left;
+    for (const InstallStatus& install : InstallService::instance().snapshot())
+        if (install.state == InstallState::Interrupted)
+            left.push_back(install);
+    if (left.empty())
+        return;
+    std::string names;
+    for (const InstallStatus& install : left)
+        names += (names.empty() ? "" : ", ") + install.name;
+    const auto each = [left](void (InstallService::*what)(const std::string&)) {
+        return [left, what] {
+            for (const InstallStatus& install : left)
+                (InstallService::instance().*what)(install.id);
+        };
+    };
+    auto* offer = new Dialog(brls::getStr("torrents/install/interrupted_message", names));
+    offer->addButton("torrents/install/resume"_i18n, each(&InstallService::retry));
+    offer->addButton("torrents/install/clean"_i18n, each(&InstallService::remove));
+    offer->addButton("torrents/install/later"_i18n, [] {});
+    offer->open();
 }
 
 #endif // EQX_EMU_UI

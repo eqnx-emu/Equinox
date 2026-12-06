@@ -151,6 +151,8 @@ class TorrentService {
 
     // In queue order.
     std::vector<TorrentStatus> snapshot() const;
+    // The chosen files of a Done one, where they are on the card.
+    std::vector<TorrentFile> finishedFiles(const std::string& id) const;
     // 0 for every second it was not downloading. All 0 for an unknown id.
     TorrentSpeedHistory::Samples speedHistory(const std::string& id) const;
 

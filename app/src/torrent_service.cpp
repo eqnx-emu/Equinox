@@ -481,6 +481,21 @@ std::vector<TorrentStatus> TorrentService::snapshot() const {
     return all;
 }
 
+std::vector<TorrentFile> TorrentService::finishedFiles(const std::string& id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::shared_ptr<Task> task = find(id);
+    std::vector<TorrentFile> files;
+    if (!task || task->status.state != TorrentState::Done) return files;
+    const metainfo_t& mi = task->mi;
+    for (uint32_t i = 0; i < mi.num_files; i++) {
+        if (!task->files.empty() && !std::binary_search(task->files.begin(), task->files.end(), i))
+            continue;
+        files.push_back({mi.is_multi ? task->finalPath + "/" + mi.files[i].path : task->finalPath,
+                         static_cast<uint64_t>(std::max<int64_t>(mi.files[i].length, 0))});
+    }
+    return files;
+}
+
 TorrentSpeedHistory::Samples TorrentService::speedHistory(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::shared_ptr<Task> task = find(id);

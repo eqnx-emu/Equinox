@@ -2,8 +2,8 @@
 //  transfers.hpp
 //  Equinox
 //
-//  Everything that transfers in the background, as one: the download queue
-//  and the torrent. Whatever needs the network, the SD card or the process
+//  Everything that transfers in the background, as one: the download queue,
+//  the torrent and the installer. Whatever needs the network, the SD card or the process
 //  for itself (a stream, a game launch, an update) suspends here. UI thread.
 //
 

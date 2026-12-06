@@ -368,6 +368,43 @@
         "remove_sub": "Die geladenen Dateien bleiben auf der Karte",
         "retry": "Erneut versuchen",
         "options": "Optionen",
+        "install": {
+            "action": "Installieren",
+            "again": "Installation erneut versuchen",
+            "where": "Wo soll {} installiert werden?",
+            "sd": "SD-Karte",
+            "internal": "Interner Speicher",
+            "free": "{} frei",
+            "no_space": "Zu wenig Platz auf {0}: Die Installation braucht {1}, frei sind {2}. Der Download belegt weiter {3} auf der SD-Karte, bis du ihn löschst.",
+            "state": {
+                "queued": "Wartet auf Installation",
+                "running": "Wird installiert",
+                "done": "Installiert",
+                "already": "War schon installiert",
+                "failed": "Installation fehlgeschlagen",
+                "interrupted": "Installation unterbrochen"
+            },
+            "tile": {
+                "target": "Installiert auf",
+                "package": "Paket"
+            },
+            "cancel_message": "Installation von {} abbrechen? Das laufende Paket wird rückgängig gemacht; bereits installierte bleiben.",
+            "cancel": "Installation abbrechen",
+            "keep": "Weiter installieren",
+            "done_message": "{0} ist installiert. Die heruntergeladenen Dateien ({1}) von der SD-Karte löschen?",
+            "already_message": "{} war schon auf der Konsole installiert. Es wurde nichts geändert.",
+            "delete": "Heruntergeladene Dateien löschen",
+            "delete_sub": "Gibt {} auf der SD-Karte frei",
+            "delete_message": "Die heruntergeladenen Dateien von {0} ({1}) löschen? Das Installierte bleibt auf der Konsole.",
+            "delete_keep": "Dateien behalten",
+            "delete_confirm": "Löschen",
+            "resume": "Installation fortsetzen",
+            "clean": "Installation aufräumen",
+            "clean_sub": "Entfernt, was halb installiert auf der Konsole geblieben ist",
+            "interrupted_message": "Die Installation von {} wurde unterbrochen. Fortsetzen oder aufräumen, was auf der Konsole geblieben ist?",
+            "later": "Später",
+            "failed_notice": "Die Installation von {} ist fehlgeschlagen. Den Grund siehst du unter Torrents."
+        },
         "disk_paused": "Torrents pausiert: Die SD-Karte ist voll. Schaffe Platz und setze sie dann unter Torrents fort."
     }
 }

@@ -50,6 +50,8 @@ class HomeView : public brls::Box {
     // PCs were renamed or removed.
     static void hostsChanged();
     static void streamEnded();
+    // A package was installed: the Switch room reads the console again.
+    static void installedChanged();
     // A PC was paired from the add PC screen: back to its games.
     static void hostAdded(const Host& host);
 

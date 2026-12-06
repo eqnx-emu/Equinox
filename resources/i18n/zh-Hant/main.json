@@ -367,6 +367,43 @@
         "remove_sub": "已下載的檔案會保留在卡上",
         "retry": "重試",
         "options": "選項",
+        "install": {
+            "action": "安裝",
+            "again": "重試安裝",
+            "where": "要將 {} 安裝到哪裡?",
+            "sd": "SD 卡",
+            "internal": "主機記憶體",
+            "free": "剩餘 {}",
+            "no_space": "{0} 空間不足:安裝需要 {1},剩餘 {2}。下載的檔案在刪除之前仍會佔用 SD 卡 {3}。",
+            "state": {
+                "queued": "等待安裝",
+                "running": "正在安裝",
+                "done": "已安裝",
+                "already": "先前已安裝",
+                "failed": "安裝失敗",
+                "interrupted": "安裝中斷"
+            },
+            "tile": {
+                "target": "安裝到",
+                "package": "安裝包"
+            },
+            "cancel_message": "要取消安裝 {} 嗎?正在安裝的安裝包會被復原,已安裝的會保留。",
+            "cancel": "取消安裝",
+            "keep": "繼續安裝",
+            "done_message": "{0} 已安裝。要從 SD 卡刪除下載的檔案({1})嗎?",
+            "already_message": "{} 先前已安裝在主機上,沒有任何變更。",
+            "delete": "刪除下載的檔案",
+            "delete_sub": "可釋放 SD 卡 {}",
+            "delete_message": "要刪除 {0} 的下載檔案({1})嗎?已安裝的內容會保留在主機上。",
+            "delete_keep": "保留檔案",
+            "delete_confirm": "刪除",
+            "resume": "繼續安裝",
+            "clean": "清理安裝",
+            "clean_sub": "移除主機上安裝到一半留下的內容",
+            "interrupted_message": "{} 的安裝被中斷了。要繼續安裝,還是清理主機上留下的內容?",
+            "later": "稍後再說",
+            "failed_notice": "{} 安裝失敗。可在「種子」中查看原因。"
+        },
         "disk_paused": "種子已暫停：SD 卡已滿。請釋放空間，然後在「種子」中繼續。"
     }
 }

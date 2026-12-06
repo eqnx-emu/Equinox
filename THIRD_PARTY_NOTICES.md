@@ -22,3 +22,33 @@ comment.
 
 `sha1.c` contains, for platforms other than the Switch, a public domain SHA-1 implementation
 based on Steve Reid's code.
+
+## PiPEnx package installer
+
+Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb86e1d8d31659`.
+
+`app/src/install/` is a port of the NSP/NSZ installer of PiPEnx (`src/install`):
+`package_stream`, `install_journal`, `install_backend` with its Switch and PC backends,
+`content_meta`, `content_registration`, `ticket_rights`, and `discardSavedInstall` of
+`system_cleanup` (as `install_cleanup.cpp`). Copyright the PiPEnx authors. Licensed under the
+GNU General Public License v3.0, the same license as Equinox.
+
+Changed by Equinox (December 2026): the benchmark mode, the diagnostic reports, the install
+liveness marker, the title footprint and removal helpers and the console-wide orphan cleanup
+were removed; the telemetry calls compile to nothing; off the Switch, AES comes from mbedTLS
+and the PC backend uses `std::filesystem`; a write-ahead ledger of what an install creates on
+the console was added to the Switch backend. Each file names its origin in its first comment.
+`parted_file.hpp` is Equinox's own.
+
+## libnx-ipcext
+
+Source: <https://github.com/XorTroll/libnx-ext>, commit
+`ddd3977033f81af583fe05d34a8feacb09c0c3e9`.
+
+`extern/libnx-ipcext/` holds the part of libnx-ipcext the installer calls on the Switch: the
+`es`, `ns-ext` and `ncm-ext` headers, `es.c`, `ns-ext.c` and the two helper headers they
+include (`ext.h`, `guard.h`). Copyright (c) 2025 XorTroll. MIT License, in
+`extern/libnx-ipcext/LICENSE`. `include/switch-ipcext.h` was cut down to those three headers.
+
+Zstandard (BSD license) is not copied: the installer links the `zstd` package the build already
+uses.

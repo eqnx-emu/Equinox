@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "download_service.hpp"
+#include "install_service.hpp"
 #include "torrent_service.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
@@ -204,9 +205,13 @@ int main(int argc, char* argv[]) {
 
     DownloadService::instance().start();
     TorrentService::instance().start();
+    InstallService::instance().start();
 #ifdef EQX_TAILSCALE
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
+#endif
+#if defined(EQX_EMU_UI)
+    watchInstalls();
 #endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
@@ -220,6 +225,7 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();

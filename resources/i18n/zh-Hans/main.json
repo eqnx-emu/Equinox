@@ -367,6 +367,43 @@
         "remove_sub": "已下载的文件会保留在卡上",
         "retry": "重试",
         "options": "选项",
+        "install": {
+            "action": "安装",
+            "again": "重试安装",
+            "where": "将 {} 安装到哪里?",
+            "sd": "SD 卡",
+            "internal": "主机内存",
+            "free": "剩余 {}",
+            "no_space": "{0} 空间不足:安装需要 {1},剩余 {2}。下载的文件在删除之前仍占用 SD 卡 {3}。",
+            "state": {
+                "queued": "等待安装",
+                "running": "正在安装",
+                "done": "已安装",
+                "already": "之前已安装",
+                "failed": "安装失败",
+                "interrupted": "安装中断"
+            },
+            "tile": {
+                "target": "安装到",
+                "package": "安装包"
+            },
+            "cancel_message": "要取消安装 {} 吗?正在安装的安装包会被撤销,已安装的会保留。",
+            "cancel": "取消安装",
+            "keep": "继续安装",
+            "done_message": "{0} 已安装。要从 SD 卡删除下载的文件({1})吗?",
+            "already_message": "{} 之前已安装在主机上,没有任何改动。",
+            "delete": "删除下载的文件",
+            "delete_sub": "可释放 SD 卡 {}",
+            "delete_message": "要删除 {0} 的下载文件({1})吗?已安装的内容会保留在主机上。",
+            "delete_keep": "保留文件",
+            "delete_confirm": "删除",
+            "resume": "继续安装",
+            "clean": "清理安装",
+            "clean_sub": "移除主机上安装到一半留下的内容",
+            "interrupted_message": "{} 的安装被中断了。要继续安装,还是清理主机上留下的内容?",
+            "later": "以后再说",
+            "failed_notice": "{} 安装失败。可在“种子”中查看原因。"
+        },
         "disk_paused": "种子已暂停：SD 卡已满。请释放空间，然后在“种子”中继续。"
     }
 }

@@ -368,6 +368,43 @@
         "remove_sub": "I file scaricati restano sulla scheda",
         "retry": "Riprova",
         "options": "Opzioni",
+        "install": {
+            "action": "Installa",
+            "again": "Riprova l'installazione",
+            "where": "Dove installare {}?",
+            "sd": "Scheda SD",
+            "internal": "Memoria interna",
+            "free": "{} liberi",
+            "no_space": "Spazio insufficiente su {0}: l'installazione richiede {1} e ci sono {2} liberi. Il download continua a occupare {3} sulla scheda SD finché non lo elimini.",
+            "state": {
+                "queued": "In attesa di installazione",
+                "running": "Installazione in corso",
+                "done": "Installato",
+                "already": "Era già installato",
+                "failed": "Installazione non riuscita",
+                "interrupted": "Installazione interrotta"
+            },
+            "tile": {
+                "target": "Si installa su",
+                "package": "Pacchetto"
+            },
+            "cancel_message": "Annullare l'installazione di {}? Il pacchetto in corso viene annullato; quelli già installati restano.",
+            "cancel": "Annulla installazione",
+            "keep": "Continua a installare",
+            "done_message": "{0} è installato. Eliminare i file scaricati ({1}) dalla scheda SD?",
+            "already_message": "{} era già installato sulla console. Non è stato cambiato nulla.",
+            "delete": "Elimina i file scaricati",
+            "delete_sub": "Libera {} sulla scheda SD",
+            "delete_message": "Eliminare i file scaricati di {0} ({1})? Ciò che è installato resta sulla console.",
+            "delete_keep": "Tieni i file",
+            "delete_confirm": "Elimina",
+            "resume": "Riprendi l'installazione",
+            "clean": "Pulisci l'installazione",
+            "clean_sub": "Rimuove ciò che è rimasto installato a metà sulla console",
+            "interrupted_message": "L'installazione di {} è stata interrotta. Riprenderla o pulire ciò che è rimasto sulla console?",
+            "later": "Più tardi",
+            "failed_notice": "L'installazione di {} non è riuscita. Vedi il motivo in Torrent."
+        },
         "disk_paused": "Torrent in pausa: la scheda SD è piena. Libera spazio e riprendili in Torrent."
     }
 }

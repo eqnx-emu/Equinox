@@ -642,6 +642,13 @@ void HomeView::streamEnded() {
     instance->pcs.refresh();
 }
 
+void HomeView::installedChanged() {
+#if defined(EQX_EMU_UI)
+    if (instance && instance->installed)
+        instance->installed->load();
+#endif
+}
+
 void HomeView::hostAdded(const Host& host) {
     if (!instance)
         return;

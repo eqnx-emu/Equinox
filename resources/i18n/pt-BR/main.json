@@ -797,6 +797,43 @@
         "remove_sub": "Os arquivos baixados continuam no cartão",
         "retry": "Tentar de novo",
         "options": "Opções",
+        "install": {
+            "action": "Instalar",
+            "again": "Tentar instalar de novo",
+            "where": "Onde instalar {}?",
+            "sd": "Cartão SD",
+            "internal": "Memória interna",
+            "free": "{} livres",
+            "no_space": "Falta espaço em {0}: a instalação precisa de {1} e há {2} livres. O download continua ocupando {3} no cartão SD até você apagar.",
+            "state": {
+                "queued": "Aguardando para instalar",
+                "running": "Instalando",
+                "done": "Instalado",
+                "already": "Já estava instalado",
+                "failed": "Falha na instalação",
+                "interrupted": "Instalação interrompida"
+            },
+            "tile": {
+                "target": "Instala em",
+                "package": "Pacote"
+            },
+            "cancel_message": "Cancelar a instalação de {}? O pacote em instalação é desfeito; os que já foram instalados continuam.",
+            "cancel": "Cancelar instalação",
+            "keep": "Continuar instalando",
+            "done_message": "{0} foi instalado. Apagar os arquivos baixados ({1}) do cartão SD?",
+            "already_message": "{} já estava instalado no console. Nada foi alterado.",
+            "delete": "Apagar os arquivos baixados",
+            "delete_sub": "Libera {} no cartão SD",
+            "delete_message": "Apagar os arquivos baixados de {0} ({1})? O que foi instalado continua no console.",
+            "delete_keep": "Manter os arquivos",
+            "delete_confirm": "Apagar",
+            "resume": "Retomar a instalação",
+            "clean": "Limpar a instalação",
+            "clean_sub": "Remove o que ficou pela metade no console",
+            "interrupted_message": "A instalação de {} foi interrompida. Retomar, ou limpar o que ficou no console?",
+            "later": "Depois",
+            "failed_notice": "A instalação de {} falhou. Veja o motivo em Torrents."
+        },
         "disk_paused": "Torrents pausados: o cartão SD está cheio. Libere espaço e retome-os em Torrents."
     }
 }

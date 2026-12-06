@@ -368,6 +368,43 @@
         "remove_sub": "Los archivos descargados siguen en la tarjeta",
         "retry": "Reintentar",
         "options": "Opciones",
+        "install": {
+            "action": "Instalar",
+            "again": "Intentar instalar de nuevo",
+            "where": "¿Dónde instalar {}?",
+            "sd": "Tarjeta SD",
+            "internal": "Memoria interna",
+            "free": "{} libres",
+            "no_space": "Falta espacio en {0}: la instalación necesita {1} y hay {2} libres. La descarga sigue ocupando {3} en la tarjeta SD hasta que la borres.",
+            "state": {
+                "queued": "Esperando para instalar",
+                "running": "Instalando",
+                "done": "Instalado",
+                "already": "Ya estaba instalado",
+                "failed": "Error en la instalación",
+                "interrupted": "Instalación interrumpida"
+            },
+            "tile": {
+                "target": "Se instala en",
+                "package": "Paquete"
+            },
+            "cancel_message": "¿Cancelar la instalación de {}? El paquete en instalación se deshace; los ya instalados se quedan.",
+            "cancel": "Cancelar instalación",
+            "keep": "Seguir instalando",
+            "done_message": "{0} se ha instalado. ¿Borrar los archivos descargados ({1}) de la tarjeta SD?",
+            "already_message": "{} ya estaba instalado en la consola. No se ha cambiado nada.",
+            "delete": "Borrar los archivos descargados",
+            "delete_sub": "Libera {} en la tarjeta SD",
+            "delete_message": "¿Borrar los archivos descargados de {0} ({1})? Lo instalado se queda en la consola.",
+            "delete_keep": "Conservar los archivos",
+            "delete_confirm": "Borrar",
+            "resume": "Reanudar la instalación",
+            "clean": "Limpiar la instalación",
+            "clean_sub": "Quita lo que quedó a medio instalar en la consola",
+            "interrupted_message": "La instalación de {} se interrumpió. ¿Reanudarla o limpiar lo que quedó en la consola?",
+            "later": "Más tarde",
+            "failed_notice": "La instalación de {} ha fallado. Mira el motivo en Torrents."
+        },
         "disk_paused": "Torrents en pausa: la tarjeta SD está llena. Libera espacio y reanúdalos en Torrents."
     }
 }

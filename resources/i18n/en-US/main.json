@@ -797,6 +797,43 @@
         "remove_sub": "The downloaded files stay on the card",
         "retry": "Try again",
         "options": "Options",
+        "install": {
+            "action": "Install",
+            "again": "Try the installation again",
+            "where": "Where to install {}?",
+            "sd": "SD card",
+            "internal": "Internal memory",
+            "free": "{} free",
+            "no_space": "Not enough space on {0}: the installation needs {1} and {2} are free. The download itself keeps using {3} on the SD card until you delete it.",
+            "state": {
+                "queued": "Waiting to install",
+                "running": "Installing",
+                "done": "Installed",
+                "already": "Already installed",
+                "failed": "Installation failed",
+                "interrupted": "Installation interrupted"
+            },
+            "tile": {
+                "target": "Installs to",
+                "package": "Package"
+            },
+            "cancel_message": "Cancel the installation of {}? The package being installed is undone; the ones already installed stay.",
+            "cancel": "Cancel installation",
+            "keep": "Keep installing",
+            "done_message": "{0} is installed. Delete the downloaded files ({1}) from the SD card?",
+            "already_message": "{} was already installed on the console. Nothing was changed.",
+            "delete": "Delete the downloaded files",
+            "delete_sub": "Frees {} on the SD card",
+            "delete_message": "Delete the downloaded files of {0} ({1})? What is installed stays on the console.",
+            "delete_keep": "Keep the files",
+            "delete_confirm": "Delete",
+            "resume": "Resume the installation",
+            "clean": "Clean up the installation",
+            "clean_sub": "Removes what was left half-installed on the console",
+            "interrupted_message": "The installation of {} was interrupted. Resume it, or clean up what was left on the console?",
+            "later": "Later",
+            "failed_notice": "The installation of {} failed. See why in Torrents."
+        },
         "disk_paused": "Torrents paused: the SD card is full. Free some space, then resume them in Torrents."
     }
 }

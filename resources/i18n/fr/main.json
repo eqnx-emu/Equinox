@@ -368,6 +368,43 @@
         "remove_sub": "Les fichiers téléchargés restent sur la carte",
         "retry": "Réessayer",
         "options": "Options",
+        "install": {
+            "action": "Installer",
+            "again": "Réessayer l'installation",
+            "where": "Où installer {} ?",
+            "sd": "Carte SD",
+            "internal": "Mémoire interne",
+            "free": "{} libres",
+            "no_space": "Pas assez de place sur {0} : l'installation demande {1} et {2} sont libres. Le téléchargement occupe encore {3} sur la carte SD tant que vous ne le supprimez pas.",
+            "state": {
+                "queued": "En attente d'installation",
+                "running": "Installation",
+                "done": "Installé",
+                "already": "Déjà installé",
+                "failed": "Échec de l'installation",
+                "interrupted": "Installation interrompue"
+            },
+            "tile": {
+                "target": "S'installe sur",
+                "package": "Paquet"
+            },
+            "cancel_message": "Annuler l'installation de {} ? Le paquet en cours est défait ; ceux déjà installés restent.",
+            "cancel": "Annuler l'installation",
+            "keep": "Continuer l'installation",
+            "done_message": "{0} est installé. Supprimer les fichiers téléchargés ({1}) de la carte SD ?",
+            "already_message": "{} était déjà installé sur la console. Rien n'a été modifié.",
+            "delete": "Supprimer les fichiers téléchargés",
+            "delete_sub": "Libère {} sur la carte SD",
+            "delete_message": "Supprimer les fichiers téléchargés de {0} ({1}) ? Ce qui est installé reste sur la console.",
+            "delete_keep": "Garder les fichiers",
+            "delete_confirm": "Supprimer",
+            "resume": "Reprendre l'installation",
+            "clean": "Nettoyer l'installation",
+            "clean_sub": "Retire ce qui est resté à moitié installé sur la console",
+            "interrupted_message": "L'installation de {} a été interrompue. La reprendre, ou nettoyer ce qui est resté sur la console ?",
+            "later": "Plus tard",
+            "failed_notice": "L'installation de {} a échoué. Voyez pourquoi dans Torrents."
+        },
         "disk_paused": "Torrents en pause : la carte SD est pleine. Libérez de l'espace, puis reprenez-les dans Torrents."
     }
 }
