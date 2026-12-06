@@ -28,6 +28,20 @@ extern "C" {
 
 #define DECODER_BUFFER_SIZE (1024 * 1024)
 
+#if defined(PLATFORM_SWITCH)
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NVTEGRA;
+#elif defined(USE_D3D11_RENDERER)
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_D3D11VA;
+#else
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NONE;
+#endif
+
+// Read before setup(), so it decides from the settings, not from whether the
+// hardware decoder actually opened.
+static bool hwDecodeRequested() {
+    return Settings::instance().use_hw_decoding() && PLATFORM_HW_TYPE != AV_HWDEVICE_TYPE_NONE;
+}
+
 FFmpegVideoDecoder::FFmpegVideoDecoder() = default;
 
 FFmpegVideoDecoder::~FFmpegVideoDecoder() = default;
@@ -289,15 +303,13 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
 
     int err = 0;
 
-    AVHWDeviceType hwType = AV_HWDEVICE_TYPE_NONE;
-#if defined(PLATFORM_SWITCH)
-    hwType = AV_HWDEVICE_TYPE_NVTEGRA;
-#elif defined(USE_D3D11_RENDERER)
+    const AVHWDeviceType hwType = PLATFORM_HW_TYPE;
+#if defined(USE_D3D11_RENDERER) && !defined(PLATFORM_SWITCH)
     ffmpeg::decoder::prepareD3D11Setup(m_d3d11, video_format);
-    hwType = AV_HWDEVICE_TYPE_D3D11VA;
 #endif
 
-    if (Settings::instance().use_hw_decoding() && hwType != AV_HWDEVICE_TYPE_NONE) {
+    const bool hw_requested = hwDecodeRequested();
+    if (hw_requested) {
 #if defined(USE_D3D11_RENDERER)
         if (hwType == AV_HWDEVICE_TYPE_D3D11VA) {
             err = ffmpeg::decoder::initializeD3D11HardwareDevice(m_d3d11, hw_device_ctx);
@@ -328,8 +340,14 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
 
     m_supports_slice_threading =
         (video_format & (VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265)) != 0;
+    // capabilities() asked the host for 1 slice when hardware decoding was
+    // configured, so a software fallback has nothing to split across threads.
     m_use_decoder_threads =
-        !m_hw_decode_active && m_decoder_threads_setting > 1 && m_supports_slice_threading;
+        !hw_requested && m_decoder_threads_setting > 1 && m_supports_slice_threading;
+    if (hw_requested && !m_hw_decode_active) {
+        brls::Logger::warning(
+            "FFmpeg: Hardware decoder unavailable, decoding in software with 1 slice per frame and 1 thread");
+    }
     m_use_low_delay =
         (m_perf_level & LOW_LATENCY_DECODE) && !m_use_decoder_threads;
 
@@ -617,14 +635,16 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 }
 
 int FFmpegVideoDecoder::capabilities() const {
+    // Slices only help software decoding, one per thread. A hardware decoder gets
+    // the whole frame in one submission, so extra slices just cost bits.
+    const int slices = CAPABILITY_SLICES_PER_FRAME(hwDecodeRequested() ? 1 : 4);
 #if defined(__SWITCH__)
     // With reference frame invalidation the host recovers from a lost frame with
     // a normal frame based on an older one, not with a keyframe. HEVC only: the
     // H.264 path of the nvtegra decoder does not handle the missing references.
-    return CAPABILITY_SLICES_PER_FRAME(4) |
-           CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
+    return slices | CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
 #else
-    return CAPABILITY_SLICES_PER_FRAME(4) | CAPABILITY_DIRECT_SUBMIT;
+    return slices | CAPABILITY_DIRECT_SUBMIT;
 #endif
 }
 
