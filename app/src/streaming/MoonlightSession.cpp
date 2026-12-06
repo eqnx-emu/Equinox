@@ -434,11 +434,13 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         break;
+#ifndef __SWITCH__
     case AV1:
         m_config.supportedVideoFormats = VIDEO_FORMAT_AV1_MAIN8;
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
         break;
+#endif
     default:
         break;
     }

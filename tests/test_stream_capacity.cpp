@@ -19,6 +19,13 @@ TEST_CASE("codec factors") {
     CHECK(min_recommended_bitrate_kbps(1920, 1080, 60, AV1) == 9000);
 }
 
+TEST_CASE("on the Switch a saved AV1 loads as HEVC") {
+    CHECK(switchVideoCodec(0) == H264);
+    CHECK(switchVideoCodec(1) == H265);
+    CHECK(switchVideoCodec(2) == H265);
+    CHECK(switchVideoCodec(-1) == H265);
+}
+
 TEST_CASE("fps factor above 60") {
     CHECK(min_recommended_bitrate_kbps(1920, 1080, 120, H264) == 21500);
 }

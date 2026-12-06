@@ -405,7 +405,11 @@ void Settings::load() {
             
             if (json_t* video_codec = json_object_get(settings, "video_codec")) {
                 if (json_typeof(video_codec) == JSON_INTEGER) {
+#ifdef __SWITCH__
+                    m_video_codec = switchVideoCodec(json_integer_value(video_codec));
+#else
                     m_video_codec = (VideoCodec)json_integer_value(video_codec);
+#endif
                 }
             }
 
