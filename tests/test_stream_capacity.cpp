@@ -16,7 +16,13 @@ TEST_CASE("min bitrate table H264 60fps") {
 
 TEST_CASE("codec factors") {
     CHECK(min_recommended_bitrate_kbps(1920, 1080, 60, H265) == 10500);
-    CHECK(min_recommended_bitrate_kbps(1920, 1080, 60, AV1) == 9000);
+}
+
+TEST_CASE("saved codec loads as H.264 or HEVC") {
+    CHECK(savedVideoCodec(0) == H264);
+    CHECK(savedVideoCodec(1) == H265);
+    CHECK(savedVideoCodec(2) == H265);  // AV1 in older versions
+    CHECK(savedVideoCodec(-1) == H265);
 }
 
 TEST_CASE("fps factor above 60") {

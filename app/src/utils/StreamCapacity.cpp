@@ -55,8 +55,6 @@ double codec_factor(VideoCodec codec) {
     switch (codec) {
     case H265:
         return 0.7;
-    case AV1:
-        return 0.6;
     case H264:
     default:
         return 1.0;

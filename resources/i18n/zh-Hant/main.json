@@ -126,7 +126,6 @@
             "sign_out_info": "從 SD 卡刪除本機的 Tailscale 金鑰。若要再次在外遊玩，請重新登入。本機仍會列在 Tailscale 管理主控台中，請在那裡移除。",
             "sign_out_confirm": "要在本機登出 Tailscale 嗎？金鑰將從 SD 卡刪除。"
         },
-        "av1": "AV1 (實驗性)",
         "buttons": {
             "home": "Home",
             "screenshot": "Screenshot"

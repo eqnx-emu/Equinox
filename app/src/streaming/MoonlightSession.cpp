@@ -69,9 +69,7 @@ void MoonlightSession::log_stream(const std::string& end) {
         std::strftime(date, sizeof date, "%Y-%m-%d %H:%M:%S", local);
     s.date = date;
     s.version = APP_VERSION;
-    s.codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
-              : (m_video_format & VIDEO_FORMAT_MASK_H265) ? "HEVC"
-                                                          : "H.264";
+    s.codec = (m_video_format & VIDEO_FORMAT_MASK_H265) ? "HEVC" : "H.264";
     s.end = end;
     s.handheld = Settings::is_handheld();
     s.width = m_stream_width;
@@ -434,11 +432,6 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         break;
-    case AV1:
-        m_config.supportedVideoFormats = VIDEO_FORMAT_AV1_MAIN8;
-            if (Settings::instance().request_hdr())
-                m_config.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
-        break;
     default:
         break;
     }
@@ -549,9 +542,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                                                     debug_video());
                             }
                             if (!hold->ended && !m_config_override && adapts_bitrate()) {
-                                const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? AV1
-                                                         : (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265
-                                                                                                     : H264;
+                                const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265 : H264;
                                 m_bitrate = std::make_unique<BitrateAdapter>(
                                     host, httpsPort, m_config.bitrate,
                                     min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
@@ -597,9 +588,7 @@ std::string MoonlightSession::debug_video() const {
         .whole("h", m_config.height)
         .whole("fps", m_config.fps)
         .whole("kbps", m_config.bitrate)
-        .text("codec", (m_config.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
-                       : (m_config.supportedVideoFormats & VIDEO_FORMAT_MASK_H265) ? "HEVC"
-                                                                                   : "H.264")
+        .text("codec", (m_config.supportedVideoFormats & VIDEO_FORMAT_MASK_H265) ? "HEVC" : "H.264")
         .flag("hdr", s.request_hdr())
         .whole("queue", s.frames_queue_size())
         .text("decoder", s.use_hw_decoding() ? "hw" : "sw")

@@ -496,8 +496,7 @@ std::string StreamingView::buildStatsText() {
 
     const int videoFormat = session->video_format();
     const char* codecName =
-        (videoFormat & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
-        : (videoFormat & VIDEO_FORMAT_MASK_H265) ? "HEVC"
+        (videoFormat & VIDEO_FORMAT_MASK_H265)   ? "HEVC"
         : (videoFormat & VIDEO_FORMAT_MASK_H264) ? "H.264"
                                                  : "?";
     auto statistics = fmt::format(
@@ -799,9 +798,7 @@ void StreamingView::postDebug() {
     s.h = session->stream_height();
     s.fps = session->stream_fps();
     const int format = session->video_format();
-    s.codec = (format & VIDEO_FORMAT_MASK_AV1)    ? "AV1"
-              : (format & VIDEO_FORMAT_MASK_H265) ? "HEVC"
-                                                  : "H.264";
+    s.codec = (format & VIDEO_FORMAT_MASK_H265) ? "HEVC" : "H.264";
     s.loss_pct = ds.current_loss_percent;
     uint32_t rtt = 0, variance = 0;
     if (LiGetEstimatedRttInfo(&rtt, &variance)) {

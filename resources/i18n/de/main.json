@@ -126,7 +126,6 @@
             "sign_out_info": "Löscht den Tailscale-Schlüssel dieser Konsole von der SD-Karte. Um wieder unterwegs zu spielen, melde dich erneut an. Die Konsole bleibt in der Tailscale-Verwaltung aufgeführt: Entferne sie dort.",
             "sign_out_confirm": "Tailscale auf dieser Konsole abmelden? Der Schlüssel wird von der SD-Karte gelöscht."
         },
-        "av1": "AV1 (Experimentell)",
         "buttons": {
             "home": "Home",
             "screenshot": "Screenshot"

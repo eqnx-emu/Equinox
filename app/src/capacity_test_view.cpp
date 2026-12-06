@@ -44,8 +44,6 @@ const char* codec_name(VideoCodec codec) {
     switch (codec) {
     case H265:
         return "HEVC";
-    case AV1:
-        return "AV1";
     case H264:
     default:
         return "H.264";

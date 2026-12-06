@@ -126,7 +126,6 @@
             "sign_out_info": "Supprime de la carte SD la clé Tailscale de cette console. Pour rejouer hors de chez vous, reconnectez-vous. La console reste listée dans la console d'administration Tailscale : supprimez-la là-bas.",
             "sign_out_confirm": "Se déconnecter de Tailscale sur cette console ? La clé est supprimée de la carte SD."
         },
-        "av1": "AV1 (Expérimental)",
         "buttons": {
             "home": "Home",
             "screenshot": "Capture d'écran"
