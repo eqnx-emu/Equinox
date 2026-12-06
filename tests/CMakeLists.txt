@@ -35,6 +35,13 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_input_latency
+    test_input_latency.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/InputLatency.cpp")
+target_include_directories(test_input_latency PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_debug_log
     test_debug_log.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/DebugLog.cpp")

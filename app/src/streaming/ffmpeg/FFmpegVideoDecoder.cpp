@@ -480,6 +480,9 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
         // Microseconds: hardware decode usually takes well under 1 ms.
         const uint64_t before_decode = LiGetMicroseconds();
+        // The frame number travels with the frame to the screen (InputLatency).
+        m_packet->pts = decode_unit->frameNumber;
+        MoonlightSession::input_latency().received(decode_unit->frameNumber, decode_unit->enqueueTimeUs);
 
         const int decoded_frames = decode(m_ffmpeg_buffer, length);
         if (decoded_frames >= 0) {
@@ -687,6 +690,9 @@ int FFmpegVideoDecoder::drain_frames() {
         if (!frame) {
             continue;
         }
+
+        if (frame->pts != AV_NOPTS_VALUE)
+            MoonlightSession::input_latency().decoded((uint32_t)frame->pts, LiGetMicroseconds());
 
         if (m_use_zero_copy_holder) {
             AVFrameHolder::instance().pushTransferred(frame);
