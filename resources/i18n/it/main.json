@@ -306,5 +306,68 @@
     },
     "capacity": {
         "applied_pc": "Impostazioni consigliate applicate a {}"
+    },
+    "torrents": {
+        "title": "Torrent",
+        "state": {
+            "queued": "In coda",
+            "verifying": "Verifica",
+            "running": "Download in corso",
+            "paused": "In pausa",
+            "done": "Completato",
+            "failed": "Non riuscito"
+        },
+        "summary": {
+            "running": "In download: {}",
+            "queued": "In coda: {}",
+            "paused": "In pausa: {}"
+        },
+        "speed": "{}/s",
+        "peers": "{} peer",
+        "peers_one": "{} peer",
+        "peak": "Picco {}",
+        "of": "{} di {}",
+        "files_chosen": "{} di {} file",
+        "tile": {
+            "size": "Dimensione",
+            "pieces": "Pezzi",
+            "dest": "Salvato in",
+            "error": "Errore",
+            "reason": "Motivo"
+        },
+        "reason": {
+            "user": "Messo in pausa da te",
+            "disk": "Scheda SD piena. Libera spazio e riprendi."
+        },
+        "add": "Aggiungi torrent",
+        "add_body": "Copia i tuoi file .torrent in {} sulla scheda SD e scegline uno qui. I download vengono salvati in {}.",
+        "add_empty": "Nessun file .torrent in {}. Copiali in quella cartella e riprova.",
+        "added": "{} è stato aggiunto alla coda",
+        "empty_title": "Nessun torrent",
+        "files": {
+            "download": "Scarica {} di {} file",
+            "all": "Seleziona tutti",
+            "none": "Deseleziona tutti",
+            "on": "Scarica",
+            "off": "Salta"
+        },
+        "refused": {
+            "not_torrent": "Questo file non è un torrent che Equinox può leggere.",
+            "no_tracker": "Questo torrent non ha tracker. Equinox trova i peer solo tramite i tracker.",
+            "pieces": "I pezzi di questo torrent sono troppo grandi per la memoria della console.",
+            "too_many_files": "Questo torrent ha troppi file.",
+            "no_files": "Scegli almeno un file.",
+            "exists": "Nella cartella dei download esiste già un download con questo nome.",
+            "queued": "Questo torrent è già in coda.",
+            "name_taken": "Un altro torrent in coda viene scaricato con lo stesso nome. Attendi che finisca o annullalo prima.",
+            "not_saved": "Impossibile salvare questo torrent sulla scheda SD. Controlla lo spazio libero e riprova."
+        },
+        "cancel_message": "Annullare {}? Ciò che è stato scaricato verrà eliminato.",
+        "keep": "Mantieni",
+        "remove": "Rimuovi dall'elenco",
+        "remove_sub": "I file scaricati restano sulla scheda",
+        "retry": "Riprova",
+        "options": "Opzioni",
+        "disk_paused": "Torrent in pausa: la scheda SD è piena. Libera spazio e riprendili in Torrent."
     }
 }

@@ -330,14 +330,15 @@ if(CURL_LIB)
     target_link_libraries(test_torrent_core PRIVATE torrent_core)
     foreach(target test_torrent_service torrent_fetch)
         add_executable(${target} ${target}.cpp
-            "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp")
+            "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
+            "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
         target_include_directories(${target} PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/stubs"
             "${MOONLIGHT_ROOT}/app/include"
             "${MOONLIGHT_ROOT}/app/src"
             "${MOONLIGHT_ROOT}/app/src/utils"
             "${MOONLIGHT_ROOT}/extern")
-        target_link_libraries(${target} PRIVATE torrent_core)
+        target_link_libraries(${target} PRIVATE torrent_core ${JANSSON_LIB})
     endforeach()
 
     find_library(ARCHIVE_LIB archive REQUIRED)

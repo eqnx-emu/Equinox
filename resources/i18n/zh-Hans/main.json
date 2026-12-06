@@ -305,5 +305,68 @@
     },
     "capacity": {
         "applied_pc": "已将推荐设置应用到 {}"
+    },
+    "torrents": {
+        "title": "种子",
+        "state": {
+            "queued": "排队中",
+            "verifying": "校验中",
+            "running": "下载中",
+            "paused": "已暂停",
+            "done": "已完成",
+            "failed": "失败"
+        },
+        "summary": {
+            "running": "下载中：{}",
+            "queued": "排队中：{}",
+            "paused": "已暂停：{}"
+        },
+        "speed": "{}/秒",
+        "peers": "{} 个节点",
+        "peers_one": "{} 个节点",
+        "peak": "峰值 {}",
+        "of": "{} / {}",
+        "files_chosen": "{} / {} 个文件",
+        "tile": {
+            "size": "大小",
+            "pieces": "分块",
+            "dest": "保存位置",
+            "error": "错误",
+            "reason": "原因"
+        },
+        "reason": {
+            "user": "由你暂停",
+            "disk": "SD 卡已满。请释放空间后继续。"
+        },
+        "add": "添加种子",
+        "add_body": "将 .torrent 文件复制到 SD 卡的 {}，然后在这里选择。下载内容保存在 {}。",
+        "add_empty": "{} 中没有 .torrent 文件。请复制到该文件夹后重试。",
+        "added": "{} 已加入队列",
+        "empty_title": "没有种子",
+        "files": {
+            "download": "下载 {} / {} 个文件",
+            "all": "全选",
+            "none": "取消全选",
+            "on": "下载",
+            "off": "跳过"
+        },
+        "refused": {
+            "not_torrent": "此文件不是 Equinox 能读取的种子。",
+            "no_tracker": "此种子没有 Tracker。Equinox 只通过 Tracker 寻找节点。",
+            "pieces": "此种子的分块对主机内存来说太大。",
+            "too_many_files": "此种子的文件太多。",
+            "no_files": "请至少选择一个文件。",
+            "exists": "下载文件夹中已有同名下载。",
+            "queued": "此种子已在队列中。",
+            "name_taken": "队列中的另一个种子使用相同的名称下载。请等待它完成，或先取消它。",
+            "not_saved": "无法将此种子保存到 SD 卡。请检查可用空间后重试。"
+        },
+        "cancel_message": "取消 {}？已下载的内容将被删除。",
+        "keep": "保留",
+        "remove": "从列表中移除",
+        "remove_sub": "已下载的文件会保留在卡上",
+        "retry": "重试",
+        "options": "选项",
+        "disk_paused": "种子已暂停：SD 卡已满。请释放空间，然后在“种子”中继续。"
     }
 }

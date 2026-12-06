@@ -36,6 +36,57 @@ void fill(NVGcontext* vg, int texture, int tw, int th, const Frame& f, float alp
     look::picture(vg, texture, tw, th, f.x, f.y, f.w, f.h, alpha);
 }
 
+// The figure and its bar move up by this to make room for a graph.
+constexpr float kGraphRise = 96, kGraphTop = 322, kGraphBottom = 414;
+
+// A line over a soft fill, as high as its highest sample, and a dashed line
+// at the average.
+void graph(NVGcontext* vg, const std::vector<float>& samples, const std::string& peak, NVGcolor ink) {
+    const float left = kLeft, width = kRight - kLeft, height = kGraphBottom - kGraphTop;
+    float top = 0, sum = 0;
+    for (float sample : samples) {
+        top = std::max(top, sample);
+        sum += sample;
+    }
+    const auto at = [&](size_t i, float& x, float& y) {
+        x = left + width * i / std::max<size_t>(samples.size() - 1, 1);
+        y = kGraphBottom - (top > 0 ? height * std::clamp(samples[i] / top, 0.0f, 1.0f) : 0);
+    };
+    look::rect(vg, left, kGraphBottom, width, 2, look::fade(ink, 0.25f));
+    if (samples.size() < 2 || top <= 0)
+        return;
+
+    float x, y;
+    nvgBeginPath(vg);
+    nvgMoveTo(vg, left, kGraphBottom);
+    for (size_t i = 0; i < samples.size(); i++) {
+        at(i, x, y);
+        nvgLineTo(vg, x, y);
+    }
+    nvgLineTo(vg, left + width, kGraphBottom);
+    nvgClosePath(vg);
+    nvgFillPaint(vg, nvgLinearGradient(vg, 0, kGraphTop, 0, kGraphBottom, look::fade(ink, 0.34f),
+                                       look::fade(ink, 0.06f)));
+    nvgFill(vg);
+
+    nvgBeginPath(vg);
+    for (size_t i = 0; i < samples.size(); i++) {
+        at(i, x, y);
+        i == 0 ? nvgMoveTo(vg, x, y) : nvgLineTo(vg, x, y);
+    }
+    nvgLineJoin(vg, NVG_ROUND);
+    nvgStrokeWidth(vg, 2.5f);
+    nvgStrokeColor(vg, ink);
+    nvgStroke(vg);
+
+    const float average = kGraphBottom - height * sum / samples.size() / top;
+    for (float dash = left; dash < left + width; dash += 14)
+        look::rect(vg, dash, average, 7, 1.5f, look::fade(ink, 0.55f));
+    if (!peak.empty())
+        look::text(vg, peak, kRight, kGraphTop - 6, 16, look::textFont(), look::fade(ink, 0.85f),
+                   NVG_ALIGN_RIGHT);
+}
+
 // Two lines at most, broken between facts.
 std::vector<std::string> factLines(NVGcontext* vg, const std::string& facts) {
     static const std::string between = "  ·  ";
@@ -166,12 +217,18 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     nvgTranslate(vg, x, y);
 
     if (!info.big.empty()) {
-        const float size = std::min(230.0f, 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont())));
-        look::text(vg, info.big, kLeft + slide, kBottom - 60, size, look::titleFont(), ink(1), NVG_ALIGN_LEFT, 230);
+        // With a graph the figure is smaller and higher.
+        const bool graphed = !info.graph.empty();
+        const float most = graphed ? 150 : 230, rise = graphed ? kGraphRise : 0;
+        const float size = std::min(most, 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont())));
+        look::text(vg, info.big, kLeft + slide, kBottom - 60 - rise + (graphed ? 14 : 0), size, look::titleFont(),
+                   ink(1), NVG_ALIGN_LEFT, most);
         if (info.progress >= 0) {
-            look::rect(vg, kLeft, kBottom - 26, kRight - kLeft, 14, ink(0.25f));
-            look::rect(vg, kLeft, kBottom - 26, (kRight - kLeft) * std::min(1.0f, info.progress), 14, ink(1));
+            look::rect(vg, kLeft, kBottom - 26 - rise, kRight - kLeft, 14, ink(0.25f));
+            look::rect(vg, kLeft, kBottom - 26 - rise, (kRight - kLeft) * std::min(1.0f, info.progress), 14, ink(1));
         }
+        if (graphed)
+            graph(vg, info.graph, info.graphPeak, still(1));
     } else {
         const bool hasShot = !info.shots.empty() && shot.texture > 0;
         const bool hasCover = !info.cover.empty() && cover.texture > 0;

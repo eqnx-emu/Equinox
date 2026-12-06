@@ -306,5 +306,68 @@
     },
     "capacity": {
         "applied_pc": "Empfohlene Einstellungen für {} übernommen"
+    },
+    "torrents": {
+        "title": "Torrents",
+        "state": {
+            "queued": "In der Warteschlange",
+            "verifying": "Wird geprüft",
+            "running": "Lädt herunter",
+            "paused": "Pausiert",
+            "done": "Fertig",
+            "failed": "Fehlgeschlagen"
+        },
+        "summary": {
+            "running": "Lädt: {}",
+            "queued": "Wartet: {}",
+            "paused": "Pausiert: {}"
+        },
+        "speed": "{}/s",
+        "peers": "{} Peers",
+        "peers_one": "{} Peer",
+        "peak": "Spitze {}",
+        "of": "{} von {}",
+        "files_chosen": "{} von {} Dateien",
+        "tile": {
+            "size": "Größe",
+            "pieces": "Teile",
+            "dest": "Gespeichert in",
+            "error": "Fehler",
+            "reason": "Grund"
+        },
+        "reason": {
+            "user": "Von dir pausiert",
+            "disk": "SD-Karte voll. Schaffe Platz und setze dann fort."
+        },
+        "add": "Torrent hinzufügen",
+        "add_body": "Kopiere deine .torrent-Dateien nach {} auf der SD-Karte und wähle hier eine aus. Downloads werden in {} gespeichert.",
+        "add_empty": "Keine .torrent-Dateien in {}. Kopiere sie in diesen Ordner und versuche es erneut.",
+        "added": "{} wurde zur Warteschlange hinzugefügt",
+        "empty_title": "Keine Torrents",
+        "files": {
+            "download": "{} von {} Dateien laden",
+            "all": "Alle auswählen",
+            "none": "Auswahl aufheben",
+            "on": "Laden",
+            "off": "Überspringen"
+        },
+        "refused": {
+            "not_torrent": "Diese Datei ist kein Torrent, den Equinox lesen kann.",
+            "no_tracker": "Dieser Torrent hat keinen Tracker. Equinox findet Peers nur über Tracker.",
+            "pieces": "Die Teile dieses Torrents sind zu groß für den Speicher der Konsole.",
+            "too_many_files": "Dieser Torrent hat zu viele Dateien.",
+            "no_files": "Wähle mindestens eine Datei.",
+            "exists": "Im Download-Ordner gibt es bereits einen Download mit diesem Namen.",
+            "queued": "Dieser Torrent ist bereits in der Warteschlange.",
+            "name_taken": "Ein anderer Torrent in der Warteschlange lädt unter demselben Namen. Warte, bis er fertig ist, oder brich ihn zuerst ab.",
+            "not_saved": "Dieser Torrent konnte nicht auf der SD-Karte gespeichert werden. Prüfe den freien Speicher und versuche es erneut."
+        },
+        "cancel_message": "{} abbrechen? Das bereits Geladene wird gelöscht.",
+        "keep": "Behalten",
+        "remove": "Aus der Liste entfernen",
+        "remove_sub": "Die geladenen Dateien bleiben auf der Karte",
+        "retry": "Erneut versuchen",
+        "options": "Optionen",
+        "disk_paused": "Torrents pausiert: Die SD-Karte ist voll. Schaffe Platz und setze sie dann unter Torrents fort."
     }
 }

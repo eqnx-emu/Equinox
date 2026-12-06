@@ -28,6 +28,7 @@
 
 #if defined(EQX_EMU_UI)
 #include "downloads_view.hpp"
+#include "torrents_view.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
 #endif
@@ -209,6 +210,7 @@ int main(int argc, char* argv[]) {
 #endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
+    watchTorrentDiskStops();
 #endif
 
     // Run the app.

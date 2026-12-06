@@ -25,6 +25,8 @@ struct RoomInfo {
     std::string placeholder;         // on a plain card when there is no picture
     std::string big;                 // a figure instead of pictures: "61%"
     float progress = -1;             // a bar under the figure, or none
+    std::vector<float> graph;        // a line under the bar: samples, oldest first
+    std::string graphPeak;           // what its highest sample is: "5,2 MB/s"
     std::string facts;               // "1995  ·  RPG  ·  Square"
     std::string text;
     std::string note;                // on the floor: downloading, failed...

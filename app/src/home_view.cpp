@@ -15,6 +15,7 @@
 #include "console_shelf_view.hpp"
 #include "download_service.hpp"
 #include "downloads_view.hpp"
+#include "torrents_view.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
@@ -85,6 +86,7 @@ HomeView::HomeView() {
                 running = downloads->progressOf(group);
         downloadsProgress = overview.active() > 0 ? overview.progress(running) : -1;
     });
+    main.rooms.push_back({"torrents", [] { return new TorrentsView(); }, nullptr});
 #endif
     main.rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
 

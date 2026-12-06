@@ -735,5 +735,68 @@
         "try_now": "Try now",
         "disk_notice": "SD card full — free space, then Resume all",
         "disk_paused": "Downloads paused: the SD card is full. Free some space, then resume them in Downloads."
+    },
+    "torrents": {
+        "title": "Torrents",
+        "state": {
+            "queued": "Queued",
+            "verifying": "Verifying",
+            "running": "Downloading",
+            "paused": "Paused",
+            "done": "Finished",
+            "failed": "Failed"
+        },
+        "summary": {
+            "running": "Downloading: {}",
+            "queued": "Queued: {}",
+            "paused": "Paused: {}"
+        },
+        "speed": "{}/s",
+        "peers": "{} peers",
+        "peers_one": "{} peer",
+        "peak": "Peak {}",
+        "of": "{} of {}",
+        "files_chosen": "{} of {} files",
+        "tile": {
+            "size": "Size",
+            "pieces": "Pieces",
+            "dest": "Saved to",
+            "error": "Error",
+            "reason": "Reason"
+        },
+        "reason": {
+            "user": "Paused by you",
+            "disk": "SD card full. Free some space, then resume."
+        },
+        "add": "Add torrent",
+        "add_body": "Copy your .torrent files to {} on the SD card, then pick one here. Downloads are saved in {}.",
+        "add_empty": "No .torrent files in {}. Copy them to that folder and try again.",
+        "added": "{} was added to the queue",
+        "empty_title": "No torrents",
+        "files": {
+            "download": "Download {} of {} files",
+            "all": "Select all",
+            "none": "Clear selection",
+            "on": "Download",
+            "off": "Skip"
+        },
+        "refused": {
+            "not_torrent": "This file is not a torrent Equinox can read.",
+            "no_tracker": "This torrent has no tracker. Equinox finds peers only through trackers.",
+            "pieces": "The pieces of this torrent are too large for the console's memory.",
+            "too_many_files": "This torrent has too many files.",
+            "no_files": "Choose at least one file.",
+            "exists": "There is already a download with this name in the downloads folder.",
+            "queued": "This torrent is already in the queue.",
+            "name_taken": "Another torrent in the queue downloads to the same name. Wait for it to finish or cancel it first.",
+            "not_saved": "Could not save this torrent on the SD card. Check the free space and try again."
+        },
+        "cancel_message": "Cancel {}? What was downloaded will be deleted.",
+        "keep": "Keep it",
+        "remove": "Remove from list",
+        "remove_sub": "The downloaded files stay on the card",
+        "retry": "Try again",
+        "options": "Options",
+        "disk_paused": "Torrents paused: the SD card is full. Free some space, then resume them in Torrents."
     }
 }

@@ -34,6 +34,10 @@ uint32_t tracker_announce_stats(const metainfo_t *mi, const uint8_t *peer_id,
     uint8_t *compact_out, uint32_t max_peers, int event,
     tracker_cancel_cb cancel, void *cancel_user);
 
+/* Test hook: every announce first blocks for ms, deaf to cancel, the way a
+   resolver that does not return would. 0 turns it off. */
+void tracker_debug_stall_ms(uint32_t ms);
+
 #ifdef __cplusplus
 }
 #endif

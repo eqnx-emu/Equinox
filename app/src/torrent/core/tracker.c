@@ -11,6 +11,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdatomic.h>
+#include <time.h>
 
 /* ---- helpers ---- */
 static void url_encode_hash(char *out, size_t outsz, const uint8_t *hash, size_t len) {
@@ -418,6 +420,11 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
 }
 
 /* ---- public API ---- */
+/* Equinox test hook: stands in for a resolver that does not return. */
+static atomic_uint g_debug_stall_ms;
+
+void tracker_debug_stall_ms(uint32_t ms) { atomic_store(&g_debug_stall_ms, ms); }
+
 static uint32_t announce_url(const char *url, const uint8_t *info_hash,
                              const uint8_t *peer_id, uint16_t listen_port,
                              int64_t downloaded, int64_t left, int64_t uploaded,
@@ -449,6 +456,13 @@ uint32_t tracker_announce_stats(const metainfo_t *mi,
     uint32_t total = 0;
     uint8_t tmp[200*6];
     tracker_cancel_t cancel_ctx = { cancel, cancel_user };
+
+    for (uint32_t left = atomic_load(&g_debug_stall_ms); left > 0;) {
+        uint32_t nap_ms = left < 50 ? left : 50;
+        struct timespec nap = {0, (long)nap_ms * 1000 * 1000};
+        nanosleep(&nap, NULL);
+        left -= nap_ms;
+    }
 
     for (uint32_t t = 0; t < mi->num_trackers && total < max_peers; t++) {
         /* Each tracker blocks for up to CURLOPT_TIMEOUT, and there can be

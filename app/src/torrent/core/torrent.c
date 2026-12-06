@@ -118,6 +118,9 @@
    while pieces are being checked. Request scheduling stays gated until the
    check finishes, so nothing is downloaded that may already be on disk. */
 #define STARTUP_VERIFY_BUDGET_MS 50
+/* Equinox: how long torrent_destroy waits for the announce thread. */
+#define TORRENT_ANNOUNCE_WAIT_MS 2000
+#define TORRENT_ANNOUNCE_MAX_ORPHANS 4
 
 struct peer_addr {
     uint32_t ip;   /* network byte order */
@@ -202,28 +205,10 @@ struct torrent {
 
     socket_t listen_fd;
 
-    /* Async tracker announce: tracker_announce() blocks on tracker/network
-       timeouts, so it runs on a worker thread instead of freezing the event
-       loop. The loop launches a run (announce_start), keeps servicing peers,
-       and drains results on a later tick (announce_collect). async_ok is 0
-       only if the mutex failed to init, in which case announces fall back to
-       synchronous. */
-    pthread_t       announce_thread;
-    pthread_mutex_t announce_mutex;
-    int             async_ok;
-    int             announce_active;  /* thread launched, not yet collected */
-    int             announce_done;    /* guarded by announce_mutex */
-    uint32_t        announce_count;   /* guarded by announce_mutex */
-    uint8_t         announce_compact[200*6];
-    int64_t         announce_downloaded;
-    int64_t         announce_uploaded;
-    int64_t         announce_left;
-    int             announce_event;
+    /* The announce in flight, or NULL. See announce_job_t. */
+    struct announce_job *announce;
     int             tracker_started_event_sent;
     int             tracker_completed_event_sent;
-    /* Set by torrent_destroy before it joins the announce thread, read by
-       that thread between trackers and from curl's progress callback. */
-    atomic_int      announce_stop;
     uint32_t startup_verify_index;
     int      startup_verifying;
     /* Sum of piece lengths lying entirely in skipped storage ranges (SKIP
@@ -336,6 +321,11 @@ static void queue_hash_remove(torrent_t *t, uint32_t ip, uint16_t port) {
     }
 }
 
+/* Equinox test hook: a seed on 127.0.0.1 is a peer like any other. */
+static int g_debug_loopback_peers;
+
+void torrent_debug_loopback_peers(int on) { g_debug_loopback_peers = on; }
+
 static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
     uint16_t host_port = ntohs(port);
     if (ip == 0 || ip == INADDR_NONE || host_port < 2)
@@ -343,10 +333,10 @@ static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
     uint32_t host_ip = ntohl(ip);
     uint8_t first = (uint8_t)(host_ip >> 24);
     uint8_t second = (uint8_t)(host_ip >> 16);
-    if (first == 0 || first == 10 || first == 127 || first >= 224 ||
-        (first == 169 && second == 254) ||
-        (first == 172 && second >= 16 && second <= 31) ||
-        (first == 192 && second == 168))
+    /* PiPEnx also drops 10/8, 172.16/12 and 192.168/16. Equinox keeps them:
+       the seed is often the user's own PC on the same network. */
+    if (first == 0 || (first == 127 && !g_debug_loopback_peers) ||
+        first >= 224 || (first == 169 && second == 254))
         return 0;
     if (t->qsize >= MAX_PEER_QUEUE) return 0;
     /* Dedup: skip if already queued or connected */
@@ -1083,7 +1073,29 @@ static int check_completion(torrent_t *t) {
     return 0;
 }
 
-/* ---- async tracker announce ---- */
+/* ---- async tracker announce ----
+ * tracker_announce_stats() blocks on the resolver and on tracker timeouts, so
+ * each announce runs on its own thread. Equinox: the thread works on a job of
+ * its own and never touches the torrent, so torrent_destroy does not have to
+ * wait for it. A job the torrent let go of goes to the orphan list;
+ * torrent_reap_announces joins those. */
+typedef struct announce_job {
+    pthread_t   thread;
+    atomic_int  stop;   /* give up: polled between trackers and by curl */
+    atomic_int  done;   /* the thread is about to return; count is final */
+    metainfo_t  mi;     /* shallow copy: only the trackers and the info hash */
+    uint8_t     peer_id[20];
+    uint16_t    listen_port;
+    int64_t     downloaded, left, uploaded;
+    int         event;
+    uint8_t     compact[200*6];
+    uint32_t    count;
+    struct announce_job *next;
+} announce_job_t;
+
+static pthread_mutex_t g_orphans_mutex = PTHREAD_MUTEX_INITIALIZER;
+static announce_job_t *g_orphans;
+
 static void announce_push_results(torrent_t *t, const uint8_t *compact,
                                   uint32_t n) {
     for (uint32_t i = 0; i < n; i++)
@@ -1091,24 +1103,65 @@ static void announce_push_results(torrent_t *t, const uint8_t *compact,
 }
 
 static int announce_cancelled(void *user) {
-    return atomic_load(&((torrent_t*)user)->announce_stop);
+    return atomic_load(&((announce_job_t*)user)->stop);
 }
 
 static void *announce_worker(void *arg) {
-    torrent_t *t = (torrent_t*)arg;
-    /* mi/peer_id/listen_port are immutable for the torrent's life;
-       downloaded/left were snapshotted before the thread was launched. */
-    uint8_t compact[200*6];
-    uint32_t n = tracker_announce_stats(
-        &t->mi, t->peer_id, t->listen_port, t->announce_downloaded,
-        t->announce_left, t->announce_uploaded, compact, 200, t->announce_event,
-        announce_cancelled, t);
-    pthread_mutex_lock(&t->announce_mutex);
-    memcpy(t->announce_compact, compact, (size_t)n*6);
-    t->announce_count = n;
-    t->announce_done  = 1;
-    pthread_mutex_unlock(&t->announce_mutex);
+    announce_job_t *job = (announce_job_t*)arg;
+    job->count = tracker_announce_stats(
+        &job->mi, job->peer_id, job->listen_port, job->downloaded, job->left,
+        job->uploaded, job->compact, 200, job->event, announce_cancelled, job);
+    atomic_store(&job->done, 1);
     return NULL;
+}
+
+static void announce_orphan(announce_job_t *job) {
+    pthread_mutex_lock(&g_orphans_mutex);
+    job->next = g_orphans;
+    g_orphans = job;
+    pthread_mutex_unlock(&g_orphans_mutex);
+}
+
+void torrent_reap_announces(int wait) {
+    pthread_mutex_lock(&g_orphans_mutex);
+    announce_job_t *job = g_orphans;
+    g_orphans = NULL;
+    pthread_mutex_unlock(&g_orphans_mutex);
+    while (job) {
+        announce_job_t *next = job->next;
+        if (wait)
+            atomic_store(&job->stop, 1);
+        if (wait || atomic_load(&job->done)) {
+            pthread_join(job->thread, NULL);
+            free(job);
+        } else {
+            announce_orphan(job);
+        }
+        job = next;
+    }
+}
+
+/* Lets go of the announce in flight. It gets up to wait_ms to end here;
+   after that it ends on its own, as an orphan. */
+static void announce_release(torrent_t *t, int stop, uint32_t wait_ms) {
+    announce_job_t *job = t->announce;
+    if (!job)
+        return;
+    t->announce = NULL;
+    if (stop)
+        atomic_store(&job->stop, 1);
+    uint64_t deadline = now_ms() + wait_ms;
+    while (!atomic_load(&job->done) && now_ms() < deadline) {
+        struct timespec nap = {0, 5 * 1000 * 1000};
+        nanosleep(&nap, NULL);
+    }
+    if (atomic_load(&job->done)) {
+        pthread_join(job->thread, NULL);
+        free(job);
+    } else {
+        log_msg("[torrent] announce still busy, left to end on its own\n");
+        announce_orphan(job);
+    }
 }
 
 static void torrent_announce_totals(const torrent_t *t, int64_t *downloaded,
@@ -1123,53 +1176,59 @@ static void torrent_announce_totals(const torrent_t *t, int64_t *downloaded,
     *left = total - done;
 }
 
-/* Kick off an announce. No-op if one is already in flight. Falls back to a
-   synchronous announce if threading is unavailable or spawn fails.
+/* Kick off an announce. No-op if one is already in flight or the thread
+   cannot start (the next due announce tries again).
    event TRACKER_EVENT_NONE becomes STARTED on the first announce. */
-static void announce_start(torrent_t *t, int64_t downloaded, int64_t left,
-                           int event) {
-    if (t->announce_active)
-        return;
-    t->announce_downloaded = downloaded;
-    t->announce_uploaded   = (int64_t)t->uploaded;
-    t->announce_left       = left;
-    if (event == TRACKER_EVENT_NONE && !t->tracker_started_event_sent)
-        event = TRACKER_EVENT_STARTED;
-    if (event == TRACKER_EVENT_STARTED)
-        t->tracker_started_event_sent = 1;
-    t->announce_event = event;
-    if (t->async_ok) {
-        t->announce_done  = 0;
-        t->announce_count = 0;
-        if (pthread_create(&t->announce_thread, NULL, announce_worker, t) == 0) {
-            t->announce_active = 1;
-            return;
-        }
-        log_msg("[torrent] announce thread spawn failed, running inline\n");
-    }
-    uint8_t compact[200*6];
-    uint32_t n = tracker_announce_stats(
-        &t->mi, t->peer_id, t->listen_port, downloaded, left,
-        t->announce_uploaded, compact, 200,
-        t->announce_event, announce_cancelled, t);
-    announce_push_results(t, compact, n);
-    log_msg("[torrent] announce (sync): %u peers\n", n);
+/* Announces left behind that have not ended yet. */
+static int announce_orphans_busy(void) {
+    int busy = 0;
+    pthread_mutex_lock(&g_orphans_mutex);
+    for (const announce_job_t *job = g_orphans; job; job = job->next)
+        busy += !atomic_load(&((announce_job_t*)job)->done);
+    pthread_mutex_unlock(&g_orphans_mutex);
+    return busy;
 }
 
+static void announce_start(torrent_t *t, int64_t downloaded, int64_t left,
+                           int event) {
+    if (t->announce)
+        return;
+    /* While the resolver holds this many threads, one more would only join
+       them: the next tick asks again. */
+    if (announce_orphans_busy() >= TORRENT_ANNOUNCE_MAX_ORPHANS)
+        return;
+    announce_job_t *job = (announce_job_t*)calloc(1, sizeof(*job));
+    if (!job)
+        return;
+    if (event == TRACKER_EVENT_NONE && !t->tracker_started_event_sent)
+        event = TRACKER_EVENT_STARTED;
+    job->mi = t->mi;
+    memcpy(job->peer_id, t->peer_id, sizeof(job->peer_id));
+    job->listen_port = t->listen_port;
+    job->downloaded = downloaded;
+    job->uploaded = (int64_t)t->uploaded;
+    job->left = left;
+    job->event = event;
+    if (pthread_create(&job->thread, NULL, announce_worker, job) != 0) {
+        log_msg("[torrent] announce thread spawn failed\n");
+        free(job);
+        return;
+    }
+    if (event == TRACKER_EVENT_STARTED)
+        t->tracker_started_event_sent = 1;
+    t->announce = job;
+}
 
 /* Drain a finished async announce into the peer queue. Called every tick. */
 static void announce_collect(torrent_t *t) {
-    if (!t->announce_active)
+    announce_job_t *job = t->announce;
+    if (!job || !atomic_load(&job->done))
         return;
-    pthread_mutex_lock(&t->announce_mutex);
-    int done = t->announce_done;
-    pthread_mutex_unlock(&t->announce_mutex);
-    if (!done)
-        return;
-    pthread_join(t->announce_thread, NULL); /* publishes worker's writes */
-    t->announce_active = 0;
-    announce_push_results(t, t->announce_compact, t->announce_count);
-    log_msg("[torrent] announce (async): %u peers\n", t->announce_count);
+    pthread_join(job->thread, NULL); /* publishes worker's writes */
+    t->announce = NULL;
+    announce_push_results(t, job->compact, job->count);
+    log_msg("[torrent] announce (async): %u peers\n", job->count);
+    free(job);
 }
 
 
@@ -1245,11 +1304,22 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
             /* Fast resume: trust the bitfield saved at the last orderly
                teardown and skip the startup hash scan. startup_verified_all
                stays 0, so the final verification pass at completion still
-               re-hashes everything. */
+               re-hashes everything.
+               Equinox: pieces that lie in files the user left out count as
+               done whatever the bitfield says (the scan this skips is what
+               marked them upstream), and they are not what makes the final
+               pass necessary. */
+            for (uint32_t idx = 0; idx < mi->num_pieces; idx++) {
+                int64_t plen = piece_len(t->pm, idx);
+                if (storage_range_skipped(t->store, (int64_t)idx * mi->piece_length,
+                                          (size_t)plen))
+                    piece_mgr_check_existing(t->pm, idx);
+            }
+            uint32_t left_out = t->pm->num_done;
             piece_mgr_preset_have(t->pm, options->have_bitfield,
                                   options->have_bitfield_len);
             t->startup_verifying = 0;
-            t->fast_resume_preset = t->pm->num_done > 0;
+            t->fast_resume_preset = t->pm->num_done > left_out;
             log_msg("[torrent] fast-resume: %u/%u pieces preset\n",
                     t->pm->num_done, t->pm->num_pieces);
         }
@@ -1267,10 +1337,6 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
             t->listen_port = net_local_port(t->listen_fd);
         log_msg("[torrent] listening on TCP %u\n", (unsigned)t->listen_port);
     }
-
-    t->async_ok = (pthread_mutex_init(&t->announce_mutex, NULL) == 0);
-    if (!t->async_ok)
-        log_msg("[torrent] announce mutex init failed, announces run inline\n");
 
     /* Kick off the first tracker announce off-thread; peers are drained by
        announce_collect on an upcoming torrent_tick. */
@@ -1304,21 +1370,15 @@ torrent_t *torrent_create(const metainfo_t *mi,
 void torrent_destroy(torrent_t *t) {
     if (!t) return;
     log_msg("[torrent] destroy begin\n");
-    /* Join any in-flight announce before tearing down state it reads. Tell it
-       to give up first: otherwise the join waits out CURLOPT_TIMEOUT for every
-       remaining tracker in the list, and a pause on a torrent with dead
-       trackers hangs the UI for as long as that takes.
-       No event=stopped announce: upstream sends it from a detached thread, and
-       Equinox must have no thread or socket left once this returns. */
-    if (t->announce_active) {
-        atomic_store(&t->announce_stop, 1);
-        pthread_join(t->announce_thread, NULL);
-        t->announce_active = 0;
-    }
-    if (t->async_ok) {
-        pthread_mutex_destroy(&t->announce_mutex);
-        t->async_ok = 0;
-    }
+    /* Equinox: the announce thread owns its job, so a tracker that does not
+       answer (or a resolver that does not return) costs this teardown at
+       most TORRENT_ANNOUNCE_WAIT_MS. The "completed" announce is not even
+       cancelled: it is best effort and ends on its own.
+       No event=stopped announce (upstream sends one). */
+    if (t->announce && t->announce->event == TRACKER_EVENT_COMPLETED)
+        announce_release(t, 0, 0);
+    else
+        announce_release(t, 1, TORRENT_ANNOUNCE_WAIT_MS);
     log_msg("[torrent] destroying peers\n");
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++)
         if (t->peers[i]) {
@@ -1451,9 +1511,10 @@ int torrent_tick(torrent_t *t) {
         int result = check_completion(t);
         if (result) return result;
         if (!t->tracker_completed_event_sent) {
+            /* Equinox: do not hold the completion for an announce that is
+               still out; "completed" goes out best effort. */
             announce_collect(t);
-            if (t->announce_active)
-                return 1;
+            announce_release(t, 1, 0);
             int64_t downloaded = 0, left = 0;
             torrent_announce_totals(t, &downloaded, &left);
             announce_start(t, downloaded, left,
@@ -1479,7 +1540,7 @@ int torrent_tick(torrent_t *t) {
     /* Re-announce tracker off-thread. Drain a finished run, then start the
        next one if due and none is in flight — never block the event loop. */
     announce_collect(t);
-    if (!t->announce_active) {
+    if (!t->announce) {
         uint64_t since = now - t->last_tracker_ms;
         int due = since >= TRACKER_REANNOUNCE_MS;
         /* Not yet due on the normal 30-min interval, but past the starved
@@ -1687,6 +1748,10 @@ int torrent_tick(torrent_t *t) {
     }
 
     return check_completion(t);
+}
+
+int torrent_disk_full(const torrent_t *t) {
+    return t && t->store && storage_no_space(t->store);
 }
 
 const char *torrent_last_error(const torrent_t *t) {

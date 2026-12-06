@@ -1,0 +1,194 @@
+// A tracker and one seed on 127.0.0.1, for the torrent tests: the service
+// downloads from them as it would from a real swarm.
+#pragma once
+
+extern "C" {
+#include "torrent/core/net.h"
+}
+
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace torrent_fixtures {
+
+class Swarm {
+  public:
+    // `data` is the whole torrent; the seed has every piece.
+    Swarm(std::vector<uint8_t> data, size_t pieceLength)
+        : data_(std::move(data)), pieceLength_(pieceLength) {
+        net_init();
+        tracker_ = listener(trackerPort_);
+        seed_ = listener(seedPort_);
+        thread_ = std::thread([this] { run(); });
+    }
+    ~Swarm() {
+        stop_ = true;
+        thread_.join();
+        for (Peer& peer : peers_) net_close(peer.fd);
+        net_close(tracker_);
+        net_close(seed_);
+    }
+
+    std::string announceUrl() const {
+        return "http://127.0.0.1:" + std::to_string(trackerPort_) + "/announce";
+    }
+    // The request line of every announce so far.
+    std::vector<std::string> announces() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return announces_;
+    }
+    bool announced(const std::string& what) const {
+        for (const std::string& line : announces())
+            if (line.find(what) != std::string::npos) return true;
+        return false;
+    }
+    uint64_t bytesSent() const { return sent_; }
+    // Milliseconds before each block is sent: keeps a download in the middle.
+    void setBlockDelay(int ms) { delayMs_ = ms; }
+
+  private:
+    struct Peer {
+        socket_t fd;
+        bool tracker;
+        bool shaken = false;
+        std::string in;
+    };
+
+    static socket_t listener(uint16_t& port) {
+        const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        listen(fd, 8);
+        port = net_local_port(fd);
+        return fd;
+    }
+
+    static bool sendAll(socket_t fd, const void* data, size_t size) {
+        const char* p = static_cast<const char*>(data);
+        while (size > 0) {
+            const int n = static_cast<int>(send(fd, p, static_cast<int>(size), 0));
+            if (n <= 0) return false;
+            p += n;
+            size -= static_cast<size_t>(n);
+        }
+        return true;
+    }
+
+    void run() {
+        while (!stop_) {
+            std::vector<pollfd> fds = {{static_cast<decltype(pollfd::fd)>(tracker_), POLLIN, 0},
+                                       {static_cast<decltype(pollfd::fd)>(seed_), POLLIN, 0}};
+            for (const Peer& peer : peers_)
+                fds.push_back({static_cast<decltype(pollfd::fd)>(peer.fd), POLLIN, 0});
+            if (poll(fds.data(), static_cast<unsigned long>(fds.size()), 20) <= 0) continue;
+            const size_t known = peers_.size();
+            for (size_t i = 0; i < 2; i++) {
+                if (!(fds[i].revents & POLLIN)) continue;
+                const socket_t fd = static_cast<socket_t>(accept(fds[i].fd, nullptr, nullptr));
+                if (fd != INVALID_SOCK) peers_.push_back({fd, i == 0});
+            }
+            for (size_t i = known; i-- > 0;) {
+                if (!fds[i + 2].revents) continue;
+                char chunk[4096];
+                const int n = static_cast<int>(recv(peers_[i].fd, chunk, sizeof(chunk), 0));
+                bool open = n > 0;
+                if (open) {
+                    peers_[i].in.append(chunk, static_cast<size_t>(n));
+                    open = peers_[i].tracker ? serveTracker(peers_[i]) : serveSeed(peers_[i]);
+                }
+                if (!open) {
+                    net_close(peers_[i].fd);
+                    peers_.erase(peers_.begin() + static_cast<long>(i));
+                }
+            }
+        }
+    }
+
+    // One announce, answered with the seed as the only peer.
+    bool serveTracker(Peer& peer) {
+        if (peer.in.find("\r\n\r\n") == std::string::npos) return true;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            announces_.push_back(peer.in.substr(0, peer.in.find("\r\n")));
+        }
+        std::string body = "d8:intervali1800e5:peers6:";
+        body += std::string("\x7f\x00\x00\x01", 4);
+        body += static_cast<char>(seedPort_ >> 8);
+        body += static_cast<char>(seedPort_ & 0xFF);
+        body += "e";
+        const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: " +
+                                  std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
+                                  body;
+        sendAll(peer.fd, reply.data(), reply.size());
+        return false;
+    }
+
+    // Handshake, a full bitfield and unchoke; then every request is served.
+    bool serveSeed(Peer& peer) {
+        std::string& in = peer.in;
+        if (!peer.shaken) {
+            if (in.size() < 68) return true;
+            std::string hello = in.substr(0, 68);
+            memset(&hello[20], 0, 8);        // no extensions
+            memset(&hello[48], 'S', 20);     // the seed's peer id
+            in.erase(0, 68);
+            const size_t pieces = (data_.size() + pieceLength_ - 1) / pieceLength_;
+            std::string bitfield((pieces + 7) / 8, '\0');
+            for (size_t i = 0; i < pieces; i++) bitfield[i / 8] |= static_cast<char>(0x80 >> (i % 8));
+            std::string out = hello + be32(static_cast<uint32_t>(bitfield.size() + 1)) + '\x05' +
+                              bitfield + be32(1) + '\x01';
+            sendAll(peer.fd, out.data(), out.size());
+            peer.shaken = true;
+        }
+        while (in.size() >= 4) {
+            const uint32_t length = rd32(in, 0);
+            if (length > 1 << 17) return false;
+            if (in.size() < 4 + length) break;
+            if (length == 13 && in[4] == 6) {
+                const uint32_t index = rd32(in, 5), begin = rd32(in, 9), size = rd32(in, 13);
+                const uint64_t at = static_cast<uint64_t>(index) * pieceLength_ + begin;
+                if (size > 1 << 16 || at + size > data_.size()) return false;
+                if (delayMs_ > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs_));
+                std::string out = be32(9 + size) + '\x07' + be32(index) + be32(begin);
+                out.append(reinterpret_cast<const char*>(data_.data()) + at, size);
+                if (!sendAll(peer.fd, out.data(), out.size())) return false;
+                sent_ += size;
+            }
+            in.erase(0, 4 + length);
+        }
+        return true;
+    }
+
+    static std::string be32(uint32_t v) {
+        const char raw[4] = {static_cast<char>(v >> 24), static_cast<char>(v >> 16),
+                             static_cast<char>(v >> 8), static_cast<char>(v)};
+        return std::string(raw, 4);
+    }
+    static uint32_t rd32(const std::string& s, size_t at) {
+        return (static_cast<uint32_t>(static_cast<uint8_t>(s[at])) << 24) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(s[at + 1])) << 16) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(s[at + 2])) << 8) |
+               static_cast<uint32_t>(static_cast<uint8_t>(s[at + 3]));
+    }
+
+    const std::vector<uint8_t> data_;
+    const size_t pieceLength_;
+    socket_t tracker_ = INVALID_SOCK, seed_ = INVALID_SOCK;
+    uint16_t trackerPort_ = 0, seedPort_ = 0;
+    std::vector<Peer> peers_;  // the thread's
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<int> delayMs_{0};
+    std::atomic<uint64_t> sent_{0};
+    mutable std::mutex mutex_;
+    std::vector<std::string> announces_;
+};
+
+}  // namespace torrent_fixtures

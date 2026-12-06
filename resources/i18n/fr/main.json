@@ -306,5 +306,68 @@
     },
     "capacity": {
         "applied_pc": "Réglages recommandés appliqués à {}"
+    },
+    "torrents": {
+        "title": "Torrents",
+        "state": {
+            "queued": "En attente",
+            "verifying": "Vérification",
+            "running": "Téléchargement",
+            "paused": "En pause",
+            "done": "Terminé",
+            "failed": "Échec"
+        },
+        "summary": {
+            "running": "En téléchargement : {}",
+            "queued": "En attente : {}",
+            "paused": "En pause : {}"
+        },
+        "speed": "{}/s",
+        "peers": "{} pairs",
+        "peers_one": "{} pair",
+        "peak": "Pic {}",
+        "of": "{} sur {}",
+        "files_chosen": "{} fichiers sur {}",
+        "tile": {
+            "size": "Taille",
+            "pieces": "Pièces",
+            "dest": "Enregistré dans",
+            "error": "Erreur",
+            "reason": "Raison"
+        },
+        "reason": {
+            "user": "Mis en pause par vous",
+            "disk": "Carte SD pleine. Libérez de l'espace, puis reprenez."
+        },
+        "add": "Ajouter un torrent",
+        "add_body": "Copiez vos fichiers .torrent dans {} sur la carte SD, puis choisissez-en un ici. Les téléchargements sont enregistrés dans {}.",
+        "add_empty": "Aucun fichier .torrent dans {}. Copiez-les dans ce dossier et réessayez.",
+        "added": "{} a été ajouté à la file",
+        "empty_title": "Aucun torrent",
+        "files": {
+            "download": "Télécharger {} fichiers sur {}",
+            "all": "Tout sélectionner",
+            "none": "Tout désélectionner",
+            "on": "Télécharger",
+            "off": "Ignorer"
+        },
+        "refused": {
+            "not_torrent": "Ce fichier n'est pas un torrent qu'Equinox peut lire.",
+            "no_tracker": "Ce torrent n'a pas de tracker. Equinox ne trouve des pairs que par les trackers.",
+            "pieces": "Les pièces de ce torrent sont trop grandes pour la mémoire de la console.",
+            "too_many_files": "Ce torrent contient trop de fichiers.",
+            "no_files": "Choisissez au moins un fichier.",
+            "exists": "Un téléchargement portant ce nom existe déjà dans le dossier des téléchargements.",
+            "queued": "Ce torrent est déjà dans la file.",
+            "name_taken": "Un autre torrent de la file se télécharge sous le même nom. Attendez qu'il se termine ou annulez-le d'abord.",
+            "not_saved": "Impossible d'enregistrer ce torrent sur la carte SD. Vérifiez l'espace libre et réessayez."
+        },
+        "cancel_message": "Annuler {} ? Ce qui a été téléchargé sera supprimé.",
+        "keep": "Conserver",
+        "remove": "Retirer de la liste",
+        "remove_sub": "Les fichiers téléchargés restent sur la carte",
+        "retry": "Réessayer",
+        "options": "Options",
+        "disk_paused": "Torrents en pause : la carte SD est pleine. Libérez de l'espace, puis reprenez-les dans Torrents."
     }
 }

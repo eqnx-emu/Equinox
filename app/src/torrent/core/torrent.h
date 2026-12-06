@@ -72,8 +72,17 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
                              uint16_t listen_port,
                              const char *outdir,
                              const torrent_options_t *options);
-/* Joins the announce and hash threads and closes every socket and file. */
+/* Joins the hash thread and closes every socket and file. The announce thread
+   gets 2 s to end; one that is still inside the resolver or a tracker after
+   that keeps running on data of its own and is joined by
+   torrent_reap_announces. */
 void        torrent_destroy(torrent_t *t);
+
+/* Joins the announce threads that outlived their torrent. wait 0: only those
+   that already ended. wait 1: tells the others to give up and blocks until
+   each one has ended (bounded by the resolver and one tracker timeout).
+   Call with 1 before the process exits: no thread may be left. Any thread. */
+void        torrent_reap_announces(int wait);
 
 /*
  * Run one tick of the event loop (blocks in poll for at most ~10 ms).
@@ -96,6 +105,10 @@ uint32_t torrent_copy_have_bitfield(torrent_t *t, uint8_t *out,
 
 void torrent_stat(const torrent_t *t, torrent_stat_t *s);
 const char *torrent_last_error(const torrent_t *t);
+/* The fatal error is a full disk: worth trying again once there is room. */
+int torrent_disk_full(const torrent_t *t);
+/* Test hook: accept peers on 127.0.0.0/8. */
+void torrent_debug_loopback_peers(int on);
 
 #ifdef __cplusplus
 }

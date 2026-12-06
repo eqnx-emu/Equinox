@@ -1,8 +1,8 @@
 /*
  * Ported from PiPEnx (https://github.com/i3sey/pipensx, src/platform/storage.c,
  * commit 5f1bcae, GPL-3.0). Equinox adds the path shims below (UTF-8 paths and
- * 64-bit seeks on the Windows desktop build) and removed the two path lookup
- * helpers it does not call.
+ * 64-bit seeks on the Windows desktop build), remembers whether an error was a
+ * full disk, and removed the two path lookup helpers it does not call.
  */
 #include "storage.h"
 #include "util.h"
@@ -97,9 +97,16 @@ struct storage {
     const metainfo_t *mi;
     const char *outdir;
     char error[256];
+    int no_space; /* Equinox: the error above is a full disk */
 };
 
 static char g_open_error[256];
+/* Equinox test hook: every storage_write fails as a full disk would. */
+static int g_debug_no_space;
+
+void storage_debug_no_space(int on) { g_debug_no_space = on; }
+
+int storage_no_space(const storage_t *s) { return s && s->no_space; }
 
 static void copy_open_error(const storage_t *s) {
     if (s && s->error[0])
@@ -308,6 +315,7 @@ static int split_create(struct file_handle *fh, storage_t *s) {
         int ok = prealloc(p, split_part_size_at(fh, i));
         if (!ok) {
             if (s) {
+                s->no_space = errno == ENOSPC;
                 if (errno == ENOSPC)
                     snprintf(s->error, sizeof(s->error),
                              "not enough space for split part '%.200s'",
@@ -378,6 +386,7 @@ static int open_disk_file(struct file_handle *fh, storage_t *s) {
        exFAT) and then splits too — harmless, parts are still correct. */
     int probe_ok = prealloc(fh->fp, fh->length);
     if (!probe_ok && fh->length <= FAT32_FILE_MAX && s) {
+        s->no_space = errno == ENOSPC;
         if (errno == ENOSPC)
             snprintf(s->error, sizeof(s->error),
                      "not enough space for '%.200s'", fh->path);
@@ -576,6 +585,11 @@ static int find_file(storage_t *s, int64_t off,
 }
 
 int storage_write(storage_t *s, int64_t offset, const uint8_t *data, size_t len) {
+    if (g_debug_no_space) {
+        s->no_space = 1;
+        storage_set_error(s, "not enough space (test)");
+        return 0;
+    }
     size_t written = 0;
     const struct file_handle *err_fh = NULL;
     while (written < len) {
@@ -677,6 +691,8 @@ int storage_write(storage_t *s, int64_t offset, const uint8_t *data, size_t len)
 write_fail:
     {
         int saved_errno = errno;
+        if (!s->error[0])
+            s->no_space = saved_errno == ENOSPC;
         if (!s->error[0] && err_fh)
             snprintf(s->error, sizeof(s->error), "write '%.200s': %s",
                      err_fh->path, strerror(saved_errno));

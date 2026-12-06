@@ -735,5 +735,68 @@
         "try_now": "Tentar agora",
         "disk_notice": "Cartão SD cheio — libere espaço e escolha Retomar tudo",
         "disk_paused": "Downloads pausados: o cartão SD está cheio. Libere espaço e retome-os em Downloads."
+    },
+    "torrents": {
+        "title": "Torrents",
+        "state": {
+            "queued": "Na fila",
+            "verifying": "Verificando",
+            "running": "Baixando",
+            "paused": "Pausado",
+            "done": "Concluído",
+            "failed": "Falhou"
+        },
+        "summary": {
+            "running": "Baixando: {}",
+            "queued": "Na fila: {}",
+            "paused": "Pausados: {}"
+        },
+        "speed": "{}/s",
+        "peers": "{} peers",
+        "peers_one": "{} peer",
+        "peak": "Pico {}",
+        "of": "{} de {}",
+        "files_chosen": "{} de {} arquivos",
+        "tile": {
+            "size": "Tamanho",
+            "pieces": "Peças",
+            "dest": "Salvo em",
+            "error": "Erro",
+            "reason": "Motivo"
+        },
+        "reason": {
+            "user": "Pausado por você",
+            "disk": "Cartão SD cheio. Libere espaço e retome."
+        },
+        "add": "Adicionar torrent",
+        "add_body": "Copie seus arquivos .torrent para {} no cartão SD e escolha um aqui. Os downloads ficam em {}.",
+        "add_empty": "Nenhum arquivo .torrent em {}. Copie os arquivos para essa pasta e tente de novo.",
+        "added": "{} entrou na fila",
+        "empty_title": "Nenhum torrent",
+        "files": {
+            "download": "Baixar {} de {} arquivos",
+            "all": "Marcar todos",
+            "none": "Desmarcar todos",
+            "on": "Baixar",
+            "off": "Não baixar"
+        },
+        "refused": {
+            "not_torrent": "Este arquivo não é um torrent que o Equinox consiga ler.",
+            "no_tracker": "Este torrent não tem tracker. O Equinox só encontra peers por trackers.",
+            "pieces": "As peças deste torrent são grandes demais para a memória do console.",
+            "too_many_files": "Este torrent tem arquivos demais.",
+            "no_files": "Escolha pelo menos um arquivo.",
+            "exists": "Já existe um download com este nome na pasta de downloads.",
+            "queued": "Este torrent já está na fila.",
+            "name_taken": "Outro torrent da fila baixa com o mesmo nome. Espere ele terminar ou cancele-o antes.",
+            "not_saved": "Não foi possível salvar este torrent no cartão SD. Confira o espaço livre e tente de novo."
+        },
+        "cancel_message": "Cancelar {}? O que já foi baixado será apagado.",
+        "keep": "Manter",
+        "remove": "Remover da lista",
+        "remove_sub": "Os arquivos baixados continuam no cartão",
+        "retry": "Tentar de novo",
+        "options": "Opções",
+        "disk_paused": "Torrents pausados: o cartão SD está cheio. Libere espaço e retome-os em Torrents."
     }
 }

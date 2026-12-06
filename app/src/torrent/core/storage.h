@@ -84,6 +84,11 @@ void storage_finalize(storage_t *s);
 
 const char *storage_error(storage_t *s);
 
+/* Equinox: the error of this handle is a full disk (ENOSPC). */
+int storage_no_space(const storage_t *s);
+/* Test hook: while on, every storage_write fails as a full disk would. */
+void storage_debug_no_space(int on);
+
 /* Record a fatal error on this storage handle (first error wins). */
 void storage_set_error(storage_t *s, const char *msg);
 

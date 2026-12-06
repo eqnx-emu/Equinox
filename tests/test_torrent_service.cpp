@@ -2,7 +2,11 @@
 #include "doctest/doctest.h"
 
 #include "torrent_fixtures.hpp"
+#include "torrent_swarm.hpp"
 
+#include "torrent/core/storage.h"
+#include "torrent/core/torrent.h"
+#include "torrent/core/tracker.h"
 #include "torrent/core/util.h"
 #include "torrent_service.hpp"
 
@@ -13,6 +17,7 @@
 
 namespace fx = torrent_fixtures;
 namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
 
 namespace {
 
@@ -21,41 +26,104 @@ constexpr size_t kSize = 3 * kPiece + 5000;
 
 // Plays the UI thread until `done` holds.
 bool pump(const std::function<bool()>& done, int seconds = 20) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    const auto deadline = Clock::now() + std::chrono::seconds(seconds);
     for (;;) {
         brls::runSync();
         if (done()) return true;
-        if (std::chrono::steady_clock::now() >= deadline) return false;
+        if (Clock::now() >= deadline) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 }
 
-std::string writeTorrent(const fs::path& dir, const std::string& text) {
-    const fs::path file = dir / "test.torrent";
+std::string writeTorrent(const fs::path& dir, const std::string& text,
+                         const std::string& name = "test.torrent") {
+    const fs::path file = dir / name;
     fx::writeFile(file, text.data(), text.size());
     return file.generic_string();
 }
 
+// The service running with its queue saved under <dir>/state.
 struct Started {
     TorrentService& service = TorrentService::instance();
-    Started() { service.start(); }
+    explicit Started(const fs::path& dir) {
+        torrent_debug_loopback_peers(1);  // the Swarm of these tests
+        service.start((dir / "state").generic_string());
+        // TORRENT_TEST_LOG=1 shows what the engine says.
+        if (getenv("TORRENT_TEST_LOG"))
+            log_set_sink([](const char* line) { fprintf(stderr, "%s\n", line); });
+    }
     ~Started() {
-        const std::string id = service.snapshot().id;
-        if (!id.empty()) {
-            service.cancel(id);
-            pump([this] { return service.snapshot().id.empty(); });
-        }
         service.shutdown();
         brls::runSync();
     }
 };
 
-TorrentState state() { return TorrentService::instance().snapshot().state; }
+TorrentStatus status(const std::string& name) {
+    for (const TorrentStatus& s : TorrentService::instance().snapshot())
+        if (s.name == name) return s;
+    return {};
+}
+
+TorrentState state(const std::string& name) { return status(name).state; }
+
+// Pieces 0 and 3 of `data` where the engine keeps <name> while it downloads.
+void writeHalf(const fs::path& dir, const std::string& name, const std::vector<uint8_t>& data) {
+    std::vector<uint8_t> disk(kSize, 0);
+    std::copy(data.begin(), data.begin() + kPiece, disk.begin());
+    std::copy(data.begin() + 3 * kPiece, data.end(), disk.begin() + 3 * kPiece);
+    fx::writeFile(dir / (name + ".part") / name, disk.data(), disk.size());
+}
 
 }  // namespace
 
+TEST_CASE("speed history: one sample a second, the last two minutes, oldest first") {
+    TorrentSpeedHistory history;
+    const Clock::time_point t0 = Clock::now();
+    const auto at = [t0](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    const size_t n = TorrentSpeedHistory::kSeconds;
+
+    history.advance(at(0), 999);  // the first call only starts the clock
+    for (uint32_t v : history.samples()) CHECK(v == 0);
+
+    history.advance(at(900), 10);  // not a whole second yet
+    CHECK(history.samples()[n - 1] == 0);
+    history.advance(at(1000), 10);
+    history.advance(at(1100), 11);  // the same second: no new sample
+    history.advance(at(2000), 20);
+    TorrentSpeedHistory::Samples s = history.samples();
+    CHECK(s[n - 2] == 10);
+    CHECK(s[n - 1] == 20);
+    CHECK(s[n - 3] == 0);
+
+    // A gap is filled with the value given for it: 0 while paused.
+    history.advance(at(5000), 0);
+    history.advance(at(6000), 60);
+    s = history.samples();
+    CHECK(s[n - 1] == 60);
+    CHECK(s[n - 2] == 0);
+    CHECK(s[n - 4] == 0);
+    CHECK(s[n - 5] == 20);
+    CHECK(s[n - 6] == 10);
+
+    // The window: what is older than two minutes is gone.
+    for (int i = 0; i < 119; i++) history.advance(at(7000 + i * 1000), 100 + i);
+    s = history.samples();
+    CHECK(s[0] == 60);
+    CHECK(s[1] == 100);
+    CHECK(s[n - 1] == 218);
+    history.advance(at(126000), 300);
+    s = history.samples();
+    CHECK(s[0] == 100);
+    CHECK(s[n - 1] == 300);
+
+    // Longer away than the window: all of it is the gap's value.
+    history.advance(at(126000 + 500 * 1000), 0);
+    for (uint32_t v : history.samples()) CHECK(v == 0);
+}
+
 TEST_CASE("suspend: counted, and `stopped` comes once nothing runs") {
     TorrentService& service = TorrentService::instance();
+    const fs::path dir = fx::freshDir("equinox-torrent-count");
 
     // Not started: nothing to stop.
     bool early = false;
@@ -65,7 +133,7 @@ TEST_CASE("suspend: counted, and `stopped` comes once nothing runs") {
     service.resumeAll();
     CHECK_FALSE(service.suspended());
 
-    Started started;
+    Started started(dir);
     bool first = false;
     service.suspend([&first] { first = true; });
     CHECK(service.suspended());
@@ -84,139 +152,452 @@ TEST_CASE("suspend: counted, and `stopped` comes once nothing runs") {
     CHECK_FALSE(service.suspended());
 }
 
-TEST_CASE("submit: only a usable single-file torrent") {
-    Started started;
-    TorrentService& service = started.service;
+TEST_CASE("submit: only a torrent the engine and the card can take") {
     const fs::path dir = fx::freshDir("equinox-torrent-submit");
+    Started started(dir);
+    TorrentService& service = started.service;
     const std::string dest = (dir / "out").generic_string();
     const std::vector<uint8_t> data = fx::payload(kSize);
+    const auto submit = [&](const std::string& text, const std::vector<uint32_t>& files = {}) {
+        return service.submitTorrentFile(writeTorrent(dir, text), dest, files);
+    };
 
-    CHECK_FALSE(service.submitTorrentFile((dir / "missing.torrent").generic_string(), dest));
-    CHECK_FALSE(service.submitTorrentFile(writeTorrent(dir, "not a torrent"), dest));
-    CHECK_FALSE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(data, "a.iso", kPiece, "")),
-                                          dest));
-    const std::string multi =
-        "d8:announce13:http://x.test4:infod5:filesld6:lengthi5e4:pathl1:aeee4:name3:dir"
-        "12:piece lengthi32768e6:pieces20:01234567890123456789ee";
-    CHECK_FALSE(service.submitTorrentFile(writeTorrent(dir, multi), dest));
+    CHECK(service.submitTorrentFile((dir / "missing.torrent").generic_string(), dest) ==
+          TorrentRefusal::NotTorrent);
+    CHECK(submit("not a torrent") == TorrentRefusal::NotTorrent);
+    CHECK(submit(fx::torrent(data, "a.iso", kPiece, "")) == TorrentRefusal::NoTracker);
     const size_t large = static_cast<size_t>(TorrentService::kMaxPieceLength) * 2;
-    CHECK_FALSE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(data, "a.iso", large)),
-                                          dest));
+    CHECK(submit(fx::torrent(data, "a.iso", large)) == TorrentRefusal::PiecesTooLarge);
 
-    fs::create_directories(dir / "out");
+    const std::string multi = fx::multiTorrent(
+        data, "set", {{"a.bin", kPiece}, {"sub/b.bin", kPiece}, {"c.bin", kPiece + 5000}}, kPiece);
+    CHECK(submit(multi, {3}) == TorrentRefusal::NoFiles);  // not in it
+    TorrentInfo info;
+    REQUIRE(TorrentService::inspect(writeTorrent(dir, multi), info) == TorrentRefusal::None);
+    CHECK(info.id.size() == 40);
+    CHECK(info.name == "set");
+    CHECK(info.size == kSize);
+    REQUIRE(info.files.size() == 3);
+    CHECK(info.files[1].path == "sub/b.bin");
+    CHECK(info.files[2].size == kPiece + 5000);
+    CHECK(TorrentService::inspect(writeTorrent(dir, "junk"), info) == TorrentRefusal::NotTorrent);
+
     fx::writeFile(dir / "out" / "a.iso", "x", 1);
-    CHECK_FALSE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(data, "a.iso", kPiece)),
-                                          dest));
-    CHECK(service.snapshot().id.empty());
-    fs::remove_all(dir);
+    CHECK(submit(fx::torrent(data, "a.iso", kPiece)) == TorrentRefusal::Exists);
+    CHECK(service.snapshot().empty());
+    CHECK_FALSE(fs::exists(dir / "state" / "queue.json"));
 }
 
 TEST_CASE("a whole partial file is verified, renamed and reported Done") {
-    Started started;
-    TorrentService& service = started.service;
     const fs::path dir = fx::freshDir("equinox-torrent-done");
+    Started started(dir);
+    TorrentService& service = started.service;
     const std::vector<uint8_t> data = fx::payload(kSize);
-    fx::writeFile(dir / "game.iso.part", data.data(), data.size());
+    fx::writeFile(dir / "game.iso.part" / "game.iso", data.data(), data.size());
     const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
 
     std::vector<TorrentEvent> events;
     const int token = service.subscribe([&events](const TorrentEvent& e) { events.push_back(e); });
 
-    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()));
-    CHECK_FALSE(service.submitTorrentFile(torrent, dir.generic_string()));  // one at a time
-    const TorrentStatus queued = service.snapshot();
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    CHECK(service.submitTorrentFile(torrent, dir.generic_string()) != TorrentRefusal::None);
+    const TorrentStatus queued = status("game.iso");
     CHECK(queued.id.size() == 40);
-    CHECK(queued.name == "game.iso");
     CHECK(queued.bytesTotal == kSize);
     CHECK(queued.piecesTotal == 4);
+    CHECK(queued.filesTotal == 1);
+    CHECK(queued.dest == (dir / "game.iso").generic_string());
 
-    REQUIRE(pump([] { return state() == TorrentState::Done; }));
+    REQUIRE(pump([] { return state("game.iso") == TorrentState::Done; }));
     brls::runSync();
-    const TorrentStatus done = service.snapshot();
+    const TorrentStatus done = status("game.iso");
     CHECK(done.piecesDone == 4);
     CHECK(done.bytesDone == kSize);
     CHECK(done.error.empty());
     CHECK(fx::readFile(dir / "game.iso") == data);
     CHECK_FALSE(fs::exists(dir / "game.iso.part"));
-    CHECK_FALSE(fs::exists(dir / "game.iso.part.bitfield"));
     REQUIRE_FALSE(events.empty());
     CHECK(events.front().status.state == TorrentState::Queued);
     CHECK(events.back().status.state == TorrentState::Done);
     CHECK(events.size() < 20);  // aggregated, not one per block
 
-    // Done makes room for the next one; cancelling it keeps the file.
-    service.cancel(done.id);
+    // Only a finished one is cleared, and its file stays.
+    service.clear("unknown");
+    service.clear(done.id);
     REQUIRE(pump([&events] { return events.back().removed; }));
-    CHECK(service.snapshot().id.empty());
+    CHECK(service.snapshot().empty());
     CHECK(fs::exists(dir / "game.iso"));
+    CHECK_FALSE(fs::exists(dir / "state" / (done.id + ".torrent")));
 
     service.unsubscribe(token);
-    fs::remove_all(dir);
 }
 
 TEST_CASE("suspend and pause stop the engine; the checkpoint resumes it") {
     const fs::path dir = fx::freshDir("equinox-torrent-suspend");
     const std::vector<uint8_t> data = fx::payload(kSize);
-    // Pieces 0 and 3 only.
-    std::vector<uint8_t> disk(kSize, 0);
-    std::copy(data.begin(), data.begin() + kPiece, disk.begin());
-    std::copy(data.begin() + 3 * kPiece, data.end(), disk.begin() + 3 * kPiece);
-    fx::writeFile(dir / "game.iso.part", disk.data(), disk.size());
+    writeHalf(dir, "game.iso", data);
+    const fs::path part = dir / "game.iso.part";
     const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
     TorrentService& service = TorrentService::instance();
-    auto downloading = [&service] {
-        const TorrentStatus s = service.snapshot();
+    auto downloading = [] {
+        const TorrentStatus s = status("game.iso");
+        return s.state == TorrentState::Running && s.piecesDone == 2;
+    };
+
+    Started started(dir);
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    const std::string id = status("game.iso").id;
+    REQUIRE(pump(downloading));
+    CHECK(status("game.iso").bytesDone == kPiece + 5000);
+
+    bool stopped = false;
+    service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&stopped] { return stopped; }));
+    CHECK(state("game.iso") == TorrentState::Queued);
+    CHECK(fs::exists(part / "bitfield"));
+    // While suspended nothing starts.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(state("game.iso") == TorrentState::Queued);
+
+    // The saved bitfield is trusted on the way back: a rescan would lose the
+    // piece damaged here. (The pass before completion catches it.)
+    std::vector<uint8_t> disk = fx::readFile(part / "game.iso");
+    disk[10] ^= 0xFF;
+    fx::writeFile(part / "game.iso", disk.data(), disk.size());
+    service.resumeAll();
+    REQUIRE(pump(downloading));
+
+    service.pause(id);
+    CHECK(state("game.iso") == TorrentState::Paused);
+    CHECK(status("game.iso").pause == TorrentPause::User);
+    service.pause("someone else");
+    service.resume("someone else");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    brls::runSync();
+    CHECK(state("game.iso") == TorrentState::Paused);
+    service.resume(id);
+    REQUIRE(pump(downloading));
+
+    std::vector<TorrentEvent> events;
+    const int token = service.subscribe([&events](const TorrentEvent& e) { events.push_back(e); });
+    service.cancel(id);
+    REQUIRE(pump([&events] { return !events.empty() && events.back().removed; }));
+    service.unsubscribe(token);
+    CHECK(service.snapshot().empty());
+    CHECK_FALSE(fs::exists(part));
+    CHECK_FALSE(fs::exists(dir / "state" / (id + ".torrent")));
+}
+
+TEST_CASE("queue: one downloads, the others wait in the order they came") {
+    const fs::path dir = fx::freshDir("equinox-torrent-queue");
+    Started started(dir);
+    TorrentService& service = started.service;
+    const std::string dest = dir.generic_string();
+    // Different content, so different info hashes; none can finish (no peers).
+    for (const char* name : {"a.iso", "b.iso", "c.iso"}) {
+        std::vector<uint8_t> data = fx::payload(kSize);
+        data[0] = static_cast<uint8_t>(name[0]);
+        REQUIRE(service.submitTorrentFile(
+                    writeTorrent(dir, fx::torrent(data, name, kPiece), std::string(name) + ".torrent"),
+                    dest) == TorrentRefusal::None);
+    }
+    const auto states = [&service] {
+        std::string out;
+        for (const TorrentStatus& s : service.snapshot())
+            out += s.name.substr(0, 1) + "QVRPFD"[static_cast<int>(s.state)];
+        return out;
+    };
+
+    // Another torrent that would download to the same name is not taken.
+    std::vector<uint8_t> other = fx::payload(kSize);
+    other[1] ^= 0x55;
+    CHECK(service.submitTorrentFile(
+              writeTorrent(dir, fx::torrent(other, "b.iso", kPiece), "other.torrent"), dest) ==
+          TorrentRefusal::NameTaken);
+
+    REQUIRE(pump([&states] { return states() == "aRbQcQ"; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(states() == "aRbQcQ");  // and it stays so
+
+    // The one downloading pauses: the next in line takes over.
+    service.pause(status("a.iso").id);
+    REQUIRE(pump([&states] { return states() == "aPbRcQ"; }));
+    // Resumed, it does not push the running one out: it waits its turn.
+    service.resume(status("a.iso").id);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(states() == "aQbRcQ");
+    // It is first in the queue, so it is next when the running one leaves.
+    service.cancel(status("b.iso").id);
+    REQUIRE(pump([&states] { return states() == "aRcQ"; }));
+
+    service.pauseAll();
+    REQUIRE(pump([&states] { return states() == "aPcP"; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(states() == "aPcP");
+    service.resumePaused();
+    REQUIRE(pump([&states] { return states() == "aRcQ"; }));
+
+    // Every event names its torrent.
+    std::vector<TorrentEvent> events;
+    const int token = service.subscribe([&events](const TorrentEvent& e) { events.push_back(e); });
+    service.pause(status("c.iso").id);
+    REQUIRE(pump([&events] { return !events.empty(); }));
+    CHECK(events.back().status.id == status("c.iso").id);
+    CHECK(events.back().status.state == TorrentState::Paused);
+    service.unsubscribe(token);
+}
+
+TEST_CASE("the queue is saved: it comes back, and paused stays paused") {
+    const fs::path dir = fx::freshDir("equinox-torrent-saved");
+    const fs::path queueFile = dir / "state" / "queue.json";
+    TorrentService& service = TorrentService::instance();
+    const std::string dest = dir.generic_string();
+    const std::vector<uint8_t> first = fx::payload(kSize);
+    std::vector<uint8_t> second = first, third = first;
+    second[0] ^= 1;
+    third[0] ^= 2;
+    writeHalf(dir, "a.iso", first);
+    const std::string multi = fx::multiTorrent(
+        third, "set", {{"a.bin", kPiece}, {"b.bin", kPiece}, {"c.bin", kPiece + 5000}}, kPiece);
+    std::string idA, idB;
+    const auto downloading = [] {
+        const TorrentStatus s = status("a.iso");
         return s.state == TorrentState::Running && s.piecesDone == 2;
     };
 
     {
-        Started started;
-        REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()));
-        const std::string id = service.snapshot().id;
+        Started started(dir);
+        const std::string a = writeTorrent(dir, fx::torrent(first, "a.iso", kPiece), "a.torrent");
+        REQUIRE(service.submitTorrentFile(a, dest) == TorrentRefusal::None);
+        REQUIRE(service.submitTorrentFile(
+                    writeTorrent(dir, fx::torrent(second, "b.iso", kPiece), "b.torrent"), dest) ==
+                TorrentRefusal::None);
+        REQUIRE(service.submitTorrentFile(writeTorrent(dir, multi, "c.torrent"), dest, {2, 0}) ==
+                TorrentRefusal::None);
+        idA = status("a.iso").id;
+        idB = status("b.iso").id;
+        service.pause(idB);
         REQUIRE(pump(downloading));
-        CHECK(service.snapshot().bytesDone == kPiece + 5000);
-
-        bool stopped = false;
-        service.suspend([&stopped] { stopped = true; });
-        REQUIRE(pump([&stopped] { return stopped; }));
-        CHECK(state() == TorrentState::Queued);
-        CHECK(fs::exists(dir / "game.iso.part.bitfield"));
-        // While suspended nothing starts.
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        CHECK(state() == TorrentState::Queued);
-
-        // The saved bitfield is trusted on the way back: a rescan would lose
-        // the piece damaged here. (The pass before completion catches it.)
-        disk[10] ^= 0xFF;
-        fx::writeFile(dir / "game.iso.part", disk.data(), disk.size());
-        service.resumeAll();
-        REQUIRE(pump(downloading));
-
-        service.pause(id);
-        CHECK(state() == TorrentState::Paused);
-        service.pause("someone else");
-        service.resume("someone else");
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        brls::runSync();
-        CHECK(state() == TorrentState::Paused);
-        service.resume(id);
-        REQUIRE(pump(downloading));
-
-        // Shutdown checkpoints and joins; the torrent waits for the next start.
-        service.shutdown();
-        CHECK(state() == TorrentState::Queued);
-        service.start();
-        REQUIRE(pump(downloading));
-
-        std::vector<TorrentEvent> events;
-        const int token =
-            service.subscribe([&events](const TorrentEvent& e) { events.push_back(e); });
-        service.cancel(id);
-        REQUIRE(pump([&events] { return !events.empty() && events.back().removed; }));
-        service.unsubscribe(token);
-        CHECK(service.snapshot().id.empty());
-        CHECK_FALSE(fs::exists(dir / "game.iso.part"));
-        CHECK_FALSE(fs::exists(dir / "game.iso.part.bitfield"));
+        // The queue keeps its own copy: the user's .torrent may go.
+        fs::remove(a);
+        CHECK(fs::exists(dir / "state" / (idA + ".torrent")));
+        // Written while it downloads, not only on the way out.
+        REQUIRE(pump([&queueFile] { return fs::exists(queueFile); }));
     }
-    fs::remove_all(dir);
+    CHECK(service.snapshot().empty());
+    CHECK_FALSE(fs::exists(dir / "state" / "queue.json.tmp"));
+
+    {
+        Started started(dir);
+        const std::vector<TorrentStatus> all = service.snapshot();
+        REQUIRE(all.size() == 3);
+        CHECK(all[0].name == "a.iso");
+        CHECK(all[1].name == "b.iso");
+        CHECK(all[2].name == "set");
+        CHECK(all[1].state == TorrentState::Paused);
+        CHECK(all[1].pause == TorrentPause::User);
+        CHECK(all[2].filesChosen == 2);
+        CHECK(all[2].filesTotal == 3);
+        CHECK(all[2].bytesTotal == 2 * kPiece + 5000);
+        CHECK(all[0].bytesDone == kPiece + 5000);  // shown before its turn comes
+        // What was downloading goes on by itself, from its checkpoint.
+        REQUIRE(pump(downloading));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(state("b.iso") == TorrentState::Paused);
+        CHECK(state("set") == TorrentState::Queued);
+    }
+
+    // A save cut between its two renames leaves queue.json.old: it is used
+    // when queue.json is missing or damaged.
+    fs::copy_file(queueFile, dir / "state" / "queue.json.old");
+    fx::writeFile(queueFile, "{\"torrents\": [", 14);
+    {
+        Started started(dir);
+        CHECK(service.snapshot().size() == 3);
+        CHECK(state("b.iso") == TorrentState::Paused);
+    }
+
+    // An entry whose .torrent copy is gone or damaged is dropped, the rest stay.
+    fs::remove(dir / "state" / (idA + ".torrent"));
+    fx::writeFile(dir / "state" / (idB + ".torrent"), "junk", 4);
+    {
+        Started started(dir);
+        const std::vector<TorrentStatus> all = service.snapshot();
+        REQUIRE(all.size() == 1);
+        CHECK(all[0].name == "set");
+    }
+
+    // Nothing readable at all: an empty queue, and the service still works.
+    fx::writeFile(queueFile, "\x01\x02 not json", 11);
+    fx::writeFile(dir / "state" / "queue.json.old", "[1, 2", 5);
+    {
+        Started started(dir);
+        CHECK(service.snapshot().empty());
+        REQUIRE(service.submitTorrentFile(
+                    writeTorrent(dir, fx::torrent(second, "b.iso", kPiece), "b.torrent"), dest) ==
+                TorrentRefusal::None);
+        REQUIRE(pump([] { return state("b.iso") == TorrentState::Running; }));
+    }
+    {
+        Started started(dir);
+        CHECK(service.snapshot().size() == 1);
+    }
+}
+
+TEST_CASE("several files: only the chosen ones are downloaded and reach the card") {
+    const fs::path dir = fx::freshDir("equinox-torrent-files");
+    const std::vector<uint8_t> data = fx::payload(4 * kPiece + 5000);
+    // b.bin ends inside piece 2, which c.bin shares.
+    const std::vector<fx::File> files = {
+        {"a.bin", kPiece}, {"sub/b.bin", kPiece + 1000}, {"sub/c.bin", 2 * kPiece + 4000}};
+    fx::Swarm swarm(data, kPiece);
+    const std::string torrent = writeTorrent(
+        dir, fx::multiTorrent(data, "set", files, kPiece, swarm.announceUrl()));
+    Started started(dir);
+    TorrentService& service = started.service;
+
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string(), {0, 2}) ==
+            TorrentRefusal::None);
+    const TorrentStatus queued = status("set");
+    CHECK(queued.filesChosen == 2);
+    CHECK(queued.bytesTotal == 3 * kPiece + 4000);
+    CHECK(queued.piecesTotal == 4);  // piece 1 holds only b.bin
+
+    REQUIRE(pump([] { return state("set") == TorrentState::Done; }));
+    const TorrentStatus done = status("set");
+    CHECK(done.bytesDone == done.bytesTotal);
+    CHECK(done.piecesDone == 4);
+    CHECK(done.dest == (dir / "set").generic_string());
+    const std::vector<uint8_t> a(data.begin(), data.begin() + kPiece);
+    const std::vector<uint8_t> c(data.begin() + 2 * kPiece + 1000, data.end());
+    CHECK(fx::readFile(dir / "set" / "a.bin") == a);
+    CHECK(fx::readFile(dir / "set" / "sub" / "c.bin") == c);
+    CHECK_FALSE(fs::exists(dir / "set" / "sub" / "b.bin"));
+    CHECK_FALSE(fs::exists(dir / "set.part"));
+    // The piece of the file left out was never asked for.
+    CHECK(swarm.bytesSent() == 4 * kPiece + 5000 - kPiece);
+
+    // The tracker hears that it finished.
+    CHECK(pump([&swarm] { return swarm.announced("event=completed"); }, 5));
+}
+
+TEST_CASE("a restart in the middle goes on from the checkpoint") {
+    const fs::path dir = fx::freshDir("equinox-torrent-restart");
+    const size_t size = 24 * kPiece + 777;
+    const std::vector<uint8_t> data = fx::payload(size);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setBlockDelay(20);
+    const std::string torrent =
+        writeTorrent(dir, fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()));
+    TorrentService& service = TorrentService::instance();
+    uint32_t before = 0;
+    {
+        Started started(dir);
+        REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([] { return status("game.iso").piecesDone >= 4; }));
+        before = status("game.iso").piecesDone;
+        CHECK(before < 24);
+    }
+    swarm.setBlockDelay(0);
+    // The seed drops the requests that the closed engine left behind.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const uint64_t sent = swarm.bytesSent();
+    {
+        Started started(dir);
+        CHECK(status("game.iso").bytesDone > 0);
+        REQUIRE(pump([] { return state("game.iso") == TorrentState::Done; }));
+    }
+    CHECK(fx::readFile(dir / "game.iso") == data);
+    // What it had was not downloaded again (a piece in flight may be).
+    CHECK(swarm.bytesSent() - sent <= size - (before - 2) * kPiece);
+}
+
+TEST_CASE("a full card pauses the torrent with the reason; resume tries again") {
+    const fs::path dir = fx::freshDir("equinox-torrent-full");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    const std::string torrent =
+        writeTorrent(dir, fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()));
+    TorrentService& service = TorrentService::instance();
+
+    storage_debug_no_space(1);
+    {
+        Started started(dir);
+        REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([] { return state("game.iso") == TorrentState::Paused; }));
+        const TorrentStatus full = status("game.iso");
+        CHECK(full.pause == TorrentPause::DiskFull);
+        CHECK(full.error.find("space") != std::string::npos);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(state("game.iso") == TorrentState::Paused);  // it does not retry by itself
+    }
+    {
+        // The reason survives a restart.
+        Started started(dir);
+        const TorrentStatus full = status("game.iso");
+        CHECK(full.state == TorrentState::Paused);
+        CHECK(full.pause == TorrentPause::DiskFull);
+        CHECK(full.error.find("space") != std::string::npos);
+
+        storage_debug_no_space(0);
+        service.resume(full.id);
+        REQUIRE(pump([] { return state("game.iso") == TorrentState::Done; }));
+        CHECK(status("game.iso").error.empty());
+    }
+    storage_debug_no_space(0);
+    CHECK(fx::readFile(dir / "game.iso") == data);
+}
+
+TEST_CASE("a download that cannot start fails with the reason; resume tries again") {
+    const fs::path dir = fx::freshDir("equinox-torrent-blocked");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
+    // A file where the download's folder goes.
+    fx::writeFile(dir / "game.iso.part", "x", 1);
+    Started started(dir);
+    TorrentService& service = started.service;
+
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return state("game.iso") == TorrentState::Failed; }));
+    const TorrentStatus failed = status("game.iso");
+    CHECK(failed.error.find("game.iso.part") != std::string::npos);
+    CHECK(failed.pause == TorrentPause::None);
+
+    fs::remove(dir / "game.iso.part");
+    service.resume(failed.id);
+    REQUIRE(pump([] { return state("game.iso") == TorrentState::Running; }));
+    CHECK(status("game.iso").error.empty());
+}
+
+TEST_CASE("suspend does not wait for an announce stuck in the resolver") {
+    const fs::path dir = fx::freshDir("equinox-torrent-stall");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    writeHalf(dir, "game.iso", data);
+    const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
+    TorrentService& service = TorrentService::instance();
+
+    tracker_debug_stall_ms(6000);
+    service.start((dir / "state").generic_string());
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return state("game.iso") == TorrentState::Running; }));
+
+    const Clock::time_point asked = Clock::now();
+    bool stopped = false;
+    service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&stopped] { return stopped; }));
+    const double waited = std::chrono::duration<double>(Clock::now() - asked).count();
+    MESSAGE("stopped after " << waited << " s");
+    CHECK(waited >= 1.5);  // it gave the announce its two seconds
+    CHECK(waited < 3.5);   // and no more, with four still to go
+    CHECK(fs::exists(dir / "game.iso.part" / "bitfield"));
+
+    // The announce is still out there: shutdown waits for it, so no thread
+    // outlives the app.
+    service.shutdown();
+    const double total = std::chrono::duration<double>(Clock::now() - asked).count();
+    MESSAGE("shutdown returned after " << total << " s");
+    CHECK(total >= 4.0);
+    service.resumeAll();
+    brls::runSync();
+    tracker_debug_stall_ms(0);
 }

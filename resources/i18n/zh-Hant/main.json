@@ -305,5 +305,68 @@
     },
     "capacity": {
         "applied_pc": "已將建議設定套用到 {}"
+    },
+    "torrents": {
+        "title": "種子",
+        "state": {
+            "queued": "排隊中",
+            "verifying": "驗證中",
+            "running": "下載中",
+            "paused": "已暫停",
+            "done": "已完成",
+            "failed": "失敗"
+        },
+        "summary": {
+            "running": "下載中：{}",
+            "queued": "排隊中：{}",
+            "paused": "已暫停：{}"
+        },
+        "speed": "{}/秒",
+        "peers": "{} 個節點",
+        "peers_one": "{} 個節點",
+        "peak": "峰值 {}",
+        "of": "{} / {}",
+        "files_chosen": "{} / {} 個檔案",
+        "tile": {
+            "size": "大小",
+            "pieces": "分塊",
+            "dest": "儲存位置",
+            "error": "錯誤",
+            "reason": "原因"
+        },
+        "reason": {
+            "user": "由你暫停",
+            "disk": "SD 卡已滿。請釋放空間後繼續。"
+        },
+        "add": "新增種子",
+        "add_body": "將 .torrent 檔案複製到 SD 卡的 {}，然後在這裡選擇。下載內容儲存在 {}。",
+        "add_empty": "{} 中沒有 .torrent 檔案。請複製到該資料夾後再試一次。",
+        "added": "{} 已加入佇列",
+        "empty_title": "沒有種子",
+        "files": {
+            "download": "下載 {} / {} 個檔案",
+            "all": "全選",
+            "none": "取消全選",
+            "on": "下載",
+            "off": "略過"
+        },
+        "refused": {
+            "not_torrent": "此檔案不是 Equinox 能讀取的種子。",
+            "no_tracker": "此種子沒有 Tracker。Equinox 只透過 Tracker 尋找節點。",
+            "pieces": "此種子的分塊對主機記憶體來說太大。",
+            "too_many_files": "此種子的檔案太多。",
+            "no_files": "請至少選擇一個檔案。",
+            "exists": "下載資料夾中已有同名下載。",
+            "queued": "此種子已在佇列中。",
+            "name_taken": "佇列中的另一個種子使用相同的名稱下載。請等待它完成，或先取消它。",
+            "not_saved": "無法將此種子儲存到 SD 卡。請檢查可用空間後再試一次。"
+        },
+        "cancel_message": "取消 {}？已下載的內容將被刪除。",
+        "keep": "保留",
+        "remove": "從清單中移除",
+        "remove_sub": "已下載的檔案會保留在卡上",
+        "retry": "重試",
+        "options": "選項",
+        "disk_paused": "種子已暫停：SD 卡已滿。請釋放空間，然後在「種子」中繼續。"
     }
 }
