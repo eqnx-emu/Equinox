@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch est une App de streaming pour Nintendo Switch basée sur Moonlight-Common-C",
         "link_github": "Page GitHub",
-        "links": "Liens",
         "thanks": "Remerciements spéciaux",
         "thanks_1": " Rock88 et son Moonlight-NX, beaucoup de code a été réutilisé ici",
         "thanks_2": " Natinusala pour avoir créé Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman pour son aide sur un problème avec LibNX",
         "thanks_5": " Tous ceux qui développent des Apps",
         "thanks_6": " Vous, pour utiliser cet homebrew !",
-        "title": "À propos",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "Se connecter",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "Recharger",
         "run_current": "Exécuter l'application",
-        "running": "En cours d'exécution",
         "star": "Favori",
         "terminate": "Fermer",
-        "terminate_current_app": "Fermer l'application en cours",
         "terminate_postfix": "\n\nToute progression non sauvegardée sera perdue",
         "terminate_prefix": "Fermer ",
         "unstar": "Supprimer le favori",
@@ -56,7 +50,6 @@
         "no_ip": "Impossible de récupérer l'adresse IP"
     },
     "error": {
-        "applet_not_supported": "Le mode Applet n'est pas pris en charge. \n\nVeuillez lancer cette application à l'aide de la redirection de titre (par défaut, maintenez la touche  enfoncée et démarrez n'importe quel jeu).",
         "dialog_header": "Erreur",
         "host_not_found": "Machine hôte non trouvée",
         "ip_not_obtained": "Impossible de récupérer l'adresse IP",
@@ -87,10 +80,10 @@
         "remove_message": "Êtes-vous sûr de vouloir supprimer cet hôte ?",
         "status": "Statut ",
         "unable": "Injoignable",
-        "wake_up": "Réveiller",
         "wake_up_error": "L'hôte n'a pas pu être réveillé",
         "wake_up_message": "Réveil en cours...",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "Qualité pour ce PC"
     },
     "mapping_layout_editor": {
         "remove": "Supprimer la configuration",
@@ -110,7 +103,29 @@
         "title": "Mode souris"
     },
     "settings": {
-        "audio_backend": "Driver audio",
+        "away": {
+            "section": "Réseau",
+            "title": "Jouer hors de chez soi",
+            "info": "Accédez à votre PC de n'importe où avec Tailscale, que cette console rejoint d'elle-même. Connectez-vous avec le même compte Tailscale que le PC. À la maison, Equinox essaie toujours d'abord l'adresse locale du PC.",
+            "account": "Compte Tailscale",
+            "starting": "Connexion…",
+            "stopping": "Déconnexion…",
+            "busy": "Tailscale se connecte ou se déconnecte encore : réessayez dans un instant.",
+            "sign_in": "Se connecter",
+            "sign_in_info": "Scannez le code avec votre téléphone, ou ouvrez ce lien sur un autre appareil, et connectez-vous à votre compte Tailscale :\n{}",
+            "connected": "Connecté",
+            "direct": "direct",
+            "relay": "via relais",
+            "path": "Chemin vers {} : {}.",
+            "no_path": "Le chemin vers le PC s'affiche dès qu'Equinox l'atteint par Tailscale.",
+            "address": "Cette console sur Tailscale : {}",
+            "failed": "Non démarré",
+            "failed_info": "Tailscale n'a pas pu démarrer. Les détails sont dans equinox/tailscale/test.log sur la carte SD.",
+            "sysmodule": "Le sysmodule tailscale-nx tourne sur cette console : Equinox l'utilise et ne lance pas son propre Tailscale.",
+            "sign_out": "Se déconnecter",
+            "sign_out_info": "Supprime de la carte SD la clé Tailscale de cette console. Pour rejouer hors de chez vous, reconnectez-vous. La console reste listée dans la console d'administration Tailscale : supprimez-la là-bas.",
+            "sign_out_confirm": "Se déconnecter de Tailscale sur cette console ? La clé est supprimée de la carte SD."
+        },
         "av1": "AV1 (Expérimental)",
         "buttons": {
             "home": "Home",
@@ -123,17 +138,19 @@
             "title": "Dead zones"
         },
         "debug": "Debug",
-        "debugging_view": "Afficher la vue Debug",
-        "decoder_threads": "Threads de décodage",
+        "debug_mode": "Mode débogage",
+        "debug_mark": "Marquer ce moment",
+        "debug_marked": "Moment marqué dans le journal de débogage",
+        "info": {
+            "debug_mode": "Enregistre chaque seconde l'état du streaming et de la console (images par seconde, délais, réseau, processeur, mémoire, batterie) pour retrouver les problèmes après avoir joué.\n\nPendant un streaming, les données vont à Solstice sur le PC, dont la page Debug les affiche. Sans streaming, ou avec un PC sans Solstice, elles restent sur la carte SD dans equinox/debug.\n\nEn jeu, maintenez les deux sticks enfoncés une seconde pour marquer un moment. Utilise un peu de processeur et d'espace sur la carte : laissez-le désactivé hors des tests."
+        },
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
+        "frame_pacing_wait": "Attente moyenne de chaque image, à {} FPS :",
         "fps": "FPS",
+        "fps_battery": "Au-delà de 60 FPS, la console consomme plus de batterie.",
         "guide_key": "Bouton Guide (s'ouvre immédiatement)",
         "guide_key_buttons": "Combinaison de boutons",
         "guide_key_setup_message": "Appuyez sur les boutons à utiliser pour le bouton Guide :\n\n",
@@ -165,6 +182,7 @@
         "quality": "Qualité (Des paramètres plus élevés nécessitent un overclock CPU)",
         "request_hdr": "Demander une vidéo HDR",
         "resolution": "Résolution",
+        "resolution_battery": "En mode portable, plus de 720p consomme plus de batterie.",
         "resolution_native": "Native",
         "resolution_scale": "Échelle",
         "image_adjustments": "Ajustements d'image",
@@ -186,40 +204,83 @@
         "video_bitrate": "Débit vidéo",
         "video_codec": "Codec vidéo",
         "volume_amplification": "Amplification du volume",
-        "zero_threads": "0 (pas de threads)"
+        "pc_title": "Qualité · {}",
+        "pc_own": "Réglages propres",
+        "info": {
+            "pc_own": "Désactivé : ce PC diffuse avec la résolution, les FPS et le débit de Paramètres > Vidéo. Activé : il garde les siens, à partir de ceux-ci. Le test de connexion les règle pour le PC testé."
+        }
     },
     "streaming": {
+        "metrics_loss": "perte",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "Connexion",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "Infos de Debug",
         "disconnect": "Déconnecter",
         "esc": "Esc",
-        "input": "Modes de saisie",
         "keys": "Touches",
-        "logout": "Déconnexion",
         "mouse_input": "Utiliser le mode souris",
-        "mouse_speed": "Vitesse de la souris",
         "options": "Options",
         "show_logs": "Voir les logs",
         "terminate": "Fermer l'application",
         "volume": "Volume"
     },
     "tabs": {
-        "about": "À propos",
-        "add_host": "Ajouter un hôte",
-        "favorites": "Favoris",
-        "settings": "Paramètres"
+        "favorites": "Favoris"
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "Débit automatique",
+        "adaptive_bitrate_on": "Solstice sur ce PC baisse maintenant le débit quand le réseau peine et le remonte jusqu'à votre réglage.",
+        "adaptive_bitrate_off": "Le débit reste à votre réglage.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "Émulateur"
+    },
+    "switch": {
+        "loading": "Lecture des jeux…",
+        "empty": "Aucun jeu installé",
+        "empty_text": "Les jeux sur carte ou téléchargés sur cette Switch s’affichent ici.",
+        "failed": "La console n’a pas donné la liste de ses jeux.",
+        "missing": "Absent de la console",
+        "missing_text": "Insérez la carte de jeu ou téléchargez de nouveau le jeu depuis le menu HOME.",
+        "open_message": "Ouvrir {} ? Cela ferme Equinox.",
+        "cannot_open": "La console n’a pas ouvert ce jeu."
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "Installer",
+        "installed": "Installé",
+        "update": "Mettre à jour vers {}",
+        "remove": "Supprimer",
+        "removing": "Suppression…",
+        "remove_message": "Supprimer {} ? Les fichiers du jeu et les sauvegardes restent sur la carte SD.",
+        "remove_failed": "Impossible de tout supprimer. Vérifiez la carte SD.",
+        "ready": "Prêt à jouer.",
+        "needs": "Nécessite vos propres fichiers de {}.",
+        "files": "Copiez {} dans {}/",
+        "all_files": "Copiez tous les fichiers du jeu dans {}/",
+        "loading": "Chargement…",
+        "offline": "L’Homebrew App Store n’a pas répondu. Les ports installés s’ouvrent toujours.",
+        "unavailable": "Absent de l’Homebrew App Store pour le moment",
+        "bad_package": "Le paquet de l’Homebrew App Store est endommagé ou n’existe plus. Réessayez plus tard."
+    },
     "emu": {
+        "update_all": "Mettre à jour les émulateurs",
+        "update_looking": "Recherche…",
+        "update_running": "Téléchargement",
+        "update_one": "1 mise à jour",
+        "update_many": "{} mises à jour",
+        "update_loading": "Téléchargement : {}",
+        "update_none": "Tout est à jour",
+        "update_silent": "Pas de réponse pour : {}",
+        "update_old": "Mettez Equinox à jour pour recevoir : {}",
+        "update_failed": "Échec de la mise à jour : {}",
+        "title": "Émulateurs",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -242,5 +303,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "Réglages recommandés appliqués à {}"
     }
 }

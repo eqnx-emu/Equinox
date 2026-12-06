@@ -35,7 +35,8 @@ bool DownloadQueue::submit(DlTask task) {
         if (task.skipWait && task.priority == DlPriority::Interactive) existing->skipWait = true;
         return false;
     }
-    if (task.state != DlState::Paused && task.state != DlState::Failed) task.state = DlState::Queued;
+    if (task.state != DlState::Paused && task.state != DlState::Failed)
+        task.state = startState(task);
     tasks_.push_back(std::move(task));
     return true;
 }
@@ -51,15 +52,17 @@ size_t DownloadQueue::submitAll(std::vector<DlTask> tasks) {
         auto found = known.find(task.id);
         if (found == known.end()) {
             known[task.id] = tasks_.size();
-            task.state = DlState::Queued;
+            task.state = startState(task);
+            if (task.state == DlState::Queued) changed++;
             tasks_.push_back(std::move(task));
-            changed++;
             continue;
         }
         DlTask& existing = tasks_[found->second];
         if (existing.state == DlState::Running) continue;
         existing.priority = task.priority;
+        if (existing.params != task.params) existing.needsAll = false;
         existing.params = std::move(task.params);
+        if (startState(existing) == DlState::Paused) continue;
         if (existing.state == DlState::Failed) {
             existing.state = DlState::Queued;
             existing.failures = 0;
@@ -77,18 +80,28 @@ void DownloadQueue::setPriority(const std::string& id, DlPriority priority) {
     if (DlTask* task = find(id)) task->priority = priority;
 }
 
+// What a task asked for now starts as.
+DlState DownloadQueue::startState(const DlTask& task) const {
+    return task.kind == DlKind::Cover && coverPauses_.count(task.group) ? DlState::Paused
+                                                                        : DlState::Queued;
+}
+
+DownloadQueue::HostState DownloadQueue::hostState(const std::string& host, int64_t now) const {
+    const DlHostBlocks block = blocks(host);
+    if (block.badLogin || block.quotaUntil > now) return HostState::Blocked;
+    auto wait = backoff_.find(host);
+    return wait != backoff_.end() && wait->second.until > now ? HostState::Waiting : HostState::Open;
+}
+
 bool DownloadQueue::runnable(const DlTask& task, int64_t now, bool& usesSkipWait) const {
     usesSkipWait = false;
     if (task.state != DlState::Queued) return false;
     bool waiting = false;
     for (const std::string& host : task.hosts) {
-        auto block = blocks_.find(host);
-        if (block != blocks_.end()) {
-            if (block->second.badLogin) return false;
-            if (block->second.quotaUntil > now) return false;
-        }
-        auto wait = backoff_.find(host);
-        if (wait != backoff_.end() && wait->second.until > now) waiting = true;
+        const HostState state = hostState(host, now);
+        if (state == HostState::Blocked) return false;
+        if (state == HostState::Waiting) waiting = true;
+        if (!task.needsAll) break;
     }
     if (waiting) {
         if (!(task.skipWait && task.priority == DlPriority::Interactive)) return false;
@@ -114,6 +127,15 @@ DlTask* DownloadQueue::next(int64_t now) {
     }
     if (!best) return nullptr;
     best->state = DlState::Running;
+    best->closed.clear();
+    for (size_t i = 1; i < best->hosts.size() && !best->needsAll; i++) {
+        const HostState state = hostState(best->hosts[i], now);
+        if (state == HostState::Open) continue;
+        if (state == HostState::Waiting && best->skipWait && best->priority == DlPriority::Interactive)
+            bestSkips = true;
+        else
+            best->closed.push_back(best->hosts[i]);
+    }
     if (bestSkips) best->skipWait = false;
     return best;
 }
@@ -134,6 +156,10 @@ std::vector<std::string> DownloadQueue::finish(const std::string& id, DlResult r
                                                const std::string& host, int64_t now) {
     DlTask* task = find(id);
     if (!task) return {};
+    // Whatever another host said, the first one's part is done.
+    task->needsAll = result == DlResult::Waiting ||
+                     (!task->hosts.empty() && host != task->hosts.front() &&
+                      std::find(task->hosts.begin(), task->hosts.end(), host) != task->hosts.end());
     switch (result) {
         case DlResult::Done:
             task->state = DlState::Done;
@@ -170,6 +196,9 @@ std::vector<std::string> DownloadQueue::finish(const std::string& id, DlResult r
             return pauseAll();
         case DlResult::Invalid:
             task->state = DlState::Failed;
+            break;
+        case DlResult::Waiting:
+            task->state = DlState::Queued;
             break;
     }
     return {};
@@ -222,6 +251,7 @@ void DownloadQueue::cancelGroup(const std::string& group, DlKind kind) {
                                 [&](const DlTask& t) { return t.group == group && t.kind == kind; }),
                  tasks_.end());
     finished_.erase({group, kind});
+    if (kind == DlKind::Cover) coverPauses_.erase(group);
 }
 
 void DownloadQueue::holdCovers(const std::string& group) {
@@ -239,6 +269,7 @@ void DownloadQueue::dropEmptyGroup(const GroupKey& key) {
 }
 
 std::vector<std::string> DownloadQueue::pauseGroup(const std::string& group, DlKind kind) {
+    if (kind == DlKind::Cover) coverPauses_.insert(group);
     std::vector<std::string> changed;
     for (DlTask& task : tasks_) {
         if (task.group != group || task.kind != kind) continue;
@@ -251,6 +282,7 @@ std::vector<std::string> DownloadQueue::pauseGroup(const std::string& group, DlK
 }
 
 std::vector<std::string> DownloadQueue::resumeGroup(const std::string& group, DlKind kind) {
+    if (kind == DlKind::Cover) coverPauses_.erase(group);
     std::vector<std::string> changed;
     for (DlTask& task : tasks_) {
         if (task.group != group || task.kind != kind || task.state != DlState::Paused) continue;
@@ -273,6 +305,7 @@ std::vector<std::string> DownloadQueue::retryGroup(const std::string& group, DlK
 }
 
 std::vector<std::string> DownloadQueue::resumePaused() {
+    coverPauses_.clear();
     std::vector<std::string> changed;
     for (DlTask& task : tasks_) {
         if (task.state != DlState::Paused) continue;
@@ -337,9 +370,8 @@ std::vector<std::pair<std::string, DlHostBlocks>> DownloadQueue::allBlocks() con
 
 bool DownloadQueue::held(const DlTask& task, int64_t now) const {
     for (const std::string& host : task.hosts) {
-        auto block = blocks_.find(host);
-        if (block != blocks_.end() && (block->second.badLogin || block->second.quotaUntil > now))
-            return true;
+        if (hostState(host, now) == HostState::Blocked) return true;
+        if (!task.needsAll) break;
     }
     return false;
 }

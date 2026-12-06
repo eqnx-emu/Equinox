@@ -2,19 +2,16 @@
 //  home_view.hpp
 //  Equinox
 //
-//  Home screen: a shelf of floating cards (Seus PCs, Favoritos,
-//  Configurações, Sobre). A on Seus PCs zooms into a second shelf with one
-//  card per PC. A on any other card "enters" it: the card slides left, the
-//  others fly away and its options show on the right. B goes back a level.
+//  The whole app as rooms side by side: the favorites, the PC's games, the ones
+//  installed on the Switch, the emulators, the ports, the downloads and the
+//  settings. L and R walk between them.
+//  Below the PC room is every paired PC; below the emulators, one room per
+//  console, side by side too.
 //
 
 #pragma once
 
-#include "console_card.hpp"
-#include "cover_carousel.hpp"
-#include "host_card.hpp"
-#include "pressable_box.hpp"
-#include "turntable.hpp"
+#include "pc_rooms.hpp"
 #include <borealis.hpp>
 
 #include <functional>
@@ -22,65 +19,15 @@
 #include <string>
 #include <vector>
 
-class DownloadIndicator;
-
-// A box drawn scaled, shifted and faded as a whole (zoom between shelves,
-// the options panel sliding in). Touch areas do not follow the transform,
-// so it is only used for short transitions and fully shown/hidden states.
-class MotionBox : public brls::Box {
-  public:
-    using brls::Box::Box;
-
-    void animate(float scale, float alpha, float shiftX, int ms,
-                 std::function<void()> done = nullptr);
-    void set(float scale, float alpha, float shiftX);
-    float getMotionAlpha() { return alpha.getValue(); }
-
-    void frame(brls::FrameContext* ctx) override;
-
-    // Vertical point the scaling grows from, as a fraction of the height.
-    float originY = 0.5f;
-
-  private:
-    brls::Animatable scale = 1.0f;
-    brls::Animatable alpha = 1.0f;
-    brls::Animatable shiftX = 0.0f;
-};
-
-enum class HomeCardKind { PCS, FAVORITES, DOWNLOADS, SETTINGS, ABOUT };
-
-// One card of the home shelf: an illustration, the name and a status line.
-// A card with a 3D object (img/3d/home-<kind>.png) has no card around it:
-// the object floats over the name and spins while it is selected.
-class HomeCard : public PressableBox, public ShelfItem {
-  public:
-    explicit HomeCard(HomeCardKind kind);
-
-    HomeCardKind getKind() const { return kind; }
-    void setStatus(const std::string& text);
-    bool frameless() const override { return turntable != nullptr; }
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style style, brls::FrameContext* ctx) override;
-    void onFocusGained() override;
-    void onFocusLost() override;
-
-    std::function<void()> onEnter;
-
-  private:
-    HomeCardKind kind;
-    brls::Label* status = nullptr;
-    std::unique_ptr<Turntable> turntable;
-};
-
-// One entry of the options panel.
-struct HomeOption {
-    std::string icon; // Material Icons code point
-    std::string label;
-    std::string hint; // shown on the right, e.g. a count or a button
-    std::function<void()> action;
-    bool danger = false;
-};
+class DownloadsRefresh;
+class FavoritesWall;
+class SwitchView;
+namespace emu {
+struct Console;
+}
+namespace Emulators {
+struct Disk;
+}
 
 class HomeView : public brls::Box {
   public:
@@ -88,123 +35,91 @@ class HomeView : public brls::Box {
     ~HomeView() override;
 
     void willAppear(bool resetState) override;
-    void draw(NVGcontext* vg, float x, float y, float width, float height,
-              brls::Style style, brls::FrameContext* ctx) override;
-    // Focus never leaves the screen's own shelves and panel by direction,
-    // but for up from a shelf to the downloads indicator while it shows.
-    brls::View* getNextFocus(brls::FocusDirection direction,
-                             brls::View* currentView) override;
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
     brls::View* getDefaultFocus() override;
 
     static brls::View* create();
 
-    // The home screen has no header; screens opened from it bring it back.
+    // The rooms have no header; screens opened from them bring it back.
     static void presentWithHeader(brls::View* from, brls::View* view);
 
-    // The shelf of a console's games, landing on selectRom (a file name)
-    // when given.
-    void openConsole(const emu::Console& console, const std::string& selectRom = "");
-    // A on the "Add" card of the devices shelf: a PC, or a console on the
-    // Switch.
-    static void showAddChoices();
-
-    // Opens a settings group ("video", "system", ...) over the home screen.
-    static void openSettings(const std::string& group);
-    // The downloads screen, over the home screen. Switch only.
-    static void openDownloads();
-
-    // PCs were renamed or removed: rebuild the PC shelf.
+    // The floor with every PC, and back up.
+    static void openHosts();
+    static void closeHosts();
+    // PCs were renamed or removed.
     static void hostsChanged();
-    // A PC was paired from the add PC screen: back to the PC shelf, which
-    // shows the new card.
-    static void hostAdded();
+    static void streamEnded();
+    // A PC was paired from the add PC screen: back to its games.
+    static void hostAdded(const Host& host);
 
   private:
     inline static HomeView* instance = nullptr;
-    brls::AppletFrame* frame = nullptr;
-    bool presenting = false;
-    bool appeared = false;
 
-    enum class Level { HOME, PCS };
-    Level level = Level::HOME;
-    bool entered = false;
-
-    brls::Box* header = nullptr;
-    // Says something downloads; empty while nothing does. Switch only.
-    DownloadIndicator* downloadBadge = nullptr;
-    std::string downloadsStatus; // the downloads card's line, empty when idle
-    MotionBox* homeLayer = nullptr;
-    MotionBox* pcLayer = nullptr;
-    MotionBox* panel = nullptr;
-
-    struct Shelf {
-        brls::Label* crumb = nullptr;
-        CoverCarousel* carousel = nullptr;
-        brls::Label* info = nullptr;
-        brls::Label* detail = nullptr;
-        CarouselDots* dots = nullptr;
+    struct Room {
+        std::string id;
+        std::function<brls::View*()> make;
+        std::function<void()> again; // the user is back in it
+        brls::View* page = nullptr;  // once visited
     };
-    Shelf home, pcs;
-    std::vector<HomeCard*> homeCards;
-    // The devices shelf holds the PCs, then the consoles, then "Add".
-    std::vector<HostCard*> hostCards;
-    std::vector<ConsoleCard*> consoleCards;
+    struct Floor {
+        std::vector<Room> rooms;
+        // The camera. goal grows past the last room, which is next to the first.
+        int goal = 0;
+        float cam = 0, speed = 0;
+        std::vector<std::pair<float, float>> tabs; // from and to, on the screen
 
-    // Panel contents.
-    brls::Label* panelName = nullptr;
-    brls::Box* panelDot = nullptr;
-    brls::Label* panelStatus = nullptr;
-    brls::Label* panelDetail = nullptr;
-    brls::Box* panelOptions = nullptr;
-    std::vector<std::vector<PressableBox*>> optionSlots; // rows of two
-    brls::Animatable chromeFade = 1.0f; // header, crumbs and info lines
+        size_t at() const { return wrap(goal); }
+        size_t nearest() const;
+        size_t wrap(int place) const;
+        // How far a room is from the camera, in rooms.
+        float offset(size_t room) const;
+        void turnTo(size_t room);
+        size_t find(const std::string& id) const;
+    };
+    Floor main, hosts, consoles;
+    Floor* under = &hosts; // the one the camera goes down to
+    PcShelf pcs;
+    FavoritesWall* favorites = nullptr;
+    RoomMenu* emulators = nullptr;
+    SwitchView* installed = nullptr;
 
-    MotionBox* makeLayer(Shelf& shelf, bool forPcs);
-    void buildHomeCards();
-    void buildHostCards();
-    // selectIndex: card to land on, or -1 to stay on the current one.
-    void rebuildHosts(int selectIndex = -1);
-    void updateHomeCards();
-    void updateShelfInfo();
-    void updateBackAction();
-    // B on the home shelf: asks before closing the app.
+    bool below = false;
+    float depth = 0, depthSpeed = 0;
+    brls::Time lastFrame = 0;
+    bool arrived = false, arriving = false;
+
+    std::unique_ptr<DownloadsRefresh> downloads;
+    float downloadsProgress = -1; // none
+    brls::AppletFrame* frame = nullptr;
+    bool presenting = false, appeared = false;
+
+    Floor& level() { return below ? *under : main; }
+    Room& here() { return level().rooms[level().at()]; }
+    void move(int direction);
+    void go(Floor& floor, size_t room, bool animate);
+    void goUp();
+    void leave();
+    void arrive();
+    void showPage(Room& room);
+    void removePage(Room& room);
+    void placePage(Room& room, float offsetX, float offsetY, float alpha);
+    void drawTop(NVGcontext* vg, float x, float y);
+    void drawTabs(NVGcontext* vg, Floor& floor, float x, float base, float right);
+
+    void openConsole(const emu::Console& console, bool animate);
+    brls::View* makeFavorites();
+    brls::View* makeEmulators();
+    // Reads the emulators off the UI thread, then fills the room.
+    void fillEmulators();
+    void fillEmulators(const std::vector<Emulators::Disk>& disks);
+
+    // selectRom: file name of the game to land on.
+    brls::View* makeConsole(const emu::Console& console, const std::string& selectRom = "");
+    brls::View* makeSettings();
+    void emulatorChanged(const emu::Console& console, bool open);
     void confirmExit();
-
-    // checkUpdates: false on the way back from a game, so no manifest
-    // request is in flight if the player starts another one right away;
-    // the check runs on the next visit to Dispositivos.
-    void openPcs(bool checkUpdates = true);
-    void closePcs();
-    void enter();
-    void leave(bool focusCard = true);
-    void fillPanel();
-    void setPanelOptions(const std::vector<HomeOption>& options, int columns);
-    HostCard* selectedHost();
-    ConsoleCard* selectedConsole();
-
-    std::vector<HomeOption> favoritesOptions();
-    std::vector<HomeOption> settingsOptions();
-    std::vector<HomeOption> aboutOptions();
-    std::vector<HomeOption> hostOptions(HostCard* card);
-    std::vector<HomeOption> consoleOptions(ConsoleCard* card);
-
-    // Downloads and installs (or updates) the console's emulator, as a
-    // DownloadService task the dialog shows; it goes on in the background
-    // once the user leaves the dialog.
-    void installConsole(const emu::Console& console);
-    // background: the user left the dialog, so the shelf is not opened.
-    void consoleInstalled(const emu::Console& console, bool first,
-                          bool background);
-    // Handles the emulator tasks' events for as long as the app runs.
-    static void watchRunnerTasks();
-    // Re-reads the installed version and the games, with the latest
-    // manifest seen.
-    void refreshConsole(const emu::Console& console);
-    void removeConsole(const emu::Console& console);
-    // At most once a day, asks whether the installed emulators have a newer
-    // version. Silent when offline.
-    void checkConsoleUpdates();
-    // Started by the runner on its way back: opens the console's shelf on
-    // the game that was played (see emu::setPendingResume).
+    // Started by the runner on its way back: opens the room on the game that
+    // was played (see emu::setPendingResume).
     void resumeConsole();
 };

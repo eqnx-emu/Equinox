@@ -5,6 +5,7 @@
 
 #include "emu_video_view.hpp"
 #include "emu/VideoDefaults.hpp"
+#include "settings_menu.hpp"
 
 #include <algorithm>
 #include <string>
@@ -40,69 +41,45 @@ std::vector<std::string> labelsFor(const std::string& row,
     return labels;
 }
 
-class EmuVideoView : public Box {
+class EmuVideoView : public SettingsMenu {
   public:
     EmuVideoView(const emu::Console& console, const emu::ConsolePaths& paths)
-        : Box(Axis::COLUMN), path(emu::videoDefaultsPath(paths)),
-          current(emu::readVideoDefaults(path,
-                                         emu::videoDefaultsFor(console))) {
-        getAppletFrameItem()->title = "emu/video/title"_i18n;
-        setPadding(30, 80, 30, 80);
-
-        // 8:7 and NTSC only make sense for the SNES picture.
-        const bool snes = console.slug == "snes";
-        addRow("emu/video/size"_i18n, "size",
-               snes ? emu::kSizeIds : without(emu::kSizeIds, "8:7"),
-               &emu::VideoDefaults::size);
-        addRow("emu/video/smoothing"_i18n, "smooth", emu::kSmoothIds,
-               &emu::VideoDefaults::smooth);
-        addRow("emu/video/filter"_i18n, "filter",
-               snes ? emu::kFilterIds : without(emu::kFilterIds, "ntsc"),
-               &emu::VideoDefaults::filter);
-        border = addRow("emu/video/border"_i18n, "border", emu::kBorderIds,
-                        &emu::VideoDefaults::border);
-        updateBorder();
+        : path(emu::videoDefaultsPath(paths)), snes(console.slug == "snes"),
+          current(emu::readVideoDefaults(path, emu::videoDefaultsFor(console))) {
+        getAppletFrameItem()->title = console.name + "  ·  " + "emu/video/title"_i18n;
+        fill();
     }
 
   private:
     const std::string path;
+    const bool snes;
     emu::VideoDefaults current;
-    SelectorCell* border = nullptr;
 
-    // `row` names the label keys, see labelsFor.
-    SelectorCell* addRow(const std::string& title, const std::string& row,
-                         std::vector<std::string> ids, Field field) {
-        auto* cell = new SelectorCell();
-        cell->init(title, labelsFor(row, ids), indexOf(ids, current.*field),
-                   [this, cell, ids, field](int selected) {
-                       if (selected < 0 || selected >= (int)ids.size())
-                           return;
-                       emu::VideoDefaults next = current;
-                       next.*field = ids[selected];
-                       if (!emu::writeVideoDefaults(path, next)) {
-                           Application::notify("emu/video/save_failed"_i18n);
-                           cell->setSelection(indexOf(ids, current.*field),
-                                              true);
-                           return;
-                       }
-                       current = next;
-                       updateBorder();
-                   });
-        addView(cell);
-        return cell;
+    void build() override {
+        // 8:7 and NTSC only make sense for the SNES picture.
+        row("emu/video/size"_i18n, "size", snes ? emu::kSizeIds : without(emu::kSizeIds, "8:7"),
+            &emu::VideoDefaults::size);
+        row("emu/video/smoothing"_i18n, "smooth", emu::kSmoothIds, &emu::VideoDefaults::smooth);
+        row("emu/video/filter"_i18n, "filter", snes ? emu::kFilterIds : without(emu::kFilterIds, "ntsc"),
+            &emu::VideoDefaults::filter);
+        // The border is hidden in full screen, so it cannot change there.
+        if (current.size == "full")
+            add("border", "emu/video/border"_i18n, labelsFor("border", {current.border})[0], "", nullptr, nullptr,
+                -1, true);
+        else
+            row("emu/video/border"_i18n, "border", emu::kBorderIds, &emu::VideoDefaults::border);
     }
 
-    // The border is hidden in full screen, so it cannot change there.
-    void updateBorder() {
-        const bool enabled = current.size != "full";
-        Theme theme = Application::getTheme();
-        border->setFocusable(enabled);
-        border->setActionAvailable(BUTTON_A, enabled);
-        border->setTextColor(enabled ? theme["brls/text"]
-                                     : theme["brls/text_disabled"]);
-        border->setDetailTextColor(
-            enabled ? theme["brls/list/listItem_value_color"]
-                    : theme["brls/text_disabled"]);
+    // `id` names the label keys, see labelsFor.
+    void row(const std::string& title, const std::string& id, const std::vector<std::string>& ids, Field field) {
+        choice(id, title, labelsFor(id, ids), indexOf(ids, current.*field), [this, ids, field](int selected) {
+            emu::VideoDefaults next = current;
+            next.*field = ids[selected];
+            if (emu::writeVideoDefaults(path, next))
+                current = next;
+            else
+                Application::notify("emu/video/save_failed"_i18n);
+        });
     }
 };
 

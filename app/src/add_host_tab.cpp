@@ -8,6 +8,7 @@
 #include "add_host_tab.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
+#include <algorithm>
 #include <memory>
 #include <chrono>
 #include <random>
@@ -15,121 +16,63 @@
 using namespace brls;
 using namespace brls::literals;
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#endif
-
-
-namespace {
-std::string strip_ipv4_port(const std::string& address) {
-    const auto firstColon = address.find(':');
-    if (firstColon == std::string::npos) {
-        return address;
-    }
-
-    if (address.find(':', firstColon + 1) != std::string::npos) {
-        return address;
-    }
-
-    return address.substr(0, firstColon);
-}
-
-bool is_private_ipv4(const in_addr& address) {
-    const uint32_t value = ntohl(address.s_addr);
-    const uint8_t a = (value >> 24) & 0xFF;
-    const uint8_t b = (value >> 16) & 0xFF;
-
-    return a == 10 || a == 127 || (a == 169 && b == 254) ||
-           (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
-}
-
-bool should_store_manual_address_as_remote(const std::string& address) {
-    const auto hostPart = strip_ipv4_port(address);
-    if (hostPart.empty()) {
-        return false;
-    }
-
-    in_addr parsed{};
-    if (inet_pton(AF_INET, hostPart.c_str(), &parsed) != 1) {
-        return false;
-    }
-
-    return !is_private_ipv4(parsed);
-}
-}
-
-AddHostTab::AddHostTab() {
-    // Inflate the tab from the XML file
-    this->inflateFromXMLRes("xml/tabs/add_host.xml");
-
-    hostIP->init("add_host/host_ip"_i18n, "");
-    hostIP->setPlaceholder("192.168.1.109:47989");
-    hostIP->setHint("192.168.1.109:47989");
-
-    connect->setText("add_host/connect"_i18n);
-    connect->registerClickAction([this](View* view) {
-        Host host;
-        const auto inputAddress = hostIP->getValue();
-        if (should_store_manual_address_as_remote(inputAddress)) {
-            host.remoteAddress = inputAddress;
-        } else {
-            host.address = inputAddress;
-        }
-        connectHost(host);
-        return true;
-    });
-
-    if (GameStreamClient::can_find_host())
-        findHost();
-    else {
-        searchHeader->setTitle("add_host/search_error"_i18n);
-        loader->setVisibility(brls::Visibility::GONE);
-    }
-
-    registerAction("add_host/search_refresh"_i18n, ControllerButton::BUTTON_X,
-                   [this](View* view) {
-                       findHost();
-                       return true;
-                   });
-    setActionAvailable(BUTTON_X, GameStreamClient::can_find_host());
-}
-
-void AddHostTab::appendSearchHosts(const std::vector<Host>& hosts) {
-    for (const Host& host : hosts) {
-        const auto displayAddress = host.preferred_address();
-        if (displayAddress.empty() || searchBoxIpExists(displayAddress))
-            continue;
-
-        auto hostButton = new brls::DetailCell();
-        hostButton->setText(host.hostname);
-        hostButton->setDetailText(displayAddress);
-        hostButton->setDetailTextColor(
-            brls::Application::getTheme()["brls/text_disabled"]);
-        hostButton->registerClickAction([this, host](View* view) {
-            connectHost(host);
+AddHostTab::AddHostTab() : RoomMenu(true) {
+    if (GameStreamClient::can_find_host()) {
+        registerAction("add_host/search_refresh"_i18n, ControllerButton::BUTTON_X, [this](View*) {
+            findHost();
             return true;
         });
-        searchBox->addView(hostButton);
+        findHost();
+    } else {
+        fill();
     }
 }
 
-bool AddHostTab::searchBoxIpExists(const std::string& ip) {
-    return std::any_of(searchBox->getChildren().begin(), searchBox->getChildren().end(), [ip](View* child) {
-        auto cell = dynamic_cast<DetailCell*>(child);
-        return cell->detail->getFullText() == ip;
-    });
+void AddHostTab::fill() {
+    std::vector<RoomItem> items;
+    for (const Host& host : found) {
+        const std::string address = host.preferred_address();
+        items.push_back({address, {host.hostname, address}, "add_host/connect"_i18n,
+                         [this, host] { connectHost(with_saved_remote(host, Settings::instance().hosts())); },
+                         nullptr, [host, address] {
+                             RoomInfo info;
+                             info.placeholder = host.hostname;
+                             info.facts = address;
+                             return info;
+                         }});
+    }
+    items.push_back({"manual", {"add_host/host_ip"_i18n, typed.empty() ? "192.168.1.109:47989" : typed},
+                     "add_host/manual"_i18n, [this] { askAddress(); }, nullptr, [this] {
+                         RoomInfo info;
+                         info.text = !GameStreamClient::can_find_host() ? "add_host/search_error"_i18n
+                                     : searching                        ? "add_host/search"_i18n
+                                                                        : "";
+                         return info;
+                     }});
+    setItems(std::move(items));
+}
+
+void AddHostTab::askAddress() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token || text.empty())
+                return;
+            typed = text;
+            fill();
+            Host host;
+            (is_remote_address(text) ? host.remoteAddress : host.address) = text;
+            connectHost(host);
+        },
+        "add_host/host_ip"_i18n, "192.168.1.109:47989", 255, typed, 0);
 }
 
 void AddHostTab::findHost() {
     stopSearchHost();
     const uint64_t generation = searchGeneration;
-    searchBox->clearViews();
-    searchHeader->setTitle("add_host/search"_i18n);
-    loader->setVisibility(brls::Visibility::VISIBLE);
+    found.clear();
+    searching = true;
+    fill();
     // Called once per PC found. No token: the destructor cancels the search,
     // and find_hosts drops every answer from a cancelled search.
     GameStreamClient::find_hosts(
@@ -139,11 +82,18 @@ void AddHostTab::findHost() {
             }
 
             if (result.isSuccess()) {
-                appendSearchHosts(result.value());
+                for (const Host& host : result.value()) {
+                    const std::string address = host.preferred_address();
+                    if (!address.empty() && std::none_of(found.begin(), found.end(), [&](const Host& other) {
+                            return other.preferred_address() == address;
+                        }))
+                        found.push_back(host);
+                }
             } else {
-                loader->setVisibility(brls::Visibility::GONE);
+                searching = false;
                 showError(result.error(), [] {});
             }
+            fill();
         });
 }
 
@@ -153,25 +103,22 @@ void AddHostTab::stopSearchHost() {
 }
 
 void AddHostTab::connectHost(const Host& host) {
-    pauseSearching();
-
     Dialog* loaderView = createLoadingDialog("add_host/try_connect"_i18n);
     loaderView->open();
 
-    ASYNC_RETAIN
     GameStreamClient::instance().connect(
-        host, [ASYNC_TOKEN, loaderView, host](const GSResult<SERVER_DATA>& result) {
-            ASYNC_RELEASE
-            loaderView->close([this, result, host] {
+        host, [loaderView, host](const GSResult<SERVER_DATA>& result) {
+            loaderView->close([result, host] {
                 if (result.isSuccess()) {
                     Host pairedHost = host;
                     pairedHost.hostname = result.value().hostname;
-                    pairedHost.mac = result.value().mac;
+                    if (known_mac(result.value().mac))
+                        pairedHost.mac = result.value().mac;
 
                     if (result.value().paired) {
                         showAlert("add_host/paired_error"_i18n, [pairedHost] {
                             Settings::instance().add_host(pairedHost);
-                            HomeView::hostAdded();
+                            HomeView::hostAdded(pairedHost);
                         });
 
                         return;
@@ -201,49 +148,31 @@ void AddHostTab::connectHost(const Host& host) {
                             "add_host/pair_postfix"_i18n,
                         [cancelled] {
                             *cancelled = true;
-                            AddHostTab::startSearching();
                         });
                     dialog->open();
 
-                    ASYNC_RETAIN
                     GameStreamClient::instance().pair(
                         pairedHost, pin,
-                        [ASYNC_TOKEN, pairedHost, dialog,
+                        [pairedHost, dialog,
                          cancelled](const GSResult<bool>& result) {
-                            ASYNC_RELEASE
                             if (*cancelled || isDialogClosing(dialog))
                                 return;
                             dialog->dismiss([result, pairedHost] {
                                 if (result.isSuccess()) {
                                     Settings::instance().add_host(pairedHost);
-                                    HomeView::hostAdded();
-                                    AddHostTab::startSearching();
+                                    HomeView::hostAdded(pairedHost);
                                 } else {
-                                    showError(result.error(), [] {
-                                        AddHostTab::startSearching();
-                                    });
+                                    showRetry(result.error(), [pairedHost] { connectHost(pairedHost); });
                                 }
                             });
                         });
                 } else {
-                    showError(result.error(),
-                              [] { AddHostTab::startSearching(); });
+                    showRetry(result.error(), [host] { connectHost(host); });
                 }
             });
         });
 }
 
-void AddHostTab::pauseSearching() {
-}
-
-void AddHostTab::startSearching() {
-}
-
 AddHostTab::~AddHostTab() {
     stopSearchHost();
-}
-
-brls::View* AddHostTab::create() {
-    // Called by the XML engine to create a new AddHostTab
-    return new AddHostTab();
 }

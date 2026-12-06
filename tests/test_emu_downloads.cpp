@@ -481,6 +481,7 @@ TEST_CASE("overview holds tasks a ScreenScraper block stops and is not busy for 
     DownloadQueue q;
     DlTask data = inGroup("data", "snes", DlKind::GameData);
     data.hosts = {kHostLibretro, kHostScreenScraper};
+    data.needsAll = true;
     q.submit(data);
     q.setBlocks(kHostScreenScraper, {true, 0});
 
@@ -578,6 +579,7 @@ TEST_CASE("retryHost clears only that host and requeues only its held and failed
     DownloadQueue q;
     DlTask ssHeld = task("ss-held", DlPriority::Batch, kHostScreenScraper);
     ssHeld.hosts = {kHostLibretro, kHostScreenScraper};
+    ssHeld.needsAll = true;
     q.submit(ssHeld);
     DlTask ssFailed = task("ss-failed", DlPriority::Batch, kHostScreenScraper);
     ssFailed.state = DlState::Failed;
@@ -1001,4 +1003,100 @@ TEST_CASE("store keeps the consoles whose covers were stopped") {
     CHECK(loaded.coversHeld("snes"));
     CHECK(loaded.coversHeld("gba"));
     CHECK_FALSE(loaded.coversHeld("nes"));
+}
+
+TEST_CASE("store reads the backup when the file itself is damaged") {
+    const std::string path = tmpPath("damaged.json");
+    DownloadQueue q;
+    q.submit(persisted("a", DlKind::GameData));
+    q.setBlocks(kHostScreenScraper, {true, 0});
+    q.holdCovers("snes");
+    REQUIRE(saveDownloads(path, q));
+    fs::rename(path, path + ".old");
+    writeFile(path, "{\"version\":1,\"tas");  // power loss before the new file reached the card
+
+    DownloadQueue loaded;
+    REQUIRE(loadDownloads(path, loaded));
+    CHECK(get(loaded, "a"));
+    CHECK(loaded.blocks(kHostScreenScraper).badLogin);
+    CHECK(loaded.coversHeld("snes"));
+}
+
+TEST_CASE("store drops only a task it cannot read") {
+    const std::string path = tmpPath("badtask.json");
+    writeFile(path, R"({"version":1,"tasks":[{"id":"x","kind":"unknown"},
+        {"id":"good","kind":"gamedata","priority":"batch","group":"snes","hosts":["libretro"],
+         "params":"{}","state":"queued"}],"blocks":{},"coverHolds":["gba"]})");
+    DownloadQueue loaded;
+    REQUIRE(loadDownloads(path, loaded));
+    REQUIRE(loaded.tasks().size() == 1);
+    CHECK(get(loaded, "good"));
+    CHECK(loaded.coversHeld("gba"));
+}
+
+TEST_CASE("a console's paused covers stay paused after a restart") {
+    const std::string path = tmpPath("pause.json");
+    DownloadQueue q;
+    q.submit(inGroup("cover", "snes", DlKind::Cover));
+    q.pauseGroup("snes", DlKind::Cover);
+    REQUIRE(saveDownloads(path, q));
+
+    DownloadQueue loaded;
+    REQUIRE(loadDownloads(path, loaded));
+    // Covers are not saved: the shelf asks for them again.
+    CHECK(loaded.submitAll({inGroup("cover", "snes", DlKind::Cover)}) == 0);
+    loaded.submit(inGroup("other", "snes", DlKind::Cover));
+    loaded.submit(inGroup("gba", "gba", DlKind::Cover));
+    REQUIRE(get(loaded, "cover"));
+    CHECK(get(loaded, "cover")->state == DlState::Paused);
+    CHECK(get(loaded, "other")->state == DlState::Paused);
+    CHECK(get(loaded, "gba")->state == DlState::Queued);
+
+    CHECK(loaded.resumeGroup("snes", DlKind::Cover).size() == 2);
+    REQUIRE(saveDownloads(path, loaded));
+    DownloadQueue again;
+    REQUIRE(loadDownloads(path, again));
+    CHECK(again.submitAll({inGroup("cover", "snes", DlKind::Cover)}) == 1);
+}
+
+TEST_CASE("a ScreenScraper block does not hold back what libretro has") {
+    DownloadQueue q;
+    DlTask data = inGroup("data", "snes", DlKind::GameData);
+    data.hosts = {kHostLibretro, kHostScreenScraper};
+    q.submit(data);
+    q.setBlocks(kHostScreenScraper, {true, kNow + 500});
+    DlTask* running = q.next(kNow);
+    REQUIRE(running != nullptr);
+    CHECK(running->closed == std::vector<std::string>{kHostScreenScraper});
+
+    // Only ScreenScraper's part is left: it waits for the block, also after a restart.
+    q.finish("data", DlResult::Waiting, kHostLibretro, kNow);
+    CHECK(q.next(kNow) == nullptr);
+    CHECK(q.overview(kNow).groups[0].held == 1);
+    CHECK(get(q, "data")->failures == 0);
+    const std::string path = tmpPath("waiting.json");
+    REQUIRE(saveDownloads(path, q));
+    DownloadQueue loaded;
+    REQUIRE(loadDownloads(path, loaded));
+    CHECK(loaded.next(kNow) == nullptr);
+
+    q.clearLoginBlock();
+    running = q.next(kNow + 501);
+    REQUIRE(running != nullptr);
+    CHECK(running->closed.empty());
+}
+
+TEST_CASE("a SteamGridDB backoff does not hold back the other covers") {
+    DownloadQueue q;
+    for (const char* id : {"first", "second"}) {
+        DlTask cover = inGroup(id, "snes", DlKind::Cover);
+        cover.hosts = {kHostLibretro, kHostSteamGridDb};
+        q.submit(cover);
+    }
+    REQUIRE(q.next(kNow)->id == "first");
+    q.finish("first", DlResult::Transient, kHostSteamGridDb, kNow);
+    DlTask* next = q.next(kNow);
+    REQUIRE(next != nullptr);
+    CHECK(next->id == "second");
+    CHECK(next->closed == std::vector<std::string>{kHostSteamGridDb});
 }

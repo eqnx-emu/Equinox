@@ -35,6 +35,10 @@ bool saveMeta(const std::string& path, const GameMeta& meta);
 json_t* metaToJson(const GameMeta& meta);
 bool metaFromJson(const json_t* object, GameMeta& out);
 
+// An image has to be looked for again: up to 1.12.1 a thumbnail server that was
+// empty counted as one without the image.
+bool imagesPending(const GameMeta& meta);
+
 bool romStat(const std::string& romPath, uint64_t& size, int64_t& mtime);
 // The data still describes the ROM that is on the card.
 bool metaFresh(const GameMeta& meta, uint64_t size, int64_t mtime);

@@ -4,25 +4,25 @@
 //
 
 #include "console_shelf_view.hpp"
-#include "console_card.hpp"
-#include "options_sheet.hpp"
 
 #if defined(EQX_EMU_UI)
 
 #include "Settings.hpp"
-#include "bold_label.hpp"
 #include "download_service.hpp"
 #include "transfers.hpp"
 #include "emu/CoverName.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/PathUtf8.hpp"
+#include "emu/SsCredentials.hpp"
+#include "emulators.hpp"
+#include "forwarder_maker.hpp"
 #include "game_data_queue.hpp"
-#include "game_details_panel.hpp"
 #include "game_list_panel.hpp"
-#include "game_row_cell.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "library_widgets.hpp"
+#include "look.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,8 +39,6 @@ namespace {
 // Before playing, the downloads get this long to stop (checked every
 // kStopPollMs on the UI thread).
 constexpr int kStopPollMs = 100;
-constexpr int kAmbientOutMs = 150;
-constexpr int kAmbientSettleMs = 600;
 // Holding the stick moves the list several games a second: the details
 // follow once it slows down. A move this soon after the last one waits
 // kDetailsSettleMs (restarted by each move) before the details change.
@@ -50,10 +48,6 @@ constexpr int kStopPolls = 50;
 // Rows on each side of the focused game whose covers go first.
 constexpr size_t kVisibleCoverRows = 12;
 constexpr int kCoverPriorityMs = 250;
-
-NVGcolor themeColor(const std::string& name) {
-    return Application::getTheme().getColor(name);
-}
 
 bool isInside(View* view, View* ancestor) {
     for (View* v = view; v; v = v->hasParent() ? v->getParent() : nullptr)
@@ -66,9 +60,6 @@ bool fileExists(const std::string& path) {
     std::error_code ec;
     return std::filesystem::is_regular_file(emu::fromUtf8(path), ec);
 }
-
-// A tap on a row picks the game; only a tap on the picked one plays.
-constexpr brls::Time kTapPlayUsec = 350000;
 
 std::string existingFile(const std::string& path) {
     return fileExists(path) ? path : std::string();
@@ -88,6 +79,12 @@ std::shared_ptr<const emu::GameDb> loadGameDb(const emu::Console& console) {
         db = fresh;
     }
     return db;
+}
+
+// The ones the favorites have asked for. UI thread.
+std::map<std::string, std::shared_ptr<const emu::GameDb>>& gameDbs() {
+    static std::map<std::string, std::shared_ptr<const emu::GameDb>> dbs;
+    return dbs;
 }
 
 const emu::GameInfo* infoIn(const emu::GameDb* gameDb, const ConsoleShelfView::Game& game) {
@@ -115,6 +112,11 @@ emu::LibraryItem makeItem(const emu::GameDb* gameDb, const ConsoleShelfView::Gam
     return item;
 }
 
+// Nothing downloaded yet, or an image still to be looked for.
+bool needsData(const ConsoleShelfView::Game& game) {
+    return !game.hasData || emu::imagesPending(game.meta);
+}
+
 void readCoverState(const emu::ConsolePaths& where, ConsoleShelfView::Game& game) {
     game.hasCover = fileExists(emu::coverPath(where, game.rom.title));
     game.missed = !game.hasCover && emu::coverMissed(where, game.rom.title,
@@ -138,6 +140,52 @@ void readGameData(const emu::ConsolePaths& where, ConsoleShelfView::Game& game) 
     }
 }
 
+// What the game's files and the database say about it.
+RoomInfo roomInfo(const emu::ConsolePaths& where, const ConsoleShelfView::Game& game, const emu::GameDb* gameDb) {
+    RoomInfo out;
+    out.pixels = true;
+    out.placeholder = makeItem(gameDb, game).name;
+    if (game.hasCover)
+        out.cover = emu::coverPath(where, game.rom.title);
+    for (const std::string& path : {game.snapPath, game.titlePath})
+        if (!path.empty())
+            out.shots.push_back(path);
+
+    emu::GameInfo facts;
+    if (const emu::GameInfo* info = infoIn(gameDb, game))
+        facts = *info;
+    const auto add = [&out](const std::string& part) {
+        if (!part.empty())
+            out.facts += (out.facts.empty() ? "" : "  ·  ") + part;
+    };
+    if (game.hasData) {
+        const emu::GameMeta& meta = game.meta;
+        const int year = facts.year > 0 ? facts.year : meta.year;
+        const int players = facts.players > 0 ? facts.players : meta.players;
+        const std::string developer = facts.developer.empty() ? meta.developer : facts.developer;
+        const std::string publisher = facts.publisher.empty() ? meta.publisher : facts.publisher;
+        add(year > 0 ? std::to_string(year) : "");
+        add(facts.genre.empty() ? meta.genre : facts.genre);
+        add(developer);
+        add(publisher == developer ? "" : publisher);
+        add(players == 1  ? "library/details/players_one"_i18n
+            : players > 1 ? brls::getStr("library/details/players_many", std::to_string(players))
+                          : "");
+        if (meta.identified) {
+            std::string regions;
+            for (const std::string& region : emu::noIntroRegions(meta.canonical))
+                regions += (regions.empty() ? "" : ", ") + brls::getStr("library/region/" + region);
+            add(regions);
+        } else {
+            add(brls::getStr("library/details/not_identified", game.rom.fileName));
+        }
+        out.text = meta.synopsisText.empty() ? "library/details/synopsis_empty"_i18n : meta.synopsisText;
+    } else {
+        out.text = "library/details/no_data"_i18n;
+    }
+    return out;
+}
+
 struct LaunchRequest {
     const emu::Console* console;
     emu::RomEntry rom;
@@ -153,6 +201,7 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt);
 
 void finishLaunch(std::shared_ptr<LaunchRequest> request) {
     if (!*request->alive) {
+        LaunchIntro::uncover();
         transfers::resumeAll();
         return;
     }
@@ -179,6 +228,7 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt) {
         brls::Logger::warning("Launch: downloads did not stop");
         transfers::resumeAll();
         auto giveUp = [request] {
+            LaunchIntro::uncover();
             if (!*request->alive)
                 return;
             Application::notify("emu/try_again"_i18n);
@@ -202,6 +252,22 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt) {
     brls::delay(kStopPollMs, [request, attempt] {
         launchWhenIdle(request, attempt + 1);
     });
+}
+
+std::string stepText(emu::DataStep step) {
+    switch (step) {
+    case emu::DataStep::Identify:
+        return "library/details/step_identify"_i18n;
+    case emu::DataStep::Snap:
+        return "library/details/step_snap"_i18n;
+    case emu::DataStep::Title:
+        return "library/details/step_title"_i18n;
+    case emu::DataStep::Synopsis:
+        return "library/details/step_synopsis"_i18n;
+    case emu::DataStep::Done:
+        break;
+    }
+    return "library/details/step_done"_i18n;
 }
 
 std::string joinExtensions(const std::vector<std::string>& extensions) {
@@ -228,94 +294,49 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
     : consoleRef(console), paths(emu::pathsFor(console)),
       restoreRom(selectRom) {
     setAxis(Axis::COLUMN);
-    setJustifyContent(JustifyContent::CENTER);
     setAlignItems(AlignItems::STRETCH);
     setFocusable(true);
     setHideHighlight(true);
-    getAppletFrameItem()->title = console.name;
 
-    library = new Box(Axis::ROW);
-    library->setGrow(1);
-    library->setAlignItems(AlignItems::STRETCH);
-    listPanel = new GameListPanel(console);
-    listPanel->hideShortcutHints();
-    listPanel->bindRow = [this](GameRowCell& cell, size_t index) { bindRow(cell, index); };
+    details = new RoomDetails();
+    addView(details);
+
+    listPanel = new GameListPanel();
+    listPanel->setGrow(1);
+    listPanel->subtitle = [this](size_t index) { return subtitleOf(index); };
+    // Played once the press is handled: launching closes the app.
+    listPanel->onPlay = [this](size_t index) {
+        std::shared_ptr<bool> token = alive;
+        const uint64_t forGeneration = generation;
+        brls::sync([this, token, index, forGeneration] {
+            if (*token && forGeneration == generation)
+                play(index);
+        });
+    };
     listPanel->onFocusGame = [this](std::optional<size_t> index) {
         onCurrent(index);
     };
     listPanel->onDownloadAll = [this] { downloadAll(); };
     listPanel->onRetry = [this] { retryStopped(); };
     listPanel->onCancel = [this] { cancelData(); };
-    library->addView(listPanel);
-    detailsPanel = new GameDetailsPanel();
-    detailsPanel->onDownload = [this] {
-        if (current && shownIndex == current)
-            download(*current);
-    };
-    library->addView(detailsPanel);
-    library->setVisibility(Visibility::GONE);
-    addView(library);
-
-    loading = new Box(Axis::COLUMN);
-    loading->setGrow(1);
-    loading->setAlignItems(AlignItems::CENTER);
-    loading->setJustifyContent(JustifyContent::CENTER);
-    auto* spinner = new ProgressSpinner(ProgressSpinnerSize::LARGE);
-    spinner->View::setSize(Size(92, 92));
-    loading->addView(spinner);
-    auto* loadingLabel = new Label();
-    loadingLabel->setFontSize(20);
-    loadingLabel->setMarginTop(16);
-    loadingLabel->setTextColor(themeColor("equinox/muted"));
-    loadingLabel->setText("emu/scanning"_i18n);
-    loading->addView(loadingLabel);
-    loading->setVisibility(Visibility::GONE);
-    addView(loading);
+    listPanel->setVisibility(Visibility::GONE);
+    addView(listPanel);
 
     // No games yet: where to put them.
     empty = new Box(Axis::COLUMN);
-    empty->setAlignItems(AlignItems::CENTER);
-    empty->setMarginTop(40);
+    empty->setGrow(1);
     empty->setFocusable(true);
     empty->setHideHighlight(true);
 
-    auto* emptyTitle = new BoldLabel();
-    emptyTitle->setFontSize(26);
-    emptyTitle->setText("emu/empty_title"_i18n);
-    empty->addView(emptyTitle);
-
-    auto* emptyBody = new Label();
-    emptyBody->setFontSize(18);
-    emptyBody->setMarginTop(16);
-    emptyBody->setHorizontalAlign(HorizontalAlign::CENTER);
-    emptyBody->setTextColor(themeColor("equinox/muted"));
-    emptyBody->setText(
-        brls::getStr("emu/empty_body", joinExtensions(console.extensions)));
-    empty->addView(emptyBody);
-
-    auto* emptyPath = new BoldLabel();
-    emptyPath->setFontSize(22);
-    emptyPath->setMarginTop(12);
-    emptyPath->setTextColor(themeColor("equinox/status_on"));
-    emptyPath->setText(paths.roms + "/");
-    empty->addView(emptyPath);
-
-    auto* emptyCovers = new Label();
-    emptyCovers->setFontSize(18);
-    emptyCovers->setMarginTop(16);
-    emptyCovers->setTextColor(themeColor("equinox/muted"));
-    emptyCovers->setText("emu/empty_covers"_i18n);
-    empty->addView(emptyCovers);
-
-    empty->registerAction("emu/rescan_short"_i18n, BUTTON_Y, [this](View*) {
+    empty->registerAction("emu/rescan_short"_i18n, BUTTON_A, [this](View*) {
         announceScan = true;
-        rescan(true);
+        rescan(emu::RescanFrom::EmptyShelf);
         return true;
     });
     empty->setVisibility(Visibility::GONE);
     addView(empty);
 
-    registerAction("emu/more_options"_i18n, BUTTON_X, [this](View*) {
+    registerAction("emu/more_options"_i18n, BUTTON_START, [this](View*) {
         openMore();
         return true;
     });
@@ -330,7 +351,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
     });
     registerAction("emu/rescan"_i18n, BUTTON_LT, [this](View*) {
         announceScan = true;
-        rescan(true);
+        rescan(emu::RescanFrom::Shortcut);
         return true;
     }, true);
     applyActions();
@@ -350,27 +371,26 @@ ConsoleShelfView::~ConsoleShelfView() {
     service.unsubscribe(coverToken);
 }
 
-void ConsoleShelfView::willAppear(bool resetState) {
-    Box::willAppear(resetState);
-    ambient.attach(this);
+View* ConsoleShelfView::getDefaultFocus() {
+    for (View* view : {static_cast<View*>(listPanel), static_cast<View*>(empty)})
+        if (view->getVisibility() == Visibility::VISIBLE)
+            return view->getDefaultFocus();
+    return this;
 }
 
 void ConsoleShelfView::willDisappear(bool resetState) {
     Box::willDisappear(resetState);
-    ambient.detach();
     saveIndex();
 }
 
 // A list on screen stays usable while it is refreshed.
 void ConsoleShelfView::showLoading() {
     listPanel->setScanning(true);
-    if (library->getVisibility() == Visibility::VISIBLE)
-        return;
     if (empty->getVisibility() == Visibility::VISIBLE) {
-        Application::giveFocus(this);
+        if (Application::getCurrentFocus() == empty)
+            Application::giveFocus(this);
         empty->setVisibility(Visibility::GONE);
     }
-    loading->setVisibility(Visibility::VISIBLE);
 }
 
 void ConsoleShelfView::openLibrary() {
@@ -389,6 +409,13 @@ void ConsoleShelfView::openLibrary() {
         auto scan = std::make_shared<Scan>();
         const bool usable = emu::loadLibraryIndex(where, DownloadService::instance().coverVersion(), scan->games);
         const int64_t indexDone = liblog::nowUs();
+        // Covers that finished while the list was closed are on the card already.
+        const size_t coversFound =
+            usable ? emu::markCoversOnCard(scan->games,
+                                           [&where](const Game& game) {
+                                               return fileExists(emu::coverPath(where, game.rom.title));
+                                           })
+                   : 0;
         if (usable) {
             scan->items.reserve(scan->games.size());
             for (const Game& game : scan->games)
@@ -401,12 +428,14 @@ void ConsoleShelfView::openLibrary() {
                      (dbDone - began) / 1000, (indexDone - dbDone) / 1000,
                      (liblog::nowUs() - indexDone) / 1000, usable);
         liblog::flushSoon();
-        brls::sync([this, token, scan, gameDb, usable] {
+        if (coversFound > 0)
+            liblog::note("index: {} covers found on the card", coversFound);
+        brls::sync([this, token, scan, gameDb, usable, coversFound] {
             if (!*token)
                 return;
             scanning = false;
             if (!usable) {
-                rescan(false);
+                rescan(emu::RescanFrom::Refresh);
                 return;
             }
             if (!db) {
@@ -414,9 +443,18 @@ void ConsoleShelfView::openLibrary() {
                 createDataQueue();
             }
             showGames(*scan);
+            if (coversFound > 0) {
+                indexDirty = true;
+                saveIndex();
+            }
             checkFolder();
         });
     });
+}
+
+void ConsoleShelfView::lookAgain() {
+    if (!scanning && db)
+        checkFolder();
 }
 
 void ConsoleShelfView::checkFolder() {
@@ -526,9 +564,10 @@ void ConsoleShelfView::saveIndex(bool wait) {
     });
 }
 
-void ConsoleShelfView::rescan(bool clearMisses) {
-    // The user's rescan asks for the covers again, even ones cancelled in Downloads.
-    if (clearMisses)
+void ConsoleShelfView::rescan(emu::RescanFrom from) {
+    const bool clearMisses = emu::clearsCoverMisses(from);
+    // A rescan picked on screen asks for the covers again, even ones cancelled in Downloads.
+    if (emu::releasesCoverHolds(from))
         DownloadService::instance().releaseCovers(consoleRef.slug);
     if (scanning)
         return;
@@ -634,7 +673,11 @@ void ConsoleShelfView::createDataQueue() {
         dataFinished(index, outcome);
     };
     dataQueue->onStopped = [this](emu::DataStop stop) { dataStopped(stop); };
-    dataQueue->onAdvanced = [this] { applyProgress(); };
+    dataQueue->onAdvanced = [this] {
+        applyProgress();
+        if (!dataQueue->running())
+            saveIndex();
+    };
 }
 
 void ConsoleShelfView::showGames(Scan& scan) {
@@ -643,7 +686,6 @@ void ConsoleShelfView::showGames(Scan& scan) {
     visibleCovers.clear();
     // Its index is in the old numbering.
     shownIndex.reset();
-    loading->setVisibility(Visibility::GONE);
     listPanel->setScanning(false);
     if (announceScan) {
         announceScan = false;
@@ -657,7 +699,7 @@ void ConsoleShelfView::showGames(Scan& scan) {
     listPanel->setBatchStopped(std::nullopt);
 
     View* focus = Application::getCurrentFocus();
-    const bool focusHere = !focus || isInside(focus, this);
+    const bool focusHere = focus && isInside(focus, this);
 
     games = std::move(scan.games);
     const bool none = games.empty();
@@ -669,11 +711,11 @@ void ConsoleShelfView::showGames(Scan& scan) {
     batchActive = dataQueue->running();
 
     // The panel reports its first result as current while it fills, then
-    // focusGame picks the game to restore: the details wait for that one.
+    // selectGame picks the game to restore: the details wait for that one.
     rebuilding = true;
     listPanel->setItems(std::move(scan.items), std::move(scan.order));
 
-    library->setVisibility(none ? Visibility::GONE : Visibility::VISIBLE);
+    listPanel->setVisibility(none ? Visibility::GONE : Visibility::VISIBLE);
     empty->setVisibility(none ? Visibility::VISIBLE : Visibility::GONE);
     setActionAvailable(BUTTON_LT, !none);
     if (none) {
@@ -689,13 +731,14 @@ void ConsoleShelfView::showGames(Scan& scan) {
     for (size_t i = 0; i < games.size(); i++)
         if (games[i].rom.fileName == restoreRom)
             index = i;
+    listPanel->selectGame(index);
     if (focusHere)
-        listPanel->focusGame(index);
+        Application::giveFocus(listPanel);
     rebuilding = false;
     if (current)
         showDetails();
     else
-        detailsPanel->setVisibility(Visibility::INVISIBLE);
+        details->clear();
     applyProgress();
 
     // A launch waiting for the downloads to stop asks again if it gives up.
@@ -707,89 +750,40 @@ const emu::GameInfo* ConsoleShelfView::infoFor(const Game& game) const {
     return infoIn(db.get(), game);
 }
 
+void ConsoleShelfView::setNotice(const std::string& text) { listPanel->notice = text; }
+
 emu::LibraryItem ConsoleShelfView::itemFor(const Game& game) const {
     return makeItem(db.get(), game);
 }
 
-GameDetails ConsoleShelfView::detailsFor(size_t index) const {
+RoomInfo ConsoleShelfView::infoToShow(size_t index) const {
     const Game& game = games[index];
-    GameDetails details;
-    details.name = itemFor(game).name;
-    details.fileName = game.rom.fileName;
-    details.hasData = game.hasData;
-    // Before the download nothing says the game is unknown.
-    details.identified = !game.hasData || game.meta.identified;
-    if (const emu::GameInfo* info = infoFor(game))
-        details.facts = *info;
-    if (game.hasData) {
-        emu::GameInfo& facts = details.facts;
-        const emu::GameMeta& meta = game.meta;
-        if (facts.genre.empty())
-            facts.genre = meta.genre;
-        if (facts.developer.empty())
-            facts.developer = meta.developer;
-        if (facts.publisher.empty())
-            facts.publisher = meta.publisher;
-        if (facts.players <= 0)
-            facts.players = meta.players;
-        if (facts.year <= 0)
-            facts.year = meta.year;
-    }
-    if (game.hasData && game.meta.identified)
-        details.regions = emu::noIntroRegions(game.meta.canonical);
-    details.snapPath = game.snapPath;
-    details.titlePath = game.titlePath;
-    details.snap = game.meta.snap;
-    details.title = game.meta.title;
-    details.synopsis = game.meta.synopsisText;
-    return details;
+    RoomInfo out = roomInfo(paths, game, db.get());
+    const bool downloading = dataQueue && dataQueue->current() == index;
+    if (downloading && dataStep)
+        out.note = stepText(*dataStep) + "  " +
+                   std::to_string((int)std::lround(emu::stepProgress(*dataStep) * 100)) + "%";
+    else if (dataQueue && dataQueue->queued(index))
+        out.note = "library/details/queued"_i18n;
+    else if (failure && failure->index == index)
+        out.note = brls::getStr("library/details/failed", libraryStopText(failure->stop));
+    else if (game.hasData)
+        out.note = brls::getStr(emu::ssConfigured(emu::appSsConfig()) ? "library/details/sources"
+                                                                      : "library/details/sources_free");
+    return out;
 }
 
-void ConsoleShelfView::bindRow(GameRowCell& cell, size_t index) {
+std::string ConsoleShelfView::subtitleOf(size_t index) const {
     if (index >= games.size())
-        return;
+        return "";
     const Game& game = games[index];
-    // Played once the press is handled: launching closes the app.
-    const uint64_t forGeneration = generation;
-    cell.onPlay = [this, index, forGeneration] {
-        if (current != index)
-            return;
-        if (Application::getInputType() == InputType::TOUCH &&
-            getCPUTimeUsec() - currentAt < kTapPlayUsec)
-            return;
-        std::shared_ptr<bool> token = alive;
-        brls::sync([this, token, index, forGeneration] {
-            if (*token && forGeneration == generation)
-                play(index);
-        });
-    };
-
-    if (game.hasCover)
-        cell.setCover(emu::coverPath(paths, game.rom.title));
-    else
-        cell.clearCover();
-
-    const std::optional<size_t> downloading =
-        dataQueue ? dataQueue->current() : std::nullopt;
-    const bool stepping = downloading == index && dataStep.has_value();
-    std::optional<int> percent;
-    if (stepping)
-        percent = (int)std::lround(emu::stepProgress(*dataStep) * 100);
-    // Waiting, or picked by the queue but not at its first step yet.
-    cell.setDataState(game.hasData, percent,
-                      dataQueue && dataQueue->queued(index) && !stepping);
-
+    if (!game.hasData)
+        return "emu/no_data"_i18n;
     const emu::LibraryItem item = itemFor(game);
-    std::string sub;
-    if (!game.hasData) {
-        sub = "emu/no_data"_i18n;
-    } else {
-        if (item.year > 0)
-            sub = std::to_string(item.year);
-        if (!item.genre.empty())
-            sub += (sub.empty() ? "" : " · ") + item.genre;
-    }
-    cell.setGame(item.name, sub, item.year > 0 ? std::to_string(item.year) : "");
+    std::string sub = consoleRef.name;
+    if (item.year > 0)
+        sub += ", " + std::to_string(item.year);
+    return Settings::instance().is_local_favorite(consoleRef.slug, game.rom.fileName) ? "★  " + sub : sub;
 }
 
 void ConsoleShelfView::onCurrent(std::optional<size_t> index) {
@@ -805,7 +799,7 @@ void ConsoleShelfView::onCurrent(std::optional<size_t> index) {
     } else if (!current) {
         // Nothing matches the search: no game to show.
         shownIndex.reset();
-        detailsPanel->setVisibility(Visibility::INVISIBLE);
+        details->clear();
     } else if (!burst || !shownIndex) {
         showDetails();
     } else {
@@ -815,68 +809,21 @@ void ConsoleShelfView::onCurrent(std::optional<size_t> index) {
                 showDetails();
         });
     }
-    // The rows draw the current game themselves; only the details and the
-    // hints depend on it here.
-    holdAmbient();
     applyActions();
     scheduleCoverPriorities();
-    keepFocus();
 }
 
 void ConsoleShelfView::showDetails() {
     // Back on the game already shown (A, B, A quickly): nothing changed.
     if (!current || shownIndex == current)
         return;
-    // setVisibility runs willAppear even when nothing changes.
-    if (detailsPanel->getVisibility() != Visibility::VISIBLE)
-        detailsPanel->setVisibility(Visibility::VISIBLE);
-    detailsPanel->show(detailsFor(*current), true);
+    details->show(infoToShow(*current), true);
     shownIndex = current;
-    applyDetailsProgress();
 }
 
-void ConsoleShelfView::applyDetailsProgress() {
-    if (!current || shownIndex != current)
-        return;
-    const size_t i = *current;
-    const bool downloading = dataQueue && dataQueue->current() == i;
-    const std::optional<emu::DataStep> step =
-        downloading ? dataStep : std::optional<emu::DataStep>();
-    detailsPanel->setFailed(failure && failure->index == i
-                                ? std::optional<emu::DataStop>(failure->stop)
-                                : std::nullopt);
-    // Waiting, or picked by the queue but not at its first step yet.
-    detailsPanel->setProgress(step, dataQueue && dataQueue->queued(i) && !step);
-}
-
-void ConsoleShelfView::holdAmbient() {
-    ambient.clear(kAmbientOutMs);
-    ambientHeld = true;
-    const unsigned ticket = ++ambientTicket;
-    std::shared_ptr<bool> token = alive;
-    brls::delay(kAmbientSettleMs, [this, token, ticket] {
-        if (!*token || ticket != ambientTicket)
-            return;
-        ambientHeld = false;
-        applyAmbient();
-    });
-}
-
-// The gameplay capture when there is one, else the cover.
-void ConsoleShelfView::applyAmbient() {
-    if (ambientHeld)
-        return;
-    if (!current) {
-        ambient.clear();
-        return;
-    }
-    const Game& game = games[*current];
-    if (!game.snapPath.empty())
-        ambient.select(game.snapPath);
-    else if (game.hasCover)
-        ambient.select(emu::coverPath(paths, game.rom.title));
-    else
-        ambient.clear();
+void ConsoleShelfView::refreshDetails() {
+    if (current && shownIndex == current)
+        details->show(infoToShow(*current), false);
 }
 
 void ConsoleShelfView::openMore() {
@@ -888,23 +835,29 @@ void ConsoleShelfView::openMore() {
                              if (current)
                                  download(*current);
                          }});
+        items.push_back({"forwarder/make"_i18n,
+                         [this, rom = games[*current].rom] { makeShortcut(shortcutTo(consoleRef, rom)); }});
     }
-    items.push_back({"library/list/hint_search"_i18n, [this] { listPanel->openSearch(); }});
-    items.push_back({"library/list/hint_sort"_i18n, [this] { listPanel->openSort(); }});
-    items.push_back({"library/list/hint_mode"_i18n, [this] { listPanel->toggleMode(); }});
+    if (!games.empty()) {
+        items.push_back({"library/list/hint_search"_i18n, [this] { listPanel->openSearch(); }});
+        items.push_back({"library/list/hint_sort"_i18n, [this] { listPanel->openSort(); }});
+        items.push_back({"library/list/hint_mode"_i18n, [this] { listPanel->toggleMode(); }});
+    }
     if (listPanel->batchActionAvailable())
         items.push_back({listPanel->batchActionLabel(),
                          [this] { listPanel->downloadAllOrCancel(); }});
     items.push_back({"emu/rescan"_i18n, [this] {
                          announceScan = true;
-                         rescan(true);
+                         rescan(emu::RescanFrom::Menu);
                      }});
+    if (moreItems)
+        for (OptionsSheet::Item& item : moreItems())
+            items.push_back(std::move(item));
     OptionsSheet::open("emu/more_options"_i18n, std::move(items));
 }
 
 void ConsoleShelfView::applyActions() {
     const bool any = current.has_value();
-    setActionAvailable(BUTTON_X, !games.empty());
     setActionAvailable(BUTTON_Y, any);
     if (any) {
         const Game& game = games[*current];
@@ -917,27 +870,21 @@ void ConsoleShelfView::applyActions() {
 }
 
 void ConsoleShelfView::applyProgress() {
-    listPanel->refreshRows();
-    applyDetailsProgress();
+    refreshDetails();
     applyBatchProgress();
-    keepFocus();
 }
 
-// A step of the game downloading: only its row, the details and the batch
-// line change.
+// A step of the game downloading: only its details and the batch line change.
 void ConsoleShelfView::applyStep(size_t index) {
-    listPanel->refreshRow(index);
-    applyDetailsProgress();
+    if (current == index)
+        refreshDetails();
     applyBatchProgress();
-    keepFocus();
 }
 
 void ConsoleShelfView::applyBatchProgress() {
-    const std::optional<size_t> downloading =
-        dataQueue ? dataQueue->current() : std::nullopt;
     size_t missing = 0;
     for (const Game& game : games)
-        if (!game.hasData)
+        if (needsData(game))
             missing++;
 
     const bool running = dataQueue && dataQueue->running();
@@ -949,22 +896,7 @@ void ConsoleShelfView::applyBatchProgress() {
         const float step = dataStep ? emu::stepProgress(*dataStep) : 0.0f;
         percent = (int)std::lround((done + step) * 100 / total);
     }
-    std::string name;
-    if (downloading && *downloading < games.size())
-        name = itemFor(games[*downloading]).name;
-    listPanel->setBatch(running, done, total, percent, name, missing);
-}
-
-void ConsoleShelfView::keepFocus() {
-    View* focus = Application::getCurrentFocus();
-    if (!current || !focus || !isInside(focus, detailsPanel))
-        return;
-    for (View* v = focus; v && v != detailsPanel; v = v->getParent()) {
-        if (v->getVisibility() != Visibility::VISIBLE) {
-            listPanel->focusGame(*current);
-            return;
-        }
-    }
+    listPanel->setBatch(running, done, total, percent, missing);
 }
 
 void ConsoleShelfView::download(size_t index) {
@@ -984,10 +916,10 @@ void ConsoleShelfView::downloadAll() {
     listPanel->setBatchStopped(std::nullopt);
     batchActive = true;
     // The picked game first, then the others.
-    if (current && !games[*current].hasData)
+    if (current && needsData(games[*current]))
         dataQueue->enqueue(*current, games[*current].rom, emu::DlPriority::Batch);
     for (size_t i = 0; i < games.size(); i++)
-        if (!games[i].hasData)
+        if (needsData(games[i]))
             dataQueue->enqueue(i, games[i].rom, emu::DlPriority::Batch);
     if (!dataQueue->running())
         batchActive = false;
@@ -1007,7 +939,7 @@ void ConsoleShelfView::retryStopped() {
     if (again.batch) {
         batchActive = true;
         for (size_t i = 0; i < games.size(); i++)
-            if (!games[i].hasData)
+            if (needsData(games[i]))
                 dataQueue->enqueue(i, games[i].rom, emu::DlPriority::Batch);
     }
     if (!dataQueue->running())
@@ -1063,8 +995,7 @@ void ConsoleShelfView::dataRead(size_t index, const Game& read) {
     listPanel->setItem(index, itemFor(game));
     // A details change still waiting will read the new data itself.
     if (current == index && shownIndex == index) {
-        detailsPanel->show(detailsFor(index), false);
-        applyAmbient();
+        refreshDetails();
         applyActions();
     }
     if (read.hasCover)
@@ -1094,7 +1025,16 @@ void ConsoleShelfView::play(size_t index) {
     // hands over.
     auto stopped = std::make_shared<bool>(false);
     transfers::suspend([stopped] { *stopped = true; });
-    waitForCovers({index, games[index].rom, generation, stopped}, 0);
+    std::shared_ptr<bool> token = alive;
+    const LaunchTarget target{index, games[index].rom, generation, stopped};
+    LaunchIntro::cover([this, token, target] {
+        if (*token) {
+            waitForCovers(target, 0);
+        } else {
+            LaunchIntro::uncover();
+            transfers::resumeAll();
+        }
+    });
 }
 
 void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
@@ -1109,6 +1049,7 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
             std::shared_ptr<bool> token = alive;
             loader->close([this, token, target] {
                 if (!*token) {
+                    LaunchIntro::uncover();
                     transfers::resumeAll();
                     return;
                 }
@@ -1133,10 +1074,12 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
     }
     std::shared_ptr<bool> token = alive;
     brls::delay(kStopPollMs, [this, token, target, attempt] {
-        if (*token)
+        if (*token) {
             waitForCovers(target, attempt + 1);
-        else
+        } else {
+            LaunchIntro::uncover();
             transfers::resumeAll();
+        }
     });
 }
 
@@ -1151,10 +1094,11 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
         return; // quitting: the saved queue resumes on the next start
     transfers::resumeAll();
     launching = false;
+    LaunchIntro::uncover();
 
     // The game may have been deleted since the shelf was filled.
     if (!fileExists(target.rom.path))
-        rescan(false);
+        rescan(emu::RescanFrom::Refresh);
     else
         fetchCovers(target.index);
 }
@@ -1162,6 +1106,7 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
 void ConsoleShelfView::endLaunch(bool notify) {
     transfers::resumeAll();
     launching = false;
+    LaunchIntro::uncover();
     Dialog* loader = stopLoader;
     stopLoader = nullptr;
     std::shared_ptr<bool> token = alive;
@@ -1308,9 +1253,8 @@ void ConsoleShelfView::coverArrived(size_t index) {
         return;
     games[index].hasCover = true;
     indexDirty = true;
-    listPanel->refreshRow(index);
     if (current == index)
-        applyAmbient();
+        refreshDetails();
 }
 
 void ConsoleShelfView::coverMissedOn(size_t index) {
@@ -1322,8 +1266,19 @@ void ConsoleShelfView::coverMissedOn(size_t index) {
 
 void ConsoleShelfView::draw(NVGcontext* vg, float x, float y, float width,
                             float height, Style style, FrameContext* ctx) {
-    // Without a BackdropFrame the glow stays inside the content area.
-    ambient.drawFallback(vg, x, y, width, height);
+    const NVGcolor ink = a(look::colorsOf(look::current()).ink);
+    const auto lines = [&](const std::string& title, const std::string& body) {
+        look::text(vg, title, x + 64, y + 330, 64, look::titleFont(), ink);
+        const std::vector<std::string> wrapped = look::wrapped(vg, body, 24, look::textFont(), 560, 5);
+        for (size_t i = 0; i < wrapped.size(); i++)
+            look::text(vg, wrapped[i], x + 66, y + 372 + i * 32, 24, look::textFont(), ink);
+    };
+    if (empty->getVisibility() == Visibility::VISIBLE)
+        lines("emu/empty_title"_i18n,
+              brls::getStr("emu/empty_body", joinExtensions(consoleRef.extensions)) + "\n" + paths.roms +
+                  "/\n" + "emu/empty_covers"_i18n);
+    else if (games.empty())
+        lines("emu/scanning"_i18n, "");
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 

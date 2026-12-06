@@ -28,6 +28,24 @@ extern "C" {
 
 #define DECODER_BUFFER_SIZE (1024 * 1024)
 
+#if defined(PLATFORM_SWITCH)
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NVTEGRA;
+#elif defined(USE_D3D11_RENDERER)
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_D3D11VA;
+#else
+static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NONE;
+#endif
+
+// Read before setup(), so it decides from the settings, not from whether the
+// hardware decoder actually opened.
+static bool hwDecodeRequested() {
+    return Settings::instance().use_hw_decoding() && PLATFORM_HW_TYPE != AV_HWDEVICE_TYPE_NONE;
+}
+
+// Slices only help software decoding, one per thread. A hardware decoder gets
+// the whole frame in one submission, so extra slices just cost bits.
+static int slicesAsked() { return hwDecodeRequested() ? 1 : 4; }
+
 FFmpegVideoDecoder::FFmpegVideoDecoder() = default;
 
 FFmpegVideoDecoder::~FFmpegVideoDecoder() = default;
@@ -108,8 +126,9 @@ int FFmpegVideoDecoder::configure_decoder_context(bool enable_hw_decode,
 int FFmpegVideoDecoder::open_decoder() {
     auto log_decoder_attempt = [&]() {
         brls::Logger::info(
-            "FFmpeg: Decoder threading mode: hw={} threads={} low_delay={} thread_type={} slice_support={} decoder={}",
+            "FFmpeg: Decoder threading mode: hw={} slices_asked={} threads={} low_delay={} thread_type={} slice_support={} decoder={}",
             m_hw_decode_active ? "on" : "off",
+            slicesAsked(),
             m_decoder_context->thread_count,
             m_use_low_delay ? "on" : "off",
             m_use_decoder_threads ? "slice" : "single",
@@ -209,6 +228,13 @@ int FFmpegVideoDecoder::finalize_decoder_setup() {
 int FFmpegVideoDecoder::setup(int video_format, int width, int height,
                               int redraw_rate, void* context, int dr_flags) {
     m_stream_fps = redraw_rate;
+    // A reconnect numbers its frames from the start again: counting from the old
+    // last frame would report billions of lost ones.
+    m_last_frame = 0;
+    m_video_decode_stats_progress = {};
+    m_video_decode_stats_cache = {};
+    m_session_start = 0;
+    m_decoder_clock = DecoderClock(redraw_rate, Settings::instance().decoder_clock_max());
 #if defined(_WIN32) && defined(USE_D3D11_RENDERER)
     ffmpeg::decoder::resetD3D11State(m_d3d11);
 #endif
@@ -282,15 +308,13 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
 
     int err = 0;
 
-    AVHWDeviceType hwType = AV_HWDEVICE_TYPE_NONE;
-#if defined(PLATFORM_SWITCH)
-    hwType = AV_HWDEVICE_TYPE_NVTEGRA;
-#elif defined(USE_D3D11_RENDERER)
+    const AVHWDeviceType hwType = PLATFORM_HW_TYPE;
+#if defined(USE_D3D11_RENDERER) && !defined(PLATFORM_SWITCH)
     ffmpeg::decoder::prepareD3D11Setup(m_d3d11, video_format);
-    hwType = AV_HWDEVICE_TYPE_D3D11VA;
 #endif
 
-    if (Settings::instance().use_hw_decoding() && hwType != AV_HWDEVICE_TYPE_NONE) {
+    const bool hw_requested = hwDecodeRequested();
+    if (hw_requested) {
 #if defined(USE_D3D11_RENDERER)
         if (hwType == AV_HWDEVICE_TYPE_D3D11VA) {
             err = ffmpeg::decoder::initializeD3D11HardwareDevice(m_d3d11, hw_device_ctx);
@@ -321,8 +345,14 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
 
     m_supports_slice_threading =
         (video_format & (VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265)) != 0;
+    // capabilities() asked the host for 1 slice when hardware decoding was
+    // configured, so a software fallback has nothing to split across threads.
     m_use_decoder_threads =
-        !m_hw_decode_active && m_decoder_threads_setting > 1 && m_supports_slice_threading;
+        !hw_requested && m_decoder_threads_setting > 1 && m_supports_slice_threading;
+    if (hw_requested && !m_hw_decode_active) {
+        brls::Logger::warning(
+            "FFmpeg: Hardware decoder unavailable, decoding in software with 1 slice per frame and 1 thread");
+    }
     m_use_low_delay =
         (m_perf_level & LOW_LATENCY_DECODE) && !m_use_decoder_threads;
 
@@ -427,6 +457,9 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
             m_video_decode_stats_progress.measurement_start_timestamp = LiGetMillis();
         }
 
+        if (m_session_start == 0)
+            m_session_start = LiGetMillis();
+
         if (!m_last_frame) {
             m_last_frame = decode_unit->frameNumber;
         } else {
@@ -443,6 +476,12 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
         m_video_decode_stats_progress.current_received_frames++;
         m_video_decode_stats_progress.total_frames++;
+        if (const uint16_t host = decode_unit->frameHostProcessingLatency) {
+            m_video_decode_stats_progress.current_host_latency_sum += host;
+            m_video_decode_stats_progress.current_host_latency_frames++;
+            m_video_decode_stats_progress.current_host_latency_peak =
+                std::max<uint32_t>(m_video_decode_stats_progress.current_host_latency_peak, host);
+        }
         m_video_decode_stats_progress.current_received_bytes +=
             static_cast<uint64_t>(decode_unit->fullLength);
 
@@ -477,6 +516,9 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
             const uint64_t decodeTime = LiGetMicroseconds() - before_decode;
             m_video_decode_stats_progress.current_decode_time += decodeTime;
+#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
+            ffmpeg::decoder::adjustDeko3DDecoderClock(m_decoder_context, m_decoder_clock, decodeTime);
+#endif
 
             // Also count the frame-to-frame delay if the decoder is delaying
             // frames until a subsequent frame is submitted.
@@ -494,8 +536,11 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_stats_window_start = statsNow;
             }
             if (statsNow - m_stats_window_start >= 500) {
+                // Rates over the whole window, from the frame that closed the
+                // last one: from this window's first frame, N frames would be
+                // divided by N - 1 intervals (61.4 fps for a 60 fps stream).
+                const uint64_t windowMs = std::max<uint64_t>(statsNow - m_stats_window_start, 1);
                 m_stats_window_start = statsNow;
-                // brls::Logger::debug("FPS: {}", frames / 5.0f);
 
                 m_video_decode_stats_cache = m_video_decode_stats_progress;
                 m_video_decode_stats_progress = {};
@@ -506,29 +551,33 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                 m_video_decode_stats_progress.total_reassembly_time = m_video_decode_stats_cache.total_reassembly_time + m_video_decode_stats_cache.current_reassembly_time;
                 m_video_decode_stats_progress.total_decode_time = m_video_decode_stats_cache.total_decode_time + m_video_decode_stats_cache.current_decode_time;
                 m_video_decode_stats_progress.total_decoder_delay_time = m_video_decode_stats_cache.total_decoder_delay_time + m_video_decode_stats_cache.current_decoder_delay_time;
+                m_video_decode_stats_progress.total_host_latency_sum = m_video_decode_stats_cache.total_host_latency_sum + m_video_decode_stats_cache.current_host_latency_sum;
+                m_video_decode_stats_progress.total_host_latency_frames = m_video_decode_stats_cache.total_host_latency_frames + m_video_decode_stats_cache.current_host_latency_frames;
 
                 m_video_decode_stats_progress.network_dropped_frames = m_video_decode_stats_cache.network_dropped_frames;
+                m_video_decode_stats_cache.session_received_bytes += m_video_decode_stats_cache.current_received_bytes;
+                m_video_decode_stats_progress.session_received_bytes = m_video_decode_stats_cache.session_received_bytes;
 
-                uint64_t now = LiGetMillis();
+                const float seconds = (float)windowMs / 1000;
                 m_video_decode_stats_cache.current_host_fps =
-                    (float)m_video_decode_stats_cache.total_frames /
-                    ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.total_frames / seconds;
                 m_video_decode_stats_cache.current_received_fps =
-                        (float)m_video_decode_stats_cache.current_received_frames /
-                        ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.current_received_frames / seconds;
                 m_video_decode_stats_cache.current_decoded_fps =
-                        (float)m_video_decode_stats_cache.current_decoded_frames /
-                        ((float)(now - m_video_decode_stats_cache.measurement_start_timestamp) /
-                    1000);
+                    (float)m_video_decode_stats_cache.current_decoded_frames / seconds;
 
-                const uint64_t windowMs = std::max<uint64_t>(
-                    now - m_video_decode_stats_cache.measurement_start_timestamp, 1);
                 // bytes * 8 / ms = kbit/s
                 m_video_decode_stats_cache.current_bitrate_kbps =
                     (float)m_video_decode_stats_cache.current_received_bytes * 8.0f /
                     (float)windowMs;
+                m_video_decode_stats_cache.session_ms = statsNow - m_session_start;
+                m_video_decode_stats_cache.session_decoder_mhz = m_decoder_clock.averageMhz();
+                m_video_decode_stats_cache.session_decoder_top_percent = m_decoder_clock.topPercent();
+                m_video_decode_stats_cache.session_peak_bitrate_kbps =
+                    std::max(m_video_decode_stats_cache.session_peak_bitrate_kbps,
+                             m_video_decode_stats_cache.current_bitrate_kbps);
+                m_video_decode_stats_progress.session_peak_bitrate_kbps =
+                    m_video_decode_stats_cache.session_peak_bitrate_kbps;
                 m_video_decode_stats_cache.current_loss_percent =
                     m_video_decode_stats_cache.total_frames > 0
                         ? 100.0f * (float)m_video_decode_stats_cache.current_dropped_frames /
@@ -541,6 +590,17 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
                                                                    (float) m_video_decode_stats_cache.current_decoded_frames;
                 m_video_decode_stats_cache.current_decoder_delay = (float) m_video_decode_stats_cache.current_decoder_delay_time /
                                                                    (float) m_video_decode_stats_cache.current_decoded_frames;
+
+                const auto& c = m_video_decode_stats_cache;
+                m_video_decode_stats_cache.current_host_latency =
+                    c.current_host_latency_frames ? (float)c.current_host_latency_sum / 10.0f / (float)c.current_host_latency_frames : 0.0f;
+                m_video_decode_stats_cache.current_host_latency_max = (float)c.current_host_latency_peak / 10.0f;
+                const uint64_t hostSum = c.total_host_latency_sum + c.current_host_latency_sum;
+                const uint32_t hostFrames = c.total_host_latency_frames + c.current_host_latency_frames;
+                m_video_decode_stats_cache.session_host_latency = hostFrames ? (float)hostSum / 10.0f / (float)hostFrames : 0.0f;
+                m_video_decode_stats_cache.session_host_latency_max =
+                    std::max(c.session_host_latency_max, c.current_host_latency_max);
+                m_video_decode_stats_progress.session_host_latency_max = c.session_host_latency_max;
 
                 m_video_decode_stats_cache.session_receive_time = (float) m_video_decode_stats_cache.total_reassembly_time /
                                                                   (float) m_video_decode_stats_cache.total_received_frames;
@@ -580,10 +640,14 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 }
 
 int FFmpegVideoDecoder::capabilities() const {
+    const int slices = CAPABILITY_SLICES_PER_FRAME(slicesAsked());
 #if defined(__SWITCH__)
-    return CAPABILITY_SLICES_PER_FRAME(4);
+    // With reference frame invalidation the host recovers from a lost frame with
+    // a normal frame based on an older one, not with a keyframe. HEVC only: the
+    // H.264 path of the nvtegra decoder does not handle the missing references.
+    return slices | CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
 #else
-    return CAPABILITY_SLICES_PER_FRAME(4) | CAPABILITY_DIRECT_SUBMIT;
+    return slices | CAPABILITY_DIRECT_SUBMIT;
 #endif
 }
 

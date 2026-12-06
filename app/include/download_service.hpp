@@ -9,12 +9,15 @@
 
 #pragma once
 
+#include "HttpDownload.hpp"
+#include "Ports.hpp"
 #include "emu/Console.hpp"
 #include "emu/DownloadQueue.hpp"
 #include "emu/GameDataJob.hpp"
 #include "emu/RomScan.hpp"
 #include "emu/RunnerInstaller.hpp"
 #include "emu/ScreenScraper.hpp"
+#include "emu/ThumbSource.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -130,6 +133,9 @@ class DownloadService {
     void requestStop(StopReason reason);
     // True when it wrote. Unlocks while writing.
     bool saveQueue(std::unique_lock<std::mutex>& lock, bool force);
+    // The worker writes the queue at its next turn, not kSaveEvery later; a
+    // download under way reaches it at its next progress report. Caller holds mutex_.
+    void saveNow();
     void post(std::vector<DlEvent> events);
     void post(DlEvent event);
     // After a group operation changed `ids` to `state`. Lock held.
@@ -142,6 +148,7 @@ class DownloadService {
     emu::DlResult runGameData(const emu::DlTask& task, DlContext& context);
     emu::DlResult runCover(const emu::DlTask& task, DlContext& context);
     emu::DlResult runRunner(const emu::DlTask& task, DlContext& context);
+    emu::DlResult runPort(const emu::DlTask& task, DlContext& context);
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
@@ -156,6 +163,8 @@ class DownloadService {
     emu::SsConfig ss_;
     std::string sgdbKey_;
     bool sgdbRejected_ = false;
+    emu::ThumbSources thumbSources_;  // worker thread only
+    HttpConnection connection_;       // worker thread only
     // <launch path>.new.part, read on the UI thread at start; empty when the
     // app cannot update itself.
     std::string updatePart_;
@@ -185,5 +194,8 @@ DlTask coverTask(const Console& console, const std::string& title, const std::st
 std::string runnerId(const std::string& slug);
 // Installs `manifest`'s runner; not saved with the queue.
 DlTask runnerTask(const Console& console, const Manifest& manifest);
+
+std::string portId(const std::string& id);
+DlTask portTask(const ports::Package& package);
 
 }  // namespace emu

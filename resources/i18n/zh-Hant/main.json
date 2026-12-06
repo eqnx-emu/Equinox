@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch是Nintendo Switch平台的一個基於Moonlight-Common-C的第三方遊戲串流用戶端",
         "link_github": "GitHub頁面",
-        "links": "連結",
         "thanks": "特別感謝",
         "thanks_1": " Rock88和他的Moonlight-NX，很多程式碼在這個應用程式中被重用",
         "thanks_2": " Natinusala，創造了Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman，幫助解決了LibNX的問題",
         "thanks_5": " 參與應用程式開發的每個人",
         "thanks_6": " 你，感謝使用我的自製軟體！",
-        "title": "關於",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "連接",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "重新載入",
         "run_current": "啟動目前應用程式",
-        "running": "啟動中",
         "star": "收藏",
         "terminate": "終止",
-        "terminate_current_app": "終止目前應用程式",
         "terminate_postfix": "\n\n所有未儲存的進度都有可能遺失",
         "terminate_prefix": "終止 ",
         "unstar": "取消收藏",
@@ -56,7 +50,6 @@
         "no_ip": "無法獲取IP位址"
     },
     "error": {
-        "applet_not_supported": "Applet Mode is unsupported\n\nPlease, launch this app using Title Redirection (By default it's hold  and start any game)",
         "dialog_header": "錯誤",
         "host_not_found": "沒有找到主機……",
         "ip_not_obtained": "無法獲取IP位址……",
@@ -87,10 +80,10 @@
         "remove_message": "確定想要移除目前主機嗎？",
         "status": "狀態",
         "unable": "不可用",
-        "wake_up": "喚醒",
         "wake_up_error": "無法喚醒主機",
         "wake_up_message": "發送喚醒請求",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "此電腦的畫質"
     },
     "mapping_layout_editor": {
         "remove": "移除佈局",
@@ -110,7 +103,29 @@
         "title": "滑鼠輸入模式"
     },
     "settings": {
-        "audio_backend": "音頻驅動",
+        "away": {
+            "section": "網路",
+            "title": "在外遊玩",
+            "info": "透過本機自行加入的 Tailscale，從任何地方連線到你的電腦。請使用與電腦相同的 Tailscale 帳戶登入。在家時，Equinox 仍會先嘗試電腦的本機位址。",
+            "account": "Tailscale 帳戶",
+            "starting": "正在連線…",
+            "stopping": "正在中斷連線…",
+            "busy": "Tailscale 仍在連線或中斷連線，請稍後再試。",
+            "sign_in": "登入",
+            "sign_in_info": "用手機掃描 QR 碼，或在其他裝置上開啟此連結，登入你的 Tailscale 帳戶：\n{}",
+            "connected": "已連線",
+            "direct": "直連",
+            "relay": "經中繼",
+            "path": "到 {} 的路徑：{}。",
+            "no_path": "Equinox 透過 Tailscale 連線到電腦後會顯示路徑。",
+            "address": "本機在 Tailscale 上的位址：{}",
+            "failed": "未執行",
+            "failed_info": "Tailscale 無法啟動。詳情見 SD 卡上的 equinox/tailscale/test.log。",
+            "sysmodule": "本機正在執行 tailscale-nx 系統模組：Equinox 會使用它，不再啟動自己的 Tailscale。",
+            "sign_out": "登出",
+            "sign_out_info": "從 SD 卡刪除本機的 Tailscale 金鑰。若要再次在外遊玩，請重新登入。本機仍會列在 Tailscale 管理主控台中，請在那裡移除。",
+            "sign_out_confirm": "要在本機登出 Tailscale 嗎？金鑰將從 SD 卡刪除。"
+        },
         "av1": "AV1 (實驗性)",
         "buttons": {
             "home": "Home",
@@ -123,17 +138,19 @@
             "title": "Dead zones"
         },
         "debug": "除錯",
-        "debugging_view": "顯示除錯畫面",
-        "decoder_threads": "解碼器執行緒",
+        "debug_mode": "偵錯模式",
+        "debug_mark": "標記此刻",
+        "debug_marked": "已在偵錯記錄中標記",
+        "info": {
+            "debug_mode": "每秒記錄一次串流與主機的狀態（影格率、延遲、網路、處理器、記憶體、電池），方便玩完後找出問題。\n\n串流時資料會傳送到電腦上的 Solstice，可在它的 Debug 頁面查看。沒有串流，或電腦執行的不是 Solstice 時，資料會留在 SD 卡的 equinox/debug 中。\n\n遊戲時同時按住兩個搖桿一秒即可標記此刻。會使用少量處理器與 SD 卡空間：不測試時請關閉。"
+        },
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
+        "frame_pacing_wait": "{} FPS 時每個畫面的平均等待時間：",
         "fps": "FPS",
+        "fps_battery": "超過 60 FPS 時，主機更耗電。",
         "guide_key": "嚮導鍵（立即按下）",
         "guide_key_buttons": "按鍵組合",
         "guide_key_setup_message": "按下想使用的按鍵來配置嚮導鍵：\n\n",
@@ -165,6 +182,7 @@
         "quality": "串流質量 (更高的質量需要CPU超頻)",
         "request_hdr": "Request HDR Video",
         "resolution": "解析度",
+        "resolution_battery": "掌機模式下，超過 720p 會更耗電。",
         "resolution_native": "原生",
         "resolution_scale": "縮放",
         "image_adjustments": "影像調整",
@@ -186,40 +204,82 @@
         "video_bitrate": "影片位元率",
         "video_codec": "影片解碼器",
         "volume_amplification": "允許放大音量",
-        "zero_threads": "0（不使用執行緒）"
+        "pc_title": "畫質 · {}",
+        "pc_own": "個別設定",
+        "info": {
+            "pc_own": "關閉：此電腦使用「設定 > 影像」中的解析度、幀率和位元率串流。開啟：以這些為起點，保存此電腦自己的值。連線測試會為所測試的電腦設定這些值。"
+        }
     },
     "streaming": {
+        "metrics_loss": "丟包",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "連接選項",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "除錯訊息",
         "disconnect": "斷開連接",
         "esc": "ESC按鍵",
-        "input": "輸入",
         "keys": "按鍵",
-        "logout": "登出",
         "mouse_input": "進入滑鼠輸入模式",
-        "mouse_speed": "滑鼠速度",
         "options": "選項",
         "show_logs": "顯示日誌",
         "terminate": "終止應用程式",
         "volume": "音量"
     },
     "tabs": {
-        "about": "關於",
-        "add_host": "添加主機",
-        "favorites": "最愛",
-        "settings": "設定"
+        "favorites": "最愛"
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自動位元率",
+        "adaptive_bitrate_on": "這台電腦上的 Solstice 會在網路不佳時降低位元率，並恢復到你的設定。",
+        "adaptive_bitrate_off": "位元率維持在你的設定。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "模擬器"
+    },
+    "switch": {
+        "loading": "正在讀取遊戲…",
+        "empty": "沒有已安裝的遊戲",
+        "empty_text": "遊戲卡帶或下載到此 Switch 的遊戲會顯示在這裡。",
+        "failed": "無法讀取主機的遊戲清單。",
+        "missing": "不在主機上",
+        "missing_text": "請插入遊戲卡帶，或從 HOME 選單重新下載遊戲。",
+        "open_message": "開啟 {}？這會關閉 Equinox。",
+        "cannot_open": "主機未能開啟此遊戲。"
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "安裝",
+        "installed": "已安裝",
+        "update": "更新至 {}",
+        "remove": "移除",
+        "removing": "正在移除…",
+        "remove_message": "移除 {}？遊戲檔案和存檔會保留在 SD 卡上。",
+        "remove_failed": "無法全部移除。請檢查 SD 卡。",
+        "ready": "可以直接遊玩。",
+        "needs": "需要你自己的 {} 檔案。",
+        "files": "將 {} 複製到 {}/",
+        "all_files": "將遊戲的所有檔案複製到 {}/",
+        "loading": "載入中…",
+        "offline": "Homebrew App Store 沒有回應。已安裝的移植遊戲仍可開啟。",
+        "unavailable": "目前不在 Homebrew App Store 中",
+        "bad_package": "Homebrew App Store 的套件已損毀或已下架。請稍後再試。"
+    },
     "emu": {
+        "update_all": "更新模擬器",
+        "update_looking": "正在尋找…",
+        "update_running": "正在下載",
+        "update_one": "1 個更新",
+        "update_many": "{} 個更新",
+        "update_loading": "正在下載：{}",
+        "update_none": "全部為最新版本",
+        "update_silent": "沒有回應：{}",
+        "update_old": "請更新 Equinox 以取得：{}",
+        "update_failed": "無法更新：{}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -242,5 +302,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "已將建議設定套用到 {}"
     }
 }

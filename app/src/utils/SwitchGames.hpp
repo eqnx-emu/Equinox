@@ -1,0 +1,37 @@
+#pragma once
+
+// The games installed on the console: read and opened, never changed. Every
+// call waits for the system's services, so none belongs in the UI thread but
+// open().
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace switchgames {
+
+struct Game {
+    uint64_t id = 0;
+    std::string title, publisher, version;
+    bool here = true; // false: its game card is out, or it was archived
+};
+
+// Empty when the console could not be asked.
+std::optional<std::vector<uint64_t>> list();
+Game read(uint64_t id);
+bool isHere(uint64_t id);
+// For a game that may have been uninstalled since it was listed. True when in doubt.
+bool isPlayable(uint64_t id);
+// JPEG, or empty.
+std::string icon(uint64_t id);
+// True when the console took the request: it closes Equinox.
+bool open(uint64_t id);
+
+// Firmware 21 may compress the names in a game's control data (nacp). This
+// puts them back where they used to be.
+constexpr size_t kNacpSize = 0x4000;
+void expandTitles(uint8_t* nacp);
+
+}  // namespace switchgames

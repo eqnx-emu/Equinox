@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch是Nintendo Switch平台的一个基于Moonlight-Common-C的第三方游戏串流客户端",
         "link_github": "GitHub页面",
-        "links": "链接",
         "thanks": "特别感谢",
         "thanks_1": " Rock88和他的Moonlight-NX，很多代码在这个应用程序中被重用",
         "thanks_2": " Natinusala，创造了Borealis",
@@ -10,11 +9,8 @@
         "thanks_4": " Cameron Gutman，帮助解决了LibNX的问题",
         "thanks_5": " 参与应用程序开发的每个人",
         "thanks_6": " 你，感谢使用我的自制软件！",
-        "title": "关于",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "连接",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "重新载入",
         "run_current": "启动当前应用程序",
-        "running": "启动中",
         "star": "收藏",
         "terminate": "终止",
-        "terminate_current_app": "终止当前应用程序",
         "terminate_postfix": "\n\n所有未保存的进度都有可能丢失",
         "terminate_prefix": "终止 ",
         "unstar": "取消收藏",
@@ -56,7 +50,6 @@
         "no_ip": "无法获取IP地址"
     },
     "error": {
-        "applet_not_supported": "不支持在 Applet 下运行\n\n请按住  打开任意游戏启动",
         "dialog_header": "错误",
         "host_not_found": "没有找到主机……",
         "ip_not_obtained": "无法获取IP地址……",
@@ -87,10 +80,10 @@
         "remove_message": "确定想要移除当前主机吗？",
         "status": "状态",
         "unable": "不可用",
-        "wake_up": "唤醒",
         "wake_up_error": "无法唤醒主机",
         "wake_up_message": "发送唤醒请求",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "此电脑的画质"
     },
     "mapping_layout_editor": {
         "remove": "移除布局",
@@ -110,7 +103,29 @@
         "title": "鼠标输入模式"
     },
     "settings": {
-        "audio_backend": "音频驱动",
+        "away": {
+            "section": "网络",
+            "title": "在外游玩",
+            "info": "通过本机自行加入的 Tailscale，从任何地方连接你的电脑。请使用与电脑相同的 Tailscale 账户登录。在家时，Equinox 仍会先尝试电脑的本地地址。",
+            "account": "Tailscale 账户",
+            "starting": "正在连接…",
+            "stopping": "正在断开…",
+            "busy": "Tailscale 仍在连接或断开，请稍后再试。",
+            "sign_in": "登录",
+            "sign_in_info": "用手机扫描二维码，或在其他设备上打开此链接，登录你的 Tailscale 账户：\n{}",
+            "connected": "已连接",
+            "direct": "直连",
+            "relay": "经中继",
+            "path": "到 {} 的路径：{}。",
+            "no_path": "Equinox 通过 Tailscale 连接到电脑后会显示路径。",
+            "address": "本机在 Tailscale 上的地址：{}",
+            "failed": "未运行",
+            "failed_info": "Tailscale 无法启动。详情见 SD 卡上的 equinox/tailscale/test.log。",
+            "sysmodule": "本机正在运行 tailscale-nx 系统模块：Equinox 会使用它，不再启动自己的 Tailscale。",
+            "sign_out": "退出登录",
+            "sign_out_info": "从 SD 卡删除本机的 Tailscale 密钥。要再次在外游玩，请重新登录。本机仍会列在 Tailscale 管理后台中，请在那里删除。",
+            "sign_out_confirm": "要在本机退出 Tailscale 吗？密钥将从 SD 卡删除。"
+        },
         "av1": "AV1 (实验性)",
         "buttons": {
             "home": "Home",
@@ -123,17 +138,19 @@
             "title": "Dead zones"
         },
         "debug": "调试",
-        "debugging_view": "显示调试画面",
-        "decoder_threads": "解码器线程",
+        "debug_mode": "调试模式",
+        "debug_mark": "标记此刻",
+        "debug_marked": "已在调试日志中标记",
+        "info": {
+            "debug_mode": "每秒记录一次串流和主机的状态（帧率、延迟、网络、处理器、内存、电池），方便玩完后查找问题。\n\n串流时数据会发送到电脑上的 Solstice，在它的 Debug 页面中查看。没有串流，或电脑运行的不是 Solstice 时，数据保存在 SD 卡的 equinox/debug 中。\n\n游戏时同时按住两个摇杆一秒即可标记此刻。会占用少量处理器和 SD 卡空间：不测试时请关闭。"
+        },
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
+        "frame_pacing_wait": "{} FPS 时每帧的平均等待时间：",
         "fps": "FPS",
+        "fps_battery": "超过 60 FPS 时，主机更耗电。",
         "guide_key": "向导键（立即按下）",
         "guide_key_buttons": "按键组合",
         "guide_key_setup_message": "按下想使用的按键来配置向导键：\n\n",
@@ -165,6 +182,7 @@
         "quality": "串流质量 (更高的质量需要CPU超频)",
         "request_hdr": "请求 HDR 视频",
         "resolution": "分辨率",
+        "resolution_battery": "掌机模式下，超过 720p 会更耗电。",
         "resolution_native": "原生",
         "resolution_scale": "缩放",
         "image_adjustments": "图像调整",
@@ -186,40 +204,82 @@
         "video_bitrate": "视频码率",
         "video_codec": "视频解码器",
         "volume_amplification": "允许放大音量",
-        "zero_threads": "0（不使用线程）"
+        "pc_title": "画质 · {}",
+        "pc_own": "单独设置",
+        "info": {
+            "pc_own": "关闭：此电脑使用“设置 > 视频”中的分辨率、帧率和码率串流。开启：以这些为起点，保存此电脑自己的值。连接测试会为所测试的电脑设置这些值。"
+        }
     },
     "streaming": {
+        "metrics_loss": "丢包",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "连接选项",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "调试信息",
         "disconnect": "断开连接",
         "esc": "ESC按键",
-        "input": "输入",
         "keys": "按键",
-        "logout": "退出",
         "mouse_input": "进入鼠标输入模式",
-        "mouse_speed": "鼠标速度",
         "options": "选项",
         "show_logs": "显示日志",
         "terminate": "终止应用程序",
         "volume": "音量"
     },
     "tabs": {
-        "about": "关于",
-        "add_host": "添加主机",
-        "favorites": "最爱",
-        "settings": "设置"
+        "favorites": "最爱"
     },
     "title": "Equinox",
     "hosts": {
+        "adaptive_bitrate": "自动码率",
+        "adaptive_bitrate_on": "此电脑上的 Solstice 会在网络不佳时降低码率，并恢复到你的设置。",
+        "adaptive_bitrate_off": "码率保持为你的设置。",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "模拟器"
+    },
+    "switch": {
+        "loading": "正在读取游戏…",
+        "empty": "没有已安装的游戏",
+        "empty_text": "游戏卡带或下载到此 Switch 的游戏会显示在这里。",
+        "failed": "无法读取主机的游戏列表。",
+        "missing": "不在主机上",
+        "missing_text": "请插入游戏卡带，或从 HOME 菜单重新下载游戏。",
+        "open_message": "打开 {}？这会关闭 Equinox。",
+        "cannot_open": "主机未能打开此游戏。"
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "安装",
+        "installed": "已安装",
+        "update": "更新到 {}",
+        "remove": "移除",
+        "removing": "正在移除…",
+        "remove_message": "移除 {}？游戏文件和存档会保留在 SD 卡上。",
+        "remove_failed": "无法全部移除。请检查 SD 卡。",
+        "ready": "可以直接游玩。",
+        "needs": "需要你自己的 {} 文件。",
+        "files": "将 {} 复制到 {}/",
+        "all_files": "将游戏的所有文件复制到 {}/",
+        "loading": "加载中…",
+        "offline": "Homebrew App Store 没有响应。已安装的移植游戏仍可打开。",
+        "unavailable": "目前不在 Homebrew App Store 中",
+        "bad_package": "Homebrew App Store 的安装包已损坏或已下架。请稍后再试。"
+    },
     "emu": {
+        "update_all": "更新模拟器",
+        "update_looking": "正在查找…",
+        "update_running": "正在下载",
+        "update_one": "1 个更新",
+        "update_many": "{} 个更新",
+        "update_loading": "正在下载：{}",
+        "update_none": "全部为最新版本",
+        "update_silent": "没有响应：{}",
+        "update_old": "请更新 Equinox 以获取：{}",
+        "update_failed": "无法更新：{}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -242,5 +302,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "已将推荐设置应用到 {}"
     }
 }

@@ -27,19 +27,30 @@ struct DataTransport {
 enum class DataStep { Identify, Snap, Title, Synopsis, Done };
 float stepProgress(DataStep step);  // 0, .25, .5, .75, 1
 
+struct ThumbSources;
+
 struct GameDataRequest {
     const Console* console;
     ConsolePaths paths;
     RomEntry rom;
     const GameDb* db;  // may be null
     SsConfig ss;
+    ThumbSources* sources;
+    // Data saved with images still to be looked for gets only those.
+    bool onlyPending = false;
+    // ScreenScraper is blocked for now: its part is left for later.
+    bool ssClosed = false;
+    // The images on the card are good: only the missing ones are downloaded.
+    bool keepImages = false;
 };
 
 enum class DataStop { None, Offline, BadLogin, Quota, Disk, Cancelled };
 
+// Neither complete nor stopped: only ScreenScraper's part is left (ssClosed).
 struct DataOutcome {
     bool complete = false;
     DataStop stop = DataStop::None;
+    std::string failedHost;  // the host behind `stop`, a kHost...
     GameMeta meta;
 };
 

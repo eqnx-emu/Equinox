@@ -180,6 +180,13 @@ void GameDataQueue::handle(const DlEvent& event) {
         return;
     }
 
+    if (event.result == emu::DlResult::Waiting) {
+        // The images are there; the rest comes once ScreenScraper answers again.
+        finishOne(event.id);
+        if (index && onFinished) onFinished(*index, event.data.value_or(emu::DataOutcome{}));
+        return;
+    }
+
     const bool needsUser = stoppedAll(event.result) || event.state == emu::DlState::Failed;
     if (event.state == emu::DlState::Queued && !needsUser) {
         // Will run again: a retry after a transient failure, or a suspend.
@@ -197,7 +204,8 @@ void GameDataQueue::handle(const DlEvent& event) {
         return;
     }
 
-    // The service holds every other task back after these.
+    // After a full card the others wait too; after a refused login or the quota
+    // they go on for the images, and are taken in again as they run.
     if (stoppedAll(event.result)) {
         active_.clear();
         currentId_.reset();
@@ -206,7 +214,10 @@ void GameDataQueue::handle(const DlEvent& event) {
         finishOne(event.id);
     }
 
-    if (event.result == emu::DlResult::Cancelled) return;
+    if (event.result == emu::DlResult::Cancelled) {
+        if (onAdvanced) onAdvanced();
+        return;
+    }
     if (index && onFinished) onFinished(*index, event.data.value_or(emu::DataOutcome{}));
     if (needsUser && onStopped) onStopped(stopFor(event));
 }

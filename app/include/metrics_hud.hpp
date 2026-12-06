@@ -15,7 +15,8 @@ namespace MetricsHud {
 enum Metric { FPS = 1, LATENCY = 2, BITRATE = 4, LOSS = 8, ALL = 15 };
 
 struct Values {
-    float fps = 0, latencyMs = 0, bitrateMbps = 0, lossPercent = 0;
+    // The PC's frame rate and the new frames the console shows.
+    float pcFps = 0, shownFps = 0, latencyMs = 0, bitrateMbps = 0, lossPercent = 0;
 };
 
 struct Item {
@@ -44,5 +45,4 @@ class MetricsPreview : public brls::View {
     MetricsPreview();
     void draw(NVGcontext* vg, float x, float y, float width, float height,
               brls::Style style, brls::FrameContext* ctx) override;
-    static brls::View* create();
 };

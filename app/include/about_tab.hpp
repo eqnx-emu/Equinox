@@ -1,24 +1,13 @@
 //
-//  settings_tab.hpp
-//  Moonlight
-//
-//  Created by XITRIX on 26.05.2021.
+//  about_tab.hpp
+//  Equinox
 //
 
 #pragma once
 
-#include "link_cell.hpp"
-#include <borealis.hpp>
+#include "room_menu.hpp"
 
-class AboutTab : public brls::Box {
+class AboutTab : public RoomMenu {
   public:
     AboutTab();
-    static brls::View* create();
-
-  private:
-    BRLS_BIND(brls::Image, logo, "logo");
-    BRLS_BIND(brls::Header, versionLabel, "version_label");
-    BRLS_BIND(LinkCell, github, "github");
-    BRLS_BIND(LinkCell, original, "original");
-    BRLS_BIND(LinkCell, coffee, "coffee");
 };

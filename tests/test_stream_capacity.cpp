@@ -19,6 +19,13 @@ TEST_CASE("codec factors") {
     CHECK(min_recommended_bitrate_kbps(1920, 1080, 60, AV1) == 9000);
 }
 
+TEST_CASE("on the Switch a saved AV1 loads as HEVC") {
+    CHECK(switchVideoCodec(0) == H264);
+    CHECK(switchVideoCodec(1) == H265);
+    CHECK(switchVideoCodec(2) == H265);
+    CHECK(switchVideoCodec(-1) == H265);
+}
+
 TEST_CASE("fps factor above 60") {
     CHECK(min_recommended_bitrate_kbps(1920, 1080, 120, H264) == 21500);
 }
@@ -231,11 +238,18 @@ TEST_CASE("CapacityTest.CancelDoesNotTouchSettings") {
     CHECK(v.recommended_kbps == 0);
 }
 
-TEST_CASE("CapacityTest.ApplyTargetsProfileUsedByTest") {
-    CHECK(apply_target(true, true) == ProfileTarget::Handheld);
-    CHECK(apply_target(true, false) == ProfileTarget::Docked);
-    CHECK(apply_target(false, true) == ProfileTarget::Docked);
-    CHECK(apply_target(false, false) == ProfileTarget::Docked);
+TEST_CASE("CapacityTest.ResolutionThatFitsIsNotRecommended") {
+    // No resolution in the recommendation keeps the setting as it is, so
+    // Native stays Native instead of becoming the height of this screen.
+    auto fits = summarize(std::nullopt, 100.0f, {res(12000, true)}, false,
+                          cfg(720, 60, 0));
+    CHECK_FALSE(recommend_settings(fits, std::nullopt).resolution.has_value());
+
+    auto slow = summarize(std::nullopt, 4.0f, {res(2000, true)}, false,
+                          cfg(1080, 60, 0));
+    const auto lower = recommend_settings(slow, std::nullopt).resolution;
+    REQUIRE(lower.has_value());
+    CHECK(*lower < 1080);
 }
 
 static LatencyResult lat(float avg, float jitter, float loss = 0.0f) {

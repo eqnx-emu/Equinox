@@ -9,6 +9,8 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 [Solstice](https://github.com/eqnx-emu/Solstice), and it also works with
 [Sunshine](https://github.com/LizardByte/Sunshine).
 
+![The PC screen of Equinox, with the games of a PC](site/assets/home.webp)
+
 > [!NOTE]
 > Equinox is an unofficial fork of [Moonlight-Switch](https://github.com/XITRIX/Moonlight-Switch)
 > by XITRIX, itself a port of the [Moonlight Game Streaming Project](https://github.com/moonlight-stream).
@@ -21,17 +23,20 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   increasing bitrates to find the highest one your network and console sustain. The stream
   is shown in a preview while the test runs.
 - **Recommended settings in one click.** After the test, Equinox suggests a bitrate,
-  resolution and frame pacing based on the results and applies them to the profile you
-  tested (docked or handheld).
-- **Home screen of your PCs.** Each paired host shows as a card with its status (online,
-  asleep, out of reach) and the game running on it, so you can resume straight away.
+  resolution and frame pacing based on the results and applies them.
+- **Your PCs.** Each paired host shows its status (online, asleep, out of reach) and the game
+  running on it, so you can resume straight away.
 - **Solstice support.** Uses Solstice's speed test endpoint when the host offers it, and
   falls back cleanly on Sunshine.
 - **In-app updates.** Checks for new releases and installs them when Equinox runs as an NRO
   from the SD card.
-- **New look.** Dusk blue theme, sun amber accents and the Onest typeface.
+- **New look.** One screen, with its own color, for PC games, each console, settings and more.
+  L and R move between them.
+- **Home.** Equinox opens on the last game you played. Press A to continue it. Your
+  favorite games follow, from every PC, this Switch and every emulator.
+  Press Y on a game to add it.
 - **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
-  PlayStation games from the SD card, on the same home screen as your PCs. See [Retro games](#retro-games).
+  PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
 
@@ -84,14 +89,14 @@ Equinox can also run games on the console itself:
 | Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
-1. On the home screen, open the **Add** card and pick the console. Equinox downloads the
+1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the
    emulator to `sdmc:/equinox/emulators/<folder>/`.
 2. Copy your own game files to `sdmc:/equinox/roms/<folder>/`, loose or in folders up to
    three levels deep (one folder per game, or `Hacks/`, `USA/RPG/`).
-3. Select the console's card to see your games. Covers are fetched on their own.
+3. Go back to the console's screen to see your games. Covers are fetched on their own.
 
 Saves and save states live in `sdmc:/equinox/saves/<folder>/` and
-`sdmc:/equinox/states/<folder>/`. Games can be added to Favorites like PC games. Removing the console keeps your games, saves
+`sdmc:/equinox/states/<folder>/`. Games can be added to Home with Y, like PC games. Removing the console keeps your games, saves
 and covers on the SD card. Equinox does not provide games or BIOS files.
 
 PlayStation games are disc images: keep a `.cue` next to its `.bin` tracks, and list the
@@ -102,14 +107,32 @@ are not read; `.chd` saves space instead. Put the BIOS (`scph5501.bin` and the l
 games but not all. Discs are too big to identify by checksum on the console, so their
 covers and details are found by file name.
 
-## Forwarders
+## Games on the Switch
 
-Equinox can install a forwarder on the HOME Menu that starts a stream straight away. Add the
-game to Favorites, select it and press X (*Make forwarder*).
+The **Switch** screen lists the games installed on the console and opens them, which closes Equinox.
+It changes nothing on the console. Press Y on a game to add it to Home. The shortcuts Equinox makes are left out.
 
-A forwarder passes these arguments to Equinox:
+## Ports
+
+The **Ports** screen installs, opens, updates and removes a short list of games ported to the
+Switch, downloaded from the [Homebrew App Store](https://hb-app.store). Some are ready to play;
+others need the files of a game you own, and the screen says which files and where to copy them.
+Equinox does not provide those files. Removing a port keeps them, and your saves, on the SD card.
+
+Each port keeps its author's license. Most ports return to the Homebrew Menu, not to Equinox.
+
+## Shortcuts on the HOME Menu
+
+Equinox can put a PC game, an emulator's game or a port on the Switch's HOME Menu, with its cover
+as the icon (a port keeps its own). Choose *Create shortcut* in the options of the game, in its room, or press X on it in
+Home. Making the same shortcut again replaces it.
+
+Leaving a game of an emulator goes to Equinox, and leaving Equinox goes to the HOME Menu.
+A port is opened without Equinox.
+
+The shortcut of a PC game passes these arguments to Equinox:
 - `--ip`: IP address of the host
-- `--appid`: ID of the game, which must be in Favorites (listed in `settings.json`)
+- `--appid`: ID of the game
 - `--appname`: the game's name, without spaces
 
 Example: `--ip=192.168.1.101 --appid=1233211234 --appname=Steam`
@@ -147,6 +170,19 @@ cmake -B build/switch -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON
 make -C build/switch Moonlight.nro -j$(nproc)
 ```
 
+#### Tailscale (prototype)
+
+`-DEQX_TAILSCALE=ON` builds in a Tailscale client, so a PC is reached at its tailnet
+address or name from anywhere. It links the engine of [tailscale-nx](https://github.com/eqnx-emu/tailscale-nx)
+as a prebuilt library of a fixed version and SHA-256 (no Rust needed); a local package from
+its `make embed-lib` goes in with `-DEQX_TAILSCALE_URL=file:///path/to/tailscale-nx-embed-<version>.tar.gz`.
+It runs while Settings > System > "Play away from home" is on, where the console signs in
+with a link or QR code; see [app/src/tailscale/tailscale.cpp](app/src/tailscale/tailscale.cpp).
+Off by default. "Sign out" deletes the console's keys from the SD card, but the tailnet still
+lists the console: remove it in the Tailscale admin console. When the tailscale-nx sysmodule
+runs (checked at start, every 5 s while running and on the settings screen), Equinox uses it
+instead and stops its own.
+
 ### Windows (development only)
 
 The Windows build exists to test the interface without a console; it is not a release
@@ -167,7 +203,7 @@ pacman -S --needed --noconfirm \
   mingw-w64-ucrt-x86_64-libpng \
   mingw-w64-ucrt-x86_64-opus \
   mingw-w64-ucrt-x86_64-expat \
-  mingw-w64-ucrt-x86_64-zstd
+  mingw-w64-ucrt-x86_64-zstd   mingw-w64-ucrt-x86_64-libarchive
 ```
 
 Then build (add `--run` to start the app):
@@ -189,8 +225,9 @@ cmake --build build/tests
 
 ### Logo
 
-The logo source is `art/logo/equinox.svg`. `python art/logo/render_logo.py` (needs Pillow)
-regenerates the console icon and the PNGs in `resources/img`.
+`python art/logo/render_logo.py` (needs Pillow and fonttools) draws the logo and writes every file
+that uses it: `art/logo/equinox.svg`, the console icon, the shortcuts' default icon, the PNGs in
+`resources/img` and the site's logos.
 
 ## Credits
 
@@ -210,9 +247,22 @@ Equinox exists thanks to:
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
 - The torrent engine is ported from [PiPEnx](https://github.com/i3sey/pipensx); see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The optional Tailscale client is [tailscale-nx](https://github.com/UnderwaterOverground/tailscale-nx)
+  by UnderwaterOverground (engine BSD-3-Clause, socket layer GPL-2.0-or-later), built from
+  [our fork](https://github.com/eqnx-emu/tailscale-nx); its package carries the notices.
+  Its sign-in QR code is drawn with Project Nayuki's
+  [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (MIT,
+  [extern/qrcodegen](extern/qrcodegen/LICENSE)).
+- [ForTheUsers](https://fortheusers.org) for the Homebrew App Store, where the ports come from.
+  Its repository's content is under CC BY-SA.
 - Console icons are from the RetroSystem theme of
   [libretro/retroarch-assets](https://github.com/libretro/retroarch-assets), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The photos of the consoles are by Evan-Amos, in the public domain, from Wikimedia Commons:
+  [Super Nintendo](https://commons.wikimedia.org/wiki/File:SNES-Mod1-Console-Set.jpg) (background removed for Equinox),
+  [Game Boy Advance](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png),
+  [Game Boy Color](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Color-FL.png) (modified by Gunnar.offel) and
+  [PlayStation](https://commons.wikimedia.org/wiki/File:PSX-Console-wController.png).
 
 The Switch deko3d upscaling path includes AMD FidelityFX Super Resolution 1.0 EASU and RCAS
 code translated from the MIT-licensed

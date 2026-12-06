@@ -64,6 +64,9 @@ class GameStreamClient : public Singleton<GameStreamClient> {
     }
 
     [[nodiscard]] std::string active_address(const Host& host) const;
+    // After the host's addresses were edited: the one it last answered on
+    // may be gone.
+    void forget_active_address(const Host& host);
 
     GameStreamClient();
 
@@ -99,6 +102,8 @@ class GameStreamClient : public Singleton<GameStreamClient> {
                     ServerCallback<Data>& callback);
     void app_boxart(const Host& host, int app_id,
                     ServerCallback<Data>& callback);
+    // The account picture of the PC's user.
+    void user_picture(const Host& host, ServerCallback<Data>& callback);
     void start(const std::string& address, STREAM_CONFIGURATION config,
                int app_id, ServerCallback<STREAM_CONFIGURATION>& callback);
     void start(const Host& host, STREAM_CONFIGURATION config,
@@ -142,6 +147,7 @@ class GameStreamClient : public Singleton<GameStreamClient> {
                            const std::string& activeKey = "");
     void connect_to_addresses(const std::vector<std::string>& addresses,
                               const std::string& activeKey,
+                              const std::string& mac,
                               ServerCallback<SERVER_DATA>& callback);
 
     std::map<std::string, SERVER_DATA> m_server_data;

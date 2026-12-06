@@ -20,6 +20,7 @@
 #pragma once
 
 #include "Data.hpp"
+#include "Settings.hpp"
 #include "http.h"
 #include "xml.h"
 #include <Limelight.h>
@@ -61,7 +62,9 @@ std::string gs_error();
 
 int gs_init(PSERVER_DATA server, const std::string address);
 int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out);
-int gs_start_app(PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool sops, bool localaudio, int gamepad_mask);
+// Solstice only: other hosts fail or answer with something that is no image.
+int gs_user_picture(PSERVER_DATA server, Data* out);
+int gs_start_app(PSERVER_DATA server, PSTREAM_CONFIGURATION config, int appId, bool sops, bool localaudio, int gamepad_mask, VirtualDisplay virtualDisplay);
 int gs_applist(PSERVER_DATA server, PAPP_LIST* app_list);
 int gs_unpair(PSERVER_DATA server);
 int gs_pair(PSERVER_DATA server, char* pin);
@@ -76,6 +79,23 @@ struct SteamImportResult {
 };
 // GS_NOT_SUPPORTED when the host has no such endpoint (not Solstice, or older).
 int gs_steam_import(PSERVER_DATA server, SteamImportResult* result);
+
+// Solstice: debug-mode lines for `session` (docs/debug-mode.md). GS_NOT_SUPPORTED
+// when the host has no such endpoint.
+int gs_debug_send(const std::string& address, unsigned short https_port,
+                  const std::string& session, const std::string& lines,
+                  const std::atomic<bool>* cancel);
+
+// Solstice: asks the host to encode this client's stream at `kbps`. *applied
+// gets the bitrate the host chose. GS_NOT_SUPPORTED when the host has no such
+// endpoint (Sunshine) or its encoder can't change live. Once *cancel becomes
+// true the request is aborted.
+int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
+                   const std::atomic<bool>* cancel);
+
+// Solstice: the address the official Tailscale app gave the PC, empty when it
+// is not connected. GS_OK only from a host with the endpoint.
+int gs_tailscale_address(PSERVER_DATA server, std::string* address);
 
 // Latency/speed probes against the Solstice host (GS_NOT_SUPPORTED on 404).
 // Callers should discard one warm-up gs_ping before sampling so the TLS

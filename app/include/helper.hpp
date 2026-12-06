@@ -13,6 +13,8 @@ void showAlert(
     std::string message, const std::function<void(void)>& cb = [] {});
 void showError(
     const std::string& message, const std::function<void(void)>& cb = [] {});
+// An error with "Try again", which calls `retry`, and "Close".
+void showRetry(const std::string& message, const std::function<void(void)>& retry);
 // True once the user has started closing the dialog (its button was pressed
 // and the fade-out runs): dismissing it again would pop the screen twice.
 bool isDialogClosing(brls::Dialog* dialog);

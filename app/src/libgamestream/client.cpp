@@ -531,8 +531,17 @@ int gs_app_boxart(PSERVER_DATA server, int app_id, Data* out) {
     return ret;
 }
 
+int gs_user_picture(PSERVER_DATA server, Data* out) {
+    char url[4096];
+    snprintf(url, sizeof(url),
+             "https://%s:%u/solstice/user-picture?uniqueid=%s",
+             server->serverInfo.address, server->httpsPort, unique_id.c_str());
+    return http_request(url, out, HTTPRequestTimeoutMedium);
+}
+
 int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
-                 bool sops, bool localaudio, int gamepad_mask) {
+                 bool sops, bool localaudio, int gamepad_mask,
+                 VirtualDisplay virtualDisplay) {
     int ret = GS_OK;
     std::string result;
 
@@ -549,6 +558,9 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
 
     Data data;
 
+    // GeForce Experience falls back to 720p60 above 60 fps with sops; Sunshine does not.
+    const int fps = sops && config->fps > 60 && !server->isSunshine() ? 60 : config->fps;
+
     if (server->currentGame == 0) {
         int channelCounnt =
             config->audioConfiguration == AUDIO_CONFIGURATION_STEREO
@@ -557,20 +569,24 @@ int gs_start_app(PSERVER_DATA server, STREAM_CONFIGURATION* config, int appId,
         int mask = config->audioConfiguration == AUDIO_CONFIGURATION_STEREO
                        ? CHANNEL_MASK_STEREO
                        : CHANNEL_MASK_51_SURROUND;
-        int fps = sops && config->fps > 60 ? 60 : config->fps;
+        const char* display = virtualDisplay == VIRTUAL_DISPLAY_ON    ? "&virtualDisplay=1"
+                              : virtualDisplay == VIRTUAL_DISPLAY_OFF ? "&virtualDisplay=0"
+                                                                      : "";
         snprintf(url, sizeof(url),
                  "https://%s:%u/"
                  "launch?uniqueid=%s&appid=%d&mode=%dx%dx%d&additionalStates=1&"
                  "sops=%d&rikey=%s&rikeyid=%d&localAudioPlayMode=%d&"
-                 "surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d%s",
+                 "surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d%s%s",
                  server->serverInfo.address, server->httpsPort, unique_id.c_str(), appId,
                  config->width, config->height, fps, sops, rand.hex().bytes(),
                  rikeyid, localaudio, (mask << 16) + channelCounnt,
-                 gamepad_mask, gamepad_mask, LiGetLaunchUrlQueryParameters());
+                 gamepad_mask, gamepad_mask, display, LiGetLaunchUrlQueryParameters());
     } else {
         snprintf(url, sizeof(url),
-                 "https://%s:%u/resume?uniqueid=%s&rikey=%s&rikeyid=%d%s",
+                 "https://%s:%u/resume?uniqueid=%s&mode=%dx%dx%d&sops=%d&"
+                 "rikey=%s&rikeyid=%d%s",
                  server->serverInfo.address, server->httpsPort, unique_id.c_str(),
+                 config->width, config->height, fps, sops,
                  rand.hex().bytes(), rikeyid, LiGetLaunchUrlQueryParameters());
     }
 
@@ -661,6 +677,23 @@ int gs_steam_import(PSERVER_DATA server, SteamImportResult* result) {
     return GS_OK;
 }
 
+int gs_tailscale_address(PSERVER_DATA server, std::string* address) {
+    char url[4096];
+    snprintf(url, sizeof(url),
+             "https://%s:%u/solstice/tailscale?uniqueid=%s",
+             server->serverInfo.address, server->httpsPort, unique_id.c_str());
+
+    Data data;
+    int ret = http_request(url, &data, HTTPRequestTimeoutLow);
+    if (ret != GS_OK)
+        return ret;
+    if ((ret = xml_status(data)) != GS_OK)
+        return ret;
+    if (xml_search(data, "address", address) != GS_OK)
+        address->clear();
+    return GS_OK;
+}
+
 int gs_init(PSERVER_DATA server, const std::string address) {
     std::stringstream addressStream(address);
     std::string segment;
@@ -714,6 +747,28 @@ int gs_ping(PSERVER_DATA server, float* rtt_ms, HTTPRequestTimeout timeout) {
                                      server->httpsPort, "/solstice/ping",
                                      unique_id),
                      rtt_ms, timeout);
+}
+
+int gs_debug_send(const std::string& address, unsigned short https_port,
+                  const std::string& session, const std::string& lines,
+                  const std::atomic<bool>* cancel) {
+    return http_post_lines(
+        build_probe_url(address, https_port, "/solstice/debug", unique_id, "session=" + session),
+        lines, HTTPRequestTimeoutMedium, cancel);
+}
+
+int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
+                   const std::atomic<bool>* cancel) {
+    std::string reply;
+    int result = http_get_kept(
+        build_probe_url(address, https_port, "/solstice/bitrate", unique_id, "kbps=" + std::to_string(kbps)),
+        2, &reply, cancel);
+    if (reply.find("status_code=\"501\"") != std::string::npos)
+        result = GS_NOT_SUPPORTED;
+    const std::string key = "kbps=\"";
+    const size_t at = reply.find(key);
+    *applied = result == GS_OK && at != std::string::npos ? std::atoi(reply.c_str() + at + key.size()) : 0;
+    return result;
 }
 
 int gs_speedtest(

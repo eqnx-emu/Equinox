@@ -53,7 +53,7 @@ void rebind_server_info(SERVER_DATA& server) {
 }
 
 std::string host_key(const Host& host) {
-    if (!host.mac.empty()) {
+    if (known_mac(host.mac)) {
         return "mac:" + host.mac;
     }
     if (!host.address.empty()) {
@@ -84,7 +84,7 @@ void merge_discovered_host(std::vector<Host>& hosts, const Host& host) {
     if (!host.hostname.empty()) {
         it->hostname = host.hostname;
     }
-    if (!host.mac.empty()) {
+    if (known_mac(host.mac)) {
         it->mac = host.mac;
     }
 }
@@ -120,7 +120,24 @@ std::string ipv4_port_suffix(const std::string& address) {
     return address.substr(firstColon);
 }
 
+// A library or server error in plain words, with what to do next.
+static std::string friendly_error(const std::string& raw) {
+    const auto has = [&](const char* text) { return raw.find(text) != std::string::npos; };
+    if (has("not authorized") || has("Certificate verification") || has("HTTP error 401"))
+        return "error/not_paired"_i18n;
+    if (has("currently in a game"))
+        return "error/pc_in_game"_i18n;
+    if (has("MITM"))
+        return "error/wrong_pin"_i18n;
+    if (has("Timeout") || has("connect to server") || has("resolve host"))
+        return "error/pc_unreachable"_i18n;
+    return brls::getStr("error/pc_other", raw);
+}
+
+// A PC with another MAC than `mac` (when both are known) does not count: away
+// from home, the local address can belong to someone else's PC.
 bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
+                               const std::string& mac,
                                std::string& connectedAddress,
                                SERVER_DATA& connectedServer,
                                std::string& error) {
@@ -128,11 +145,11 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
                      [](const std::string& address) {
                          return !address.empty();
                      })) {
-        error = "Address is Empty";
+        error = "error/pc_unreachable"_i18n;
         return false;
     }
 
-    error = "Address is Empty";
+    error = "error/pc_unreachable"_i18n;
     connectedAddress.clear();
     connectedServer = SERVER_DATA{};
 
@@ -143,16 +160,47 @@ bool connect_to_addresses_sync(const std::vector<std::string>& addresses,
 
         SERVER_DATA serverData{};
         const int status = gs_init(&serverData, address);
+        if (status == GS_OK && known_mac(mac) && known_mac(serverData.mac) && serverData.mac != mac) {
+            error = brls::getStr("error/other_pc", address);
+            continue;
+        }
         if (status == GS_OK) {
             connectedAddress = address;
             connectedServer = serverData;
             return true;
         }
 
-        error = gs_error();
+        error = friendly_error(gs_error());
     }
 
     return false;
+}
+
+// A Solstice host tells its Tailscale address to a client at home; it is kept
+// as the PC's outside address. Asked once per PC each run.
+void learn_tailscale_address(const Host& host, SERVER_DATA server) {
+    static std::mutex askedMutex;
+    static std::set<std::string> asked;
+    {
+        std::lock_guard<std::mutex> lock(askedMutex);
+        if (!asked.insert(host_key(host)).second)
+            return;
+    }
+    brls::async([host, server]() mutable {
+        rebind_server_info(server);
+        std::string address;
+        if (gs_tailscale_address(&server, &address) != GS_OK || address.empty())
+            return;
+        brls::sync([host, address] {
+            for (const Host& saved : Settings::instance().hosts()) {
+                if (!hosts_match(saved, host))
+                    continue;
+                if (const auto remote = tailscale_remote(saved, address))
+                    Settings::instance().set_host_addresses(saved, saved.address, *remote);
+                return;
+            }
+        });
+    });
 }
 
 constexpr int WAKE_POLL_ATTEMPTS = 20;
@@ -426,7 +474,7 @@ void GameStreamClient::wake_up_host(
                     on_progress(attempt + 1, WAKE_POLL_ATTEMPTS);
                 });
 
-            if (connect_to_addresses_sync(host.connection_addresses(),
+            if (connect_to_addresses_sync(host.connection_addresses(), host.mac,
                                           connectedAddress, connectedServer,
                                           error)) {
                 GameStreamClient::instance().cache_server_data(
@@ -445,8 +493,7 @@ void GameStreamClient::wake_up_host(
 
         brls::sync([callback, error] {
             callback(GSResult<bool>::failure(
-                error.empty() ? "Host did not come online after wake signal"
-                              : error));
+                error.empty() ? "error/pc_unreachable"_i18n : error));
         });
     });
 }
@@ -473,7 +520,7 @@ void GameStreamClient::cache_server_data(const std::string& address,
     std::lock_guard<std::mutex> lock(m_mutex);
     m_server_data[address] = data;
     rebind_server_info(m_server_data[address]);
-    if (!data.mac.empty()) {
+    if (known_mac(data.mac)) {
         m_active_addresses["mac:" + data.mac] = address;
     }
     if (!activeKey.empty()) {
@@ -483,21 +530,21 @@ void GameStreamClient::cache_server_data(const std::string& address,
 
 void GameStreamClient::connect_to_addresses(
     const std::vector<std::string>& addresses, const std::string& activeKey,
-    ServerCallback<SERVER_DATA>& callback) {
+    const std::string& mac, ServerCallback<SERVER_DATA>& callback) {
     if (std::none_of(addresses.begin(), addresses.end(),
                      [](const std::string& address) {
                          return !address.empty();
                      })) {
-        callback(GSResult<SERVER_DATA>::failure("Address is Empty"));
+        callback(GSResult<SERVER_DATA>::failure("error/pc_unreachable"_i18n));
         return;
     }
 
-    brls::async([this, addresses, activeKey, callback] {
+    brls::async([this, addresses, activeKey, mac, callback] {
         std::string connectedAddress;
         std::string error;
         SERVER_DATA connectedServer{};
-        connect_to_addresses_sync(addresses, connectedAddress, connectedServer,
-                                  error);
+        connect_to_addresses_sync(addresses, mac, connectedAddress,
+                                  connectedServer, error);
 
         if (!connectedAddress.empty())
             cache_server_data(connectedAddress, connectedServer, activeKey);
@@ -516,7 +563,7 @@ void GameStreamClient::connect_to_addresses(
 
 void GameStreamClient::connect(const std::string& address,
                                ServerCallback<SERVER_DATA>& callback) {
-    connect_to_addresses({address}, "", callback);
+    connect_to_addresses({address}, "", "", callback);
 }
 
 std::string GameStreamClient::active_address(const Host& host) const {
@@ -531,9 +578,21 @@ std::string GameStreamClient::active_address(const Host& host) const {
     return host.preferred_address();
 }
 
+void GameStreamClient::forget_active_address(const Host& host) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_active_addresses.erase(host_key(host));
+}
+
 void GameStreamClient::connect(const Host& host,
                                ServerCallback<SERVER_DATA>& callback) {
-    connect_to_addresses(host.connection_addresses(), host_key(host), callback);
+    connect_to_addresses(
+        host.connection_addresses(), host_key(host), host.mac,
+        [this, host, callback](GSResult<SERVER_DATA> result) {
+            if (result.isSuccess() && !host.address.empty() &&
+                active_address(host) == host.address)
+                learn_tailscale_address(host, result.value());
+            callback(result);
+        });
 }
 
 void GameStreamClient::pair(const std::string& address, const std::string& pin,
@@ -543,7 +602,7 @@ void GameStreamClient::pair(const std::string& address, const std::string& pin,
         [this, pin](const std::string& cachedAddress, SERVER_DATA& server,
                     ServerCallback<bool>& callback) {
             int status = gs_pair(&server, (char*)pin.c_str());
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
             if (status == GS_OK)
                 cache_server_data(cachedAddress, server);
 
@@ -572,7 +631,7 @@ void GameStreamClient::applist(const std::string& address,
 
             int status = gs_applist(&server, &list);
             if (status != GS_OK) {
-                const std::string error = gs_error();
+                const std::string error = friendly_error(gs_error());
                 brls::sync([callback, error] {
                     callback(GSResult<AppInfoList>::failure(error));
                 });
@@ -613,7 +672,7 @@ void GameStreamClient::app_boxart(const std::string& address, int app_id,
                  ServerCallback<Data>& callback) {
             Data data;
             int status = gs_app_boxart(&server, app_id, &data);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, data, status, error] {
                 if (status == GS_OK) {
@@ -630,6 +689,23 @@ void GameStreamClient::app_boxart(const Host& host, int app_id,
     app_boxart(active_address(host), app_id, callback);
 }
 
+void GameStreamClient::user_picture(const Host& host,
+                                    ServerCallback<Data>& callback) {
+    with_cached_server_data<Data>(
+        active_address(host), "Firstly call connect() & pair()...", callback,
+        [](const std::string& cachedAddress, SERVER_DATA& server,
+           ServerCallback<Data>& callback) {
+            Data data;
+            const int status = gs_user_picture(&server, &data);
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
+
+            brls::sync([callback, data, status, error] {
+                callback(status == GS_OK ? GSResult<Data>::success(data)
+                                         : GSResult<Data>::failure(error));
+            });
+        });
+}
+
 void GameStreamClient::start(const std::string& address,
                              STREAM_CONFIGURATION config, int app_id,
                              ServerCallback<STREAM_CONFIGURATION>& callback) {
@@ -641,8 +717,9 @@ void GameStreamClient::start(const std::string& address,
             STREAM_CONFIGURATION started = config;
             int status = gs_start_app(&server, &started, app_id,
                                       Settings::instance().sops(),
-                                      Settings::instance().play_audio(), 0x1);
-            const std::string error = status == GS_OK ? "" : gs_error();
+                                      Settings::instance().play_audio(), 0x1,
+                                      Settings::instance().virtual_display());
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
             if (status == GS_OK)
                 cache_server_data(cachedAddress, server);
 
@@ -669,7 +746,7 @@ void GameStreamClient::quit(const std::string& address,
         [](const std::string& cachedAddress, SERVER_DATA& server,
            ServerCallback<bool>& callback) {
             int status = gs_quit_app(&server);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, error] {
                 if (status == GS_OK) {
@@ -694,7 +771,7 @@ void GameStreamClient::steam_import(
            ServerCallback<SteamImportResult>& callback) {
             SteamImportResult result;
             int status = gs_steam_import(&server, &result);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, result, error] {
                 if (status == GS_OK)
@@ -717,7 +794,7 @@ void GameStreamClient::ping(const std::string& address,
             int status = gs_ping(&server, &rtt,
                                  warmup ? HTTPRequestTimeoutMedium
                                         : HTTPRequestTimeoutLow);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, rtt, error] {
                 if (status == GS_OK) {
@@ -744,7 +821,7 @@ void GameStreamClient::speedtest(
                                        SERVER_DATA& server,
                                        ServerCallback<bool>& callback) {
             int status = gs_speedtest(&server, seconds, on_progress, cancel);
-            const std::string error = status == GS_OK ? "" : gs_error();
+            const std::string error = status == GS_OK ? "" : friendly_error(gs_error());
 
             brls::sync([callback, status, error] {
                 if (status == GS_OK) {

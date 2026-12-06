@@ -44,8 +44,8 @@ project(Moonlight)
 include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "11")
-set(VERSION_ALTER "2")
+set(VERSION_MINOR "19")
+set(VERSION_ALTER "0")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
 set(PROJECT_AUTHOR "luizfbalves")
@@ -68,6 +68,16 @@ set(USE_MBEDTLS_CRYPTO ON)
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 add_subdirectory(extern)
 
+# Makes moonlight-common-c log the receive buffer the console really gave the
+# video socket, for stream.log. Only this file: in the others LC_DEBUG also turns
+# on test modes that drop packets on purpose.
+if (PLATFORM_SWITCH)
+    set_source_files_properties(
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/moonlight-common-c/src/PlatformSockets.c
+        TARGET_DIRECTORY moonlight-common-c
+        PROPERTIES COMPILE_DEFINITIONS LC_DEBUG)
+endif ()
+
 # setting src and include
 file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/*.cpp
@@ -79,7 +89,6 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/audio/*.cpp
     app/src/streaming/ffmpeg/*.cpp
     app/src/streaming/switch/*.cpp
-    app/src/views/*.cpp
     app/src/utils/*.cpp
     app/src/torrent/core/*.c
     app/src/utils/emu/*.cpp
@@ -129,16 +138,19 @@ if (PLATFORM_SWITCH)
         COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/font
         COMMAND ${CMAKE_COMMAND} -E copy
-            ${PROJECT_RESOURCES}/font/onest_regular.ttf
             ${PROJECT_RESOURCES}/font/onest_semibold.ttf
             ${PROJECT_RESOURCES}/font/onest_OFL.txt
             ${CMAKE_BINARY_DIR}/resources/font/
+        COMMAND ${CMAKE_COMMAND} -DI18N_DIR=${CMAKE_BINARY_DIR}/resources/i18n
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FillTranslations.cmake
         COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${PROJECT_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources
     )
     list(APPEND APP_PLATFORM_LIB dav1d z)
 else ()
     add_custom_target(${PROJECT_NAME}.data
             COMMAND "${CMAKE_COMMAND}" -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_CURRENT_BINARY_DIR}/resources
+            COMMAND "${CMAKE_COMMAND}" -DI18N_DIR=${CMAKE_CURRENT_BINARY_DIR}/resources/i18n
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FillTranslations.cmake
     )
     add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}.data)
 endif ()
@@ -232,6 +244,12 @@ endif ()
 find_library(ZSTD_LIBRARY zstd)
 message("zstd: ${ZSTD_LIBRARY}")
 
+# Unpacks the ports. The Switch's is static, so it needs its own libraries.
+find_library(ARCHIVE_LIBRARY archive REQUIRED)
+if (PLATFORM_SWITCH)
+    list(APPEND ARCHIVE_LIBRARY bz2 lzma lz4 zstd)
+endif ()
+
 # Recompiled CURL with Mbedtls support for Switch
 if (PLATFORM_SWITCH)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libcurl.a)
@@ -244,6 +262,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         moonlight-common-c
         mdns
         Jansson::Jansson
+        ${ARCHIVE_LIBRARY}
         EXPAT::EXPAT
         ${ZSTD_LIBRARY}
         ${OPUS_LIBRARY}
@@ -262,6 +281,8 @@ if (USE_D3D11_RENDERER)
 elseif (USE_DEKO3D_RENDERER)
     add_definitions(-DUSE_DEKO3D_RENDERER)
 endif ()
+
+include(cmake/Tailscale.cmake)
 
 if (SUPPORT_UPSCALING)
     add_definitions(-DSUPPORT_UPSCALING)

@@ -51,8 +51,8 @@ bool loadLibraryIndex(const ConsolePaths& paths, const std::string& appVersion,
     const json_t* version = json_object_get(root, "v");
     const json_t* list = json_object_get(root, "games");
     if (json_is_object(root) && version && json_is_integer(version) &&
-        json_integer_value(version) == kIndexVersion && text(root, "app") == appVersion &&
-        list && json_is_array(list)) {
+        json_integer_value(version) == kIndexVersion && list && json_is_array(list)) {
+        const bool sameApp = text(root, "app") == appVersion;
         games.reserve(json_array_size(list));
         size_t i;
         const json_t* entry;
@@ -62,7 +62,7 @@ bool loadLibraryIndex(const ConsolePaths& paths, const std::string& appVersion,
             LibraryGame game;
             game.rom = romEntryFor(paths.roms, name);
             game.hasCover = flag(entry, "cover");
-            game.missed = flag(entry, "missed");
+            game.missed = sameApp && flag(entry, "missed");
             game.snapPath = text(entry, "snap");
             game.titlePath = text(entry, "shot");
             const json_t* meta = json_object_get(entry, "meta");
@@ -125,6 +125,18 @@ bool saveLibraryIndex(const ConsolePaths& paths, const std::string& appVersion,
         return false;
     }
     return true;
+}
+
+size_t markCoversOnCard(std::vector<LibraryGame>& games,
+                        const std::function<bool(const LibraryGame&)>& onCard) {
+    size_t changed = 0;
+    for (LibraryGame& game : games) {
+        if (game.hasCover || game.missed || !onCard(game))
+            continue;
+        game.hasCover = true;
+        changed++;
+    }
+    return changed;
 }
 
 LibraryDiff diffLibrary(std::vector<std::string> known, std::vector<std::string> onCard) {

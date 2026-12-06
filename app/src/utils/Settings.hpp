@@ -9,7 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "Host.hpp"
 #include "VideoCodec.hpp"
+#include "SwitchFavorites.hpp"
 #include "emu/LocalFavorites.hpp"
 
 using LocalFavorite = emu::LocalFavorite;
@@ -25,6 +27,9 @@ enum AudioBackend : int {
     AUDREN,
 #endif
 };
+
+// What the PC streams from; the default leaves it to the PC's own settings.
+enum VirtualDisplay : int { VIRTUAL_DISPLAY_DEFAULT, VIRTUAL_DISPLAY_ON, VIRTUAL_DISPLAY_OFF };
 
 enum KeyboardType : int { COMPACT, FULLSIZED };
 
@@ -69,49 +74,6 @@ struct KeyComboOptions {
     std::vector<brls::ControllerButton> buttons;
 };
 
-struct App {
-    std::string name;
-    int app_id;
-};
-
-struct Host {
-    std::string address;
-    std::string remoteAddress;
-    std::string hostname;
-    std::string mac;
-    std::vector<App> favorites;
-
-    [[nodiscard]] std::vector<std::string> connection_addresses() const {
-        std::vector<std::string> addresses;
-        if (!address.empty())
-            addresses.push_back(address);
-        if (!remoteAddress.empty() && remoteAddress != address)
-            addresses.push_back(remoteAddress);
-        return addresses;
-    }
-
-    [[nodiscard]] std::string preferred_address() const {
-        return !address.empty() ? address : remoteAddress;
-    }
-
-    [[nodiscard]] bool has_address(const std::string& value) const {
-        return !value.empty() &&
-               (address == value || remoteAddress == value);
-    }
-};
-
-inline bool hosts_match(const Host& lhs, const Host& rhs) {
-    if (!lhs.mac.empty() && !rhs.mac.empty())
-        return lhs.mac == rhs.mac;
-
-    for (const auto& address : lhs.connection_addresses()) {
-        if (rhs.has_address(address))
-            return true;
-    }
-
-    return false;
-}
-
 class Settings : public Singleton<Settings> {
   public:
     [[nodiscard]] std::string working_dir() const { return m_working_dir; }
@@ -133,7 +95,24 @@ class Settings : public Singleton<Settings> {
 
     void add_host(const Host& host);
     void remove_host(const Host& host);
+    // Replaces both addresses of the saved PC, clearing an empty one, and
+    // saves. add_host can't do it: it keeps a field the update leaves empty.
+    bool set_host_addresses(const Host& host, const std::string& address,
+                            const std::string& remoteAddress);
+    // The PC's own resolution, FPS and bitrate; none goes back to the global
+    // ones. Like the other setters, it does not save.
+    void set_host_stream(const Host& host, std::optional<StreamChoice> stream);
+    [[nodiscard]] StreamChoice global_stream() const { return {m_resolution, m_fps, m_bitrate}; }
+    // What a stream from the PC at `address` uses.
+    [[nodiscard]] StreamChoice stream_for(const std::string& address) const {
+        return stream_choice_for(m_hosts, address, global_stream());
+    }
+    [[nodiscard]] StreamChoice stream_for(const Host& host) const {
+        return host_stream(host).value_or(global_stream());
+    }
+    [[nodiscard]] std::optional<StreamChoice> host_stream(const Host& host) const;
 
+    void set_adaptive_bitrate(const Host& host, bool on);
     void add_favorite(const Host& host, const App& app);
     void remove_favorite(const Host& host, int app_id);
     bool is_favorite(const Host& host, int app_id);
@@ -147,10 +126,19 @@ class Settings : public Singleton<Settings> {
     void toggle_local_favorite(const LocalFavorite& favorite);
     bool is_local_favorite(const std::string& console, const std::string& romFile) const;
 
-    // When a console game was last opened (seconds since the epoch), 0 if
-    // never. Saved as "local_played": {"snes": {"<rom file>": <epoch>}}.
-    int64_t last_played(const std::string& console, const std::string& romFile) const;
-    void set_last_played(const std::string& console, const std::string& romFile, int64_t when);
+    // The same, of the games installed on the console: "switch_favorites".
+    [[nodiscard]] const std::vector<SwitchFavorite>& switch_favorites() const { return m_switch_favorites; }
+    void toggle_switch_favorite(const SwitchFavorite& favorite);
+    bool is_switch_favorite(uint64_t id) const;
+
+    // When a game was last opened (seconds since the epoch), 0 if never. Saved
+    // as "local_played": {"snes": {"<rom file>": <epoch>}}, where "pc" has
+    // PcGames::keyOf(host, app) and "switch" has the game's id.
+    int64_t last_played(const std::string& source, const std::string& game) const;
+    void set_last_played(const std::string& source, const std::string& game, int64_t when);
+    [[nodiscard]] const std::map<std::string, std::map<std::string, int64_t>>& played() const {
+        return m_local_played;
+    }
 
     // Library layout: 0 cartridge shelf, 1 list.
     [[nodiscard]] int library_view() const { return m_library_view; }
@@ -163,9 +151,13 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool reduce_motion() const { return m_reduce_motion; }
     void set_reduce_motion(bool reduce) { m_reduce_motion = reduce; }
 
-    // Interface theme: 0 follows the system, 1 light, 2 dark.
-    [[nodiscard]] int theme() const { return m_theme; }
-    void set_theme(int theme) { m_theme = theme >= 0 && theme <= 2 ? theme : 0; }
+    // The rooms' colours at night.
+    [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
+    void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
+
+    // Tailscale inside Equinox (EQX_TAILSCALE builds): runs while on.
+    [[nodiscard]] bool away_from_home() const { return m_away_from_home; }
+    void set_away_from_home(bool on) { m_away_from_home = on; }
 
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
@@ -206,32 +198,8 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] int bitrate() const { return m_bitrate; }
     void set_bitrate(int bitrate) { m_bitrate = bitrate; }
 
-    // Separate stream profile used while the console is in handheld mode.
-    // The regular resolution/bitrate then act as the docked profile.
-    [[nodiscard]] bool mode_profiles() const { return m_mode_profiles; }
-    void set_mode_profiles(bool enabled) { m_mode_profiles = enabled; }
-
-    [[nodiscard]] int handheld_resolution() const { return m_handheld_resolution; }
-    void set_handheld_resolution(int resolution) { m_handheld_resolution = resolution; }
-
-    [[nodiscard]] int handheld_bitrate() const { return m_handheld_bitrate; }
-    void set_handheld_bitrate(int bitrate) { m_handheld_bitrate = bitrate; }
-
     // True when the console is currently undocked (always false off-Switch).
     [[nodiscard]] static bool is_handheld();
-
-    // True when the handheld profile applies to a stream started right now.
-    [[nodiscard]] bool use_handheld_profile() const {
-        return m_mode_profiles && is_handheld();
-    }
-
-    [[nodiscard]] int stream_resolution() const {
-        return use_handheld_profile() ? m_handheld_resolution : m_resolution;
-    }
-
-    [[nodiscard]] int stream_bitrate() const {
-        return use_handheld_profile() ? m_handheld_bitrate : m_bitrate;
-    }
 
     [[nodiscard]] bool request_hdr() const { 
         return false; 
@@ -312,8 +280,10 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool click_by_tap() const { return m_click_by_tap; }
     void set_click_by_tap(bool click_by_tap) { m_click_by_tap = click_by_tap; }
 
-    void set_decoder_threads(int decoder_threads) { m_decoder_threads = decoder_threads; }
     [[nodiscard]] int decoder_threads() const { return m_decoder_threads; }
+    // The Switch's video decoder always at its highest clock (DecoderClock).
+    void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
+    [[nodiscard]] bool decoder_clock_max() const { return m_decoder_clock_max; }
 
     void set_frames_queue_size(int frames_queue_size) { m_frames_queue_size = frames_queue_size; }
     [[nodiscard]] int frames_queue_size() const { return m_frames_queue_size; }
@@ -321,11 +291,22 @@ class Settings : public Singleton<Settings> {
     void set_sops(bool sops) { m_sops = sops; }
     [[nodiscard]] bool sops() const { return m_sops; }
 
+    void set_virtual_display(VirtualDisplay virtual_display) { m_virtual_display = virtual_display; }
+    [[nodiscard]] VirtualDisplay virtual_display() const { return m_virtual_display; }
+
     void set_play_audio(bool play_audio) { m_play_audio = play_audio; }
     [[nodiscard]] bool play_audio() const { return m_play_audio; }
 
     void set_write_log(bool write_log) { m_write_log = write_log; }
     [[nodiscard]] bool write_log() const { return m_write_log; }
+
+    void set_debug_mode(bool on) { m_debug_mode = on; }
+    [[nodiscard]] bool debug_mode() const { return m_debug_mode; }
+
+    // Lowest latency pacing: show a late frame instead of dropping it, for at
+    // most a few draws. Only offered in debug mode, to compare the two.
+    void set_hold_late_frame(bool on) { m_hold_late_frame = on; }
+    [[nodiscard]] bool hold_late_frame() const { return m_hold_late_frame; }
 
     // Compact FPS / latency / bitrate / loss readout over the stream.
     void set_show_metrics(bool show) { m_show_metrics = show; }
@@ -423,14 +404,16 @@ class Settings : public Singleton<Settings> {
     std::vector<Host> m_hosts;
     std::map<std::string, std::map<std::string, int64_t>> m_local_played;
     std::vector<LocalFavorite> m_local_favorites;
+    std::vector<SwitchFavorite> m_switch_favorites;
     int m_library_view = 0;
     int m_library_sort = 0;
     bool m_reduce_motion = false;
-    int m_theme = 0;
+    bool m_dark_rooms = false;
+    bool m_away_from_home = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;
-    int m_resolution = 720;
+    int m_resolution = 1080;
     int m_native_resolution_scale = 100;
     int m_fps = 60;
     VideoCodec m_video_codec = H265;
@@ -439,14 +422,7 @@ class Settings : public Singleton<Settings> {
 #else
     AudioBackend m_audio_backend = SDL;
 #endif
-    int m_bitrate = 10000;
-#ifdef __SWITCH__
-    bool m_mode_profiles = true;
-#else
-    bool m_mode_profiles = false;
-#endif
-    int m_handheld_resolution = 720;
-    int m_handheld_bitrate = 10000;
+    int m_bitrate = 20000;
     bool m_enable_hdr = false;
     UpscalingMode m_upscaling_mode = UPSCALING_OFF;
     bool m_enable_dithering = false;
@@ -455,10 +431,14 @@ class Settings : public Singleton<Settings> {
     int m_rcas_strength = 20;
     bool m_click_by_tap = false;
     int m_decoder_threads = 4;
+    bool m_decoder_clock_max = false;
     int m_frames_queue_size = 1;
     bool m_sops = false;
+    VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;
     bool m_play_audio = false;
     bool m_write_log = false;
+    bool m_debug_mode = false;
+    bool m_hold_late_frame = true;
     bool m_show_metrics = false;
     int m_metrics_mask = 15;
     int m_metrics_position = 2; // top right

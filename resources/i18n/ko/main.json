@@ -2,7 +2,6 @@
     "about": {
         "about": "Moonlight-Switch는 닌텐도 스위치용 Moonlight-Common-C를 기반으로 하는 타사 게임 스트리밍 클라이언트입니다.",
         "link_github": "GitHub 페이지",
-        "links": "링크",
         "thanks": "특별히 감사한 분",
         "thanks_1": " Rock88과 그의 Moonlight-NX, 이 앱에서 많은 코드가 재사용",
         "thanks_2": " Borealis를 만든 Natinusala",
@@ -10,11 +9,8 @@
         "thanks_4": " LibNX 관련 문제를 해결하는 데 도움을 준 Cameron Gutman",
         "thanks_5": " 앱 개발에 참여한 모든 사람",
         "thanks_6": " 홈브류를 사용해 주셔서 감사합니다!",
-        "title": "정보",
-        "version": "Equinox v{}",
         "fork_title": "Based on Moonlight-Switch",
-        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors.",
-        "link_original": "Original project: Moonlight-Switch"
+        "fork_text": "Equinox is an unofficial fork of Moonlight-Switch by XITRIX. Most of the streaming client comes from that project and from Moonlight. Equinox is not affiliated with or endorsed by their authors."
     },
     "add_host": {
         "connect": "연결",
@@ -31,10 +27,8 @@
     "app_list": {
         "reload_app_list": "다시 불러오기",
         "run_current": "현재 앱 실행",
-        "running": "실행 중",
         "star": "별",
         "terminate": "종료",
-        "terminate_current_app": "현재 앱 종료",
         "terminate_postfix": "\n\n저장되지 않은 모든 진행 상황이 손실될 수 있음",
         "terminate_prefix": "종료 ",
         "unstar": "별 해제",
@@ -56,7 +50,6 @@
         "no_ip": "IP 주소를 얻을 수 없음"
     },
     "error": {
-        "applet_not_supported": "애플릿 모드는 지원되지 않습니다.\n\n제목 리디렉션을 사용하여 이 앱을 실행하세요. (기본적으로 를 누르고 게임을 시작함)",
         "dialog_header": "오류",
         "host_not_found": "호스트 PC를 찾을 수 없음...",
         "ip_not_obtained": "IP 주소를 얻을 수 없음...",
@@ -87,10 +80,10 @@
         "remove_message": "이 호스트를 제거하겠습니까?",
         "status": "상태",
         "unable": "할 수 없음",
-        "wake_up": "깨우기",
         "wake_up_error": "호스트를 깨울 수 없음",
         "wake_up_message": "깨우기 보내기",
-        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})"
+        "wake_up_waiting": "Waiting for the PC to wake up ({}/{})",
+        "stream": "이 PC의 화질"
     },
     "mapping_layout_editor": {
         "remove": "레이아웃 제거",
@@ -110,7 +103,29 @@
         "title": "마우스 입력 모드"
     },
     "settings": {
-        "audio_backend": "오디오 드라이버",
+        "away": {
+            "section": "네트워크",
+            "title": "외부에서 플레이",
+            "info": "이 콘솔이 직접 참여하는 Tailscale을 통해 어디서든 PC에 연결합니다. PC와 같은 Tailscale 계정으로 로그인하세요. 집에서는 Equinox가 계속 PC의 로컬 주소를 먼저 시도합니다.",
+            "account": "Tailscale 계정",
+            "starting": "연결 중…",
+            "stopping": "연결 해제 중…",
+            "busy": "Tailscale이 아직 연결 또는 연결 해제 중입니다. 잠시 후 다시 시도하세요.",
+            "sign_in": "로그인",
+            "sign_in_info": "휴대폰으로 코드를 스캔하거나 다른 기기에서 이 링크를 열어 Tailscale 계정에 로그인하세요:\n{}",
+            "connected": "연결됨",
+            "direct": "직접",
+            "relay": "릴레이 경유",
+            "path": "{}까지의 경로: {}.",
+            "no_path": "Equinox가 Tailscale로 PC에 연결하면 PC까지의 경로가 표시됩니다.",
+            "address": "Tailscale에서 이 콘솔: {}",
+            "failed": "실행되지 않음",
+            "failed_info": "Tailscale을 시작하지 못했습니다. 자세한 내용은 SD 카드의 equinox/tailscale/test.log에 있습니다.",
+            "sysmodule": "이 콘솔에서 tailscale-nx sysmodule이 실행 중입니다. Equinox는 이를 사용하며 자체 Tailscale을 시작하지 않습니다.",
+            "sign_out": "로그아웃",
+            "sign_out_info": "이 콘솔의 Tailscale 키를 SD 카드에서 삭제합니다. 외부에서 다시 플레이하려면 다시 로그인하세요. 콘솔은 Tailscale 관리 화면에 계속 표시됩니다. 거기서 삭제하세요.",
+            "sign_out_confirm": "이 콘솔에서 Tailscale에서 로그아웃할까요? 키가 SD 카드에서 삭제됩니다."
+        },
         "av1": "AV1 (실험용)",
         "buttons": {
             "home": "홈",
@@ -123,17 +138,19 @@
             "title": "데드존"
         },
         "debug": "디버그",
-        "debugging_view": "디버깅 보기 표시",
-        "decoder_threads": "디코더 스레드",
+        "debug_mode": "디버그 모드",
+        "debug_mark": "이 순간 표시",
+        "debug_marked": "디버그 기록에 표시했습니다",
+        "info": {
+            "debug_mode": "스트리밍과 본체 상태(프레임 속도, 지연, 네트워크, 프로세서, 메모리, 배터리)를 1초마다 기록해 플레이한 뒤 문제를 찾을 수 있게 합니다.\n\n스트리밍 중에는 데이터가 PC의 Solstice로 전송되고 Debug 페이지에서 볼 수 있습니다. 스트리밍하지 않거나 PC에 Solstice가 없으면 SD 카드의 equinox/debug에 남습니다.\n\n플레이 중 두 스틱을 1초 동안 누르고 있으면 그 순간을 표시합니다. 프로세서와 SD 카드 공간을 조금 사용하므로 테스트하지 않을 때는 끄세요."
+        },
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
         "frame_pacing_smooth": "Smoothest video",
-        "handheld_profile": "Handheld mode",
-        "mode_profiles": "Separate profile in handheld mode",
-        "handheld_resolution": "Handheld resolution",
-        "handheld_bitrate": "Handheld bitrate",
+        "frame_pacing_wait": "{} FPS에서 프레임당 평균 대기 시간:",
         "fps": "FPS",
+        "fps_battery": "60 FPS를 넘으면 본체의 배터리 소모가 늘어납니다.",
         "guide_key": "가이드 키 (즉시 클릭)",
         "guide_key_buttons": "버튼 조합",
         "guide_key_setup_message": "가이드 버튼을 누르는 데 사용할 키 누르세요:\n\n",
@@ -165,6 +182,7 @@
         "quality": "품질 (설정이 높을수록 CPU 오버클럭 필요)",
         "request_hdr": "HDR 비디오 요청",
         "resolution": "해상도",
+        "resolution_battery": "휴대 모드에서는 720p를 넘으면 배터리 소모가 늘어납니다.",
         "resolution_native": "기본",
         "resolution_scale": "배율",
         "image_adjustments": "이미지 조정",
@@ -186,40 +204,82 @@
         "video_bitrate": "동영상 전송율",
         "video_codec": "동영상 코덱",
         "volume_amplification": "볼륨 증폭 허용",
-        "zero_threads": "0 (스레드 사용 안 함)"
+        "pc_title": "화질 · {}",
+        "pc_own": "개별 설정",
+        "info": {
+            "pc_own": "끄기: 이 PC는 설정 > 비디오의 해상도, FPS, 비트레이트로 스트리밍합니다. 켜기: 그 값을 바탕으로 이 PC만의 값을 유지합니다. 연결 테스트는 테스트한 PC의 값을 설정합니다."
+        }
     },
     "streaming": {
+        "metrics_loss": "패킷 손실",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to apply the other stream profile",
-        "connection": "연결",
+        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "디버그 정보",
         "disconnect": "연결 해제",
         "esc": "ESC 버튼",
-        "input": "입력",
         "keys": "키",
-        "logout": "로그아웃",
         "mouse_input": "마우스 입력 모드 진입",
-        "mouse_speed": "마우스 가속",
         "options": "옵션",
         "show_logs": "정보 표시",
         "terminate": "앱 종료",
         "volume": "볼륨"
     },
     "tabs": {
-        "about": "정보",
-        "add_host": "호스트 추가",
-        "favorites": "즐겨찾기",
-        "settings": "설정"
+        "favorites": "즐겨찾기"
     },
     "title": "달빛",
     "hosts": {
+        "adaptive_bitrate": "자동 비트레이트",
+        "adaptive_bitrate_on": "이 PC의 Solstice가 네트워크가 불안정하면 비트레이트를 낮추고 설정값까지 다시 올립니다.",
+        "adaptive_bitrate_off": "비트레이트가 설정값으로 유지됩니다.",
         "games_count": "{} games",
         "games_one": "1 game",
         "favorites_count": "{} favorites",
         "favorites_one": "1 favorite"
     },
+    "home": {
+        "emulator": "에뮬레이터"
+    },
+    "switch": {
+        "loading": "게임을 읽는 중…",
+        "empty": "설치된 게임 없음",
+        "empty_text": "게임 카드나 이 Switch에 다운로드한 게임이 여기에 표시됩니다.",
+        "failed": "본체의 게임 목록을 가져오지 못했습니다.",
+        "missing": "본체에 없음",
+        "missing_text": "게임 카드를 넣거나 HOME 메뉴에서 게임을 다시 다운로드하세요.",
+        "open_message": "{}을(를) 열까요? Equinox가 종료됩니다.",
+        "cannot_open": "이 게임을 열지 못했습니다."
+    },
+    "ports": {
+        "title": "Ports",
+        "install": "설치",
+        "installed": "설치됨",
+        "update": "{}(으)로 업데이트",
+        "remove": "제거",
+        "removing": "제거 중…",
+        "remove_message": "{}을(를) 제거할까요? 게임 파일과 세이브는 SD 카드에 남습니다.",
+        "remove_failed": "모두 제거하지 못했습니다. SD 카드를 확인하세요.",
+        "ready": "바로 플레이할 수 있습니다.",
+        "needs": "가지고 있는 {} 파일이 필요합니다.",
+        "files": "{}을(를) {}/에 복사하세요",
+        "all_files": "게임 파일을 모두 {}/에 복사하세요",
+        "loading": "불러오는 중…",
+        "offline": "Homebrew App Store가 응답하지 않았습니다. 설치된 포트는 계속 열 수 있습니다.",
+        "unavailable": "현재 Homebrew App Store에 없음",
+        "bad_package": "Homebrew App Store의 패키지가 손상되었거나 사라졌습니다. 나중에 다시 시도하세요."
+    },
     "emu": {
+        "update_all": "에뮬레이터 업데이트",
+        "update_looking": "확인 중…",
+        "update_running": "다운로드 중",
+        "update_one": "업데이트 1개",
+        "update_many": "업데이트 {}개",
+        "update_loading": "다운로드 중: {}",
+        "update_none": "모두 최신 버전입니다",
+        "update_silent": "응답 없음: {}",
+        "update_old": "Equinox 업데이트 필요: {}",
+        "update_failed": "업데이트하지 못함: {}",
         "video": {
             "title": "Video",
             "size": "Size",
@@ -242,5 +302,8 @@
             "border_black": "Black",
             "save_failed": "Could not save the setting"
         }
+    },
+    "capacity": {
+        "applied_pc": "{}에 권장 설정을 적용했습니다"
     }
 }

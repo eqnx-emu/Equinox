@@ -46,6 +46,7 @@ constexpr auto kIdleForever = std::chrono::hours(1);
 constexpr long kCoverTimeout = 20;
 constexpr const char* kCoverPrefix = "cover:";
 constexpr const char* kRunnerPrefix = "runner:";
+constexpr const char* kPortPrefix = "port:";
 
 int64_t wallClock() { return static_cast<int64_t>(std::time(nullptr)); }
 
@@ -56,6 +57,11 @@ std::string stringField(const json_t* object, const char* key) {
 
 // Covers are not saved, so a change to one is no reason to write the queue.
 bool isCover(const std::string& id) { return id.rfind(kCoverPrefix, 0) == 0; }
+
+// The queue let the task run without this host.
+bool closedTo(const emu::DlTask& task, const char* host) {
+    return std::find(task.closed.begin(), task.closed.end(), host) != task.closed.end();
+}
 
 // Worker thread only. Loaded once per console and kept for the whole run.
 std::shared_ptr<const emu::GameDb> workerGameDb(const emu::Console& console) {
@@ -161,6 +167,21 @@ DlTask runnerTask(const Console& console, const Manifest& manifest) {
     return task;
 }
 
+std::string portId(const std::string& id) { return kPortPrefix + id; }
+
+DlTask portTask(const ports::Package& package) {
+    DlTask task;
+    task.id = portId(package.id);
+    task.kind = DlKind::Port;
+    task.priority = DlPriority::Interactive;
+    task.skipWait = true;
+    task.group = package.id;
+    task.hosts = {kHostHbAppStore};
+    task.resumable = true;
+    task.params = ports::toJson(package);
+    return task;
+}
+
 }  // namespace emu
 
 DownloadService& DownloadService::instance() {
@@ -195,6 +216,9 @@ void DownloadService::start() {
     };
     runners_[emu::DlKind::Runner] = [this](const emu::DlTask& task, DlContext& context) {
         return runRunner(task, context);
+    };
+    runners_[emu::DlKind::Port] = [this](const emu::DlTask& task, DlContext& context) {
+        return runPort(task, context);
     };
     started_ = true;
     thread_ = std::thread([this] { worker(); });
@@ -288,7 +312,7 @@ void DownloadService::holdCovers(const std::string& group) {
         if (runningId_ == task.id) requestStop(StopReason::Abandoned);
     }
     queue_.holdCovers(group);
-    dirty_ = true;  // the hold is saved with the queue
+    saveNow();  // a hold lost to a restart brings every cover back
     // Thousands of covers make one event, as in cancelGroup.
     if (had)
         post(DlEvent{std::string(), emu::DlState::Done, 0.0f, emu::DlResult::Cancelled, std::nullopt});
@@ -299,7 +323,7 @@ void DownloadService::releaseCovers(const std::string& group) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!queue_.coversHeld(group)) return;
     queue_.releaseCovers(group);
-    dirty_ = true;
+    saveNow();
 }
 
 void DownloadService::cancelGroup(const std::string& group, emu::DlKind kind) {
@@ -327,6 +351,7 @@ void DownloadService::cancelGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::pauseGroup(const std::string& group, emu::DlKind kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.pauseGroup(group, kind);
+    if (kind == emu::DlKind::Cover) saveNow();  // a game may replace the app next
     if (changed.empty()) return;
     if (runningId_ && std::find(changed.begin(), changed.end(), *runningId_) != changed.end())
         requestStop(StopReason::Paused);
@@ -337,6 +362,7 @@ void DownloadService::pauseGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::resumeGroup(const std::string& group, emu::DlKind kind) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.resumeGroup(group, kind);
+    if (kind == emu::DlKind::Cover) saveNow();
     if (changed.empty()) return;
     postChanged(changed, emu::DlState::Queued);
     wake_.notify_all();
@@ -353,6 +379,7 @@ void DownloadService::retryGroup(const std::string& group, emu::DlKind kind) {
 void DownloadService::resumePaused() {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::vector<std::string> changed = queue_.resumePaused();
+    saveNow();
     if (changed.empty()) return;
     postChanged(changed, emu::DlState::Queued);
     wake_.notify_all();
@@ -477,12 +504,7 @@ bool DownloadService::active(const std::string& id) const {
 
 bool DownloadService::blocked(const emu::DlTask& task) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    const int64_t now = wallClock();
-    for (const std::string& host : task.hosts) {
-        const emu::DlHostBlocks blocks = queue_.blocks(host);
-        if (blocks.badLogin || blocks.quotaUntil > now) return true;
-    }
-    return false;
+    return queue_.held(task, wallClock());
 }
 
 int DownloadService::subscribe(std::function<void(const DlEvent&)> listener) {
@@ -560,6 +582,12 @@ void DownloadService::requestStop(StopReason reason) {
     if (runningStop_) runningStop_->store(true);
 }
 
+void DownloadService::saveNow() {
+    dirty_ = true;
+    nextSave_ = Clock::time_point{};
+    wake_.notify_all();
+}
+
 bool DownloadService::saveQueue(std::unique_lock<std::mutex>& lock, bool force) {
     const Clock::time_point now = Clock::now();
     if (!dirty_ || (!force && now < nextSave_)) return false;
@@ -609,6 +637,9 @@ void DownloadService::removeOrphans() {
             ec.clear();
         }
     }
+    for (const ports::Port* port : ports::known())
+        if (const std::string part = ports::partPath(port->id); fs::exists(emu::fromUtf8(part), ec))
+            found.push_back(part);
 
     std::vector<std::string> orphans;
     {
@@ -627,10 +658,12 @@ void DownloadService::worker() {
     std::error_code ec;
     fs::create_directories(emu::fromUtf8(kQueueFile).parent_path(), ec);
     removeOrphans();
+    ports::recover();
 
     std::unique_lock<std::mutex> lock(mutex_);
     while (!quitting_) {
         if (!stoppedWaiters_.empty()) {
+            connection_.close();  // who waits may unmount romfs or start a game
             saveQueue(lock, true);
             if (quitting_) break;
             brls::sync([waiters = std::move(stoppedWaiters_)] {
@@ -649,6 +682,7 @@ void DownloadService::worker() {
             continue;
         }
 
+        connection_.close();
         bool waiting = false;
         if (suspended_ == 0)
             for (const emu::DlTask& task : queue_.tasks())
@@ -658,6 +692,7 @@ void DownloadService::worker() {
         if (dirty_ && nextSave_ < deadline) deadline = nextSave_;
         wake_.wait_until(lock, deadline);
     }
+    connection_.close();
 }
 
 // Entered and left with the lock held; unlocks around the transfer.
@@ -763,8 +798,13 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
     const bool usesSs = std::find(task.hosts.begin(), task.hosts.end(),
                                   emu::kHostScreenScraper) != task.hosts.end();
     const emu::GameDataRequest request{console, emu::pathsFor(*console), rom, db.get(),
-                                       usesSs ? ssConfig() : emu::SsConfig{}};
-    emu::HttpDataTransport transport(context.stop);
+                                       usesSs ? ssConfig() : emu::SsConfig{}, &thumbSources_,
+                                       // Asked for by hand: everything again.
+                                       task.priority != emu::DlPriority::Interactive,
+                                       closedTo(task, emu::kHostScreenScraper),
+                                       // needsAll: this request already has its images.
+                                       task.priority != emu::DlPriority::Interactive || task.needsAll};
+    emu::HttpDataTransport transport(context.stop, connection_);
     emu::DataOutcome outcome =
         emu::fetchGameData(request, transport, [&context](emu::DataStep step) {
             if (context.stop->load()) return false;
@@ -774,13 +814,16 @@ emu::DlResult DownloadService::runGameData(const emu::DlTask& task, DlContext& c
 
     context.data = outcome;
     switch (outcome.stop) {
-        case emu::DataStop::None: return emu::DlResult::Done;
-        case emu::DataStop::Offline: return emu::DlResult::Transient;
+        case emu::DataStop::None:
+            return outcome.complete ? emu::DlResult::Done : emu::DlResult::Waiting;
+        case emu::DataStop::Offline:
+            context.failedHost = outcome.failedHost;
+            return emu::DlResult::Transient;
         case emu::DataStop::BadLogin:
-            context.failedHost = emu::kHostScreenScraper;
+            context.failedHost = outcome.failedHost;
             return emu::DlResult::BadLogin;
         case emu::DataStop::Quota:
-            context.failedHost = emu::kHostScreenScraper;
+            context.failedHost = outcome.failedHost;
             return emu::DlResult::Quota;
         case emu::DataStop::Disk: return emu::DlResult::Disk;
         case emu::DataStop::Cancelled: return emu::DlResult::Cancelled;
@@ -807,33 +850,22 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
 
     const Progress keepGoing = [&context](uint64_t, uint64_t) { return !context.stop->load(); };
     const std::string part = path + ".part";
-    for (const std::string& name : emu::thumbNameCandidates(canonical, title)) {
-        if (context.stop->load()) return emu::DlResult::Cancelled;
-        std::string error;
-        long status = 0;
-        bool writeFailed = false;
-        const bool ok = httpGetToFile(emu::coverUrl(*console, name), part, kCoverTimeout, keepGoing,
-                                      error, status, writeFailed);
-        if (ok && emu::looksLikePng(part)) {
-            if (emu::replaceFile(part, path)) return emu::DlResult::Done;
-            fs::remove(emu::fromUtf8(part), ec);
+    emu::HttpDataTransport transport(context.stop, connection_);
+    switch (emu::fetchThumbFile(*console, emu::ThumbKind::Boxart,
+                                emu::thumbNameCandidates(canonical, title), path, transport,
+                                thumbSources_)) {
+        case emu::FetchResult::Ok: return emu::DlResult::Done;
+        case emu::FetchResult::NotFound: break;
+        case emu::FetchResult::Transient: return emu::DlResult::Transient;
+        case emu::FetchResult::Cancelled: return emu::DlResult::Cancelled;
+        case emu::FetchResult::Disk:
             emu::liblog::bug("cover could not be saved: {}", path);
             return emu::DlResult::Disk;
-        }
-        fs::remove(emu::fromUtf8(part), ec);
-        if (context.stop->load()) return emu::DlResult::Cancelled;
-        if (writeFailed) {
-            emu::liblog::bug("cover could not be saved: {}", path);
-            return emu::DlResult::Disk;
-        }
-        // A 200 that is not a PNG counts as a clear "no", like 404, 403 and
-        // any other 4xx but 429. No answer, a 5xx, a 429 or a body cut short
-        // says nothing.
-        if (!ok && emu::retryable(status)) return emu::DlResult::Transient;
     }
 
     // libretro has none: SteamGridDB, with the user's key.
     const std::string key = sgdbKey();
+    if (!key.empty() && closedTo(task, emu::kHostSteamGridDb)) return emu::DlResult::Waiting;
     if (!key.empty()) {
         const std::vector<std::string> auth{emu::sgdbAuthHeader(key)};
         const auto busy = [&context] {
@@ -848,14 +880,15 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
         const std::string term = emu::sgdbSearchTerm(canonical, title);
         std::string body, error;
         long status = 0;
-        httpGetToString(emu::sgdbSearchUrl(term), body, kCoverTimeout, keepGoing, error, status, auth);
+        httpGetToString(emu::sgdbSearchUrl(term), body, kCoverTimeout, keepGoing, error, status, auth,
+                        &connection_);
         if (context.stop->load()) return emu::DlResult::Cancelled;
         const emu::SgdbGame game = emu::sgdbParseSearch(status, body, term);
         emu::SgdbGrid grid;
         grid.status = game.status;
         if (game.status == emu::SgdbStatus::Ok) {
             httpGetToString(emu::sgdbGridsUrl(game.id), body, kCoverTimeout, keepGoing, error, status,
-                            auth);
+                            auth, &connection_);
             if (context.stop->load()) return emu::DlResult::Cancelled;
             grid = emu::sgdbParseGrids(status, body);
         }
@@ -865,7 +898,7 @@ emu::DlResult DownloadService::runCover(const emu::DlTask& task, DlContext& cont
             // The image comes from the CDN, without the key.
             bool writeFailed = false;
             const bool ok = httpGetToFile(grid.url, part, kCoverTimeout, keepGoing, error, status,
-                                          writeFailed);
+                                          writeFailed, &connection_);
             if (ok && emu::looksLikeImage(part)) {
                 if (emu::replaceFile(part, path)) return emu::DlResult::Done;
                 fs::remove(emu::fromUtf8(part), ec);
@@ -924,6 +957,25 @@ emu::DlResult DownloadService::runRunner(const emu::DlTask& task, DlContext& con
             return emu::retryable(status) ? emu::DlResult::Transient : emu::DlResult::Invalid;
         case emu::RunnerError::Disk: return emu::DlResult::Disk;
         case emu::RunnerError::Cancelled: return emu::DlResult::Cancelled;
+        default: return emu::DlResult::Invalid;
+    }
+}
+
+emu::DlResult DownloadService::runPort(const emu::DlTask& task, DlContext& context) {
+    const std::optional<ports::Package> package = ports::parsePackage(task.params);
+    if (!package) return emu::DlResult::Invalid;
+    const ports::Result result = ports::install(*package, [&context](uint64_t done, uint64_t total) {
+        if (context.stop->load()) return false;
+        if (total > 0) context.progress(static_cast<float>(done) / total);
+        return true;
+    });
+    if (result.error != ports::Error::None && context.abandoned()) ports::discard(package->id);
+    switch (result.error) {
+        case ports::Error::None: return emu::DlResult::Done;
+        case ports::Error::Network:
+            return emu::retryable(result.httpStatus) ? emu::DlResult::Transient : emu::DlResult::Invalid;
+        case ports::Error::Disk: return emu::DlResult::Disk;
+        case ports::Error::Cancelled: return emu::DlResult::Cancelled;
         default: return emu::DlResult::Invalid;
     }
 }

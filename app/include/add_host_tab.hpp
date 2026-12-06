@@ -7,34 +7,30 @@
 
 #pragma once
 
-#include <cstdint>
-#include <borealis.hpp>
-#include "Settings.hpp"
 #include "GameStreamClient.hpp"
+#include "Settings.hpp"
+#include "room_menu.hpp"
 
-class AddHostTab : public brls::Box
-{
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class AddHostTab : public RoomMenu {
   public:
     AddHostTab();
     ~AddHostTab() override;
 
-    static brls::View* create();
+    // Connects to the PC and pairs it with a new PIN, unless it is paired.
+    static void connectHost(const Host& host);
 
   private:
+    void fill();
     void findHost();
     void stopSearchHost();
-    void connectHost(const Host& host);
-    void appendSearchHosts(const std::vector<Host>& hosts);
-    static void pauseSearching();
-    static void startSearching();
-    brls::Event<GSResult<std::vector<Host>>>::Subscription searchSubscription;
-    uint64_t searchGeneration = 0;
+    void askAddress();
 
-    bool searchBoxIpExists(const std::string& ip);
-    
-    BRLS_BIND(brls::InputCell, hostIP, "hostIP");
-    BRLS_BIND(brls::DetailCell, connect, "connect");
-    BRLS_BIND(brls::Box, searchBox, "search_box");
-    BRLS_BIND(brls::Box, loader, "loader");
-    BRLS_BIND(brls::Header, searchHeader, "search_header");
+    std::vector<Host> found;
+    std::string typed;
+    bool searching = false;
+    uint64_t searchGeneration = 0;
 };

@@ -77,13 +77,27 @@ TEST_CASE("an index that cannot be trusted is not used") {
     emu::LibraryGame game;
     game.rom = emu::romEntryFor(paths.roms, "Jogo.sfc");
     REQUIRE(emu::saveLibraryIndex(paths, "1.0", {game}));
-    CHECK_FALSE(emu::loadLibraryIndex(paths, "2.0", loaded));
-
     touch(emu::fromUtf8(emu::libraryIndexPath(paths)), "{nope");
     CHECK_FALSE(emu::loadLibraryIndex(paths, "1.0", loaded));
 
     REQUIRE(emu::saveLibraryIndex(paths, "1.0", {}));
     CHECK_FALSE(emu::loadLibraryIndex(paths, "1.0", loaded));
+}
+
+TEST_CASE("after an app update the index stays and missed covers are looked for again") {
+    const emu::ConsolePaths paths = tempPaths("equinox_index_update");
+    std::vector<emu::LibraryGame> games(2);
+    games[0].rom = emu::romEntryFor(paths.roms, "Com capa.sfc");
+    games[0].hasCover = true;
+    games[1].rom = emu::romEntryFor(paths.roms, "Sem capa.sfc");
+    games[1].missed = true;
+    REQUIRE(emu::saveLibraryIndex(paths, "1.0", games));
+
+    std::vector<emu::LibraryGame> loaded;
+    REQUIRE(emu::loadLibraryIndex(paths, "2.0", loaded));
+    REQUIRE(loaded.size() == 2);
+    CHECK(loaded[0].hasCover);
+    CHECK_FALSE(loaded[1].missed);
 }
 
 TEST_CASE("the check tells what came and what went") {
@@ -177,4 +191,31 @@ TEST_CASE("file names sort by the game's own name, whatever folder holds it") {
     CHECK_FALSE(emu::romFileNameLess("Gamma.sfc", "Alpha/Beta.sfc"));
     CHECK(emu::romBaseName("a/b/Game.cue") == "Game.cue");
     CHECK(emu::romBaseName("Game.cue") == "Game.cue");
+}
+
+TEST_CASE("covers that arrived while the list was closed are marked from the card") {
+    std::vector<emu::LibraryGame> games(4);
+    games[0].rom.title = "Tetris";                    // cover came in the background
+    games[1].rom.title = "Wario Land";                // still missing
+    games[2].rom.title = "Pokemon";
+    games[2].hasCover = true;                         // already known
+    games[3].rom.title = "Zelda";
+    games[3].missed = true;                           // libretro lacked it: never asked again
+    const auto onCard = [](const emu::LibraryGame& g) {
+        return g.rom.title == "Tetris" || g.rom.title == "Pokemon" || g.rom.title == "Zelda";
+    };
+    CHECK(emu::markCoversOnCard(games, onCard) == 1);
+    CHECK(games[0].hasCover);
+    CHECK_FALSE(games[1].hasCover);
+    CHECK(games[2].hasCover);
+    CHECK_FALSE(games[3].hasCover);
+}
+
+TEST_CASE("covered and missed games are not looked up on the card") {
+    std::vector<emu::LibraryGame> games(2);
+    games[0].hasCover = true;
+    games[1].missed = true;
+    int lookups = 0;
+    CHECK(emu::markCoversOnCard(games, [&](const emu::LibraryGame&) { return ++lookups, true; }) == 0);
+    CHECK(lookups == 0);
 }

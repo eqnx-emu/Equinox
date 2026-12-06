@@ -18,8 +18,52 @@ target_include_directories(test_host_probe PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_host_edit test_host_edit.cpp)
+target_include_directories(test_host_edit PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_decoder_clock test_decoder_clock.cpp)
+target_include_directories(test_decoder_clock PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/streaming"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_stream_log
+    test_stream_log.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/StreamLog.cpp")
+target_include_directories(test_stream_log PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_debug_log
+    test_debug_log.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/DebugLog.cpp")
+target_include_directories(test_debug_log PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_bitrate_control test_bitrate_control.cpp)
+target_include_directories(test_bitrate_control PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_shown_frames test_shown_frames.cpp)
+target_include_directories(test_shown_frames PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_frame_waits test_frame_waits.cpp)
+target_include_directories(test_frame_waits PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_stage_retry test_stage_retry.cpp)
 target_include_directories(test_stage_retry PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_intro_timeline test_intro_timeline.cpp)
+target_include_directories(test_intro_timeline PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
@@ -46,6 +90,22 @@ target_include_directories(test_emu_manifest PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_emu_manifest PRIVATE ${JANSSON_LIB} ${MBEDCRYPTO_LIB})
+
+add_executable(test_pc_games
+    test_pc_games.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/PcGames.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/CoverStore.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/Console.cpp")
+target_include_directories(test_pc_games PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_pc_games PRIVATE ${JANSSON_LIB})
+
+add_executable(test_stream_profile test_stream_profile.cpp)
+target_include_directories(test_stream_profile PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_stream_profile PRIVATE ${JANSSON_LIB})
 
 add_executable(test_emu_roms
     test_emu_roms.cpp
@@ -169,6 +229,7 @@ target_include_directories(test_emu_library PRIVATE
 add_executable(test_emu_gamedata
     test_emu_gamedata.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/emu/GameDataJob.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/ThumbSource.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/RomCrc.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/GameDb.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/CoverName.cpp"
@@ -198,6 +259,7 @@ target_compile_definitions(test_emu_video PRIVATE
 
 add_executable(test_emu_downloads
     test_emu_downloads.cpp
+    test_emu_rescan.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/emu/DownloadQueue.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/DownloadStore.cpp"
     "${MOONLIGHT_ROOT}/app/src/utils/emu/ResumeState.cpp"
@@ -213,6 +275,29 @@ add_executable(test_updater
 target_include_directories(test_updater PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_switch_games
+    test_switch_games.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/SwitchGames.cpp")
+target_include_directories(test_switch_games PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_switch_games PRIVATE ${Z_LIB})
+
+add_executable(test_played
+    test_played.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/Played.cpp")
+target_include_directories(test_played PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_switch_favorites
+    test_switch_favorites.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/SwitchFavorites.cpp")
+target_include_directories(test_switch_favorites PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_switch_favorites PRIVATE ${JANSSON_LIB})
 
 find_library(CURL_LIB curl)
 if(CURL_LIB)
@@ -254,4 +339,19 @@ if(CURL_LIB)
             "${MOONLIGHT_ROOT}/extern")
         target_link_libraries(${target} PRIVATE torrent_core)
     endforeach()
+
+    find_library(ARCHIVE_LIB archive REQUIRED)
+    add_executable(test_ports
+        test_ports.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/Ports.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/PortList.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/HttpDownload.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ResumeState.cpp")
+    target_include_directories(test_ports PRIVATE
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_compile_definitions(test_ports PRIVATE APP_VERSION="test")
+    target_link_libraries(test_ports PRIVATE
+        ${ARCHIVE_LIB} ${CURL_LIB} ${JANSSON_LIB} ${MBEDCRYPTO_LIB} ${Z_LIB})
 endif()
