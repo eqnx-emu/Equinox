@@ -144,7 +144,6 @@
         "info": {
             "debug_mode": "ストリーミングと本体の状態（フレームレート、遅延、ネットワーク、プロセッサー、メモリー、バッテリー）を1秒ごとに記録し、遊んだ後で問題を探せるようにします。\n\nストリーミング中はデータがPCのSolsticeに送られ、そのDebugページで表示されます。ストリーミングしていないときや、PCがSolsticeでないときは、SDカードのequinox/debugに残ります。\n\nプレイ中に両方のスティックを1秒押し込むと、その瞬間をマークします。プロセッサーとSDカードの容量を少し使うので、テストしないときはオフにしてください。"
         },
-        "decoder_threads": "デコーダースレッド",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
@@ -205,7 +204,6 @@
         "video_bitrate": "ビデオビットレート",
         "video_codec": "ビデオコーデック",
         "volume_amplification": "ボリューム増幅を許可する",
-        "zero_threads": "0 (使用しないスレッド)",
         "pc_title": "画質 · {}",
         "pc_own": "個別設定",
         "info": {

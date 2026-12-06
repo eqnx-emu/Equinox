@@ -280,7 +280,6 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool click_by_tap() const { return m_click_by_tap; }
     void set_click_by_tap(bool click_by_tap) { m_click_by_tap = click_by_tap; }
 
-    void set_decoder_threads(int decoder_threads) { m_decoder_threads = decoder_threads; }
     [[nodiscard]] int decoder_threads() const { return m_decoder_threads; }
     // The Switch's video decoder always at its highest clock (DecoderClock).
     void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
