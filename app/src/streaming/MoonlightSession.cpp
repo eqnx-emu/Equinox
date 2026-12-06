@@ -124,6 +124,9 @@ MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
     m_active_session = this;
     m_generation = ++m_session_generation;
 
+    // The stream renders its audio through audren, which the UI sounds hold.
+    brls::Application::getAudioPlayer()->suspend();
+
     m_video_decoder = m_provider->video_decoder();
     m_video_renderer = m_provider->video_renderer();
     m_audio_renderer = m_provider->audio_renderer();
@@ -145,6 +148,8 @@ MoonlightSession::~MoonlightSession() {
     if (m_audio_renderer) {
         delete m_audio_renderer;
     }
+
+    brls::Application::getAudioPlayer()->resume();
 
     m_active_session = nullptr;
 }

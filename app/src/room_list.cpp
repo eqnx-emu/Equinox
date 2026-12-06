@@ -85,7 +85,11 @@ void RoomList::setCount(size_t count) {
     }
 }
 
-void RoomList::turnPage(int direction) { select(direction > 0 ? at + pageSize() : at - std::min(at, pageSize())); }
+bool RoomList::turnPage(int direction) {
+    const size_t from = at;
+    select(direction > 0 ? at + pageSize() : at - std::min(at, pageSize()));
+    return at != from;
+}
 
 void RoomList::select(size_t index, bool animate) {
     if (total == 0)

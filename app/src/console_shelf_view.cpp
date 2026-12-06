@@ -331,7 +331,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
         announceScan = true;
         rescan(emu::RescanFrom::EmptyShelf);
         return true;
-    });
+    }, false, false, SOUND_CLICK);
     empty->setVisibility(Visibility::GONE);
     addView(empty);
 

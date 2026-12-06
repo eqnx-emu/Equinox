@@ -37,7 +37,7 @@ class RoomMenu : public brls::Box {
     void setItems(std::vector<RoomItem> items);
     void select(const std::string& key);
     void raise(float by) { list->raise(by); }
-    void turnPage(int direction) { list->turnPage(direction); }
+    bool turnPage(int direction) { return list->turnPage(direction); }
     size_t index() const { return list->index(); }
     // The key of the selected row, or empty.
     std::string selected() const;

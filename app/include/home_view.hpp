@@ -96,7 +96,7 @@ class HomeView : public brls::Box {
 
     Floor& level() { return below ? *under : main; }
     Room& here() { return level().rooms[level().at()]; }
-    void move(int direction);
+    bool move(int direction);
     void go(Floor& floor, size_t room, bool animate);
     void goUp();
     void leave();

@@ -47,7 +47,7 @@ class RoomList : public brls::Box {
     // Names only, more of them.
     void setCompact(bool on) { compact = on; }
     size_t pageSize() const { return compact ? 12 : 7; }
-    void turnPage(int direction);
+    bool turnPage(int direction);
     // The selected title's baseline, from the top of the list.
     void setAnchor(float y) { anchor = middle = y; }
     // The rows start higher, and more of them fit below.

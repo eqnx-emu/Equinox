@@ -90,13 +90,10 @@ void openSwitchGame(uint64_t id, const std::string& title, std::shared_ptr<bool>
 
 SwitchView::SwitchView() {
     const auto page = [this](int direction) {
-        return [this, direction](View*) {
-            turnPage(direction);
-            return true;
-        };
+        return [this, direction](View*) { return turnPage(direction); };
     };
-    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
-    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
+    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true, SOUND_FOCUS_CHANGE);
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true, SOUND_FOCUS_CHANGE);
     registerAction("app_list/star"_i18n, BUTTON_Y, [this](View*) {
         for (const auto& [id, game] : games)
             if (std::to_string(id) == selected())
