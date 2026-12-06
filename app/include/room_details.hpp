@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "dive.hpp"
 #include "image_decode.hpp"
 
 #include <borealis.hpp>
@@ -39,10 +38,6 @@ class RoomDetails : public brls::View {
     // fresh: another row, so it comes in again and the text goes to its top.
     void show(const RoomInfo& info, bool fresh);
     void clear() { show({}, true); }
-    // The picture grows until it fills the screen, then `done` runs. back()
-    // undoes it when nothing took the screen.
-    void dive(std::function<void()> done);
-    void back() { diving.back(); }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -59,8 +54,6 @@ class RoomDetails : public brls::View {
     size_t shotAt = 0;
     brls::Time shownAt = 0, shotSince = 0, lastFrame = 0;
     float scroll = 0;
-    float main[4] = {};  // where the picture that grows was drawn
-    Dive diving;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(Picture& picture, const std::string& path, int flags, float width = 0,

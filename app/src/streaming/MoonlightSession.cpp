@@ -387,6 +387,8 @@ void MoonlightSession::audio_renderer_decode_and_play_sample(
 void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_is_sunshine = is_sunshine;
     m_stop_requested = false;
+    m_interrupted = false;
+    m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
 
@@ -488,9 +490,15 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     std::shared_ptr<DownloadHold> hold = m_download_hold;
 
     auto connect = [this, hold, callback]() {
+        if (m_interrupted) {
+            hold->release();
+            callback(GSResult<bool>::failure(""));
+            return;
+        }
         GameStreamClient::instance().start(
             m_address, m_config, m_app_id, [this, hold, callback](auto result) {
                 if (result.isSuccess()) {
+                    m_launched = true;
                     m_config = result.value();
                     brls::async([this, hold, callback]() mutable {
                         auto m_data =
@@ -499,7 +507,9 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                         s_failed_stage = -1;
                         s_failed_error = 0;
                         s_stream_events.reset();
-                        int result = LiStartConnection(
+                        // The game may have just opened on the PC: the
+                        // callback's owner closes it.
+                        int result = m_interrupted ? -1 : LiStartConnection(
                             &m_data.serverInfo, &m_config, &m_connection_callbacks,
                             &m_video_callbacks, &m_audio_callbacks, NULL, 0, NULL, 0);
 
@@ -538,7 +548,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                             // A failed start ends the stream, so downloads go on.
                             if (result != 0) {
                                 hold->release();
-                                DebugMode::instance().event("error", error);
+                                if (!m_interrupted)
+                                    DebugMode::instance().event("error", error);
                                 callback(GSResult<bool>::failure(error));
                                 return;
                             }
@@ -632,6 +643,11 @@ void MoonlightSession::stop(int terminate_app) {
     LiStopConnection();
 }
 
+void MoonlightSession::interrupt() {
+    m_interrupted = true;
+    LiInterruptConnection();
+}
+
 void MoonlightSession::restart() {
     // Queued from the decoder thread with brls::sync; the user may have
     // stopped the stream before it ran. Don't bring it back.
@@ -695,6 +711,7 @@ void MoonlightSession::draw(NVGcontext* vg, int width, int height) {
                 m_video_renderer->setTargetRect(m_video_rect[0], m_video_rect[1],
                                                 m_video_rect[2], m_video_rect[3]);
                 m_video_renderer->draw(vg, width, height, frame, m_video_format);
+                m_has_shown = true;
             });
 
         const uint64_t now = LiGetMillis();

@@ -9,7 +9,6 @@
 #pragma once
 
 #include "Played.hpp"
-#include "dive.hpp"
 #include "emu/Console.hpp"
 #include "emu/RomScan.hpp"
 #include "image_decode.hpp"
@@ -90,7 +89,6 @@ class FavoritesWall : public brls::Box {
     bool settled = false; // the covers are read, so the row has its final widths
     brls::Time lastFrame = 0, movedAt = 0;
     int downloads = 0;
-    Dive dive;
     // Cleared on destruction.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     // Never behind a PC that does not answer.

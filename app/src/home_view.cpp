@@ -633,7 +633,6 @@ void HomeView::hostsChanged() {
 }
 
 void HomeView::streamEnded() {
-    Dive::end();
     if (!instance)
         return;
     if (instance->favorites)

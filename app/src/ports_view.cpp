@@ -14,6 +14,7 @@
 #include "emulators.hpp"
 #include "forwarder_maker.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "options_sheet.hpp"
 
 #if defined(PLATFORM_SWITCH)
@@ -41,15 +42,22 @@ void openProgram(const std::string& program) {
         showError("emu/cannot_launch"_i18n);
         return;
     }
-    DownloadService::instance().suspend([path] {
+    // Hands over once the downloads have stopped and the screen is covered.
+    auto ready = std::make_shared<int>(0);
+    auto go = [path, ready] {
+        if (++*ready < 2)
+            return;
         if (R_FAILED(envSetNextLoad(path.c_str(), ("\"" + path + "\"").c_str()))) {
+            LaunchIntro::uncover();
             DownloadService::instance().resumeAll();
             showError("emu/cannot_launch"_i18n);
             return;
         }
         romfsExit();
         Application::quit();
-    });
+    };
+    DownloadService::instance().suspend(go);
+    LaunchIntro::cover(go);
 #else
     Application::notify(program);
 #endif

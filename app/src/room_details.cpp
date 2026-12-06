@@ -6,6 +6,7 @@
 #include "room_details.hpp"
 
 #include "Settings.hpp"
+#include "launch_intro.hpp"
 #include "look.hpp"
 
 #include <algorithm>
@@ -143,13 +144,6 @@ void RoomDetails::nextShot() {
     load(shot, info.shots[shotAt], info.pixels ? NVG_IMAGE_NEAREST : 0);
 }
 
-void RoomDetails::dive(std::function<void()> done) {
-    diving.start([this] {
-        const Picture& p = shot.texture > 0 ? shot : cover;
-        return Dive::Picture{p.texture, p.width, p.height, main[0], main[1], main[2], main[3]};
-    }, std::move(done));
-}
-
 void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, FrameContext*) {
     const look::Colors c = look::colorsOf(look::current());
     const Time now = getCPUTimeUsec();
@@ -163,10 +157,9 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     auto picture = [&](const Picture& p, const Frame& f) {
         look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
         fill(vg, p.texture, p.width, p.height, f, getAlpha() * in);
-        main[0] = x + f.x, main[1] = y + f.y, main[2] = f.w, main[3] = f.h;
     };
 
-    if (!diving.on() && now - shotSince > kShotUsec)
+    if (!LaunchIntro::covering() && now - shotSince > kShotUsec)
         nextShot();
 
     nvgSave(vg);
