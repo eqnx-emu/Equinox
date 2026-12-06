@@ -227,6 +227,7 @@
         "bitrate_risky": "pode dar lag",
         "bitrate_lag": "lag provável",
         "bitrate_min_hint": "{} Mbps · mín. recomendado {} Mbps",
+        "av1": "AV1 (Experimental)",
         "buttons": {
             "home": "Home",
             "screenshot": "Captura de tela"

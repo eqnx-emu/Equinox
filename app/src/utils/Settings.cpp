@@ -120,6 +120,8 @@ std::string getVideoCodecName(VideoCodec codec) {
             return "settings/h264"_i18n;
         case H265:
             return "settings/h265"_i18n;
+        case AV1:
+            return "settings/av1"_i18n;
         default:
             return "settings/h264"_i18n;
     }
@@ -403,7 +405,11 @@ void Settings::load() {
             
             if (json_t* video_codec = json_object_get(settings, "video_codec")) {
                 if (json_typeof(video_codec) == JSON_INTEGER) {
-                    m_video_codec = savedVideoCodec(json_integer_value(video_codec));
+#ifdef __SWITCH__
+                    m_video_codec = switchVideoCodec(json_integer_value(video_codec));
+#else
+                    m_video_codec = (VideoCodec)json_integer_value(video_codec);
+#endif
                 }
             }
 

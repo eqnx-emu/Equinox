@@ -126,6 +126,7 @@
             "sign_out_info": "이 콘솔의 Tailscale 키를 SD 카드에서 삭제합니다. 외부에서 다시 플레이하려면 다시 로그인하세요. 콘솔은 Tailscale 관리 화면에 계속 표시됩니다. 거기서 삭제하세요.",
             "sign_out_confirm": "이 콘솔에서 Tailscale에서 로그아웃할까요? 키가 SD 카드에서 삭제됩니다."
         },
+        "av1": "AV1 (실험용)",
         "buttons": {
             "home": "홈",
             "screenshot": "스크린샷"

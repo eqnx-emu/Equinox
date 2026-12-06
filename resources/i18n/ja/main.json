@@ -126,6 +126,7 @@
             "sign_out_info": "このコンソールの Tailscale キーを SD カードから削除します。外出先で再びプレイするには、もう一度サインインしてください。コンソールは Tailscale の管理画面に残ります。そこで削除してください。",
             "sign_out_confirm": "このコンソールで Tailscale からサインアウトしますか?キーは SD カードから削除されます。"
         },
+        "av1": "AV1 (実験的)",
         "buttons": {
             "home": "Home",
             "screenshot": "Screenshot"

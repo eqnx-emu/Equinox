@@ -231,6 +231,12 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
         case VIDEO_FORMAT_H265_MAIN10:
             format = "HEVC HDR";
             break;
+        case VIDEO_FORMAT_AV1_MAIN8:
+            format = "AV1";
+            break;
+        case VIDEO_FORMAT_AV1_MAIN10:
+            format = "AV1 HDR";
+            break;
         default:
             format = "UNKNOWN";
             break;
