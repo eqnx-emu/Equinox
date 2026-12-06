@@ -14,6 +14,14 @@
 
 namespace {
 
+// A few kilobytes can say they are a picture of 12000 x 12000: that is not decoded.
+constexpr int64_t kMaxPixels = 16 * 1000 * 1000;
+
+bool decodable(const DecodedImage& image) {
+    return image.width > 0 && image.height > 0 &&
+           static_cast<int64_t>(image.width) * image.height <= kMaxPixels;
+}
+
 std::shared_ptr<unsigned char> stbPixels(unsigned char* px) {
     return std::shared_ptr<unsigned char>(px, [](unsigned char* p) {
         if (p)
@@ -82,6 +90,8 @@ DecodedImage fitted(std::shared_ptr<unsigned char> pixels, DecodedImage image, i
 DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
     DecodedImage image;
     int channels = 0;
+    if (!stbi_info(path.c_str(), &image.width, &image.height, &channels) || !decodable(image))
+        return {};
     auto pixels = stbPixels(stbi_load(path.c_str(), &image.width, &image.height, &channels, 4));
     return fitted(pixels, image, minW, minH);
 }
@@ -89,6 +99,10 @@ DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
 DecodedImage decodeImageData(const std::string& data, int minW, int minH) {
     DecodedImage image;
     int channels = 0;
+    if (!stbi_info_from_memory(reinterpret_cast<const unsigned char*>(data.data()), static_cast<int>(data.size()),
+                               &image.width, &image.height, &channels) ||
+        !decodable(image))
+        return {};
     auto pixels = stbPixels(stbi_load_from_memory(reinterpret_cast<const unsigned char*>(data.data()),
                                                   static_cast<int>(data.size()), &image.width, &image.height,
                                                   &channels, 4));

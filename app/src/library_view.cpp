@@ -20,6 +20,7 @@
 #include "torrent_service.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <ctime>
 #include <filesystem>
@@ -52,6 +53,13 @@ constexpr float kSheetSeconds = 0.25f;
 constexpr Time kSheetReadUsec = 250000;
 
 LibrarySheet* openSheet = nullptr;
+// A second tap while the sheet fades would pop it twice.
+bool sheetClosing = false;
+
+// The pictures kept are counted again each time this much was downloaded.
+constexpr uint64_t kTrimEvery = 32ull * 1024 * 1024;
+std::atomic<uint64_t> fetchedSinceTrim{0};
+std::atomic<unsigned> partNumber{0};
 
 std::string join(const std::vector<std::string>& parts, const std::string& between) {
     std::string out;
@@ -149,15 +157,18 @@ void LibrarySheet::open(std::function<Content()> content, std::function<void()> 
 void LibrarySheet::close(std::function<void()> then) {
     if (!then)
         then = [] {};
-    if (openSheet)
-        Application::popActivity(TransitionAnimation::FADE, std::move(then));
-    else
+    if (!openSheet) {
         then();
+    } else if (!sheetClosing) {
+        sheetClosing = true;
+        Application::popActivity(TransitionAnimation::FADE, std::move(then));
+    }
 }
 
 LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()> act, std::function<void(int)> step)
     : Box(Axis::ROW), content(std::move(source)) {
     openSheet = this;
+    sheetClosing = false;
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
     setFocusable(true);
@@ -360,6 +371,9 @@ void LibraryView::lookAgain() { readConsole(); }
 // MARK: Reading
 
 void LibraryView::load(bool refresh) {
+    // One update at a time: each one holds a thread of the app's pool until the server answers.
+    if (refresh && updating)
+        return;
     loading = true;
     updating = refresh;
     if (loaded.catalog.entries.empty())
@@ -729,15 +743,22 @@ void LibraryView::want(const std::string& url) {
         std::error_code ec;
         bool here = fs::is_regular_file(emu::fromUtf8(path), ec);
         if (!here) {
-            const std::string part = path + ".part";
+            // One per job: a job that was stopped never touches the file of the next.
+            const std::string part = path + "." + std::to_string(partNumber++) + ".part";
             fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
             std::string error;
             const Progress cap = [stop](uint64_t done, uint64_t total) {
                 return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
             };
             if (httpGetToFile(url, part, kImageTimeout, cap, error)) {
+                const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
                 fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
                 here = !ec;
+                // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
+                if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
+                    fetchedSinceTrim = 0;
+                    library::Store().trimImages();
+                }
             }
             if (!here)
                 fs::remove(emu::fromUtf8(part), ec);
