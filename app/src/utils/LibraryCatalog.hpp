@@ -21,6 +21,7 @@ namespace library {
 constexpr size_t kMaxBytes = 4 * 1024 * 1024;  // of the JSON
 constexpr size_t kMaxEntries = 5000;
 constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
+constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept
 constexpr size_t kMaxTitle = 200;        // bytes of UTF-8, as the ones below
 constexpr size_t kMaxField = 200;
 constexpr size_t kMaxDescription = 4000;
@@ -34,7 +35,8 @@ struct Entry {
     std::string id;      // that hash, in hex: what the torrent queue calls it
     // Everything below is optional: absent, null or of the wrong type, it is
     // empty and the entry stays.
-    std::string size;    // as written; sizeBytes reads it, as an estimate
+    std::string size;    // as written
+    uint64_t bytes = 0;  // what sizeBytes reads in it: an estimate, 0 when it cannot be read
     int year = 0;
     std::vector<std::string> genre, interfaceLang, voiceLang;
     std::string developer, publisher, performance, description;
@@ -105,6 +107,7 @@ struct Loaded {
     Problem problem = Problem::None;  // of this read; the catalog may be an older copy
     std::time_t readAt = 0;           // when the catalog shown was read; 0 without one
     bool stale = false;               // an older copy is shown: the read failed
+    std::string stamp;                // Card: Store::cardStamp() when it was read
 };
 
 // One library folder. Plain files, no thread of its own.
@@ -114,20 +117,30 @@ class Store {
 
     std::string url() const;
     // Empty forgets it. False when it is not a valid URL or cannot be saved.
+    // Another address than before: the copy kept of the old one is deleted.
     bool setUrl(const std::string& url);
 
     Prefs prefs() const;
     bool setPrefs(const Prefs& prefs);
 
-    // With a URL, the URL: `refresh` downloads it again and keeps the copy;
-    // otherwise, and when that fails, the copy kept from that same URL. Without
-    // a URL, the file on the card, read each time. The two are never mixed.
+    // With a URL, the URL: the copy kept of it, with no request at all. It is
+    // downloaded only when `refresh` asks, or when there is no copy to read
+    // (the first time, or a copy that is damaged); a download that fails
+    // leaves the copy as it was. Without a URL, the file on the card. The two
+    // are never mixed.
     Loaded load(bool refresh, const Fetch& fetch) const;
+    // The size and date of the file on the card, or empty without one: the
+    // same stamp, the same catalog.
+    std::string cardStamp() const;
 
     // Where the picture of `url` is kept once downloaded.
     std::string imagePath(const std::string& url) const;
     // Removes kept pictures the catalog no longer names.
     void pruneImages(const Catalog& catalog) const;
+    // Removes the oldest kept pictures until they take `most` bytes or less.
+    // What they take after.
+    uint64_t trimImages(uint64_t most = kMaxImageCache) const;
+    void clearImages() const { trimImages(0); }
 
     std::string userFile() const { return folder_ + "/library.json"; }
 

@@ -13,6 +13,7 @@
 #include "install_service.hpp"
 #include "torrent_service.hpp"
 
+#include <map>
 #include <set>
 #include <vector>
 
@@ -72,7 +73,7 @@ inline Badge badgeOf(const Entry& entry, const std::set<uint64_t>& installed,
 inline Fitting fittingOf(const Entry& entry, Badge badge, const std::vector<TorrentStatus>& torrents,
                          const Space& space) {
     if (badge == Badge::Installed) return {Fit::NotNeeded, 0};
-    const uint64_t size = sizeBytes(entry.size);
+    const uint64_t size = entry.bytes;
     uint64_t toDownload = size, committed = 0;
     for (const TorrentStatus& torrent : torrents) {
         const uint64_t left = torrent.state == TorrentState::Done || torrent.bytesTotal < torrent.bytesDone
@@ -83,6 +84,47 @@ inline Fitting fittingOf(const Entry& entry, Badge badge, const std::vector<Torr
         else if (torrent.state == TorrentState::Done || torrent.bytesTotal > 0) toDownload = left;
     }
     return fitOf(size, toDownload, committed, space);
+}
+
+// badgeOf and fittingOf of every entry, in the catalog's order: one pass over
+// the queue, whatever the size of the catalog.
+struct Marked {
+    std::vector<Badge> badges;
+    std::vector<Fitting> fits;
+};
+
+inline Marked markAll(const Catalog& catalog, const std::set<uint64_t>& installed,
+                      const std::vector<TorrentStatus>& torrents, const std::vector<InstallStatus>& installs,
+                      const Space& space) {
+    const auto leftOf = [](const TorrentStatus& torrent) {
+        return torrent.state == TorrentState::Done || torrent.bytesTotal < torrent.bytesDone
+                   ? uint64_t{0}
+                   : torrent.bytesTotal - torrent.bytesDone;
+    };
+    std::map<std::string, const TorrentStatus*> queued;
+    uint64_t committed = 0;
+    for (const TorrentStatus& torrent : torrents) {
+        queued[torrent.id] = &torrent;
+        committed += leftOf(torrent);
+    }
+    const std::vector<TorrentStatus> none;
+    Marked out;
+    out.badges.reserve(catalog.entries.size());
+    out.fits.reserve(catalog.entries.size());
+    for (const Entry& entry : catalog.entries) {
+        const auto found = queued.find(entry.id);
+        // The few entries in the queue the long way; the rest by what they are.
+        if (found != queued.end() || !installs.empty()) {
+            const Badge badge = badgeOf(entry, installed, torrents, installs);
+            out.badges.push_back(badge);
+            out.fits.push_back(fittingOf(entry, badge, torrents, space));
+            continue;
+        }
+        const bool here = entry.titleId && installed.count(entry.titleId);
+        out.badges.push_back(here ? Badge::Installed : Badge::None);
+        out.fits.push_back(here ? Fitting{Fit::NotNeeded, 0} : fitOf(entry.bytes, entry.bytes, committed, space));
+    }
+    return out;
 }
 
 }  // namespace library

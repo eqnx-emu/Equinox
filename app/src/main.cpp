@@ -29,7 +29,7 @@
 
 #if defined(EQX_EMU_UI)
 #include "downloads_view.hpp"
-#include "torrents_view.hpp"
+#include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
 #endif
@@ -212,6 +212,7 @@ int main(int argc, char* argv[]) {
 #endif
 #if defined(EQX_EMU_UI)
     watchInstalls();
+    watchMagnets();
 #endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();

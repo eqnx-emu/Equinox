@@ -73,7 +73,7 @@ Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Q
     case Sort::SizeBig:
     case Sort::SizeSmall:
         for (size_t i : out.order) {
-            const uint64_t size = sizeBytes(catalog.entries[i].size);
+            const uint64_t size = catalog.entries[i].bytes;
             key[i] = size == 0 ? last : query.sort == Sort::SizeBig ? last - 1 - size : size;
         }
         break;
@@ -91,6 +91,25 @@ Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Q
     }
     std::stable_sort(out.order.begin(), out.order.end(), [&](size_t a, size_t b) { return key[a] < key[b]; });
     return out;
+}
+
+Page pageAt(size_t items, size_t perPage, size_t page) {
+    Page out;
+    if (perPage == 0 || items == 0) return out;
+    out.pages = (items + perPage - 1) / perPage;
+    out.page = std::min(page, out.pages - 1);
+    out.first = out.page * perPage;
+    out.count = std::min(perPage, items - out.first);
+    return out;
+}
+
+Place placeAfter(const Catalog& catalog, const Arranged& arranged, const std::string& selectedId,
+                 size_t perPage, size_t page, bool reset) {
+    if (reset || perPage == 0) return {};
+    for (size_t position = 0; position < arranged.order.size(); position++)
+        if (catalog.entries[arranged.order[position]].id == selectedId) return {position / perPage, position};
+    const Page there = pageAt(arranged.order.size(), perPage, page);
+    return {there.page, there.first};
 }
 
 }  // namespace library

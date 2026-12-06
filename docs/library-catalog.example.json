@@ -1,0 +1,25 @@
+[
+  {
+    "title": "Example Game One",
+    "size": "4.2 GB",
+    "year": 2026,
+    "genre": ["Adventure", "Puzzle"],
+    "developer": "Example Studio",
+    "publisher": "Example Publisher",
+    "interface_lang": ["English", "Português"],
+    "voice_lang": ["English"],
+    "performance": "30 FPS",
+    "cover": "https://example.invalid/covers/one.jpg",
+    "screenshots": [
+      "https://example.invalid/shots/one-1.jpg",
+      "https://example.invalid/shots/one-2.jpg"
+    ],
+    "description": "A made-up entry: every field the library reads.",
+    "title_id": "0100AAAAAAAAA000",
+    "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Example+Game+One&tr=http%3A%2F%2Ftracker.example.invalid%2Fannounce"
+  },
+  {
+    "title": "Example Game Two",
+    "magnet": "magnet:?xt=urn:btih:89abcdef0123456789abcdef0123456789abcdef"
+  }
+]

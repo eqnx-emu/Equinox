@@ -8,9 +8,9 @@
 #include "emu/DataRoot.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/ReplaceFile.hpp"
-#include "torrent/core/magnet.h"
-#include "torrent/core/sha1.h"
-#include "torrent/core/util.h"
+#include "../torrent/core/magnet.h"
+#include "../torrent/core/sha1.h"
+#include "../torrent/core/util.h"
 
 #include <jansson.h>
 
@@ -179,12 +179,18 @@ uint64_t sizeBytes(const std::string& text) {
     if (!digits) return 0;
     std::string unit = lower(text.substr(end));
     unit.erase(std::remove(unit.begin(), unit.end(), ' '), unit.end());
+    // "GB" by 1000, as the sizes and the free space the app shows: what is short adds up on the
+    // screen. "GiB" by 1024.
     double factor;
     if (unit == "b" || unit == "bytes") factor = 1;
-    else if (unit == "k" || unit == "kb" || unit == "kib") factor = 1024.0;
-    else if (unit == "m" || unit == "mb" || unit == "mib") factor = 1024.0 * 1024;
-    else if (unit == "g" || unit == "gb" || unit == "gib") factor = 1024.0 * 1024 * 1024;
-    else if (unit == "t" || unit == "tb" || unit == "tib") factor = 1024.0 * 1024 * 1024 * 1024;
+    else if (unit == "k" || unit == "kb") factor = 1e3;
+    else if (unit == "m" || unit == "mb") factor = 1e6;
+    else if (unit == "g" || unit == "gb") factor = 1e9;
+    else if (unit == "t" || unit == "tb") factor = 1e12;
+    else if (unit == "kib") factor = 1024.0;
+    else if (unit == "mib") factor = 1024.0 * 1024;
+    else if (unit == "gib") factor = 1024.0 * 1024 * 1024;
+    else if (unit == "tib") factor = 1024.0 * 1024 * 1024 * 1024;
     else return 0;
     const double bytes = value * factor;
     // Past this it is not the size of a game.
@@ -226,6 +232,7 @@ Problem parse(const std::string& text_, Catalog& out) {
         }
         entry.magnet = json_string_value(magnet);
         entry.size = text(item, "size", 32);
+        entry.bytes = sizeBytes(entry.size);
         const json_t* year = json_object_get(item, "year");
         if (json_is_integer(year) && json_integer_value(year) >= 1900 && json_integer_value(year) <= 2999)
             entry.year = static_cast<int>(json_integer_value(year));
@@ -291,6 +298,11 @@ std::string Store::url() const {
 
 bool Store::setUrl(const std::string& url) {
     if (!url.empty() && !validUrl(url)) return false;
+    if (url != this->url()) {
+        std::error_code ec;
+        for (const std::string& path : {cacheFile(), cacheFile() + ".old", cacheUrlFile(), cacheUrlFile() + ".old"})
+            fs::remove(emu::fromUtf8(path), ec);
+    }
     json_t* root = readSettings(folder_ + "/settings.json");
     json_object_set_new(root, "url", json_string(url.c_str()));
     return writeSettings(folder_ + "/settings.json", root);
@@ -317,6 +329,15 @@ bool Store::setPrefs(const Prefs& prefs) {
     return writeSettings(folder_ + "/settings.json", root);
 }
 
+std::string Store::cardStamp() const {
+    std::error_code ec;
+    const fs::path path = emu::fromUtf8(userFile());
+    const auto size = fs::file_size(path, ec);
+    if (ec) return {};
+    const auto time = fs::last_write_time(path, ec);
+    return ec ? std::string() : std::to_string(size) + ":" + std::to_string(time.time_since_epoch().count());
+}
+
 Loaded Store::load(bool refresh, const Fetch& fetch) const {
     Loaded loaded;
     const std::string address = url();
@@ -324,38 +345,35 @@ Loaded Store::load(bool refresh, const Fetch& fetch) const {
     std::string body;
     if (!address.empty()) {
         loaded.source = Source::Url;
-        if (refresh) {
+        // The copy of another address is not this library; a damaged one is no copy.
+        Catalog kept;
+        std::string keptOf;
+        const bool have = readFile(cacheUrlFile(), keptOf, kMaxUrl, tooLarge) && keptOf == address &&
+                          readFile(cacheFile(), body, kMaxBytes, tooLarge) && parse(body, kept) == Problem::None;
+        if (refresh || !have) {
             Catalog fresh;
+            body.clear();
             if (!fetch || !fetch(address, body))
                 loaded.problem = body.size() > kMaxBytes ? Problem::TooLarge : Problem::Network;
             else
                 loaded.problem = parse(body, fresh);
-            // Only a good one replaces the copy kept.
-            if (loaded.problem == Problem::None && writeFile(cacheFile(), body) &&
-                writeFile(cacheUrlFile(), address)) {
-                loaded.catalog = std::move(fresh);
-                loaded.readAt = std::time(nullptr);
-                return loaded;
-            }
-            if (loaded.problem == Problem::None) {  // read, but not kept: shown all the same
+            if (loaded.problem == Problem::None) {
+                // Kept for the next time; shown even when the card refuses it.
+                if (writeFile(cacheFile(), body)) writeFile(cacheUrlFile(), address);
                 loaded.catalog = std::move(fresh);
                 loaded.readAt = std::time(nullptr);
                 return loaded;
             }
         }
-        // The copy of another address is not this library.
-        std::string kept;
-        if (readFile(cacheUrlFile(), kept, kMaxUrl, tooLarge) && kept == address &&
-            readFile(cacheFile(), body, kMaxBytes, tooLarge) && parse(body, loaded.catalog) == Problem::None) {
+        if (have) {
+            loaded.catalog = std::move(kept);
             loaded.readAt = modified(cacheFile());
             loaded.stale = loaded.problem != Problem::None;
-        } else {
-            loaded.catalog = Catalog{};
         }
         return loaded;
     }
-    std::error_code ec;
-    if (!fs::exists(emu::fromUtf8(userFile()), ec)) return loaded;
+    loaded.stamp = cardStamp();
+    if (loaded.stamp.empty()) return loaded;
     loaded.source = Source::Card;
     if (!readFile(userFile(), body, kMaxBytes, tooLarge))
         loaded.problem = tooLarge ? Problem::TooLarge : Problem::Unreadable;
@@ -386,6 +404,29 @@ void Store::pruneImages(const Catalog& catalog) const {
          it.increment(ec))
         if (!kept.count(emu::toUtf8(it->path().filename()))) gone.push_back(it->path());
     for (const fs::path& path : gone) fs::remove(path, ec);
+}
+
+uint64_t Store::trimImages(uint64_t most) const {
+    struct Kept {
+        fs::path path;
+        fs::file_time_type time;
+        uint64_t size;
+    };
+    std::vector<Kept> files;
+    uint64_t total = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(emu::fromUtf8(folder_ + "/cache/images"), ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code failed;
+        const uint64_t size = it->is_regular_file(failed) ? it->file_size(failed) : 0;
+        if (failed) continue;
+        files.push_back({it->path(), it->last_write_time(failed), size});
+        total += size;
+    }
+    std::sort(files.begin(), files.end(), [](const Kept& a, const Kept& b) { return a.time < b.time; });
+    for (size_t i = 0; i < files.size() && total > most; i++)
+        if (fs::remove(files[i].path, ec)) total -= files[i].size;
+    return total;
 }
 
 }  // namespace library

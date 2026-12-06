@@ -386,7 +386,9 @@
         "next_game": "next game",
         "more": "More settings",
         "pc_title": "Quality · {}",
-        "pc_own": "Own settings"
+        "pc_own": "Own settings",
+        "warn_stream_pause": "Stream pause warning",
+        "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running."
     },
     "streaming": {
         "intro_opening": "Opening {}…",
@@ -405,7 +407,16 @@
         "options": "Options",
         "show_logs": "Show logs",
         "terminate": "Terminate app",
-        "volume": "Volume"
+        "volume": "Volume",
+        "pause_warning": {
+            "download_one": "1 download will be paused during the stream and resumed when you leave it.",
+            "downloads": "{} downloads will be paused during the stream and resumed when you leave it.",
+            "install": "The installation in progress will be paused during the stream and resumed when you leave it.",
+            "both_one": "1 download and the installation in progress will be paused during the stream and resumed when you leave it.",
+            "both": "{} downloads and the installation in progress will be paused during the stream and resumed when you leave it.",
+            "continue": "Continue",
+            "never": "Don't warn again"
+        }
     },
     "tabs": {
         "favorites": "Favorites",
@@ -737,19 +748,15 @@
         "disk_paused": "Downloads paused: the SD card is full. Free some space, then resume them in Downloads."
     },
     "torrents": {
-        "title": "Torrents",
         "state": {
             "queued": "Queued",
             "verifying": "Verifying",
             "running": "Downloading",
             "paused": "Paused",
             "done": "Finished",
-            "failed": "Failed"
-        },
-        "summary": {
-            "running": "Downloading: {}",
-            "queued": "Queued: {}",
-            "paused": "Paused: {}"
+            "failed": "Failed",
+            "fetching": "Fetching information",
+            "choosing": "Choose the files"
         },
         "speed": "{}/s",
         "peers": "{} peers",
@@ -772,7 +779,6 @@
         "add_body": "Copy your .torrent files to {} on the SD card, then pick one here. Downloads are saved in {}.",
         "add_empty": "No .torrent files in {}. Copy them to that folder and try again.",
         "added": "{} was added to the queue",
-        "empty_title": "No torrents",
         "files": {
             "download": "Download {} of {} files",
             "all": "Select all",
@@ -789,7 +795,11 @@
             "exists": "There is already a download with this name in the downloads folder.",
             "queued": "This torrent is already in the queue.",
             "name_taken": "Another torrent in the queue downloads to the same name. Wait for it to finish or cancel it first.",
-            "not_saved": "Could not save this torrent on the SD card. Check the free space and try again."
+            "not_saved": "Could not save this torrent on the SD card. Check the free space and try again.",
+            "bad_magnet": "This is not a magnet link that Equinox can read.",
+            "no_peer_source": "This magnet link names no tracker and no peer. Equinox only finds peers through the trackers (tr) and the peers (x.pe) of the link.",
+            "no_peers": "The trackers of this magnet link gave no peer to ask, in time.",
+            "no_metadata": "No peer sent the list of files of this magnet link in time."
         },
         "cancel_message": "Cancel {}? What was downloaded will be deleted.",
         "keep": "Keep it",
@@ -832,8 +842,125 @@
             "clean_sub": "Removes what was left half-installed on the console",
             "interrupted_message": "The installation of {} was interrupted. Resume it, or clean up what was left on the console?",
             "later": "Later",
-            "failed_notice": "The installation of {} failed. See why in Torrents."
+            "failed_notice": "The installation of {} failed. See why in Downloads."
         },
-        "disk_paused": "Torrents paused: the SD card is full. Free some space, then resume them in Torrents."
+        "disk_paused": "Torrents paused: the SD card is full. Free some space, then resume them in Downloads.",
+        "choose": "Choose files",
+        "choose_notice": "{}: choose its files in Downloads.",
+        "fetching_body": "Asking the peers of the magnet link for its list of files. It gives up after {} seconds.",
+        "choosing_body": "This torrent has several files. Choose the ones to download."
+    },
+    "catalog": {
+        "title": "Library",
+        "loading": "Reading the library…",
+        "options": "Options",
+        "details": "Details",
+        "download": "Download",
+        "see_downloads": "See in Downloads",
+        "view_grid": "Grid",
+        "view_list": "List",
+        "previous": "Previous",
+        "next": "Next",
+        "page": "Page {} of {}",
+        "search": "Search the library",
+        "clear_search": "Clear the search",
+        "show_all": "Show all games",
+        "fits_only": "Only what fits",
+        "on": "On",
+        "off": "Off",
+        "refresh": "Update the catalog",
+        "update": "Update",
+        "updating": "Updating…",
+        "updated": "{} games, {} new",
+        "retry": "Try again",
+        "url": "Library URL",
+        "url_unset": "Not set",
+        "url_type": "Type",
+        "url_hint": "An address that starts with http:// or https://",
+        "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
+        "url_not_saved": "The address could not be saved on the SD card.",
+        "prefs_not_saved": "This choice could not be saved on the SD card.",
+        "clear_images": "Clear the picture cache",
+        "clear_images_sub": "Covers and screenshots, up to {}",
+        "images_cleared": "Picture cache cleared.",
+        "empty_body": "The library shows a catalog that you make and keep: a list of your games in a JSON file. Equinox comes with none.\n\nThere are two ways to bring yours:\n• Type the address (URL) of the file, for example on a computer of your network: choose Library URL.\n• Or copy the file to the SD card as {}\nWith a URL, the URL is used; with none, the card file.",
+        "no_games": "Empty catalog",
+        "no_games_body": "The catalog was read, and it has no games.",
+        "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
+        "nothing": "No games to show",
+        "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "problem": {
+            "title": "The catalog was not read",
+            "network": "The address of the library did not answer.",
+            "too_large": "The catalog is larger than {}.",
+            "not_json": "What came is not a JSON file.",
+            "not_list": "The catalog has to be a JSON list of games.",
+            "unreadable": "The file on the SD card could not be read."
+        },
+        "copy_shown": "Showing the copy saved before.",
+        "from": {
+            "url": "URL",
+            "card": "SD card"
+        },
+        "read_at": "read {}",
+        "age": {
+            "now": "just now",
+            "minutes": "{} min ago",
+            "hours": "{} h ago",
+            "day_one": "1 day ago",
+            "days": "{} days ago"
+        },
+        "ignored": "{} entries ignored",
+        "ignored_one": "1 entry ignored",
+        "free": {
+            "card": "SD card: {} free",
+            "internal": "Internal: {} free"
+        },
+        "top": {
+            "search": "search: {}",
+            "fits": "only what fits",
+            "no_size": "{} without a size"
+        },
+        "badge": {
+            "downloading": "Downloading {}%",
+            "fetching": "Fetching…",
+            "choosing": "Choose files"
+        },
+        "card": {
+            "no_fit": "Does not fit",
+            "no_install": "Download only"
+        },
+        "fit": {
+            "both": "Fits on the SD card and on the internal memory",
+            "card": "Fits, installed on the SD card",
+            "internal": "Fits only if installed on the internal memory",
+            "download_only": "The download fits, but there is no room to install it",
+            "no_install": "Downloaded, but there is no room to install it",
+            "no": "Does not fit ({} short on the SD card)",
+            "unknown": "Size unknown: cannot tell whether it fits"
+        },
+        "about": {
+            "size": "Size",
+            "interface": "Interface",
+            "voice": "Voices",
+            "performance": "Performance"
+        },
+        "declared": "{} (as the catalog says: an estimate)",
+        "size_unknown": "unknown",
+        "confirm": "Download {}?",
+        "confirm_warning": "You can download it anyway: the size is an estimate, and a full card pauses the download.",
+        "queued": "{} is in the queue. Follow it in Downloads.",
+        "sort": {
+            "title": "Sort by",
+            "title_az": "Title A–Z",
+            "title_za": "Title Z–A",
+            "year_new": "Newest first",
+            "year_old": "Oldest first",
+            "size_big": "Largest first",
+            "size_small": "Smallest first",
+            "installed_last": "Installed last",
+            "installed_first": "Installed first",
+            "fits_first": "What fits first"
+        }
     }
 }

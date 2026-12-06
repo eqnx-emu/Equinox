@@ -41,6 +41,9 @@ class RoomDetails : public brls::View {
     void show(const RoomInfo& info, bool fresh);
     void clear() { show({}, true); }
 
+    // Where the text ends. The room's is over the hints; a sheet with more room below moves it.
+    float textBottom = 590;
+
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
 

@@ -152,6 +152,10 @@ class Settings : public Singleton<Settings> {
     void set_reduce_motion(bool reduce) { m_reduce_motion = reduce; }
 
     // The rooms' colours at night.
+    // Before a stream opens, say that the running downloads will be paused.
+    [[nodiscard]] bool warn_stream_pause() const { return m_warn_stream_pause; }
+    void set_warn_stream_pause(bool warn) { m_warn_stream_pause = warn; }
+
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
@@ -409,6 +413,7 @@ class Settings : public Singleton<Settings> {
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    bool m_warn_stream_pause = true;
     bool m_away_from_home = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;

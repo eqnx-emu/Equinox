@@ -1,9 +1,9 @@
 //
-//  torrents_view.cpp
+//  torrent_rows.cpp
 //  Equinox
 //
 
-#include "torrents_view.hpp"
+#include "torrent_rows.hpp"
 
 #if defined(EQX_EMU_UI)
 
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <system_error>
 
 using namespace brls;
@@ -26,11 +27,13 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr auto kRefreshEvery = std::chrono::milliseconds(250);
 const std::string kBetween = "  ·  ";
 
-// "11,4 MB", in the unit that keeps the number short.
-std::string sizeText(uint64_t bytes) {
+std::string sizeText(uint64_t bytes) { return torrentSizeText(bytes); }
+
+} // namespace
+
+std::string torrentSizeText(uint64_t bytes) {
     static const char* units[] = {"B", "KB", "MB", "GB", "TB"};
     double value = static_cast<double>(bytes);
     size_t unit = 0;
@@ -42,6 +45,8 @@ std::string sizeText(uint64_t bytes) {
         text.replace(dot, 1, "emu/decimal_separator"_i18n);
     return text + " " + units[unit];
 }
+
+namespace {
 
 std::string speedText(uint64_t bps) { return brls::getStr("torrents/speed", sizeText(bps)); }
 
@@ -76,6 +81,10 @@ const char* stateKey(TorrentState state) {
         return "failed";
     case TorrentState::Done:
         return "done";
+    case TorrentState::FetchingInfo:
+        return "fetching";
+    case TorrentState::Choosing:
+        return "choosing";
     }
     return "queued";
 }
@@ -84,9 +93,14 @@ std::string stateText(TorrentState state) {
     return brls::getStr(std::string("torrents/state/") + stateKey(state));
 }
 
+// What "pause" stops: also a magnet link asking for its file list.
 bool active(TorrentState state) {
-    return state == TorrentState::Queued || state == TorrentState::Verifying || state == TorrentState::Running;
+    return state == TorrentState::Queued || state == TorrentState::Verifying || state == TorrentState::Running ||
+           state == TorrentState::FetchingInfo;
 }
+
+// Nothing was downloaded and nothing will be until the file list is known.
+bool listless(TorrentState state) { return state == TorrentState::FetchingInfo || state == TorrentState::Choosing; }
 
 bool installing(const InstallStatus& install) {
     return install.state == InstallState::Queued || install.state == InstallState::Running;
@@ -133,7 +147,7 @@ std::string rowState(const TorrentStatus& torrent, const InstallStatus* install)
         return line;
     }
     std::string line = stateText(torrent.state);
-    if (torrent.state == TorrentState::Done)
+    if (torrent.state == TorrentState::Done || listless(torrent.state) || torrent.bytesTotal == 0)
         return line;
     if (torrent.bytesDone > 0 || active(torrent.state))
         line += kBetween + percentText(torrent);
@@ -142,7 +156,11 @@ std::string rowState(const TorrentStatus& torrent, const InstallStatus* install)
     return line;
 }
 
-std::string refusalText(TorrentRefusal refusal) {
+std::string refusalText(TorrentRefusal refusal) { return torrentRefusalText(refusal); }
+
+} // namespace
+
+std::string torrentRefusalText(TorrentRefusal refusal) {
     switch (refusal) {
     case TorrentRefusal::NoTracker:
         return "torrents/refused/no_tracker"_i18n;
@@ -160,10 +178,20 @@ std::string refusalText(TorrentRefusal refusal) {
         return "torrents/refused/name_taken"_i18n;
     case TorrentRefusal::NotSaved:
         return "torrents/refused/not_saved"_i18n;
+    case TorrentRefusal::BadMagnet:
+        return "torrents/refused/bad_magnet"_i18n;
+    case TorrentRefusal::NoPeerSource:
+        return "torrents/refused/no_peer_source"_i18n;
+    case TorrentRefusal::NoPeers:
+        return "torrents/refused/no_peers"_i18n;
+    case TorrentRefusal::NoMetadata:
+        return "torrents/refused/no_metadata"_i18n;
     default:
         return "torrents/refused/not_torrent"_i18n;
     }
 }
+
+namespace {
 
 void say(const std::string& message) {
     auto* dialog = new Dialog(message);
@@ -171,19 +199,18 @@ void say(const std::string& message) {
     dialog->open();
 }
 
-void submit(const std::string& path, const TorrentInfo& info, const std::vector<uint32_t>& files) {
-    const TorrentRefusal refusal =
-        TorrentService::instance().submitTorrentFile(path, TorrentService::downloadsFolder(), files);
+void said(TorrentRefusal refusal, const std::string& name) {
     if (refusal == TorrentRefusal::None)
-        Application::notify(brls::getStr("torrents/added", info.name));
+        Application::notify(brls::getStr("torrents/added", name));
     else
         say(refusalText(refusal));
 }
 
 // The files of a torrent with several: each row turns one on or off, the
-// first row queues the ones that are on.
-void chooseFiles(const std::string& path, std::shared_ptr<const TorrentInfo> info,
-                 std::shared_ptr<std::vector<bool>> chosen, size_t at) {
+// first row hands the ones that are on to `done`.
+using FilesChosen = std::function<void(const std::vector<uint32_t>&)>;
+void chooseFiles(std::shared_ptr<const TorrentInfo> info, std::shared_ptr<std::vector<bool>> chosen, size_t at,
+                 FilesChosen done) {
     std::vector<uint32_t> files;
     uint64_t bytes = 0;
     for (size_t i = 0; i < info->files.size(); i++) {
@@ -196,17 +223,17 @@ void chooseFiles(const std::string& path, std::shared_ptr<const TorrentInfo> inf
 
     std::vector<OptionsSheet::Item> items;
     items.push_back({brls::getStr("torrents/files/download", files.size(), info->files.size()),
-                     [path, info, files] { submit(path, *info, files); }, sizeText(bytes), files.empty()});
-    items.push_back({all ? "torrents/files/none"_i18n : "torrents/files/all"_i18n, [path, info, chosen, all] {
+                     [files, done] { done(files); }, sizeText(bytes), files.empty()});
+    items.push_back({all ? "torrents/files/none"_i18n : "torrents/files/all"_i18n, [info, chosen, all, done] {
                          std::fill(chosen->begin(), chosen->end(), !all);
-                         chooseFiles(path, info, chosen, 1);
+                         chooseFiles(info, chosen, 1, done);
                      }});
     for (size_t i = 0; i < info->files.size(); i++) {
         const bool on = (*chosen)[i];
         items.push_back({info->files[i].path,
-                         [path, info, chosen, i] {
+                         [info, chosen, i, done] {
                              (*chosen)[i] = !(*chosen)[i];
-                             chooseFiles(path, info, chosen, i + 2);
+                             chooseFiles(info, chosen, i + 2, done);
                          },
                          sizeText(info->files[i].size) + kBetween +
                              (on ? "torrents/files/on"_i18n : "torrents/files/off"_i18n)});
@@ -223,11 +250,45 @@ void add(const std::string& path) {
         say(refusalText(refusal));
         return;
     }
-    if (info->files.size() < 2) {
-        submit(path, *info, {});
+    const FilesChosen submit = [path, name = info->name](const std::vector<uint32_t>& files) {
+        said(TorrentService::instance().submitTorrentFile(path, TorrentService::downloadsFolder(), files), name);
+    };
+    if (info->files.size() < 2)
+        submit({});
+    else
+        chooseFiles(info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0, submit);
+}
+
+void openAdd() {
+    const std::string folder = TorrentService::torrentsFolder();
+    std::error_code ec;
+    fs::create_directories(emu::fromUtf8(folder), ec);
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(emu::fromUtf8(folder), ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path& file = it->path();
+        std::string extension = emu::toUtf8(file.extension());
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (extension == ".torrent" && it->is_regular_file(ec))
+            names.push_back(emu::toUtf8(file.filename()));
+    }
+    if (names.empty()) {
+        say(brls::getStr("torrents/add_empty", folder));
         return;
     }
-    chooseFiles(path, info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0);
+    std::sort(names.begin(), names.end());
+    std::vector<OptionsSheet::Item> items;
+    for (const std::string& name : names)
+        items.push_back({name.substr(0, name.size() - 8), [path = folder + "/" + name] { add(path); }});
+    OptionsSheet::open("torrents/add"_i18n, std::move(items));
+}
+
+void confirmCancel(const TorrentStatus& torrent) {
+    auto* confirm = new Dialog(brls::getStr("torrents/cancel_message", torrent.name));
+    confirm->addButton("torrents/keep"_i18n, [] {});
+    confirm->addButton("downloads/action/cancel"_i18n,
+                       [id = torrent.id] { TorrentService::instance().cancel(id); });
+    confirm->open();
 }
 
 // The .nsp and .nsz files of a finished torrent that are on the card, in the
@@ -315,95 +376,83 @@ void chooseTarget(const TorrentStatus& torrent, const std::vector<std::string>& 
 
 } // namespace
 
-TorrentsView::TorrentsView() {
-    token = TorrentService::instance().subscribe([this](const TorrentEvent&) { stale = true; });
-    installToken = InstallService::instance().subscribe([this](const InstallEvent&) { stale = true; });
-
-    registerAction("downloads/action/cancel"_i18n, BUTTON_X, [this](View*) {
-        if (const TorrentStatus* torrent = selectedTorrent()) {
-            const InstallStatus* install = installOf(torrent->id);
-            if (install && installing(*install)) {
-                confirmCancelInstall(*install);
-            } else if (torrent->state == TorrentState::Done) {
-                // An interrupted installation is cleaned up as it goes.
-                InstallService::instance().remove(torrent->id);
-                TorrentService::instance().clear(torrent->id);
-            } else {
-                confirmCancel(*torrent);
-            }
-        }
-        return true;
-    });
-    registerAction("downloads/pause_all"_i18n, BUTTON_Y, [this](View*) {
-        if (resumesAll())
-            TorrentService::instance().resumePaused();
-        else
-            TorrentService::instance().pauseAll();
-        fill();
-        return true;
-    });
-    registerAction("torrents/add"_i18n, BUTTON_RT, [this](View*) {
-        openAdd();
-        return true;
-    });
-    onMove = [this] { applyActions(); };
-    fill();
+void chooseTorrentFiles(const std::string& id) {
+    auto info = std::make_shared<TorrentInfo>();
+    if (!TorrentService::instance().pendingFiles(id, *info))
+        return;
+    chooseFiles(info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0,
+                [id, name = info->name](const std::vector<uint32_t>& files) {
+                    said(TorrentService::instance().chooseFiles(id, files), name);
+                });
 }
 
-TorrentsView::~TorrentsView() {
+// MARK: - TorrentRows
+
+TorrentRows::TorrentRows(std::function<void()> changed) {
+    token = TorrentService::instance().subscribe([changed](const TorrentEvent&) { changed(); });
+    installToken = InstallService::instance().subscribe([changed](const InstallEvent&) { changed(); });
+    read();
+}
+
+TorrentRows::~TorrentRows() {
     TorrentService::instance().unsubscribe(token);
     InstallService::instance().unsubscribe(installToken);
 }
 
-void TorrentsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
-                        FrameContext* ctx) {
-    if (stale && Clock::now() - last >= kRefreshEvery)
-        fill();
-    RoomMenu::draw(vg, x, y, width, height, style, ctx);
+void TorrentRows::read() {
+    shown = TorrentService::instance().snapshot();
+    installs.clear();
+    for (InstallStatus& install : InstallService::instance().snapshot())
+        installs[install.id] = std::move(install);
 }
 
-const TorrentStatus* TorrentsView::selectedTorrent() const {
+const TorrentStatus* TorrentRows::find(const std::string& key) const {
     for (const TorrentStatus& torrent : shown)
-        if (torrent.id == selected())
+        if (keyOf(torrent.id) == key)
             return &torrent;
     return nullptr;
 }
 
-const InstallStatus* TorrentsView::installOf(const std::string& id) const {
+const InstallStatus* TorrentRows::installOf(const std::string& id) const {
     const auto it = installs.find(id);
     return it == installs.end() ? nullptr : &it->second;
 }
 
-bool TorrentsView::resumesAll() const {
-    const auto is = [this](auto&& test) { return std::any_of(shown.begin(), shown.end(), test); };
-    return !is([](const TorrentStatus& t) { return active(t.state); }) &&
-           is([](const TorrentStatus& t) { return t.state == TorrentState::Paused; });
+size_t TorrentRows::downloading() const {
+    return std::count_if(shown.begin(), shown.end(), [](const TorrentStatus& t) { return active(t.state); });
 }
 
-void TorrentsView::applyActions() {
-    const TorrentStatus* torrent = selectedTorrent();
-    const bool anyActive =
-        std::any_of(shown.begin(), shown.end(), [](const TorrentStatus& t) { return active(t.state); });
-    updateActionHint(BUTTON_Y, resumesAll() ? "downloads/resume_all"_i18n : "downloads/pause_all"_i18n);
-    setActionAvailable(BUTTON_Y, resumesAll() || anyActive);
-    const InstallStatus* install = torrent ? installOf(torrent->id) : nullptr;
-    updateActionHint(BUTTON_X, install && installing(*install)                  ? "torrents/install/cancel"_i18n
-                               : torrent && torrent->state == TorrentState::Done ? "torrents/remove"_i18n
-                                                                                 : "downloads/action/cancel"_i18n);
-    setActionAvailable(BUTTON_X, torrent != nullptr);
+size_t TorrentRows::paused() const {
+    return std::count_if(shown.begin(), shown.end(),
+                         [](const TorrentStatus& t) { return t.state == TorrentState::Paused; });
 }
 
-void TorrentsView::confirmCancel(const TorrentStatus& torrent) {
-    auto* confirm = new Dialog(brls::getStr("torrents/cancel_message", torrent.name));
-    confirm->addButton("torrents/keep"_i18n, [] {});
-    confirm->addButton("downloads/action/cancel"_i18n,
-                       [id = torrent.id] { TorrentService::instance().cancel(id); });
-    confirm->open();
+void TorrentRows::pauseAll() const { TorrentService::instance().pauseAll(); }
+void TorrentRows::resumePaused() const { TorrentService::instance().resumePaused(); }
+
+std::string TorrentRows::cancelHint(const TorrentStatus& torrent) const {
+    const InstallStatus* install = installOf(torrent.id);
+    return install && installing(*install)       ? "torrents/install/cancel"_i18n
+           : torrent.state == TorrentState::Done ? "torrents/remove"_i18n
+                                                 : "downloads/action/cancel"_i18n;
+}
+
+void TorrentRows::cancel(const TorrentStatus& torrent) const {
+    const InstallStatus* install = installOf(torrent.id);
+    if (install && installing(*install)) {
+        confirmCancelInstall(*install);
+    } else if (torrent.state == TorrentState::Done) {
+        // An interrupted installation is cleaned up as it goes.
+        InstallService::instance().remove(torrent.id);
+        TorrentService::instance().clear(torrent.id);
+    } else {
+        confirmCancel(torrent);
+    }
 }
 
 // A list, so that what a finished download can become (installing it, for
 // one) is one more row here.
-void TorrentsView::openFinished(const TorrentStatus& torrent) {
+void TorrentRows::openFinished(const TorrentStatus& torrent) const {
     std::vector<OptionsSheet::Item> items;
     InstallService& installer = InstallService::instance();
     const InstallStatus* install = installOf(torrent.id);
@@ -441,57 +490,7 @@ void TorrentsView::openFinished(const TorrentStatus& torrent) {
     OptionsSheet::open(torrent.name, std::move(items));
 }
 
-void TorrentsView::openAdd() {
-    const std::string folder = TorrentService::torrentsFolder();
-    std::error_code ec;
-    fs::create_directories(emu::fromUtf8(folder), ec);
-    std::vector<std::string> names;
-    for (fs::directory_iterator it(emu::fromUtf8(folder), ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path& file = it->path();
-        std::string extension = emu::toUtf8(file.extension());
-        std::transform(extension.begin(), extension.end(), extension.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (extension == ".torrent" && it->is_regular_file(ec))
-            names.push_back(emu::toUtf8(file.filename()));
-    }
-    if (names.empty()) {
-        say(brls::getStr("torrents/add_empty", folder));
-        return;
-    }
-    std::sort(names.begin(), names.end());
-    std::vector<OptionsSheet::Item> items;
-    for (const std::string& name : names)
-        items.push_back({name.substr(0, name.size() - 8), [path = folder + "/" + name] { add(path); }});
-    OptionsSheet::open("torrents/add"_i18n, std::move(items));
-}
-
-void TorrentsView::fill() {
-    stale = false;
-    last = Clock::now();
-    shown = TorrentService::instance().snapshot();
-    installs.clear();
-    for (InstallStatus& install : InstallService::instance().snapshot())
-        installs[install.id] = std::move(install);
-
-    size_t running = 0, queued = 0, paused = 0;
-    for (const TorrentStatus& torrent : shown) {
-        if (torrent.state == TorrentState::Queued)
-            queued++;
-        else if (active(torrent.state))
-            running++;
-        else if (torrent.state == TorrentState::Paused)
-            paused++;
-    }
-    top.clear();
-    const auto count = [this](const char* key, size_t n) {
-        if (n > 0)
-            top += (top.empty() ? "" : kBetween) + brls::getStr(key, n);
-    };
-    count("torrents/summary/running", running);
-    count("torrents/summary/queued", queued);
-    count("torrents/summary/paused", paused);
-
-    std::vector<RoomItem> rows;
+void TorrentRows::addRows(std::vector<RoomItem>& rows, const std::function<void()>& refresh) const {
     for (const TorrentStatus& torrent : shown) {
         const TorrentState state = torrent.state;
         const std::string id = torrent.id;
@@ -502,14 +501,16 @@ void TorrentsView::fill() {
             hint = "torrents/retry"_i18n;
         else if (state == TorrentState::Done)
             hint = "torrents/options"_i18n;
+        else if (state == TorrentState::Choosing)
+            hint = "torrents/choose"_i18n;
         const InstallStatus* install = installOf(id);
         const bool installFailed = install && install->state == InstallState::Failed;
         if (installFailed)
             hint = "torrents/retry"_i18n;
-        rows.push_back({id,
+        rows.push_back({keyOf(id),
                         {torrent.name, rowState(torrent, install)},
                         hint,
-                        [this, torrent, installFailed] {
+                        [this, torrent, installFailed, refresh] {
                             TorrentService& service = TorrentService::instance();
                             if (installFailed) {
                                 InstallService::instance().retry(torrent.id);
@@ -519,32 +520,35 @@ void TorrentsView::fill() {
                                 openFinished(torrent);
                                 return;
                             }
+                            if (torrent.state == TorrentState::Choosing) {
+                                chooseTorrentFiles(torrent.id);
+                                return;
+                            }
                             if (active(torrent.state))
                                 service.pause(torrent.id);
                             else
                                 service.resume(torrent.id);
-                            fill();
+                            refresh();
                         },
                         nullptr,
                         [this, id] { return infoOf(id); }});
     }
     const std::string folder = TorrentService::torrentsFolder();
-    rows.push_back({"add", {"torrents/add"_i18n}, "", [this] { openAdd(); }, nullptr, [this, folder] {
+    rows.push_back({"torrent-add", {"torrents/add"_i18n}, "", [] { openAdd(); }, nullptr, [folder] {
                         RoomInfo info;
-                        if (shown.empty())
-                            info.placeholder = "torrents/empty_title"_i18n;
                         info.text = brls::getStr("torrents/add_body", folder, TorrentService::downloadsFolder());
                         return info;
                     }});
-    setItems(std::move(rows));
-    applyActions();
 }
 
-RoomInfo TorrentsView::infoOf(const std::string& id) const {
+RoomInfo TorrentRows::infoOf(const std::string& id) const {
     RoomInfo info;
     for (const TorrentStatus& torrent : shown) {
         if (torrent.id != id)
             continue;
+        const auto line = [&info](const std::string& name, const std::string& value) {
+            info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
+        };
         if (const InstallStatus* install = installOf(id)) {
             // The installation, not the download: no network graph.
             info.big = brls::getStr("downloads/percent", installPercent(*install));
@@ -552,9 +556,6 @@ RoomInfo TorrentsView::infoOf(const std::string& id) const {
             info.facts = installStateText(*install);
             if (install->state == InstallState::Running && install->writeBps > 0)
                 info.facts += kBetween + speedText(install->writeBps);
-            const auto line = [&info](const std::string& name, const std::string& value) {
-                info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
-            };
             if (install->state == InstallState::Failed)
                 line("torrents/tile/error"_i18n, install->error);
             line("torrents/install/tile/target"_i18n, targetText(install->target));
@@ -568,9 +569,24 @@ RoomInfo TorrentsView::infoOf(const std::string& id) const {
             line("torrents/tile/dest"_i18n, torrent.dest);
             return info;
         }
+        info.facts = stateText(torrent.state);
+        const std::string error =
+            torrent.why != TorrentRefusal::None ? refusalText(torrent.why) : torrent.error;
+        // A magnet link without its file list: no size, no pieces, no figure.
+        if (listless(torrent.state) || torrent.bytesTotal == 0) {
+            info.placeholder = torrent.name;
+            if (torrent.state == TorrentState::FetchingInfo)
+                info.text = brls::getStr("torrents/fetching_body", TorrentService::kMetadataTimeoutMs / 1000);
+            else if (torrent.state == TorrentState::Choosing)
+                info.text = "torrents/choosing_body"_i18n;
+            else if (torrent.state == TorrentState::Failed)
+                line("torrents/tile/error"_i18n, error);
+            else if (torrent.state == TorrentState::Paused)
+                line("torrents/tile/reason"_i18n, "torrents/reason/user"_i18n);
+            return info;
+        }
         info.big = percentText(torrent);
         info.progress = percentOf(torrent) / 100.0f;
-        info.facts = stateText(torrent.state);
         if (torrent.state == TorrentState::Running || torrent.state == TorrentState::Verifying) {
             const TorrentSpeedHistory::Samples speeds = TorrentService::instance().speedHistory(id);
             info.graph.assign(speeds.begin(), speeds.end());
@@ -580,15 +596,12 @@ RoomInfo TorrentsView::infoOf(const std::string& id) const {
         if (torrent.state == TorrentState::Running)
             info.facts += kBetween + speedText(torrent.downBps) + kBetween + peersText(torrent.peers);
 
-        const auto line = [&info](const std::string& name, const std::string& value) {
-            info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
-        };
         if (torrent.state == TorrentState::Paused)
             line("torrents/tile/reason"_i18n, torrent.pause == TorrentPause::DiskFull
                                                   ? "torrents/reason/disk"_i18n
                                                   : "torrents/reason/user"_i18n);
         if (torrent.state == TorrentState::Failed)
-            line("torrents/tile/error"_i18n, torrent.error);
+            line("torrents/tile/error"_i18n, error);
         std::string size = brls::getStr("torrents/of", sizeText(torrent.bytesDone), sizeText(torrent.bytesTotal));
         if (torrent.filesTotal > 1)
             size += kBetween + brls::getStr("torrents/files_chosen", torrent.filesChosen, torrent.filesTotal);
@@ -618,6 +631,27 @@ void watchTorrentDiskStops() {
             return;
         *said = true;
         Application::notify("torrents/disk_paused"_i18n);
+    });
+}
+
+// MARK: - Magnet links
+
+void watchMagnets() {
+    static bool watching = false;
+    if (watching)
+        return;
+    watching = true;
+    // Events repeat a state: each torrent is said once per time it waits.
+    auto waiting = std::make_shared<std::set<std::string>>();
+    // Never unsubscribed: it lives as long as the app.
+    TorrentService::instance().subscribe([waiting](const TorrentEvent& event) {
+        const TorrentStatus& torrent = event.status;
+        if (event.removed || torrent.state != TorrentState::Choosing) {
+            waiting->erase(torrent.id);
+            return;
+        }
+        if (waiting->insert(torrent.id).second)
+            Application::notify(brls::getStr("torrents/choose_notice", torrent.name));
     });
 }
 

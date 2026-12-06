@@ -208,7 +208,9 @@
         "pc_own": "個別設定",
         "info": {
             "pc_own": "關閉：此電腦使用「設定 > 影像」中的解析度、幀率和位元率串流。開啟：以這些為起點，保存此電腦自己的值。連線測試會為所測試的電腦設定這些值。"
-        }
+        },
+        "warn_stream_pause": "串流暫停下載前提醒",
+        "warn_stream_pause_note": "有下載或安裝正在進行時，開啟串流前先詢問。"
     },
     "streaming": {
         "metrics_loss": "丟包",
@@ -223,7 +225,16 @@
         "options": "選項",
         "show_logs": "顯示日誌",
         "terminate": "終止應用程式",
-        "volume": "音量"
+        "volume": "音量",
+        "pause_warning": {
+            "download_one": "串流期間將暫停 1 個下載，離開後繼續。",
+            "downloads": "串流期間將暫停 {} 個下載，離開後繼續。",
+            "install": "串流期間將暫停正在進行的安裝，離開後繼續。",
+            "both_one": "串流期間將暫停 1 個下載和正在進行的安裝，離開後繼續。",
+            "both": "串流期間將暫停 {} 個下載和正在進行的安裝，離開後繼續。",
+            "continue": "繼續",
+            "never": "不再提醒"
+        }
     },
     "tabs": {
         "favorites": "最愛"
@@ -307,19 +318,15 @@
         "applied_pc": "已將建議設定套用到 {}"
     },
     "torrents": {
-        "title": "種子",
         "state": {
             "queued": "排隊中",
             "verifying": "驗證中",
             "running": "下載中",
             "paused": "已暫停",
             "done": "已完成",
-            "failed": "失敗"
-        },
-        "summary": {
-            "running": "下載中：{}",
-            "queued": "排隊中：{}",
-            "paused": "已暫停：{}"
+            "failed": "失敗",
+            "fetching": "正在取得資訊",
+            "choosing": "請選擇檔案"
         },
         "speed": "{}/秒",
         "peers": "{} 個節點",
@@ -342,7 +349,6 @@
         "add_body": "將 .torrent 檔案複製到 SD 卡的 {}，然後在這裡選擇。下載內容儲存在 {}。",
         "add_empty": "{} 中沒有 .torrent 檔案。請複製到該資料夾後再試一次。",
         "added": "{} 已加入佇列",
-        "empty_title": "沒有種子",
         "files": {
             "download": "下載 {} / {} 個檔案",
             "all": "全選",
@@ -359,7 +365,11 @@
             "exists": "下載資料夾中已有同名下載。",
             "queued": "此種子已在佇列中。",
             "name_taken": "佇列中的另一個種子使用相同的名稱下載。請等待它完成，或先取消它。",
-            "not_saved": "無法將此種子儲存到 SD 卡。請檢查可用空間後再試一次。"
+            "not_saved": "無法將此種子儲存到 SD 卡。請檢查可用空間後再試一次。",
+            "bad_magnet": "這不是 Equinox 能讀取的磁力連結。",
+            "no_peer_source": "這個磁力連結沒有 tracker，也沒有節點。Equinox 只透過連結中的 tracker（tr）和節點（x.pe）尋找節點。",
+            "no_peers": "這個磁力連結的 tracker 沒有及時給出任何節點。",
+            "no_metadata": "沒有節點及時傳來這個磁力連結的檔案列表。"
         },
         "cancel_message": "取消 {}？已下載的內容將被刪除。",
         "keep": "保留",
@@ -402,8 +412,125 @@
             "clean_sub": "移除主機上安裝到一半留下的內容",
             "interrupted_message": "{} 的安裝被中斷了。要繼續安裝,還是清理主機上留下的內容?",
             "later": "稍後再說",
-            "failed_notice": "{} 安裝失敗。可在「種子」中查看原因。"
+            "failed_notice": "{} 安裝失敗。可在下載中查看原因。"
         },
-        "disk_paused": "種子已暫停：SD 卡已滿。請釋放空間，然後在「種子」中繼續。"
+        "disk_paused": "種子已暫停：SD 卡已滿。請釋放空間，然後在下載中繼續。",
+        "choose": "選擇檔案",
+        "choose_notice": "{}：請在下載中選擇檔案。",
+        "fetching_body": "正在向磁力連結的節點請求檔案列表。{} 秒後放棄。",
+        "choosing_body": "這個種子包含多個檔案。請選擇要下載的檔案。"
+    },
+    "catalog": {
+        "title": "資料庫",
+        "loading": "正在讀取資料庫…",
+        "options": "選項",
+        "details": "詳細資料",
+        "download": "下載",
+        "see_downloads": "在下載中查看",
+        "view_grid": "格狀",
+        "view_list": "列表",
+        "previous": "上一個",
+        "next": "下一個",
+        "page": "第 {} 頁，共 {} 頁",
+        "search": "搜尋資料庫",
+        "clear_search": "清除搜尋",
+        "show_all": "顯示所有遊戲",
+        "fits_only": "只顯示放得下的",
+        "on": "開",
+        "off": "關",
+        "refresh": "更新目錄",
+        "update": "更新",
+        "updating": "正在更新…",
+        "updated": "{} 個遊戲，新增 {} 個",
+        "retry": "重試",
+        "url": "資料庫網址",
+        "url_unset": "未設定",
+        "url_type": "輸入",
+        "url_hint": "以 http:// 或 https:// 開頭的位址",
+        "url_invalid": "資料庫無法使用這個位址。它必須以 http:// 或 https:// 開頭。",
+        "url_not_saved": "無法將位址儲存到 SD 卡。",
+        "prefs_not_saved": "無法將此選擇儲存到 SD 卡。",
+        "clear_images": "清除圖片快取",
+        "clear_images_sub": "封面和截圖，最多 {}",
+        "images_cleared": "圖片快取已清除。",
+        "empty_body": "資料庫顯示由你自己製作和維護的目錄：一個寫有你的遊戲列表的 JSON 檔案。Equinox 不附帶任何目錄。\n\n有兩種方式匯入你的目錄：\n• 輸入檔案的位址（URL），例如你的網路中某台電腦上的檔案：選擇「資料庫網址」。\n• 或者把檔案複製到 SD 卡的這個位置：{}\n設定了網址時使用網址；沒有網址時使用卡上的檔案。",
+        "no_games": "目錄為空",
+        "no_games_body": "目錄已讀取，但其中沒有遊戲。",
+        "no_games_ignored": "目錄已讀取，但 {} 個項目都無法使用：每個項目都需要標題和磁力連結。",
+        "nothing": "沒有可顯示的遊戲",
+        "nothing_fits": "目前目錄中沒有任何遊戲能放進你的儲存空間。",
+        "problem": {
+            "title": "未能讀取目錄",
+            "network": "資料庫位址沒有回應。",
+            "too_large": "目錄超過了 {}。",
+            "not_json": "收到的內容不是 JSON 檔案。",
+            "not_list": "目錄必須是遊戲的 JSON 列表。",
+            "unreadable": "無法讀取 SD 卡上的檔案。"
+        },
+        "copy_shown": "正在顯示之前儲存的副本。",
+        "from": {
+            "url": "網址",
+            "card": "SD 卡"
+        },
+        "read_at": "讀取於{}",
+        "age": {
+            "now": "剛剛",
+            "minutes": "{} 分鐘前",
+            "hours": "{} 小時前",
+            "day_one": "1 天前",
+            "days": "{} 天前"
+        },
+        "ignored": "已忽略 {} 個項目",
+        "ignored_one": "已忽略 1 個項目",
+        "free": {
+            "card": "SD 卡：剩餘 {}",
+            "internal": "主機記憶體：剩餘 {}"
+        },
+        "top": {
+            "search": "搜尋：{}",
+            "fits": "只顯示放得下的",
+            "no_size": "{} 個沒有大小"
+        },
+        "badge": {
+            "downloading": "下載中 {}%",
+            "fetching": "取得中…",
+            "choosing": "選擇檔案"
+        },
+        "card": {
+            "no_fit": "放不下",
+            "no_install": "僅可下載"
+        },
+        "fit": {
+            "both": "SD 卡和主機記憶體都放得下",
+            "card": "安裝到 SD 卡放得下",
+            "internal": "只有安裝到主機記憶體才放得下",
+            "download_only": "可以下載，但沒有空間安裝",
+            "no_install": "已下載，但沒有空間安裝",
+            "no": "放不下（SD 卡還差 {}）",
+            "unknown": "大小未知：無法判斷是否放得下"
+        },
+        "about": {
+            "size": "大小",
+            "interface": "介面語言",
+            "voice": "語音",
+            "performance": "效能"
+        },
+        "declared": "{}（目錄所寫：估計值）",
+        "size_unknown": "未知",
+        "confirm": "下載 {}？",
+        "confirm_warning": "仍然可以下載：大小只是估計值，卡滿時下載會暫停。",
+        "queued": "{} 已加入佇列。可在下載中查看進度。",
+        "sort": {
+            "title": "排序方式",
+            "title_az": "標題 A–Z",
+            "title_za": "標題 Z–A",
+            "year_new": "最新的在前",
+            "year_old": "最早的在前",
+            "size_big": "最大的在前",
+            "size_small": "最小的在前",
+            "installed_last": "已安裝的在後",
+            "installed_first": "已安裝的在前",
+            "fits_first": "放得下的在前"
+        }
     }
 }

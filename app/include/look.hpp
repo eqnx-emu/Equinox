@@ -24,7 +24,7 @@ struct Colors {
 };
 
 // room: "home", "pc", "switch", "hosts", "emulators", a console's slug, "ports",
-// "downloads", "torrents", "settings".
+// "library", "downloads", "settings".
 Colors colorsOf(const std::string& room);
 
 // The room the user is in: the theme's colours become its own, so dialogs and

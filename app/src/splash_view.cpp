@@ -8,7 +8,7 @@
 #include "Updater.hpp"
 #include "look.hpp"
 #include "name_strips.hpp"
-#include "torrents_view.hpp"
+#include "torrent_rows.hpp"
 
 #include <algorithm>
 

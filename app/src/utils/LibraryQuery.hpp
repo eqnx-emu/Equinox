@@ -75,4 +75,29 @@ bool matches(const Entry& entry, const std::string& foldedSearch);
 // without the value a sort goes by come last, whichever way it runs.
 Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Query& query);
 
+// The room shows the arranged games a page at a time.
+struct Page {
+    size_t page = 0;   // from 0
+    size_t pages = 1;  // at least one, also with nothing to show
+    size_t first = 0;  // position of its first game in the order
+    size_t count = 0;  // games on it: the last page may have fewer
+};
+
+// The page `page` of `items` games, `perPage` to a page; past the end, the last.
+Page pageAt(size_t items, size_t perPage, size_t page);
+
+// Where the room stands after the order changed: the page, and the position
+// in the order of the game to select.
+//   reset: the user changed the search, the filter or the order: page 1,
+//          first game.
+//   else:  the selected game keeps the selection, on whatever page it is
+//          now; when it left the list, the page stays (or the last one) and
+//          its first game is selected.
+struct Place {
+    size_t page = 0;
+    size_t position = 0;
+};
+Place placeAfter(const Catalog& catalog, const Arranged& arranged, const std::string& selectedId,
+                 size_t perPage, size_t page, bool reset);
+
 }  // namespace library

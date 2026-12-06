@@ -21,7 +21,7 @@ constexpr float kLeft = 616, kRight = 1216;
 constexpr float kTop = 112, kBottom = 402;  // the pictures stand here
 constexpr float kShotWidth = 386;
 constexpr float kCoverWidth = 250, kCoverHeight = 250;
-constexpr float kAlone = 300, kFacts = 446, kText = 478, kTextBottom = 590;
+constexpr float kAlone = 300, kFacts = 446, kText = 478;
 constexpr float kNote = 622; // over the hints
 constexpr float kTextSize = 20, kLineHeight = 1.32f;
 constexpr float kEnterSeconds = 0.35f;
@@ -278,7 +278,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgTextLineHeight(vg, kLineHeight);
         float bounds[4];
         nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
-        const float hidden = std::max(0.0f, bounds[3] - bounds[1] - (kTextBottom - top));
+        const float hidden = std::max(0.0f, bounds[3] - bounds[1] - (textBottom - top));
         const float stick = Application::getControllerState().axes[RIGHT_Y];
         if (std::fabs(stick) > kStickDeadzone)
             scroll += stick * 480 * dt;
@@ -286,12 +286,12 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgSave(vg);
         // Room above the first line for the accent of a capital, as in "É".
         const float lift = std::max(0.0f, 8 - scroll);
-        nvgIntersectScissor(vg, kLeft - 4, top - lift, kRight - kLeft + 8, kTextBottom - top + lift);
+        nvgIntersectScissor(vg, kLeft - 4, top - lift, kRight - kLeft + 8, textBottom - top + lift);
         nvgFillColor(vg, still(0.92f));
         nvgTextBox(vg, kLeft, top - scroll, kRight - kLeft - 16, info.text.c_str(), nullptr);
         nvgRestore(vg);
         if (hidden > 0) {
-            const float room = kTextBottom - top, bar = std::max(18.0f, room * room / (room + hidden));
+            const float room = textBottom - top, bar = std::max(18.0f, room * room / (room + hidden));
             look::rect(vg, kRight - 3, top + (room - bar) * scroll / hidden, 3, bar, ink(0.6f));
         }
         nvgTextLineHeight(vg, 1);

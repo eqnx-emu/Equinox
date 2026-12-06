@@ -52,7 +52,7 @@ constexpr Palette kPalettes[] = {
     {"ps1", 0x0b7f63, 0x17906f, 0x06634c, 0xffffff},
     {"home", 0xf4f0e6, 0xe6e0d0, 0xd9d1bd, 0x1d1a14},
     {"downloads", 0x1cb0cc, 0x38bdd6, 0x1192ab, 0x00212a},
-    {"torrents", 0x2b3a55, 0x384a6a, 0x1f2b41, 0xffffff},
+    {"library", 0x8a2846, 0x9a3856, 0x6e1d36, 0xffffff},
     {"settings", 0xb9a5f3, 0xc7b7f7, 0x9d87e2, 0x1b0e44},
 };
 
@@ -381,7 +381,7 @@ std::string wallName(const std::string& id) {
                     : id == "emulators" ? "emu/title"_i18n
                     : id == "ports"     ? "ports/title"_i18n
                     : id == "downloads" ? "downloads/title"_i18n
-                    : id == "torrents"  ? "torrents/title"_i18n
+                    : id == "library"   ? "catalog/title"_i18n
                                         : "home/settings"_i18n);
 }
 

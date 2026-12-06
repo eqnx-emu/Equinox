@@ -82,6 +82,26 @@ TEST_CASE("catalog: a whole entry is read as it was written") {
     CHECK(e.titleId == 0x0100AAAAAAAAA000ull);
 }
 
+TEST_CASE("catalog: the example of docs/ is read whole") {
+    library::Catalog catalog;
+    REQUIRE(library::parse(read(fs::path(MOONLIGHT_ROOT) / "docs" / "library-catalog.example.json"), catalog) ==
+            library::Problem::None);
+    CHECK(catalog.ignored == 0);
+    REQUIRE(catalog.entries.size() == 2);
+    const library::Entry& e = catalog.entries[0];
+    CHECK(e.title == "Example Game One");
+    CHECK(e.id == kHashA);
+    CHECK(library::sizeBytes(e.size) == 4200000000ull);
+    CHECK(e.year == 2026);
+    CHECK(e.genre.size() == 2);
+    CHECK(e.interfaceLang.size() == 2);
+    CHECK(e.voiceLang.size() == 1);
+    CHECK(!e.cover.empty());
+    CHECK(e.screenshots.size() == 2);
+    CHECK(e.titleId == 0x0100AAAAAAAAA000ull);
+    CHECK(catalog.entries[1].id == kHashB);
+}
+
 TEST_CASE("catalog: a field that is missing, null or of the wrong type is empty; the entry stays") {
     library::Catalog catalog;
     const std::string text = "[" + entry("Only the two", kHashA) + "," +
@@ -443,16 +463,19 @@ library::Catalog sample() {
 
 TEST_CASE("size: the catalog's text in bytes, or 0") {
     using library::sizeBytes;
-    CHECK(sizeBytes("850 MB") == 850 * kMiB);
-    CHECK(sizeBytes("14.4 GB") == static_cast<uint64_t>(14.4 * kGiB + 0.5));
+    // "GB" by 1000, as the app shows sizes; "GiB" by 1024.
+    CHECK(sizeBytes("850 MB") == 850000000ull);
+    CHECK(sizeBytes("14.4 GB") == 14400000000ull);
     CHECK(sizeBytes("14,4 GB") == sizeBytes("14.4 GB"));
-    CHECK(sizeBytes("2GB") == 2 * kGiB);
+    CHECK(sizeBytes("2GB") == 2000000000ull);
     CHECK(sizeBytes(" 2 gib ") == 2 * kGiB);
-    CHECK(sizeBytes("1.5 TB") == 1536 * kGiB);
-    CHECK(sizeBytes("512 KB") == 512 * 1024);
+    CHECK(sizeBytes("850 MiB") == 850 * kMiB);
+    CHECK(sizeBytes("1.5 TB") == 1500000000000ull);
+    CHECK(sizeBytes("512 KB") == 512000);
+    CHECK(sizeBytes("512 KiB") == 512 * 1024);
     CHECK(sizeBytes("700 B") == 700);
-    CHECK(sizeBytes("1,234.5 MB") == static_cast<uint64_t>(1234.5 * kMiB + 0.5));
-    CHECK(sizeBytes("3 G") == 3 * kGiB);
+    CHECK(sizeBytes("1,234.5 MB") == 1234500000ull);
+    CHECK(sizeBytes("3 G") == 3000000000ull);
     for (const char* bad : {"", "   ", "GB", "big", "14.4", "14.4 XB", "-2 GB", "0 GB", ". GB", "2 GB or so",
                             "99999999 TB", "1e9 MB"})
         CHECK_MESSAGE(sizeBytes(bad) == 0, bad);
@@ -581,7 +604,7 @@ TEST_CASE("fits: the download goes to the card and installs from it") {
 
 TEST_CASE("fits: with the queue as it is") {
     library::Catalog catalog;
-    REQUIRE(library::parse("[" + entry("Ten", kHashA, R"(, "size": "10 GB")") + "," +
+    REQUIRE(library::parse("[" + entry("Ten", kHashA, R"(, "size": "10 GiB")") + "," +
                                entry("Unknown", kHashB, R"(, "size": "?")") + "]",
                            catalog) == library::Problem::None);
     const library::Entry& ten = catalog.entries[0];
@@ -617,6 +640,54 @@ TEST_CASE("fits: with the queue as it is") {
     queue = {torrent(kHashA, TorrentState::FetchingInfo, 0, 0)};
     CHECK(library::fittingOf(ten, Badge::Fetching, queue, {10 * kGiB, false, 0}).fit == Fit::DownloadOnly);
     CHECK(library::fittingOf(ten, Badge::Fetching, queue, {10 * kGiB - 1, false, 0}).fit == Fit::No);
+}
+
+TEST_CASE("marks: every entry at once says what each says alone") {
+    library::Catalog catalog;
+    std::string text = "[";
+    for (int i = 1; i <= 40; i++)
+        text += std::string(i > 1 ? "," : "") +
+                entry("G" + std::to_string(i), hashOf(i),
+                      ", \"size\": \"" + std::to_string(i % 7) + " GB\"" +
+                          (i % 3 == 0 ? ", \"title_id\": \"0100" + hashOf(i).substr(28) + "\"" : ""));
+    REQUIRE(library::parse(text + "]", catalog) == library::Problem::None);
+    std::set<uint64_t> console;
+    for (const library::Entry& e : catalog.entries)
+        if (e.titleId && e.title.size() == 2) console.insert(e.titleId);
+    REQUIRE(!console.empty());
+    const auto torrent = [](int n, TorrentState state, uint64_t done, uint64_t total) {
+        TorrentStatus status;
+        status.id = hashOf(n);
+        status.state = state;
+        status.bytesDone = done;
+        status.bytesTotal = total;
+        return status;
+    };
+    const std::vector<TorrentStatus> queue = {torrent(4, TorrentState::Running, kGiB, 4 * kGiB),
+                                              torrent(9, TorrentState::Done, 2 * kGiB, 2 * kGiB),
+                                              torrent(11, TorrentState::FetchingInfo, 0, 0),
+                                              torrent(99, TorrentState::Queued, 0, 3 * kGiB)};
+    for (bool withInstall : {false, true}) {
+        std::vector<InstallStatus> installs;
+        if (withInstall) {
+            InstallStatus install;
+            install.id = hashOf(9);
+            install.state = InstallState::Running;
+            installs.push_back(install);
+        }
+        for (const library::Space& space :
+             {library::Space{0, false, 0}, library::Space{9 * kGiB, true, 3 * kGiB}, library::Space{50 * kGiB, true, 50 * kGiB}}) {
+            const library::Marked marked = library::markAll(catalog, console, queue, installs, space);
+            REQUIRE(marked.badges.size() == catalog.entries.size());
+            for (size_t i = 0; i < catalog.entries.size(); i++) {
+                const library::Badge badge = library::badgeOf(catalog.entries[i], console, queue, installs);
+                const library::Fitting fit = library::fittingOf(catalog.entries[i], badge, queue, space);
+                CHECK(marked.badges[i] == badge);
+                CHECK(marked.fits[i].fit == fit.fit);
+                CHECK(marked.fits[i].missing == fit.missing);
+            }
+        }
+    }
 }
 
 TEST_CASE("only what fits: with the search and the order, and the ones without a size counted") {
@@ -689,4 +760,226 @@ TEST_CASE("how the room is shown is kept, next to the URL; the search is not a s
     CHECK(prefs.sort == library::Sort::TitleAz);
     CHECK(!prefs.fitsOnly);
     CHECK(again.url().empty());
+}
+
+// --- the copy kept, the pictures kept, pages --------------------------------
+
+TEST_CASE("cache: the room opens from the copy; the network only the first time and when asked") {
+    const fs::path dir = fx::freshDir("equinox-library-cache");
+    library::Store store(dir.generic_string());
+    const std::string address = "http://192.168.1.10:8000/library.json";
+    std::string served = "[" + entry("First", kHashA) + "]";
+    int asked = 0;
+    bool online = true;
+    const library::Fetch fetch = [&](const std::string&, std::string& body) {
+        asked++;
+        if (!online) return false;
+        body = served;
+        return true;
+    };
+    REQUIRE(store.setUrl(address));
+
+    // No copy yet: opening the room is the first load, and it asks.
+    library::Loaded loaded = store.load(false, fetch);
+    CHECK(asked == 1);
+    CHECK(loaded.problem == library::Problem::None);
+    REQUIRE(loaded.catalog.entries.size() == 1);
+
+    // From then on, opening never asks: also with the network gone, also
+    // after the catalog changed where it lives.
+    online = false;
+    served = "[" + entry("First", kHashA) + "," + entry("Second", kHashB) + "]";
+    for (int i = 0; i < 3; i++) {
+        loaded = store.load(false, fetch);
+        CHECK(loaded.problem == library::Problem::None);
+        CHECK(!loaded.stale);
+        CHECK(loaded.catalog.entries.size() == 1);
+        CHECK(loaded.readAt > 0);
+    }
+    CHECK(asked == 1);
+
+    // Asked to update, and it fails: the copy, and the reason.
+    loaded = store.load(true, fetch);
+    CHECK(asked == 2);
+    CHECK(loaded.problem == library::Problem::Network);
+    CHECK(loaded.stale);
+    CHECK(loaded.catalog.entries.size() == 1);
+    // Asked to update, and it works: the new list, kept.
+    online = true;
+    loaded = store.load(true, fetch);
+    CHECK(loaded.catalog.entries.size() == 2);
+    online = false;
+    CHECK(store.load(false, fetch).catalog.entries.size() == 2);
+    CHECK(asked == 3);
+
+    SUBCASE("a damaged copy is no copy: it is asked for again") {
+        write(dir / "cache" / "catalog.json", "[{\"title\": \"cut in the mid");
+        loaded = store.load(false, fetch);
+        CHECK(asked == 4);
+        CHECK(loaded.problem == library::Problem::Network);
+        CHECK(loaded.catalog.entries.empty());
+        online = true;
+        loaded = store.load(false, fetch);
+        CHECK(asked == 5);
+        CHECK(loaded.catalog.entries.size() == 2);
+        CHECK(store.load(false, fetch).catalog.entries.size() == 2);
+        CHECK(asked == 5);
+    }
+    SUBCASE("another address: the old copy is gone, also when the old address comes back") {
+        REQUIRE(store.setUrl(address + "?other"));
+        CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json"));
+        loaded = store.load(false, fetch);
+        CHECK(asked == 4);  // no copy of this one: asked, and offline
+        CHECK(loaded.catalog.entries.empty());
+        CHECK(loaded.problem == library::Problem::Network);
+        REQUIRE(store.setUrl(address));
+        loaded = store.load(false, fetch);
+        CHECK(asked == 5);
+        CHECK(loaded.catalog.entries.empty());
+    }
+    SUBCASE("to the card and back: the URL's copy does not outlive the change") {
+        write(dir / "library.json", "[" + entry("Card", kHashB) + "]");
+        REQUIRE(store.setUrl(""));
+        CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json"));
+        loaded = store.load(false, fetch);
+        CHECK(loaded.source == library::Source::Card);
+        CHECK(asked == 3);
+        REQUIRE(store.setUrl(address));
+        loaded = store.load(false, fetch);
+        CHECK(loaded.source == library::Source::Url);
+        CHECK(loaded.catalog.entries.empty());
+        CHECK(asked == 4);
+    }
+    SUBCASE("the same address typed again keeps the copy") {
+        REQUIRE(store.setUrl(address));
+        CHECK(store.load(false, fetch).catalog.entries.size() == 2);
+        CHECK(asked == 3);
+    }
+}
+
+TEST_CASE("cache: the file on the card says when it changed") {
+    const fs::path dir = fx::freshDir("equinox-library-stamp");
+    library::Store store(dir.generic_string());
+    CHECK(store.cardStamp().empty());
+    CHECK(store.load(false, nullptr).stamp.empty());
+    write(dir / "library.json", "[" + entry("One", kHashA) + "]");
+    const library::Loaded first = store.load(false, nullptr);
+    CHECK(!first.stamp.empty());
+    // Untouched: the same stamp, so what is in memory is still the file.
+    CHECK(store.cardStamp() == first.stamp);
+    CHECK(store.load(false, nullptr).stamp == first.stamp);
+    // Another size: another stamp.
+    write(dir / "library.json", "[" + entry("One", kHashA) + "," + entry("Two", kHashB) + "]");
+    CHECK(store.cardStamp() != first.stamp);
+    CHECK(store.load(false, nullptr).catalog.entries.size() == 2);
+    fs::remove(dir / "library.json");
+    CHECK(store.cardStamp().empty());
+    CHECK(store.load(false, nullptr).source == library::Source::None);
+}
+
+TEST_CASE("pictures: the oldest go when they take too much; all go when asked") {
+    const fs::path dir = fx::freshDir("equinox-library-trim");
+    library::Store store(dir.generic_string());
+    CHECK(store.trimImages(100) == 0);  // no folder yet
+    std::vector<std::string> paths;
+    const auto now = fs::file_time_type::clock::now();
+    for (int i = 0; i < 5; i++) {
+        paths.push_back(store.imagePath("http://pc.example/" + std::to_string(i) + ".jpg"));
+        write(paths.back(), std::string(100, 'x'));
+        // 0 is the oldest.
+        fs::last_write_time(paths.back(), now - std::chrono::hours(10 - i));
+    }
+    CHECK(store.trimImages(1000) == 500);
+    for (const std::string& path : paths) CHECK(fs::exists(path));
+    CHECK(store.trimImages(250) == 200);
+    CHECK_FALSE(fs::exists(paths[0]));
+    CHECK_FALSE(fs::exists(paths[1]));
+    CHECK_FALSE(fs::exists(paths[2]));
+    CHECK(fs::exists(paths[3]));
+    CHECK(fs::exists(paths[4]));
+    store.clearImages();
+    CHECK_FALSE(fs::exists(paths[4]));
+    // The catalog and the settings are not pictures.
+    REQUIRE(store.setPrefs({true, library::Sort::YearNew, false}));
+    store.clearImages();
+    CHECK(store.prefs().grid);
+    CHECK(library::kMaxImageCache == 200ull * 1024 * 1024);
+}
+
+TEST_CASE("pages: how many, and the short last one") {
+    using library::pageAt;
+    library::Page page = pageAt(0, 24, 0);
+    CHECK(page.pages == 1);
+    CHECK(page.count == 0);
+    page = pageAt(24, 24, 0);
+    CHECK(page.pages == 1);
+    CHECK(page.count == 24);
+    page = pageAt(25, 24, 1);
+    CHECK(page.pages == 2);
+    CHECK(page.page == 1);
+    CHECK(page.first == 24);
+    CHECK(page.count == 1);
+    page = pageAt(205, 24, 3);
+    CHECK(page.pages == 9);
+    CHECK(page.first == 72);
+    CHECK(page.count == 24);
+    // Past the end: the last page.
+    page = pageAt(205, 24, 99);
+    CHECK(page.page == 8);
+    CHECK(page.first == 192);
+    CHECK(page.count == 13);
+    page = pageAt(5000, 50, 99);
+    CHECK(page.pages == 100);
+    CHECK(page.count == 50);
+    CHECK(pageAt(10, 0, 0).pages == 1);
+}
+
+TEST_CASE("pages: a new search starts at page 1; a refresh keeps the selected game") {
+    library::Catalog catalog;
+    std::string text = "[";
+    for (int i = 0; i < 130; i++) {
+        char title[16];
+        snprintf(title, sizeof(title), "Game %03d", i);
+        text += std::string(i ? "," : "") + entry(title, hashOf(i + 1), i % 2 ? R"(, "genre": ["Odd"])" : "");
+    }
+    REQUIRE(library::parse(text + "]", catalog) == library::Problem::None);
+    const library::Arranged all = library::arrange(catalog, {}, {});
+    REQUIRE(all.order.size() == 130);
+    const std::string selected = catalog.entries[77].id;  // "Game 077"
+
+    // Something moved in the queue: the game stays selected, on its page.
+    library::Place place = library::placeAfter(catalog, all, selected, 50, 0, false);
+    CHECK(place.page == 1);
+    CHECK(place.position == 77);
+    // The other view has other pages; the game is the same.
+    place = library::placeAfter(catalog, all, selected, 24, 1, false);
+    CHECK(place.page == 3);
+    CHECK(place.position == 77);
+
+    // The user searched: page 1, first game, wherever the selected one is.
+    library::Query query;
+    query.search = "odd";
+    const library::Arranged odd = library::arrange(catalog, {}, query);
+    REQUIRE(odd.order.size() == 65);
+    place = library::placeAfter(catalog, odd, selected, 24, 3, true);
+    CHECK(place.page == 0);
+    CHECK(place.position == 0);
+    // The same list after an update of the catalog: the game still there keeps the selection.
+    place = library::placeAfter(catalog, odd, selected, 24, 0, false);
+    CHECK(place.page == 1);
+    CHECK(catalog.entries[odd.order[place.position]].id == selected);
+
+    // The selected game left the list: the page stays, on its first game.
+    const std::string even = catalog.entries[100].id;
+    place = library::placeAfter(catalog, odd, even, 24, 2, false);
+    CHECK(place.page == 2);
+    CHECK(place.position == 48);
+    // The list got shorter than the page it was on: the last page.
+    place = library::placeAfter(catalog, odd, even, 24, 5, false);
+    CHECK(place.page == 2);
+    CHECK(place.position == 48);
+    // Nothing left to show.
+    place = library::placeAfter(catalog, {}, selected, 24, 4, false);
+    CHECK(place.page == 0);
+    CHECK(place.position == 0);
 }

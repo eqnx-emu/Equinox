@@ -15,11 +15,12 @@
 #include "console_shelf_view.hpp"
 #include "download_service.hpp"
 #include "downloads_view.hpp"
-#include "torrents_view.hpp"
+#include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
+#include "library_view.hpp"
 #include "ports_view.hpp"
 #include "switch_view.hpp"
 #else
@@ -77,6 +78,7 @@ HomeView::HomeView() {
     main.rooms.push_back({"ports", [] { return new PortsView(); }, nullptr});
 #endif
 #if defined(EQX_EMU_UI)
+    main.rooms.push_back({"library", [this] { return library = new LibraryView(); }, [this] { library->lookAgain(); }});
     main.rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
     downloads = std::make_unique<DownloadsRefresh>([this] {
         const emu::DlOverview overview = DownloadService::instance().overview();
@@ -86,7 +88,6 @@ HomeView::HomeView() {
                 running = downloads->progressOf(group);
         downloadsProgress = overview.active() > 0 ? overview.progress(running) : -1;
     });
-    main.rooms.push_back({"torrents", [] { return new TorrentsView(); }, nullptr});
 #endif
     main.rooms.push_back({"settings", [this] { return makeSettings(); }, nullptr});
 
@@ -646,6 +647,19 @@ void HomeView::installedChanged() {
 #if defined(EQX_EMU_UI)
     if (instance && instance->installed)
         instance->installed->load();
+#endif
+}
+
+void HomeView::showDownload(const std::string& key) {
+#if defined(EQX_EMU_UI)
+    if (!instance)
+        return;
+    Floor& main = instance->main;
+    Room& room = main.rooms[main.find("downloads")];
+    instance->go(main, main.find("downloads"), true);
+    instance->showPage(room);
+    if (auto* page = dynamic_cast<DownloadsView*>(room.page))
+        page->reveal(key);
 #endif
 }
 

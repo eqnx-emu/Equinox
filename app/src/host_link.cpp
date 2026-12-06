@@ -6,10 +6,14 @@
 #include "host_link.hpp"
 
 #include "PcGames.hpp"
+#include "StreamWarning.hpp"
 #include "capacity_test_view.hpp"
+#include "download_service.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
+#include "install_service.hpp"
 #include "streaming_view.hpp"
+#include "torrent_service.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -236,14 +240,57 @@ class StreamActivity : public Activity {
         HomeView::streamEnded();
     }
 };
-} // namespace
 
-void HostLink::play(const Host& host, const AppInfo& app, bool onlyThis) {
+void openStream(const Host& host, const AppInfo& app, bool onlyThis) {
     auto* frame = new AppletFrame(new StreamingView(host, app, onlyThis));
     frame->setBackground(ViewBackground::NONE);
     frame->setHeaderVisibility(brls::Visibility::GONE);
     frame->setFooterVisibility(brls::Visibility::GONE);
     Application::pushActivity(new StreamActivity(frame));
+}
+
+// "2 downloads will be paused...", for what runs now; empty when the stream
+// opens without asking.
+std::string pauseWarning() {
+    const streamwarn::Active active =
+        streamwarn::activeTransfers(DownloadService::instance().overview(), TorrentService::instance().snapshot(),
+                                    InstallService::instance().snapshot());
+    const bool one = active.downloads == 1;
+    switch (streamwarn::warningFor(active, Settings::instance().warn_stream_pause())) {
+    case streamwarn::Warning::None:
+        return "";
+    case streamwarn::Warning::Downloads:
+        return one ? "streaming/pause_warning/download_one"_i18n
+                   : brls::getStr("streaming/pause_warning/downloads", active.downloads);
+    case streamwarn::Warning::Install:
+        return "streaming/pause_warning/install"_i18n;
+    case streamwarn::Warning::Both:
+        return one ? "streaming/pause_warning/both_one"_i18n
+                   : brls::getStr("streaming/pause_warning/both", active.downloads);
+    }
+    return "";
+}
+} // namespace
+
+// Every stream the user opens by hand comes through here: the games of a PC,
+// the favorites, a session that is resumed.
+void HostLink::play(const Host& host, const AppInfo& app, bool onlyThis) {
+    const std::string warning = pauseWarning();
+    if (warning.empty()) {
+        openStream(host, app, onlyThis);
+        return;
+    }
+    const auto open = [host, app, onlyThis] { openStream(host, app, onlyThis); };
+    // Going on is the first button: the one that has the focus.
+    auto* dialog = new Dialog(warning);
+    dialog->addButton("streaming/pause_warning/continue"_i18n, open);
+    dialog->addButton("streaming/pause_warning/never"_i18n, [open] {
+        Settings::instance().set_warn_stream_pause(false);
+        Settings::instance().save();
+        open();
+    });
+    dialog->addButton("common/cancel"_i18n, [] {});
+    dialog->open();
 }
 
 void HostLink::resumeRunningApp() {

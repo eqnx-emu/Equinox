@@ -1,0 +1,276 @@
+//
+//  library_grid.cpp
+//  Equinox
+//
+
+#include "library_grid.hpp"
+
+#include "look.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+using namespace brls;
+
+namespace {
+// In the room's 1280x720 space.
+constexpr float kLeft = 64, kTop = 128, kBottom = look::kFloor - 4;
+constexpr float kGap = 16;
+constexpr float kCardWidth = (look::kWidth - 2 * kLeft - (LibraryGrid::kColumns - 1) * kGap) / LibraryGrid::kColumns;
+constexpr float kCoverHeight = kCardWidth, kTitleHeight = 30;
+constexpr float kRowHeight = kCoverHeight + kTitleHeight + 12;
+constexpr float kEdge = 8;  // around the selected card, inside the view
+constexpr size_t kRowsAround = 2;
+
+size_t rowsOf(size_t count) { return (count + LibraryGrid::kColumns - 1) / LibraryGrid::kColumns; }
+} // namespace
+
+LibraryGrid::LibraryGrid() {
+    setFocusable(true);
+    setHideHighlight(true);
+    setHideClickAnimation(true);
+
+    const auto move = [this](ControllerButton button, int columns, int rows) {
+        registerAction("", button, [this, columns, rows](View*) { return step(columns, rows); }, true, true,
+                       SOUND_FOCUS_CHANGE);
+    };
+    move(BUTTON_NAV_LEFT, -1, 0);
+    move(BUTTON_NAV_RIGHT, 1, 0);
+    move(BUTTON_NAV_UP, 0, -1);
+    move(BUTTON_NAV_DOWN, 0, 1);
+    registerClickAction([this](View*) {
+        if (total > 0 && onPick)
+            onPick(at);
+        return true;
+    });
+    addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
+        if (status.state == GestureState::END)
+            tap(status.position.x, status.position.y);
+    }));
+    addGestureRecognizer(
+        new PanGestureRecognizer([this](PanGestureStatus status, Sound*) { drag(status); }, PanAxis::VERTICAL));
+}
+
+LibraryGrid::~LibraryGrid() {
+    *alive = false;
+    for (auto& [key, cover] : covers)
+        drop(cover);
+}
+
+void LibraryGrid::drop(Cover& cover) {
+    cover.ticket->fetch_add(1);
+    if (cover.texture > 0)
+        nvgDeleteImage(Application::getNVGContext(), cover.texture);
+    cover.texture = 0;
+    cover.state = Cover::State::Unread;
+}
+
+void LibraryGrid::setCount(size_t count) {
+    total = count;
+    at = count == 0 ? 0 : std::min(at, count - 1);
+    goal = std::min(goal, lastScroll());
+    scroll = std::min(scroll, lastScroll());
+    showSelected(false);
+}
+
+float LibraryGrid::lastScroll() const {
+    return std::max(0.0f, rowsOf(total) * kRowHeight - (kBottom - kTop));
+}
+
+void LibraryGrid::showSelected(bool animate) {
+    if (total == 0)
+        return;
+    const float top = (at / kColumns) * kRowHeight;
+    if (top - kEdge < goal)
+        goal = top - kEdge;
+    if (top + kRowHeight > goal + (kBottom - kTop))
+        goal = top + kRowHeight - (kBottom - kTop);
+    goal = std::clamp(goal, 0.0f, lastScroll());
+    if (!animate) {
+        scroll = goal;
+        speed = 0;
+    }
+}
+
+void LibraryGrid::select(size_t index, bool animate) {
+    if (total == 0)
+        return;
+    index = std::min(index, total - 1);
+    const bool moved = index != at;
+    at = index;
+    showSelected(animate);
+    if (moved && onMove)
+        onMove(at);
+}
+
+// The ends swallow left and right, or the room next door would take them.
+bool LibraryGrid::step(int columns, int rows) {
+    if (total == 0)
+        return rows == 0;
+    if (columns != 0) {
+        const size_t column = at % kColumns;
+        if (columns < 0 ? column > 0 : column + 1 < kColumns && at + 1 < total)
+            select(at + columns);
+        return true;
+    }
+    if (rows < 0) {
+        if (at < kColumns)
+            return false;
+        select(at - kColumns);
+        return true;
+    }
+    if (at / kColumns + 1 >= rowsOf(total))
+        return false;
+    // Under a short last row: its last card.
+    select(std::min(at + kColumns, total - 1));
+    return true;
+}
+
+std::pair<size_t, size_t> LibraryGrid::nearby() const {
+    const size_t firstRow = (size_t)std::max(0.0f, std::floor(scroll / kRowHeight));
+    const size_t lastRow = (size_t)std::ceil((scroll + kBottom - kTop) / kRowHeight);
+    const size_t first = (firstRow > kRowsAround ? firstRow - kRowsAround : 0) * kColumns;
+    return {std::min(first, total), std::min(total, (lastRow + kRowsAround) * kColumns)};
+}
+
+void LibraryGrid::tap(float x, float y) {
+    Application::giveFocus(this);
+    const float inX = x - getX() - kLeft, inY = y - getY() - kTop + scroll;
+    if (total == 0 || inX < 0 || inY < 0 || y - getY() < kTop || y - getY() > kBottom)
+        return;
+    const size_t column = (size_t)(inX / (kCardWidth + kGap)), row = (size_t)(inY / kRowHeight);
+    const size_t index = row * kColumns + column;
+    if (column >= kColumns || index >= total || std::fmod(inX, kCardWidth + kGap) > kCardWidth)
+        return;
+    select(index);
+    if (onPick)
+        onPick(index);
+}
+
+void LibraryGrid::drag(const PanGestureStatus& status) {
+    dragging = status.state == GestureState::START || status.state == GestureState::STAY;
+    if (total == 0 || (!dragging && status.state != GestureState::END))
+        return;
+    goal = scroll = std::clamp(scroll - status.delta.y, 0.0f, lastScroll());
+    speed = 0;
+    if (dragging)
+        return;
+    // The selected card stays on the screen, in its column.
+    size_t row = at / kColumns;
+    const size_t column = at % kColumns;
+    while (row + 1 < rowsOf(total) && row * kRowHeight < scroll)
+        row++;
+    while (row > 0 && (row + 1) * kRowHeight > scroll + (kBottom - kTop))
+        row--;
+    const size_t next = std::min(row * kColumns + column, total - 1);
+    if (next != at) {
+        at = next;
+        if (onMove)
+            onMove(at);
+    }
+}
+
+void LibraryGrid::read(const std::string& key, Cover& cover) {
+    cover.state = Cover::State::Reading;
+    const unsigned wanted = cover.ticket->fetch_add(1) + 1;
+    const int width = (int)(kCardWidth * Application::windowScale), height = (int)(kCoverHeight * Application::windowScale);
+    std::shared_ptr<bool> token = alive;
+    reader.async([this, token, key, ticket = cover.ticket, wanted, path = cover.path, width, height] {
+        const DecodedImage image = decodeIfWanted(ticket, wanted, path, width, height);
+        brls::sync([this, token, key, ticket, wanted, image] {
+            // The ticket moves on before its cover goes away.
+            if (!*token || ticket->load() != wanted)
+                return;
+            const auto found = covers.find(key);
+            if (found == covers.end())
+                return;
+            Cover& cover = found->second;
+            cover.texture = image.pixels ? nvgCreateImageRGBA(Application::getNVGContext(), image.width,
+                                                              image.height, 0, image.pixels.get())
+                                         : 0;
+            cover.width = image.width;
+            cover.height = image.height;
+            cover.state = cover.texture > 0 ? Cover::State::Shown : Cover::State::None;
+        });
+    });
+}
+
+void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float height, Style style, FrameContext* ctx) {
+    const Time now = getCPUTimeUsec();
+    const float dt = lastFrame ? std::min(0.05f, (now - lastFrame) / 1e6f) : 0;
+    lastFrame = now;
+    if (!dragging) {
+        look::spring(scroll, speed, goal, 90, dt);
+        if (std::fabs(scroll - goal) < 0.5f)
+            scroll = goal;
+    }
+    frame++;
+
+    const look::Colors colors = look::colorsOf(look::current());
+    const auto [first, last] = nearby();
+    nvgSave(vg);
+    nvgIntersectScissor(vg, x, y + kTop - kEdge, width, kBottom - kTop + kEdge);
+    for (size_t i = first; i < last && card; i++) {
+        const GridCard shown = card(i);
+        Cover& cover = covers[shown.key];
+        cover.seen = frame;
+        if (cover.path != shown.cover) {
+            drop(cover);
+            cover.path = shown.cover;
+        }
+        if (cover.state == Cover::State::Unread && !cover.path.empty())
+            read(shown.key, cover);
+
+        const float cx = x + kLeft + (i % kColumns) * (kCardWidth + kGap);
+        const float cy = y + kTop + (i / kColumns) * kRowHeight - scroll;
+        if (cy + kRowHeight < y + kTop - kEdge || cy > y + kBottom)
+            continue;
+        const bool on = i == at;
+        if (on)
+            look::rect(vg, cx - 5, cy - 5, kCardWidth + 10, kCoverHeight + 10, a(colors.ink));
+        else
+            look::rect(vg, cx + 6, cy + 6, kCardWidth, kCoverHeight, a(colors.floor));
+        if (cover.texture > 0) {
+            look::picture(vg, cover.texture, cover.width, cover.height, cx, cy, kCardWidth, kCoverHeight, getAlpha());
+        } else {
+            // No cover: a plain card with the title.
+            look::rect(vg, cx, cy, kCardWidth, kCoverHeight, a(colors.letters));
+            const std::vector<std::string> lines =
+                look::wrapped(vg, shown.title, 24, look::titleFont(), kCardWidth - 24, 5);
+            for (size_t line = 0; line < lines.size(); line++)
+                look::text(vg, lines[line], cx + 12, cy + kCoverHeight - 14 - (lines.size() - 1 - line) * 25, 24,
+                           look::titleFont(), a(colors.ink));
+        }
+        if (shown.dim)
+            look::rect(vg, cx, cy, kCardWidth, kCoverHeight, a(look::fade(colors.wall, 0.62f)));
+        if (!shown.badge.empty()) {
+            const std::string badge = look::elided(vg, shown.badge, 15, look::boldFont(), kCardWidth - 28);
+            const float w = look::measure(vg, badge, 15, look::boldFont()) + 16;
+            look::rect(vg, cx + 6, cy + 6, w, 24, a(colors.ink));
+            look::text(vg, badge, cx + 14, cy + 23, 15, look::boldFont(), a(colors.wall));
+        }
+        look::text(vg, look::elided(vg, shown.title, 16, on ? look::boldFont() : look::textFont(), kCardWidth),
+                   cx, cy + kCoverHeight + 22, 16, on ? look::boldFont() : look::textFont(),
+                   a(look::fade(colors.ink, on ? 1 : 0.85f)));
+    }
+    nvgRestore(vg);
+
+    // Away from the screen: no texture, and nothing left to decode.
+    for (auto it = covers.begin(); it != covers.end();) {
+        if (it->second.seen == frame) {
+            ++it;
+            continue;
+        }
+        drop(it->second);
+        it = covers.erase(it);
+    }
+
+    // Where the screen is in the whole list.
+    const float hidden = lastScroll();
+    if (hidden > 0) {
+        const float room = kBottom - kTop, bar = std::max(24.0f, room * room / (room + hidden));
+        look::rect(vg, x + look::kWidth - 34, y + kTop + (room - bar) * scroll / hidden, 4, bar,
+                   a(look::fade(colors.ink, 0.6f)));
+    }
+    Box::draw(vg, x, y, width, height, style, ctx);
+}
