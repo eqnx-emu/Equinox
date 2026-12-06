@@ -389,6 +389,10 @@
         "pc_own": "Ajustes próprios"
     },
     "streaming": {
+        "intro_opening": "Abrindo {}…",
+        "intro_slow": "Ainda conectando…",
+        "intro_cancelling": "Cancelando…",
+        "intro_failed": "Não foi possível abrir {}",
         "bad_connection": "Conexão ruim: baixe o bitrate",
         "decoder_overloaded": "Decodificador sobrecarregado...",
         "profile_reconnect_hint": "Modo do Switch mudou: reconecte para usar a resolução da tela",

@@ -29,6 +29,9 @@ class MoonlightSession {
 
     void start(ServerCallback<bool> callback, bool is_sunshine);
     void stop(int terminate_app);
+    // Gives up a start in progress: its callback gets a failure as soon as it
+    // can, and nothing more is opened on the PC.
+    void interrupt();
     void set_address(const std::string& address) { m_address = address; }
 
     // Stream with these parameters instead of the Settings profile (used by
@@ -58,6 +61,8 @@ class MoonlightSession {
 
     bool is_active() const { return m_is_active; }
     bool is_terminated() const { return m_is_terminated; }
+    // A frame of the game has been drawn.
+    bool has_shown() const { return m_has_shown; }
 
     bool connection_status_is_poor() const {
         return m_connection_status_is_poor;
@@ -143,6 +148,8 @@ class MoonlightSession {
     bool m_is_active = false;
     bool m_is_terminated = false;
     bool m_stop_requested = false;
+    std::atomic<bool> m_interrupted{false};
+    bool m_has_shown = false;
     std::shared_ptr<DownloadHold> m_download_hold;
     std::unique_ptr<BitrateAdapter> m_bitrate;
     uint64_t m_generation = 0;

@@ -62,6 +62,11 @@ target_include_directories(test_stage_retry PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_intro_timeline test_intro_timeline.cpp)
+target_include_directories(test_intro_timeline PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_emu_console
     test_emu_console.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/emu/Console.cpp")

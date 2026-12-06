@@ -19,6 +19,7 @@
 #include "game_data_queue.hpp"
 #include "game_list_panel.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "library_widgets.hpp"
 #include "look.hpp"
 
@@ -1023,7 +1024,7 @@ void ConsoleShelfView::play(size_t index) {
     DownloadService::instance().suspend([stopped] { *stopped = true; });
     std::shared_ptr<bool> token = alive;
     const LaunchTarget target{index, games[index].rom, generation, stopped};
-    details->dive([this, token, target] {
+    LaunchIntro::cover([this, token, target] {
         if (*token)
             waitForCovers(target, 0);
         else
@@ -1085,7 +1086,7 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
         return; // quitting: the saved queue resumes on the next start
     DownloadService::instance().resumeAll();
     launching = false;
-    details->back();
+    LaunchIntro::uncover();
 
     // The game may have been deleted since the shelf was filled.
     if (!fileExists(target.rom.path))
@@ -1097,7 +1098,7 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
 void ConsoleShelfView::endLaunch(bool notify) {
     DownloadService::instance().resumeAll();
     launching = false;
-    details->back();
+    LaunchIntro::uncover();
     Dialog* loader = stopLoader;
     stopLoader = nullptr;
     std::shared_ptr<bool> token = alive;

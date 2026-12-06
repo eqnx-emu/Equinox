@@ -10,6 +10,7 @@
 #include "PcGames.hpp"
 #include "forwarder_maker.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "look.hpp"
 #include "pc_game_info.hpp"
 
@@ -270,7 +271,7 @@ void FavoritesWall::willDisappear(bool resetState) {
 }
 
 void FavoritesWall::lookAgain() {
-    dive.back();
+    LaunchIntro::uncover();
     // The recent games stay while the user is here, to be starred one by one.
     if (left && !favorites().empty())
         recent.reset();
@@ -356,25 +357,9 @@ void FavoritesWall::pick() {
 }
 
 void FavoritesWall::play(Tile& tile) {
-    // No other picture comes in while this one grows.
-    if (picture.key != tile.key) {
-        picture.ticket->fetch_add(1);
-        picture.asked.clear();
-    }
-    const auto grows = [this] {
-        const Tile* t = selected();
-        if (!t)
-            return Dive::Picture{};
-        const bool large = picture.key == t->key && picture.texture > 0;
-        const Rect p = large ? placeOf(picture) : placeOf(*t);
-        return Dive::Picture{large ? picture.texture : t->texture, large ? picture.width : t->width,
-                             large ? picture.height : t->height,   p.getMinX(),
-                             p.getMinY(),                          p.getWidth(),
-                             p.getHeight()};
-    };
     if (tile.from == From::Pc) {
         // Never the other game that the PC may be running.
-        dive.start(grows, [host = tile.host, game = tile.app] { HostLink::play(host, game, true); });
+        HostLink::play(tile.host, tile.app, true);
         return;
     }
 #if defined(EQX_EMU_UI)
@@ -391,10 +376,10 @@ void FavoritesWall::play(Tile& tile) {
     launching = true;
     std::shared_ptr<bool> token = alive;
     // Launching closes the app: once the press is handled.
-    brls::sync([this, token, grows, console = tile.console, rom = tile.rom] {
+    brls::sync([this, token, console = tile.console, rom = tile.rom] {
         if (!*token)
             return;
-        dive.start(grows, [this, token, console, rom] {
+        LaunchIntro::cover([this, token, console, rom] {
             if (!*token)
                 return;
             launchWhenCoversIdle(*console, rom, emu::Origin::Favorites, 0, token, [this, token] {
@@ -656,7 +641,7 @@ void FavoritesWall::ask(Tile& tile) {
 // A screenshot, or the cover. The old picture stays until the new one is ready.
 void FavoritesWall::loadPicture() {
     const Tile* tile = selected();
-    if (!tile || picture.asked == tile->key || dive.on() || getCPUTimeUsec() - movedAt < kSettleUsec)
+    if (!tile || picture.asked == tile->key || LaunchIntro::covering() || getCPUTimeUsec() - movedAt < kSettleUsec)
         return;
     picture.asked = tile->key;
     const unsigned wanted = picture.ticket->fetch_add(1) + 1;
