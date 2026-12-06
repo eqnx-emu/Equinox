@@ -15,6 +15,7 @@
 #if defined(EQX_EMU_UI)
 #include "console_shelf_view.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "downloads_view.hpp"
 #include "emu_video_view.hpp"
 #include "emu/CoverStore.hpp"
@@ -1952,7 +1953,7 @@ void HomeView::removeConsole(const emu::Console& target) {
         }
         service.suspend([remove] {
             remove();
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
         });
     });
     confirm->open();

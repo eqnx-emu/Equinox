@@ -208,6 +208,8 @@ Equinox exists thanks to:
   [FFmpeg](https://github.com/averne/FFmpeg).
 - [Cooler3D](https://github.com/Cooler3Ds) for help with the deko3d renderer and performance.
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
+- The torrent engine is ported from [PiPEnx](https://github.com/i3sey/pipensx); see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Console icons are from the RetroSystem theme of
   [libretro/retroarch-assets](https://github.com/libretro/retroarch-assets), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

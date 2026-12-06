@@ -6,7 +6,7 @@
 #include "Settings.hpp"
 #include "StreamCapacity.hpp"
 #include "borealis.hpp"
-#include "download_service.hpp"
+#include "transfers.hpp"
 #include <string.h>
 
 
@@ -26,7 +26,7 @@ int MoonlightSession::stream_width() const { return m_stream_width; }
 int MoonlightSession::stream_height() const { return m_stream_height; }
 int MoonlightSession::stream_fps() const { return m_stream_fps; }
 
-// One DownloadService::suspend, and the one resumeAll that undoes it. Shared
+// One transfers::suspend, and the one resumeAll that undoes it. Shared
 // with the suspend callback, which can outlive the session: it runs later on
 // the UI thread, after the user may have stopped the stream or deleted the
 // session. UI thread only.
@@ -38,7 +38,7 @@ struct DownloadHold {
         ended = true;
         if (!held) return;
         held = false;
-        DownloadService::instance().resumeAll();
+        transfers::resumeAll();
     }
 };
 
@@ -482,7 +482,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     }
 
     hold->held = true;
-    DownloadService::instance().suspend([hold, connect] {
+    transfers::suspend([hold, connect] {
         // On the UI thread, maybe after stop() or the destructor ended the
         // hold (they released it already, and `this` may be gone).
         brls::sync([hold, connect] {

@@ -228,4 +228,30 @@ if(CURL_LIB)
     if(WIN32)
         target_link_libraries(test_http_resumable PRIVATE ws2_32)
     endif()
+
+    # The torrent engine (C, ported from PiPEnx) and the service on top of it.
+    # torrent_fetch is a manual tool: it downloads a real torrent.
+    file(GLOB TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/core/*.c")
+    add_library(torrent_core STATIC ${TORRENT_CORE_SRC})
+    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test")
+    target_link_libraries(torrent_core PUBLIC ${CURL_LIB})
+    if(WIN32)
+        target_link_libraries(torrent_core PUBLIC ws2_32)
+    endif()
+    add_executable(test_torrent_core test_torrent_core.cpp)
+    target_include_directories(test_torrent_core PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_torrent_core PRIVATE torrent_core)
+    foreach(target test_torrent_service torrent_fetch)
+        add_executable(${target} ${target}.cpp
+            "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp")
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_LIST_DIR}/stubs"
+            "${MOONLIGHT_ROOT}/app/include"
+            "${MOONLIGHT_ROOT}/app/src"
+            "${MOONLIGHT_ROOT}/app/src/utils"
+            "${MOONLIGHT_ROOT}/extern")
+        target_link_libraries(${target} PRIVATE torrent_core)
+    endforeach()
 endif()

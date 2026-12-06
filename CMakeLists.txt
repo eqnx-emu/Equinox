@@ -81,6 +81,7 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/switch/*.cpp
     app/src/views/*.cpp
     app/src/utils/*.cpp
+    app/src/torrent/core/*.c
     app/src/utils/emu/*.cpp
     extern/lzma/*.c)
 

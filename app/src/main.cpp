@@ -20,6 +20,7 @@
 
 #include "add_host_tab.hpp"
 #include "download_service.hpp"
+#include "torrent_service.hpp"
 #include "bold_label.hpp"
 #include "host_card.hpp"
 #include "link_cell.hpp"
@@ -350,6 +351,7 @@ int main(int argc, char* argv[]) {
     brls::Application::enableDebuggingView(Settings::instance().write_log());
 
     DownloadService::instance().start();
+    TorrentService::instance().start();
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
 #endif
@@ -361,6 +363,7 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    TorrentService::instance().shutdown();
     Turntable::stopRenders();
 
     return EXIT_SUCCESS;

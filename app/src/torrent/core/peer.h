@@ -1,0 +1,204 @@
+/*
+ * Peer wire protocol (BEP 3 + the fast extension messages), ported from PiPEnx
+ * (https://github.com/i3sey/pipensx, commit 5f1bcae, GPL-3.0). Equinox removed
+ * the uTP transport, MSE/RC4, the BEP 10 extension protocol (ut_pex,
+ * ut_holepunch) and uploading: a peer is always choked by us.
+ */
+#pragma once
+#include "net.h"
+#include <stdint.h>
+#include <stddef.h>
+
+/*
+ * Memory caps. The Switch has little RAM to spare next to the stream, so
+ * these are far below PiPEnx (96 peers, 256 requests, 256 KiB + 64 KiB of
+ * buffers per peer). One peer costs about PEER_RECV_BUFFER_SIZE +
+ * sizeof(peer_t), ~100 KiB; MAX_PEERS of them ~1.6 MiB.
+ */
+#define MAX_PEERS      16
+/* Requests in flight per peer: 32 x 16 KiB = 512 KiB. */
+#define MAX_PIPELINE   32
+/* Largest message a peer may send: a PIECE is 16 KiB + 13, a BITFIELD
+   num_pieces / 8 + 5 (so up to ~500k pieces fit). */
+#define PEER_MAX_MESSAGE (64 * 1024)
+#define PEER_RECV_BUFFER_SIZE (PEER_MAX_MESSAGE + 4) /* max payload + length */
+/* Our own queued messages: requests, HAVEs and the BITFIELD. */
+#define PEER_SEND_BUFFER_SIZE (32 * 1024)
+
+/* Disconnect after this many unsolicited / wrong-length PIECE frames. */
+#define MAX_UNSOLICITED_PIECES 8
+/* Remember recently expired/cancelled requests so their late PIECE frames
+   are dropped without a strike. Sized to MAX_PIPELINE so a mass-expire of a
+   full in-flight window still matches late answers. */
+#define RECENT_DROPPED_REQUESTS MAX_PIPELINE
+/* After we expire requests, unmatched PIECE is assumed late — not probing —
+   for this long. Keep equal to REQUEST_TIMEOUT_MS in torrent.c. */
+#define LATE_PIECE_GRACE_MS 15000
+#define BT_HANDSHAKE_LEN 68
+
+/* BT message IDs */
+#define MSG_CHOKE        0
+#define MSG_UNCHOKE      1
+#define MSG_INTERESTED   2
+#define MSG_NOT_INTEREST 3
+#define MSG_HAVE         4
+#define MSG_BITFIELD     5
+#define MSG_REQUEST      6
+#define MSG_PIECE        7
+#define MSG_CANCEL       8
+#define MSG_REJECT_REQUEST 16
+
+typedef enum {
+    PS_CONNECTING = 0,
+    PS_HANDSHAKE,
+    PS_ACTIVE,
+    PS_DEAD
+} peer_state_t;
+
+typedef struct {
+    int          index;   /* piece */
+    int          offset;  /* byte offset within piece */
+    int          length;  /* block size */
+    uint64_t     requested_ms;
+} block_req_t;
+
+typedef struct peer {
+    socket_t     fd;
+    peer_state_t state;
+
+    struct sockaddr_in addr;
+
+    /* Send/recv buffers. rbuf is a linear buffer with a read cursor: valid
+       unprocessed bytes are rbuf[rbuf_head .. rbuf_len). Consuming a message
+       advances rbuf_head instead of memmoving the tail to the front, so the
+       common case costs no copy. The tail is compacted to the front only when
+       it runs out of room (see peer_recv).
+       Heap-allocated (PEER_RECV_BUFFER_SIZE) on first receive rather than
+       embedded, so the many dials that fail never pay for it. */
+    uint8_t *rbuf;
+    uint32_t rbuf_head;
+    uint32_t rbuf_len;
+    uint8_t  sbuf[PEER_SEND_BUFFER_SIZE];
+    uint32_t sbuf_len;
+    int supports_fast;
+
+    /* BT state */
+    int      am_choked;
+    int      am_interested;
+
+    uint8_t *bitfield;
+    uint32_t bf_bytes;
+
+    /* Pending requests */
+    block_req_t pipeline[MAX_PIPELINE];
+    int         pipeline_len;
+
+    /* Ring of requests we retired ourselves (expire / CANCEL). A matching
+       late PIECE is discarded without counting toward unsolicited strikes. */
+    block_req_t recent_dropped[RECENT_DROPPED_REQUESTS];
+    int         recent_dropped_next;
+    int         recent_dropped_count;
+
+    uint64_t connect_time_ms;
+    uint64_t last_recv_ms;
+    uint64_t last_send_ms;
+    uint64_t last_piece_ms;
+    uint64_t downloaded;
+
+    /* Accepted from the listener rather than dialed. */
+    int      incoming;
+
+    /* Request scheduler health (single-owner torrent thread). */
+    uint64_t request_cooldown_until_ms;
+    /* Download-rate estimate driving the adaptive request pipeline.
+       dl_rate_bps is an EMA of bytes/sec sampled once per second by the
+       torrent loop from the cumulative `downloaded` counter;
+       rate_last_downloaded is the previous sample's snapshot. */
+    uint64_t dl_rate_bps;
+    uint64_t rate_last_downloaded;
+    /* EMA of block round-trip latency (request sent -> piece received), ms.
+       Feeds the adaptive hedge threshold. 0 until the first block arrives;
+       never returns to 0 afterwards. */
+    uint32_t block_lat_ema_ms;
+    uint64_t telemetry_piece_bytes;
+    uint32_t timeout_strikes;
+    /* PIECE frames that did not match an outstanding request (index, offset,
+       length). Excess disconnects the peer so a malicious sender cannot keep
+       probing without cost. */
+    uint32_t unsolicited_piece_strikes;
+    /* Last time any of this peer's requests expired; gates window-binding
+       growth in sample_peer_rates and the late-PIECE strike grace. */
+    uint64_t last_expiry_ms;
+    uint32_t telemetry_expired_requests;
+    uint32_t telemetry_hedged_requests;
+    uint32_t telemetry_cancelled_requests;
+    uint32_t telemetry_released_requests;
+} peer_t;
+
+typedef struct {
+    const uint8_t *info_hash;
+    const uint8_t *peer_id;
+    uint32_t       num_pieces;
+    uint32_t       bf_bytes;   /* (num_pieces+7)/8 */
+    const uint8_t *our_bf;    /* our have-bitfield */
+    uint16_t       listen_port;
+    uint32_t       piece_length;
+    uint64_t       total_length;
+} peer_ctx_t;
+
+/* Allocate/free a peer slot around an already connecting (or accepted)
+   socket. peer_destroy closes it. */
+peer_t *peer_create(socket_t fd, struct sockaddr_in addr,
+                    const peer_ctx_t *ctx);
+void    peer_destroy(peer_t *p);
+
+/* Transport connect completed: advance PS_CONNECTING -> PS_HANDSHAKE and send
+   our handshake. Returns 0 on send failure (peer is dead). */
+int peer_connected(peer_t *p, const peer_ctx_t *ctx);
+
+typedef void (*peer_on_block_fn)(void *ud, uint32_t idx, uint32_t off,
+                                 const uint8_t *data, uint32_t len);
+typedef void (*peer_on_have_fn)(void *ud, uint32_t idx);
+
+/*
+ * Called when the socket is readable: drain it and dispatch messages.
+ * Returns:
+ *   0 = ok
+ *  -1 = peer dead (close & destroy)
+ */
+int peer_recv(peer_t *p, const peer_ctx_t *ctx,
+              peer_on_block_fn on_block, peer_on_have_fn on_have, void *ud);
+
+/*
+ * Run the receive state machine over bytes already sitting in rbuf (the
+ * socket-free core of peer_recv; tests feed it with peer_rbuf_append).
+ * Returns 0 ok, -1 dead.
+ */
+int peer_process(peer_t *p, const peer_ctx_t *ctx,
+                 peer_on_block_fn on_block, peer_on_have_fn on_have, void *ud);
+
+/*
+ * Append bytes into rbuf, compacting it as needed. Returns 0 on success, -1
+ * if they do not fit (the peer must be dropped).
+ */
+int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len);
+
+/*
+ * Queue a block request.  Returns 0 if pipeline full.
+ */
+int peer_request_block(peer_t *p, uint32_t piece, uint32_t offset, uint32_t len);
+int peer_cancel_block(peer_t *p, uint32_t piece, uint32_t offset, uint32_t len);
+
+/* Drop requests a peer has not answered before the deadline. */
+int peer_expire_requests(peer_t *p, uint64_t now, uint64_t timeout_ms,
+                         void (*on_expired)(void*, const block_req_t*),
+                         void *ud);
+
+/* Flush any queued sends */
+int peer_flush(peer_t *p);
+
+/* Send HAVE for a newly verified piece */
+int peer_send_have(peer_t *p, uint32_t index);
+
+/* BT keepalive (length-prefixed empty message) */
+int peer_send_keepalive(peer_t *p);
