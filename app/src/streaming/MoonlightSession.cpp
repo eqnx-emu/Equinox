@@ -388,6 +388,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_is_sunshine = is_sunshine;
     m_stop_requested = false;
     m_interrupted = false;
+    m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
 
@@ -497,6 +498,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
         GameStreamClient::instance().start(
             m_address, m_config, m_app_id, [this, hold, callback](auto result) {
                 if (result.isSuccess()) {
+                    m_launched = true;
                     m_config = result.value();
                     brls::async([this, hold, callback]() mutable {
                         auto m_data =

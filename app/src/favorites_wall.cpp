@@ -271,7 +271,6 @@ void FavoritesWall::willDisappear(bool resetState) {
 }
 
 void FavoritesWall::lookAgain() {
-    LaunchIntro::uncover();
     // The recent games stay while the user is here, to be starred one by one.
     if (left && !favorites().empty())
         recent.reset();
@@ -380,9 +379,12 @@ void FavoritesWall::play(Tile& tile) {
         if (!*token)
             return;
         LaunchIntro::cover([this, token, console, rom] {
-            if (!*token)
+            if (!*token) {
+                LaunchIntro::uncover();
                 return;
+            }
             launchWhenCoversIdle(*console, rom, emu::Origin::Favorites, 0, token, [this, token] {
+                LaunchIntro::uncover();
                 if (!*token)
                     return;
                 launching = false;

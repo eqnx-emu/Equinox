@@ -42,18 +42,22 @@ void openProgram(const std::string& program) {
         showError("emu/cannot_launch"_i18n);
         return;
     }
-    LaunchIntro::cover([path] {
-        DownloadService::instance().suspend([path] {
-            if (R_FAILED(envSetNextLoad(path.c_str(), ("\"" + path + "\"").c_str()))) {
-                LaunchIntro::uncover();
-                DownloadService::instance().resumeAll();
-                showError("emu/cannot_launch"_i18n);
-                return;
-            }
-            romfsExit();
-            Application::quit();
-        });
-    });
+    // Hands over once the downloads have stopped and the screen is covered.
+    auto ready = std::make_shared<int>(0);
+    auto go = [path, ready] {
+        if (++*ready < 2)
+            return;
+        if (R_FAILED(envSetNextLoad(path.c_str(), ("\"" + path + "\"").c_str()))) {
+            LaunchIntro::uncover();
+            DownloadService::instance().resumeAll();
+            showError("emu/cannot_launch"_i18n);
+            return;
+        }
+        romfsExit();
+        Application::quit();
+    };
+    DownloadService::instance().suspend(go);
+    LaunchIntro::cover(go);
 #else
     Application::notify(program);
 #endif

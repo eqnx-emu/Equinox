@@ -200,6 +200,7 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt);
 
 void finishLaunch(std::shared_ptr<LaunchRequest> request) {
     if (!*request->alive) {
+        LaunchIntro::uncover();
         DownloadService::instance().resumeAll();
         return;
     }
@@ -226,6 +227,7 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt) {
         brls::Logger::warning("Launch: downloads did not stop");
         DownloadService::instance().resumeAll();
         auto giveUp = [request] {
+            LaunchIntro::uncover();
             if (!*request->alive)
                 return;
             Application::notify("emu/try_again"_i18n);
@@ -1025,10 +1027,12 @@ void ConsoleShelfView::play(size_t index) {
     std::shared_ptr<bool> token = alive;
     const LaunchTarget target{index, games[index].rom, generation, stopped};
     LaunchIntro::cover([this, token, target] {
-        if (*token)
+        if (*token) {
             waitForCovers(target, 0);
-        else
+        } else {
+            LaunchIntro::uncover();
             DownloadService::instance().resumeAll();
+        }
     });
 }
 
@@ -1044,6 +1048,7 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
             std::shared_ptr<bool> token = alive;
             loader->close([this, token, target] {
                 if (!*token) {
+                    LaunchIntro::uncover();
                     DownloadService::instance().resumeAll();
                     return;
                 }
@@ -1068,10 +1073,12 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
     }
     std::shared_ptr<bool> token = alive;
     brls::delay(kStopPollMs, [this, token, target, attempt] {
-        if (*token)
+        if (*token) {
             waitForCovers(target, attempt + 1);
-        else
+        } else {
+            LaunchIntro::uncover();
             DownloadService::instance().resumeAll();
+        }
     });
 }
 

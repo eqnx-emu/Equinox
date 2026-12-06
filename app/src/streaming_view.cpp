@@ -259,7 +259,7 @@ void StreamingView::open() {
                 ASYNC_RELEASE
                 starting = false;
                 if (cancelled) {
-                    terminate(launchedHere);
+                    terminate(launchedHere && session->launched());
                     return;
                 }
                 if (!result.isSuccess()) {
@@ -289,8 +289,11 @@ void StreamingView::handleIntro() {
             openedAt = getCPUTimeUsec();
             open();
         } else if (pressedB) {
-            terminate(false);
+            terminate(launchedHere && session->launched());
         }
+    } else if (cancelled && starting) {
+        // LiStartConnection clears an interruption that came just before it.
+        session->interrupt();
     } else if (pressedB && !cancelled) {
         cancelled = true;
         intro.cancel();
