@@ -754,4 +754,12 @@ TEST_CASE("closed in the middle: back as interrupted, to resume or to clean") {
         REQUIRE(app.waitFor("d", InstallState::Done));
         checkInstalled(state, "d-1", second);
     }
+    SUBCASE("a list that is damaged falls back to the one before it") {
+        closeInTheMiddle("o");
+        fs::copy_file(state / "install.json", state / "install.json.old", fs::copy_options::overwrite_existing);
+        writeFile((state / "install.json").generic_string(), std::vector<uint8_t>{'{', '"'});
+        Started app(state);
+        CHECK(app.status("o").state == InstallState::Interrupted);
+        CHECK(app.status("o").packagesDone == 1);
+    }
 }

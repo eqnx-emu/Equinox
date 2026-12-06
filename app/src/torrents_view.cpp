@@ -248,18 +248,32 @@ uint64_t bytesOf(const std::vector<std::string>& paths) {
     return bytes;
 }
 
-// The installed game stays; the torrent leaves the list with its files.
+// Every file of a finished torrent that is on the card.
+std::vector<std::string> downloadedOf(const std::string& id) {
+    std::vector<std::string> paths;
+    for (const TorrentFile& file : TorrentService::instance().finishedFiles(id))
+        paths.push_back(file.path);
+    return paths;
+}
+
+// The installed game stays; the torrent leaves the list with its files, and
+// the folders they leave empty go too.
 void deleteDownloaded(const InstallStatus& install) {
+    const fs::path top = fs::path(emu::fromUtf8(TorrentService::downloadsFolder())).lexically_normal();
     std::error_code ec;
-    for (const std::string& path : install.paths)
-        fs::remove_all(emu::fromUtf8(path), ec);
+    for (const std::string& path : downloadedOf(install.id)) {
+        fs::path at = fs::path(emu::fromUtf8(path)).lexically_normal();
+        fs::remove_all(at, ec);
+        for (at = at.parent_path(); at != top && at.has_relative_path() && fs::remove(at, ec);)
+            at = at.parent_path();
+    }
     InstallService::instance().remove(install.id);
     TorrentService::instance().clear(install.id);
 }
 
 void confirmDelete(const InstallStatus& install) {
     auto* confirm = new Dialog(
-        brls::getStr("torrents/install/delete_message", install.name, sizeText(bytesOf(install.paths))));
+        brls::getStr("torrents/install/delete_message", install.name, sizeText(bytesOf(downloadedOf(install.id)))));
     confirm->addButton("torrents/install/delete_keep"_i18n, [] {});
     confirm->addButton("torrents/install/delete_confirm"_i18n, [install] { deleteDownloaded(install); });
     confirm->open();
@@ -416,7 +430,7 @@ void TorrentsView::openFinished(const TorrentStatus& torrent) {
     if (install && install->state == InstallState::Done) {
         const InstallStatus done = *install;
         items.push_back({"torrents/install/delete"_i18n, [done] { confirmDelete(done); },
-                         brls::getStr("torrents/install/delete_sub", sizeText(bytesOf(done.paths)))});
+                         brls::getStr("torrents/install/delete_sub", sizeText(bytesOf(downloadedOf(done.id))))});
     }
     items.push_back({"torrents/remove"_i18n,
                      [id, &installer] {

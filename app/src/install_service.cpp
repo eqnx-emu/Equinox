@@ -354,12 +354,19 @@ void InstallService::post(InstallEvent event) {
 // {"version": 1, "installs": [{"id", "name", "target": "sd" | "internal",
 //   "paths": [...], "done": packages already committed}]}
 // Only what is not over: at the next start each of them is Interrupted.
+// A damaged file falls back to install.json.old.
 
 void InstallService::load() {
-    std::ifstream in(emu::fromUtf8(stateDir_ + "/" + kListFile), std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    json_t* root = json_loadb(text.data(), text.size(), 0, nullptr);
-    if (json_integer_value(json_object_get(root, "version")) == 1) {
+    json_t* root = nullptr;
+    for (const char* suffix : {"", ".old"}) {
+        std::ifstream in(emu::fromUtf8(stateDir_ + "/" + kListFile + suffix), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        root = json_loadb(text.data(), text.size(), 0, nullptr);
+        if (json_integer_value(json_object_get(root, "version")) == 1) break;
+        json_decref(root);
+        root = nullptr;
+    }
+    if (root) {
         size_t at;
         json_t* item;
         json_array_foreach(json_object_get(root, "installs"), at, item) {
@@ -684,6 +691,15 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         }
     }
 
+    {
+        // The last moment it can be undone: the commit is not interrupted.
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (entry->cancel) {
+            backend->rollbackPackage();
+            pkg::removeInstallJournal(journalPath);
+            return Outcome::Cancelled;
+        }
+    }
     if (!stream->finish()) return fail(stream->error());
     if (!backend->commitPackage(alreadyInstalled)) return fail("the console refused the package");
     pkg::removeInstallJournal(journalPath);
