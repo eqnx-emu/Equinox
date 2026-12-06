@@ -23,6 +23,7 @@ TEST_CASE("on the Switch a saved AV1 loads as HEVC") {
     CHECK(switchVideoCodec(0) == H264);
     CHECK(switchVideoCodec(1) == H265);
     CHECK(switchVideoCodec(2) == H265);
+    CHECK(switchVideoCodec(-1) == H265);
 }
 
 TEST_CASE("fps factor above 60") {
