@@ -107,6 +107,14 @@ void torrent_stat(const torrent_t *t, torrent_stat_t *s);
 const char *torrent_last_error(const torrent_t *t);
 /* The fatal error is a full disk: worth trying again once there is room. */
 int torrent_disk_full(const torrent_t *t);
+/* A peer known without a tracker (x.pe of a magnet link): queued to be dialed
+   unless it is connected, queued or blocked already. ip and port in network
+   order. Returns 1 when queued. */
+int torrent_add_peer(torrent_t *t, uint32_t ip, uint16_t port);
+/* An address the engine dials: not unspecified, loopback, link-local or
+   multicast. Network order. Any thread. */
+int torrent_peer_allowed(uint32_t ip, uint16_t port);
+
 /* Test hook: accept peers on 127.0.0.0/8. */
 void torrent_debug_loopback_peers(int on);
 

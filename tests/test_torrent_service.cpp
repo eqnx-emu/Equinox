@@ -5,6 +5,7 @@
 #include "torrent_swarm.hpp"
 
 #include "torrent/core/storage.h"
+#include "torrent/core/sha1.h"
 #include "torrent/core/torrent.h"
 #include "torrent/core/tracker.h"
 #include "torrent/core/util.h"
@@ -600,4 +601,208 @@ TEST_CASE("suspend does not wait for an announce stuck in the resolver") {
     service.resumeAll();
     brls::runSync();
     tracker_debug_stall_ms(0);
+}
+
+// MARK: - Magnet links
+
+namespace {
+
+std::string magnetOf(const std::string& info, const std::string& more) {
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    char hex[41];
+    for (int i = 0; i < 20; i++) snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    return std::string("magnet:?xt=urn:btih:") + hex + more;
+}
+
+TorrentStatus statusOf(const std::string& id) {
+    for (const TorrentStatus& s : TorrentService::instance().snapshot())
+        if (s.id == id) return s;
+    return {};
+}
+
+}  // namespace
+
+TEST_CASE("magnet: only a link the engine can follow is taken") {
+    const fs::path dir = fx::freshDir("equinox-magnet-refusals");
+    Started started(dir);
+    TorrentService& service = started.service;
+    const std::string hash = "0123456789abcdef0123456789abcdef01234567";
+    CHECK(service.submitMagnet("http://example.com/x.torrent", dir.generic_string()) ==
+          TorrentRefusal::BadMagnet);
+    CHECK(service.submitMagnet("magnet:?xt=urn:btih:1234", dir.generic_string()) ==
+          TorrentRefusal::BadMagnet);
+    // No DHT here: a link has to say whom to ask.
+    CHECK(service.submitMagnet("magnet:?xt=urn:btih:" + hash + "&dn=x", dir.generic_string()) ==
+          TorrentRefusal::NoPeerSource);
+    CHECK(service.submitMagnet("magnet:?xt=urn:btih:" + hash + "&x.pe=pc.lan:6881",
+                               dir.generic_string()) == TorrentRefusal::NoPeerSource);
+    CHECK(service.snapshot().empty());
+    CHECK(TorrentService::magnetId("magnet:?xt=urn:btih:" + hash) == hash);
+    CHECK(TorrentService::magnetId("magnet:?dn=x").empty());
+
+    service.suspend(nullptr);  // nothing is asked: the entry stays as it is
+    REQUIRE(service.submitMagnet("magnet:?xt=urn:btih:" + hash + "&dn=named&x.pe=10.1.2.3:6881",
+                                 dir.generic_string()) == TorrentRefusal::None);
+    CHECK(statusOf(hash).name == "named");
+    CHECK(statusOf(hash).state == TorrentState::FetchingInfo);
+    CHECK(service.submitMagnet("magnet:?xt=urn:btih:" + hash + "&x.pe=10.1.2.3:6881",
+                               dir.generic_string()) == TorrentRefusal::Queued);
+    service.resumeAll();
+}
+
+TEST_CASE("magnet: the file list comes from a peer and the download goes on as any other") {
+    const fs::path dir = fx::freshDir("equinox-magnet-single");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "linked.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    Started started(dir);
+    TorrentService& service = started.service;
+
+    const std::string link = magnetOf(info, "&dn=shown%20first&tr=" + swarm.announceUrl());
+    const std::string id = TorrentService::magnetId(link);
+    REQUIRE(service.submitMagnet(link, dir.generic_string(), "From the library") == TorrentRefusal::None);
+    CHECK(statusOf(id).name == "From the library");
+
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
+    CHECK(statusOf(id).name == "linked.bin");
+    CHECK(fx::readFile(dir / "linked.bin") == data);
+    // The queue keeps the torrent the link was turned into.
+    CHECK(fs::exists(dir / "state" / (id + ".torrent")));
+    CHECK(service.submitMagnet(link, dir.generic_string()) == TorrentRefusal::Exists);
+}
+
+TEST_CASE("magnet: several files wait for a choice; a direct peer is enough, without a tracker") {
+    const fs::path dir = fx::freshDir("equinox-magnet-files");
+    const std::vector<uint8_t> data = fx::payload(4 * kPiece + 5000);
+    const std::vector<fx::File> files = {
+        {"a.bin", kPiece}, {"sub/b.bin", kPiece + 1000}, {"sub/c.bin", 2 * kPiece + 4000}};
+    const std::string whole = fx::multiTorrent(data, "pack", files, kPiece);
+    // The info dictionary of that torrent: what follows "4:info", less the last "e".
+    const size_t at = whole.find("4:info") + 6;
+    const std::string info = whole.substr(at, whole.size() - at - 1);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    {
+        Started started(dir);
+        TorrentService& service = started.service;
+        REQUIRE(service.submitMagnet(link, dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+        CHECK(statusOf(id).name == "pack");
+        CHECK(statusOf(id).filesTotal == 3);
+        TorrentInfo pending;
+        REQUIRE(service.pendingFiles(id, pending));
+        REQUIRE(pending.files.size() == 3);
+        CHECK(pending.files[1].path == "sub/b.bin");
+        CHECK(pending.files[1].size == kPiece + 1000);
+        // It waits: nothing is downloaded without the choice.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(statusOf(id).state == TorrentState::Choosing);
+        CHECK(swarm.bytesSent() == 0);
+        CHECK(service.chooseFiles(id, {7}) == TorrentRefusal::NoFiles);
+    }
+    // The choice survives a restart: the list is not asked again.
+    const int asked = swarm.metadataRequests();
+    Started started(dir);
+    TorrentService& service = started.service;
+    CHECK(statusOf(id).state == TorrentState::Choosing);
+    REQUIRE(service.chooseFiles(id, {0, 2}) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
+    CHECK(swarm.metadataRequests() == asked);
+    CHECK(swarm.announces().empty());  // no tracker in the link: the peer was dialed
+    const std::vector<uint8_t> a(data.begin(), data.begin() + kPiece);
+    CHECK(fx::readFile(dir / "pack" / "a.bin") == a);
+    CHECK_FALSE(fs::exists(dir / "pack" / "sub" / "b.bin"));
+    TorrentInfo none;
+    CHECK(!service.pendingFiles(id, none));
+}
+
+TEST_CASE("magnet: nobody sends the list: failed with the reason, and resume asks again") {
+    const fs::path dir = fx::freshDir("equinox-magnet-timeout");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "late.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);  // a peer without the extension protocol
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    {
+        Started started(dir);
+        TorrentService& service = started.service;
+        service.debugMetadataTimeout(1200);
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Late") == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Failed; }));
+        CHECK(statusOf(id).why == TorrentRefusal::NoMetadata);
+        CHECK(statusOf(id).name == "Late");
+    }
+    // Failed stays failed, with its reason, after a restart.
+    Started started(dir);
+    TorrentService& service = started.service;
+    CHECK(statusOf(id).state == TorrentState::Failed);
+    CHECK(statusOf(id).why == TorrentRefusal::NoMetadata);
+    CHECK(statusOf(id).name == "Late");
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    service.resume(id);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
+    CHECK(statusOf(id).why == TorrentRefusal::None);
+    CHECK(fx::readFile(dir / "late.bin") == data);
+    service.debugMetadataTimeout(0);
+}
+
+TEST_CASE("magnet: the fetch obeys pause, cancel, suspend and a restart") {
+    const fs::path dir = fx::freshDir("equinox-magnet-control");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "held.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Mute, info);  // offers the list, never sends it
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    {
+        Started started(dir);
+        TorrentService& service = started.service;
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Held") == TorrentRefusal::None);
+        REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
+
+        // Suspend: stopped within the two seconds everything else gets.
+        bool stopped = false;
+        const auto before = Clock::now();
+        service.suspend([&stopped] { stopped = true; });
+        REQUIRE(pump([&stopped] { return stopped; }, 5));
+        CHECK(Clock::now() - before < std::chrono::milliseconds(2500));
+        CHECK(statusOf(id).state == TorrentState::FetchingInfo);
+        const int asked = swarm.metadataRequests();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(swarm.metadataRequests() == asked);
+        service.resumeAll();
+        REQUIRE(pump([&] { return swarm.metadataRequests() > asked; }));
+
+        service.pause(id);
+        CHECK(statusOf(id).state == TorrentState::Paused);
+    }
+    {
+        // Paused stays paused; resumed, it asks again and gets it.
+        Started started(dir);
+        TorrentService& service = started.service;
+        CHECK(statusOf(id).state == TorrentState::Paused);
+        CHECK(statusOf(id).name == "Held");
+        const int asked = swarm.metadataRequests();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(swarm.metadataRequests() == asked);
+        service.resume(id);
+        CHECK(statusOf(id).state == TorrentState::FetchingInfo);
+        REQUIRE(pump([&] { return swarm.metadataRequests() > asked; }));
+    }
+    // Closed while asking: it asks again at the next start. Cancelled, it is gone.
+    Started started(dir);
+    TorrentService& service = started.service;
+    CHECK(statusOf(id).state == TorrentState::FetchingInfo);
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    CHECK_FALSE(fs::exists(dir / "state" / (id + ".torrent")));
+    const std::vector<uint8_t> saved = fx::readFile(dir / "state" / "queue.json");
+    CHECK(pump([&] {
+        const std::vector<uint8_t> now = fx::readFile(dir / "state" / "queue.json");
+        return std::string(now.begin(), now.end()).find(id) == std::string::npos;
+    }, 5));
 }

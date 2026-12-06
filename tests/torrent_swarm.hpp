@@ -50,6 +50,20 @@ class Swarm {
     uint64_t bytesSent() const { return sent_; }
     // Milliseconds before each block is sent: keeps a download in the middle.
     void setBlockDelay(int ms) { delayMs_ = ms; }
+    uint16_t seedPort() const { return seedPort_; }
+    std::string seedAddress() const { return "127.0.0.1:" + std::to_string(seedPort_); }
+
+    // What the seed does with the extension protocol (BEP 10) and ut_metadata
+    // (BEP 9). None: it does not speak it, as before. Mute: it offers the
+    // metadata and never sends it.
+    enum class Metadata { None, Serve, Mute };
+    // `info` is what the seed sends as the info dictionary, right or not.
+    void setMetadata(Metadata mode, std::string info = {}) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        metadataMode_ = mode;
+        metadata_ = std::move(info);
+    }
+    int metadataRequests() const { return metadataRequests_; }
 
   private:
     struct Peer {
@@ -135,8 +149,18 @@ class Swarm {
         std::string& in = peer.in;
         if (!peer.shaken) {
             if (in.size() < 68) return true;
+            Metadata mode;
+            std::string info;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                mode = metadataMode_;
+                info = metadata_;
+            }
             std::string hello = in.substr(0, 68);
+            // Only to a client that speaks the extension protocol itself.
+            if (!(hello[25] & 0x10)) mode = Metadata::None;
             memset(&hello[20], 0, 8);        // no extensions
+            if (mode != Metadata::None) hello[25] = 0x10;
             memset(&hello[48], 'S', 20);     // the seed's peer id
             in.erase(0, 68);
             const size_t pieces = (data_.size() + pieceLength_ - 1) / pieceLength_;
@@ -144,6 +168,11 @@ class Swarm {
             for (size_t i = 0; i < pieces; i++) bitfield[i / 8] |= static_cast<char>(0x80 >> (i % 8));
             std::string out = hello + be32(static_cast<uint32_t>(bitfield.size() + 1)) + '\x05' +
                               bitfield + be32(1) + '\x01';
+            if (mode != Metadata::None) {
+                const std::string body = "d1:md11:ut_metadatai3ee13:metadata_sizei" +
+                                         std::to_string(info.size()) + "ee";
+                out += be32(static_cast<uint32_t>(body.size() + 2)) + '\x14' + '\0' + body;
+            }
             sendAll(peer.fd, out.data(), out.size());
             peer.shaken = true;
         }
@@ -160,6 +189,29 @@ class Swarm {
                 out.append(reinterpret_cast<const char*>(data_.data()) + at, size);
                 if (!sendAll(peer.fd, out.data(), out.size())) return false;
                 sent_ += size;
+            }
+            if (length > 2 && in[4] == 20 && in[5] == 3) {
+                // ut_metadata request: "d8:msg_typei0e5:piecei<n>ee".
+                Metadata mode;
+                std::string info;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    mode = metadataMode_;
+                    info = metadata_;
+                }
+                metadataRequests_++;
+                const std::string body = in.substr(6, length - 2);
+                const size_t at = body.find("5:piecei");
+                const size_t piece = at == std::string::npos ? 0 : std::stoul(body.substr(at + 8));
+                if (mode == Metadata::Serve && piece * 16384 < info.size()) {
+                    const std::string head = "d8:msg_typei1e5:piecei" + std::to_string(piece) +
+                                             "e10:total_sizei" + std::to_string(info.size()) + "ee";
+                    const std::string part = info.substr(piece * 16384, 16384);
+                    // Addressed with the id the client asked for: 1.
+                    const std::string out = be32(static_cast<uint32_t>(head.size() + part.size() + 2)) +
+                                            '\x14' + '\x01' + head + part;
+                    if (!sendAll(peer.fd, out.data(), out.size())) return false;
+                }
             }
             in.erase(0, 4 + length);
         }
@@ -189,6 +241,9 @@ class Swarm {
     std::atomic<uint64_t> sent_{0};
     mutable std::mutex mutex_;
     std::vector<std::string> announces_;
+    Metadata metadataMode_ = Metadata::None;
+    std::string metadata_;
+    std::atomic<int> metadataRequests_{0};
 };
 
 }  // namespace torrent_fixtures

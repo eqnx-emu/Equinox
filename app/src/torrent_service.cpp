@@ -8,6 +8,9 @@
 #include "emu/DataRoot.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/ReplaceFile.hpp"
+#include "torrent/core/client_identity.h"
+#include "torrent/core/magnet.h"
+#include "torrent/core/metadata_fetch.h"
 #include "torrent/core/torrent.h"
 #include "torrent/core/util.h"
 
@@ -16,6 +19,8 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -35,6 +40,10 @@ namespace {
 constexpr auto kProgressEvery = std::chrono::milliseconds(500);
 constexpr auto kCheckpointEvery = std::chrono::seconds(15);
 constexpr auto kSaveEvery = std::chrono::seconds(2);
+// A direct peer that dropped is dialed again after this.
+constexpr auto kDirectPeersEvery = std::chrono::seconds(30);
+// What a suspend gives a metadata fetch to stop before it goes on without it.
+constexpr auto kFetchStopWait = std::chrono::seconds(2);
 constexpr const char* kPartSuffix = ".part";
 constexpr const char* kCheckpointFile = "bitfield";
 constexpr const char* kQueueFile = "queue.json";
@@ -111,10 +120,11 @@ bool saveCheckpoint(const std::string& path, const metainfo_t& mi,
 
 // Parses and checks what the engine and the card can take. `mi` needs
 // metainfo_free only when `parsed` comes back true.
-TorrentRefusal parse(const std::vector<uint8_t>& data, metainfo_t& mi, bool& parsed) {
+// `direct`: its peers are known without a tracker (x.pe of a magnet link).
+TorrentRefusal parse(const std::vector<uint8_t>& data, metainfo_t& mi, bool& parsed, bool direct = false) {
     parsed = !data.empty() && metainfo_parse(data.data(), data.size(), &mi);
     if (!parsed) return TorrentRefusal::NotTorrent;
-    if (mi.num_trackers == 0) return TorrentRefusal::NoTracker;
+    if (mi.num_trackers == 0 && !direct) return TorrentRefusal::NoTracker;
     if (mi.piece_length > TorrentService::kMaxPieceLength) return TorrentRefusal::PiecesTooLarge;
     if (mi.num_files == 0) return TorrentRefusal::NotTorrent;
     if (mi.num_files > TorrentService::kMaxFiles) return TorrentRefusal::TooManyFiles;
@@ -131,6 +141,10 @@ const char* stateName(TorrentState state) {
         return "failed";
     case TorrentState::Done:
         return "done";
+    case TorrentState::FetchingInfo:
+        return "fetching";
+    case TorrentState::Choosing:
+        return "choosing";
     default:
         return "queued";  // what was downloading waits its turn again
     }
@@ -180,22 +194,62 @@ struct TorrentService::Task {
     std::vector<uint32_t> files;  // the chosen ones, ascending; empty: all
     std::vector<storage_file_config_t> configs;  // one per file
     uint32_t leftOutPieces = 0;  // pieces with no byte of a chosen file
+    // It came as a magnet link: kept to ask again, and for its x.pe peers.
+    // Without `parsed`, the file list has not come yet and `mi` is empty.
+    std::string magnet;
+    std::vector<std::array<uint8_t, 6>> peers;  // compact, dialed without a tracker
 
     // Worker thread only.
     torrent_t* engine = nullptr;
     uint32_t checkpointPieces = 0;
     Clock::time_point nextCheckpoint{};
     Clock::time_point nextEvent{};
+    Clock::time_point nextDirect{};
 
     ~Task() {
         if (parsed) metainfo_free(&mi);
     }
 
+    // A magnet link, before its file list is known.
+    static std::shared_ptr<Task> makeMagnet(const std::string& link, const std::string& destDir,
+                                            const std::string& name, TorrentRefusal& refusal) {
+        auto parsedLink = std::make_unique<magnet_t>();
+        if (!magnet_parse(link.c_str(), parsedLink.get())) {
+            refusal = TorrentRefusal::BadMagnet;
+            return nullptr;
+        }
+        if (parsedLink->num_trackers == 0 && parsedLink->num_peers == 0) {
+            refusal = TorrentRefusal::NoPeerSource;
+            return nullptr;
+        }
+        refusal = TorrentRefusal::None;
+        auto task = std::make_shared<Task>();
+        task->magnet = link;
+        task->destDir = destDir;
+        task->setPeers(*parsedLink);
+        char id[41];
+        hex20(id, parsedLink->info_hash);
+        task->status.id = id;
+        task->status.name = !name.empty() ? name : parsedLink->name[0] ? parsedLink->name : id;
+        task->status.state = TorrentState::FetchingInfo;
+        return task;
+    }
+
+    void setPeers(const magnet_t& link) {
+        peers.clear();
+        for (uint32_t i = 0; i < link.num_peers; i++) {
+            std::array<uint8_t, 6> peer;
+            memcpy(peer.data(), link.peers + i * 6, 6);
+            peers.push_back(peer);
+        }
+    }
+
     static std::shared_ptr<Task> make(const std::vector<uint8_t>& data, const std::string& destDir,
-                                      std::vector<uint32_t> files, TorrentRefusal& refusal) {
+                                      std::vector<uint32_t> files, TorrentRefusal& refusal,
+                                      bool direct = false) {
         auto task = std::make_shared<Task>();
         metainfo_t& mi = task->mi;
-        refusal = parse(data, mi, task->parsed);
+        refusal = parse(data, mi, task->parsed, direct);
         if (refusal != TorrentRefusal::None) return nullptr;
 
         std::sort(files.begin(), files.end());
@@ -373,6 +427,101 @@ TorrentRefusal TorrentService::submitTorrentFile(const std::string& torrentPath,
     return TorrentRefusal::None;
 }
 
+// The torrent a magnet link is turned into, once a peer has sent its info
+// dictionary. One at a time; it owns everything its thread touches.
+struct TorrentService::FetchJob {
+    std::string id;
+    std::unique_ptr<magnet_t> link = std::make_unique<magnet_t>();
+    uint32_t timeoutMs = 0;
+    std::atomic<bool> cancel{false};
+    std::thread thread;
+    // The thread's until `done`.
+    metadata_result_t result = METADATA_CANCELLED;
+    std::vector<uint8_t> torrent;
+    // Guarded by the service mutex.
+    bool done = false;
+    bool cancelling = false;
+    Clock::time_point giveUpAt{};
+};
+
+std::string TorrentService::magnetId(const std::string& magnet) {
+    auto link = std::make_unique<magnet_t>();
+    if (!magnet_parse(magnet.c_str(), link.get())) return {};
+    char id[41];
+    hex20(id, link->info_hash);
+    return id;
+}
+
+void TorrentService::debugMetadataTimeout(uint32_t ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    metadataTimeoutMs_ = ms ? ms : kMetadataTimeoutMs;
+}
+
+TorrentRefusal TorrentService::submitMagnet(const std::string& magnet, const std::string& destDir,
+                                            const std::string& name) {
+    TorrentRefusal refusal = TorrentRefusal::None;
+    const std::shared_ptr<Task> task = Task::makeMagnet(magnet, destDir, name, refusal);
+    if (!task) return refusal;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // Its name is not known yet: only the torrent itself can be in the way.
+    // A finished one stays: what it downloaded is on the card.
+    for (const std::shared_ptr<Task>& other : tasks_) {
+        if (other->status.id != task->status.id || other->cancelled) continue;
+        return other->status.state == TorrentState::Done ? TorrentRefusal::Exists : TorrentRefusal::Queued;
+    }
+    tasks_.push_back(task);
+    dirty_ = true;
+    post(TorrentEvent{task->status});
+    wake_.notify_all();
+    return TorrentRefusal::None;
+}
+
+bool TorrentService::pendingFiles(const std::string& id, TorrentInfo& info) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::shared_ptr<Task> task = find(id);
+    if (!task || task->cancelled || task->status.state != TorrentState::Choosing) return false;
+    const metainfo_t& mi = task->mi;
+    info = TorrentInfo{};
+    info.id = id;
+    info.name = mi.name;
+    info.size = static_cast<uint64_t>(mi.total_length);
+    for (uint32_t i = 0; i < mi.num_files; i++)
+        info.files.push_back(
+            {mi.files[i].path, static_cast<uint64_t>(std::max<int64_t>(mi.files[i].length, 0))});
+    return true;
+}
+
+TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vector<uint32_t>& files) {
+    std::string copy, destDir, magnet;
+    bool direct = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::shared_ptr<Task> task = find(id);
+        if (!task || task->cancelled || task->status.state != TorrentState::Choosing)
+            return TorrentRefusal::NotTorrent;
+        copy = stateDir_ + "/" + id + ".torrent";
+        destDir = task->destDir;
+        direct = !task->peers.empty();
+    }
+    TorrentRefusal refusal = TorrentRefusal::None;
+    const std::shared_ptr<Task> chosen =
+        Task::make(readFile(copy, kMaxTorrentFileSize), destDir, files, refusal, direct);
+    if (!chosen) return refusal;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = std::find_if(tasks_.begin(), tasks_.end(),
+                                 [&id](const auto& task) { return task->status.id == id; });
+    if (it == tasks_.end() || (*it)->cancelled || (*it)->status.state != TorrentState::Choosing)
+        return TorrentRefusal::NotTorrent;
+    chosen->magnet = (*it)->magnet;
+    chosen->peers = (*it)->peers;
+    *it = chosen;
+    dirty_ = true;
+    post(TorrentEvent{chosen->status});
+    wake_.notify_all();
+    return TorrentRefusal::None;
+}
+
 // Two entries never share a torrent or a place on the card: the .part folder
 // and the final name are both made from the torrent's name.
 TorrentRefusal TorrentService::refusalFor(const Task& task) const {
@@ -380,7 +529,8 @@ TorrentRefusal TorrentService::refusalFor(const Task& task) const {
         const bool same = other->status.id == task.status.id;
         if (same && other->status.state == TorrentState::Done) continue;
         if (same) return TorrentRefusal::Queued;
-        if (other->finalPath == task.finalPath && other->status.state != TorrentState::Done)
+        if (!other->finalPath.empty() && other->finalPath == task.finalPath &&
+            other->status.state != TorrentState::Done)
             return TorrentRefusal::NameTaken;
     }
     return TorrentRefusal::None;
@@ -395,7 +545,7 @@ std::shared_ptr<TorrentService::Task> TorrentService::find(const std::string& id
 void TorrentService::pause(const std::string& id) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::shared_ptr<Task> task = find(id);
-    if (!task || !running(task->status.state)) return;
+    if (!task || !(running(task->status.state) || task->status.state == TorrentState::FetchingInfo)) return;
     task->status.state = TorrentState::Paused;
     task->status.pause = TorrentPause::User;
     task->status.downBps = 0;
@@ -411,9 +561,11 @@ void TorrentService::resume(const std::string& id) {
     if (!task) return;
     TorrentStatus& status = task->status;
     if (status.state != TorrentState::Paused && status.state != TorrentState::Failed) return;
-    status.state = TorrentState::Queued;
+    // A magnet link without its file list asks for it again.
+    status.state = task->parsed ? TorrentState::Queued : TorrentState::FetchingInfo;
     status.pause = TorrentPause::None;
     status.error.clear();
+    status.why = TorrentRefusal::None;
     dirty_ = true;
     post(TorrentEvent{status});
     wake_.notify_all();
@@ -449,7 +601,7 @@ void TorrentService::clear(const std::string& id) {
 void TorrentService::pauseAll() {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const std::shared_ptr<Task>& task : tasks_) {
-        if (!running(task->status.state)) continue;
+        if (!running(task->status.state) && task->status.state != TorrentState::FetchingInfo) continue;
         task->status.state = TorrentState::Paused;
         task->status.pause = TorrentPause::User;
         task->status.downBps = 0;
@@ -464,7 +616,7 @@ void TorrentService::resumePaused() {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const std::shared_ptr<Task>& task : tasks_) {
         if (task->status.state != TorrentState::Paused) continue;
-        task->status.state = TorrentState::Queued;
+        task->status.state = task->parsed ? TorrentState::Queued : TorrentState::FetchingInfo;
         task->status.pause = TorrentPause::None;
         task->status.error.clear();
         dirty_ = true;
@@ -543,7 +695,11 @@ void TorrentService::post(TorrentEvent event) {
 // <stateDir>/queue.json, next to one <id>.torrent per entry:
 //   {"version": 1, "torrents": [{"id", "dest", "state": queued | paused |
 //    failed | done, "pause": user | disk, "error", "done": bytes,
-//    "files": [chosen indices], absent for all}]}
+//    "files": [chosen indices], absent for all,
+//    "magnet": the link it came from, "name": shown before its file list,
+//    "why": a TorrentRefusal for a failed link}]}
+// state is also fetching (a magnet link without its file list: it has no
+// .torrent copy yet) and choosing.
 // An entry that cannot be understood, or whose .torrent copy is gone, is
 // skipped. A damaged file falls back to queue.json.old, then to an empty queue.
 
@@ -571,6 +727,7 @@ void TorrentService::load() {
             return json_is_string(value) ? std::string(json_string_value(value)) : std::string();
         };
         const std::string id = text("id"), dest = text("dest"), state = text("state");
+        const std::string magnet = text("magnet");
         if (!isId(id) || dest.empty() || find(id)) continue;
         std::vector<uint32_t> files;
         size_t at;
@@ -580,13 +737,31 @@ void TorrentService::load() {
                 files.push_back(static_cast<uint32_t>(json_integer_value(file)));
         }
         TorrentRefusal refusal = TorrentRefusal::None;
-        const std::shared_ptr<Task> task = Task::make(
-            readFile(stateDir_ + "/" + id + ".torrent", kMaxTorrentFileSize), dest, files, refusal);
-        if (!task || task->status.id != id) {
+        std::shared_ptr<Task> linked;
+        if (!magnet.empty()) linked = Task::makeMagnet(magnet, dest, text("name"), refusal);
+        if (linked && linked->status.id != id) linked.reset();
+        std::shared_ptr<Task> task =
+            Task::make(readFile(stateDir_ + "/" + id + ".torrent", kMaxTorrentFileSize), dest, files,
+                       refusal, linked && !linked->peers.empty());
+        if (task && task->status.id != id) task.reset();
+        if (task && linked) {
+            task->magnet = magnet;
+            task->peers = linked->peers;
+            // The list came and the choice did not: closed in between.
+            if (state == "choosing" || (state == "fetching" && task->mi.num_files > 1))
+                task->status.state = TorrentState::Choosing;
+        } else if (!task) {
+            task = linked;  // its file list is still to come
+        }
+        if (!task) {
             brls::Logger::warning("TorrentService: dropped {} from the saved queue", id);
             continue;
         }
         TorrentStatus& status = task->status;
+        const json_t* why = json_object_get(entry, "why");
+        if (state == "failed" && json_is_integer(why) && json_integer_value(why) > 0 &&
+            json_integer_value(why) <= static_cast<json_int_t>(TorrentRefusal::NoMetadata))
+            status.why = static_cast<TorrentRefusal>(json_integer_value(why));
         if (state == "paused") {
             status.state = TorrentState::Paused;
             status.pause = text("pause") == "disk" ? TorrentPause::DiskFull : TorrentPause::User;
@@ -628,6 +803,12 @@ void TorrentService::save(std::unique_lock<std::mutex>& lock) {
                 json_string(status.pause == TorrentPause::DiskFull ? "disk" : "user"));
         if (!status.error.empty())
             json_object_set_new(entry, "error", json_string(status.error.c_str()));
+        if (!task->magnet.empty()) {
+            json_object_set_new(entry, "magnet", json_string(task->magnet.c_str()));
+            if (!task->parsed) json_object_set_new(entry, "name", json_string(status.name.c_str()));
+        }
+        if (status.state == TorrentState::Failed && status.why != TorrentRefusal::None)
+            json_object_set_new(entry, "why", json_integer(static_cast<json_int_t>(status.why)));
         json_object_set_new(entry, "done", json_integer(static_cast<json_int_t>(status.bytesDone)));
         if (!task->files.empty()) {
             json_t* files = json_array();
@@ -687,7 +868,130 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
     }
     task.checkpointPieces = 0;
     task.nextCheckpoint = Clock::now() + kCheckpointEvery;
+    task.nextDirect = Clock::time_point{};
     return true;
+}
+
+// MARK: - Magnet links
+
+// Starts, ends and gives up on the fetch of a magnet link's file list.
+bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
+    const bool allowed = !quitting_ && suspended_ == 0;
+    const auto wants = [this](const std::shared_ptr<Task>& task) {
+        return task && !task->cancelled && !task->parsed &&
+               task->status.state == TorrentState::FetchingInfo;
+    };
+    if (fetch_) {
+        if (fetch_->done) {
+            const std::shared_ptr<FetchJob> job = std::move(fetch_);
+            fetch_.reset();
+            lock.unlock();
+            job->thread.join();
+            lock.lock();
+            if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED) fetched(lock, *job);
+            return true;
+        }
+        if (allowed && wants(find(fetch_->id))) return false;
+        const Clock::time_point now = Clock::now();
+        if (!fetch_->cancelling) {
+            fetch_->cancel = true;
+            fetch_->cancelling = true;
+            fetch_->giveUpAt = now + kFetchStopWait;
+        } else if (now >= fetch_->giveUpAt) {
+            // Inside the resolver, deaf to the cancel: it ends on its own data
+            // and shutdown joins it.
+            zombies_.push_back(std::move(fetch_));
+            fetch_.reset();
+            return true;
+        }
+        return false;
+    }
+    if (!allowed) return false;
+    for (const std::shared_ptr<Task>& task : tasks_) {
+        if (!wants(task)) continue;
+        auto job = std::make_shared<FetchJob>();
+        job->id = task->status.id;
+        job->timeoutMs = metadataTimeoutMs_;
+        if (!magnet_parse(task->magnet.c_str(), job->link.get())) continue;
+        fetch_ = job;
+        job->thread = std::thread([this, job] {
+            uint8_t peerId[20];
+            memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
+            for (int i = 8; i < 20; i++) peerId[i] = static_cast<uint8_t>('a' + rand() % 26);
+            uint8_t* out = nullptr;
+            size_t size = 0;
+            const metadata_result_t result = metadata_fetch(
+                job->link.get(), peerId, job->timeoutMs,
+                [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
+                &out, &size, nullptr);
+            if (out) job->torrent.assign(out, out + size);
+            free(out);
+            std::lock_guard<std::mutex> guard(mutex_);
+            job->result = result;
+            job->done = true;
+            wake_.notify_all();
+        });
+        return true;
+    }
+    return false;
+}
+
+// The file list came, or did not. The entry becomes a torrent like the ones
+// added from a file, in the same place of the queue.
+void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) {
+    const auto entry = [this, &job] {
+        return std::find_if(tasks_.begin(), tasks_.end(),
+                            [&job](const auto& task) { return task->status.id == job.id; });
+    };
+    auto it = entry();
+    if (it == tasks_.end()) return;
+    const std::shared_ptr<Task> old = *it;
+    if (old->cancelled || old->parsed || old->status.state != TorrentState::FetchingInfo) return;
+
+    TorrentRefusal why = TorrentRefusal::None;
+    std::shared_ptr<Task> made;
+    if (job.result == METADATA_OK) {
+        made = Task::make(job.torrent, old->destDir, {}, why, !old->peers.empty());
+        if (made && made->status.id != old->status.id) {
+            made.reset();
+            why = TorrentRefusal::NotTorrent;
+        }
+    } else {
+        why = job.result == METADATA_NO_PEERS ? TorrentRefusal::NoPeers : TorrentRefusal::NoMetadata;
+    }
+    if (made) {
+        for (const std::shared_ptr<Task>& other : tasks_)
+            if (other != old && !other->finalPath.empty() && other->finalPath == made->finalPath &&
+                other->status.state != TorrentState::Done)
+                why = TorrentRefusal::NameTaken;
+        const std::string copy = stateDir_ + "/" + job.id + ".torrent", stateDir = stateDir_;
+        lock.unlock();
+        std::error_code ec;
+        if (why == TorrentRefusal::None && fs::exists(emu::fromUtf8(made->finalPath), ec))
+            why = TorrentRefusal::Exists;
+        if (why == TorrentRefusal::None) {
+            fs::create_directories(emu::fromUtf8(stateDir), ec);
+            if (!writeFile(copy, job.torrent.data(), job.torrent.size())) why = TorrentRefusal::NotSaved;
+        }
+        lock.lock();
+        it = entry();
+        if (it == tasks_.end() || *it != old || old->cancelled ||
+            old->status.state != TorrentState::FetchingInfo)
+            return;
+    }
+    dirty_ = true;
+    if (why != TorrentRefusal::None) {
+        old->status.state = TorrentState::Failed;
+        old->status.why = why;
+        brls::Logger::error("TorrentService: magnet {}: refused ({})", job.id, static_cast<int>(why));
+        post(TorrentEvent{old->status});
+        return;
+    }
+    made->magnet = old->magnet;
+    made->peers = old->peers;
+    made->status.state = made->mi.num_files > 1 ? TorrentState::Choosing : TorrentState::Queued;
+    *it = made;
+    post(TorrentEvent{made->status});
 }
 
 // Leaves no socket or open file of the engine behind, and no thread but an
@@ -747,6 +1051,7 @@ void TorrentService::worker() {
             task.reset();
             continue;
         }
+        if (stepFetch(lock)) continue;
         if (quitting_) break;
 
         if (allowed) {
@@ -759,7 +1064,8 @@ void TorrentService::worker() {
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
                 lock.unlock();
                 std::error_code ec;
-                fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
+                // A magnet link without its file list has downloaded nothing.
+                if (!cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
                 fs::remove(emu::fromUtf8(copy), ec);
                 lock.lock();
                 post(TorrentEvent{cancelled->status, true});
@@ -777,7 +1083,9 @@ void TorrentService::worker() {
             }
         }
         if (!current) {
-            if (!stoppedWaiters_.empty()) {
+            // Stopped means the fetch of a magnet link too: it gets
+            // kFetchStopWait, then goes on without anyone waiting.
+            if (!stoppedWaiters_.empty() && !fetch_) {
                 brls::sync([waiters = std::move(stoppedWaiters_)] {
                     for (const auto& stopped : waiters)
                         if (stopped) stopped();
@@ -788,7 +1096,10 @@ void TorrentService::worker() {
                 save(lock);
                 continue;
             }
-            wake_.wait(lock);
+            if (fetch_ && fetch_->cancelling)
+                wake_.wait_for(lock, std::chrono::milliseconds(100));
+            else
+                wake_.wait(lock);
             continue;
         }
         if (dirty_ && Clock::now() >= nextSave_) {
@@ -808,9 +1119,19 @@ void TorrentService::worker() {
         }
         bool checkpointed = false;
         if (task) {
+            const Clock::time_point now = Clock::now();
+            if (!task->peers.empty() && now >= task->nextDirect) {
+                for (const std::array<uint8_t, 6>& peer : task->peers) {
+                    uint32_t ip;
+                    uint16_t port;
+                    memcpy(&ip, peer.data(), 4);
+                    memcpy(&port, peer.data() + 4, 2);
+                    torrent_add_peer(task->engine, ip, port);
+                }
+                task->nextDirect = now + kDirectPeersEvery;
+            }
             const int result = torrent_tick(task->engine);
             torrent_stat(task->engine, &stat);
-            const Clock::time_point now = Clock::now();
             if (result < 0) {
                 error = torrent_last_error(task->engine);
                 diskFull = torrent_disk_full(task->engine);
@@ -880,8 +1201,16 @@ void TorrentService::worker() {
             post(TorrentEvent{status});
         }
     }
+    if (fetch_) zombies_.push_back(std::move(fetch_));
+    fetch_.reset();
+    const std::vector<std::shared_ptr<FetchJob>> jobs = std::move(zombies_);
+    zombies_.clear();
     save(lock);
     lock.unlock();
+    for (const std::shared_ptr<FetchJob>& job : jobs) {
+        job->cancel = true;
+        job->thread.join();
+    }
     // No thread may outlive the app: the next program needs its memory.
     torrent_reap_announces(1);
 }

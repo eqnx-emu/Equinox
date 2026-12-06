@@ -326,7 +326,7 @@ static int g_debug_loopback_peers;
 
 void torrent_debug_loopback_peers(int on) { g_debug_loopback_peers = on; }
 
-static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
+int torrent_peer_allowed(uint32_t ip, uint16_t port) {
     uint16_t host_port = ntohs(port);
     if (ip == 0 || ip == INADDR_NONE || host_port < 2)
         return 0;
@@ -335,8 +335,12 @@ static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
     uint8_t second = (uint8_t)(host_ip >> 16);
     /* PiPEnx also drops 10/8, 172.16/12 and 192.168/16. Equinox keeps them:
        the seed is often the user's own PC on the same network. */
-    if (first == 0 || (first == 127 && !g_debug_loopback_peers) ||
-        first >= 224 || (first == 169 && second == 254))
+    return !(first == 0 || (first == 127 && !g_debug_loopback_peers) ||
+             first >= 224 || (first == 169 && second == 254));
+}
+
+static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
+    if (!torrent_peer_allowed(ip, port))
         return 0;
     if (t->qsize >= MAX_PEER_QUEUE) return 0;
     /* Dedup: skip if already queued or connected */
@@ -354,6 +358,10 @@ static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
     t->qsize++;
     queue_hash_add(t, ip, port);
     return 1;
+}
+
+int torrent_add_peer(torrent_t *t, uint32_t ip, uint16_t port) {
+    return queue_push(t, ip, port);
 }
 
 static int queue_pop(torrent_t *t, uint32_t *ip, uint16_t *port) {

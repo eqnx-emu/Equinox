@@ -3,7 +3,13 @@
 
 #include "torrent_fixtures.hpp"
 
+#include "torrent_swarm.hpp"
+
 #include "torrent/core/bencode.h"
+#include "torrent/core/magnet.h"
+#include "torrent/core/metadata_fetch.h"
+#include "torrent/core/sha1.h"
+#include "torrent/core/torrent.h"
 #include "torrent/core/metainfo.h"
 #include "torrent/core/piece.h"
 #include "torrent/core/storage.h"
@@ -200,4 +206,209 @@ TEST_CASE("resume: a saved bitfield is trusted, the disk scan and the final pass
         CHECK(fx::readFile(dir / "game.iso") == data);
     }
     std::filesystem::remove_all(dir);
+}
+
+// MARK: - Magnet links
+
+namespace {
+
+const char* kHex = "0123456789abcdef0123456789ABCDEF01234567";
+
+std::string hexOf(const uint8_t hash[20]) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (int i = 0; i < 20; i++) {
+        out += digits[hash[i] >> 4];
+        out += digits[hash[i] & 15];
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("magnet: the hash in hex or base32, the name, trackers and direct peers") {
+    magnet_t m;
+    REQUIRE(magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex +
+                          "&dn=Jogo%20Livre+v1&tr=http%3A%2F%2Fpc.lan%3A6969%2Fannounce"
+                          "&tr=udp://tracker.example:1337&tr.2=https://t.example/a"
+                          "&tr=http%3A%2F%2Fpc.lan%3A6969%2Fannounce"  // again: once
+                          "&tr=wss://not.taken&x.pe=192.168.1.20:51413&x.pe=pc.lan:6881"
+                          "&x.pe=10.0.0.2%3A6881&ws=http://ignored&unknown")
+                             .c_str(),
+                         &m));
+    CHECK(hexOf(m.info_hash) == "0123456789abcdef0123456789abcdef01234567");
+    CHECK(std::string(m.name) == "Jogo Livre+v1");
+    REQUIRE(m.num_trackers == 3);
+    CHECK(std::string(m.trackers[0]) == "http://pc.lan:6969/announce");
+    CHECK(std::string(m.trackers[1]) == "udp://tracker.example:1337");
+    CHECK(std::string(m.trackers[2]) == "https://t.example/a");
+    REQUIRE(m.num_peers == 2);  // the host name is left out
+    const uint8_t first[6] = {192, 168, 1, 20, 0xC8, 0xD5}, second[6] = {10, 0, 0, 2, 0x1A, 0xE1};
+    CHECK(memcmp(m.peers, first, 6) == 0);
+    CHECK(memcmp(m.peers + 6, second, 6) == 0);
+
+    // Base32: the same 20 bytes as "ABCDEFGHIJKLMNOPQRST".
+    REQUIRE(magnet_parse("magnet:?xt=urn:btih:IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2U", &m));
+    CHECK(memcmp(m.info_hash, "ABCDEFGHIJKLMNOPQRST", 20) == 0);
+    CHECK(m.num_trackers == 0);
+    CHECK(m.num_peers == 0);
+    CHECK(m.name[0] == 0);
+    REQUIRE(magnet_parse("magnet:?dn=x&xt=urn:btih:ifbegrcfizduqskkjnge2tspkbiveu2u", &m));
+    CHECK(memcmp(m.info_hash, "ABCDEFGHIJKLMNOPQRST", 20) == 0);
+}
+
+TEST_CASE("magnet: what is not a v1 magnet link is refused") {
+    magnet_t m;
+    CHECK(!magnet_parse(nullptr, &m));
+    CHECK(!magnet_parse("", &m));
+    CHECK(!magnet_parse("http://example.com/a.torrent", &m));
+    CHECK(!magnet_parse("magnet:?dn=only-a-name", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:0123", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:zz23456789abcdef0123456789abcdef01234567", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU1U", &m));  // 1 is not base32
+    CHECK(!magnet_parse("magnet:?xt=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e",
+                        &m));
+    CHECK(!magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex + "&dn=" +
+                         std::string(MAGNET_MAX_URI, 'a'))
+                            .c_str(),
+                        &m));
+    // A name with a control character is dropped; the link stays good.
+    REQUIRE(magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex + "&dn=a%00b").c_str(), &m));
+    CHECK(m.name[0] == 0);
+    uint8_t peer[6];
+    CHECK(!magnet_parse_peer("1.2.3.4", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:0", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:70000", peer));
+    CHECK(!magnet_parse_peer("256.2.3.4:80", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:80x", peer));
+}
+
+// MARK: - Metadata from peers (BEP 9, BEP 10)
+
+namespace {
+
+struct Fetched {
+    metadata_result_t result;
+    metadata_stats_t stats{};
+    std::string torrent;
+};
+
+Fetched fetch(const std::string& link, uint32_t timeoutMs, std::atomic<bool>* cancel = nullptr) {
+    magnet_t m;
+    REQUIRE(magnet_parse(link.c_str(), &m));
+    uint8_t peerId[20];
+    memset(peerId, 'E', sizeof(peerId));
+    uint8_t* out = nullptr;
+    size_t size = 0;
+    Fetched f;
+    f.result = metadata_fetch(
+        &m, peerId, timeoutMs,
+        [](void* user) -> int { return user && *static_cast<std::atomic<bool>*>(user); }, cancel, &out,
+        &size, &f.stats);
+    if (out) f.torrent.assign(reinterpret_cast<const char*>(out), size);
+    free(out);
+    return f;
+}
+
+std::string linkOf(const std::string& info) {
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    return "magnet:?xt=urn:btih:" + hexOf(hash);
+}
+
+}  // namespace
+
+TEST_CASE("metadata: fetched from a peer, checked against the hash, made a .torrent") {
+    torrent_debug_loopback_peers(1);
+    // Over 16 KiB of piece hashes: the dictionary comes in three blocks.
+    const std::vector<uint8_t> data = fx::payload(2000 * 1024);
+    const std::string info = fx::infoDict(data, "meta.bin", 1024);
+    REQUIRE(info.size() > 2 * 16384);
+    fx::Swarm swarm(data, 1024);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+
+    SUBCASE("through the tracker of the link") {
+        const Fetched f = fetch(linkOf(info) + "&tr=" + swarm.announceUrl(), 10000);
+        REQUIRE(f.result == METADATA_OK);
+        CHECK(f.stats.peers_found == 1);
+        CHECK(f.stats.peers_connected == 1);
+        Parsed parsed(f.torrent);
+        REQUIRE(parsed.ok);
+        uint8_t hash[20];
+        sha1(info.data(), info.size(), hash);
+        CHECK(memcmp(parsed.mi.info_hash, hash, 20) == 0);
+        CHECK(std::string(parsed.mi.name) == "meta.bin");
+        CHECK(parsed.mi.total_length == static_cast<int64_t>(data.size()));
+        REQUIRE(parsed.mi.num_trackers == 1);
+        CHECK(std::string(parsed.mi.trackers[0]) == swarm.announceUrl());
+        CHECK(swarm.announced("/announce?"));
+    }
+    SUBCASE("from a direct peer, without any tracker") {
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 10000);
+        REQUIRE(f.result == METADATA_OK);
+        Parsed parsed(f.torrent);
+        REQUIRE(parsed.ok);
+        CHECK(parsed.mi.num_trackers == 0);
+        CHECK(swarm.announces().empty());
+    }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: a dictionary of another hash is thrown away") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "right.bin", 16384);
+    fx::Swarm swarm(data, 16384);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, fx::infoDict(data, "wrong.bin", 16384));
+    const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 2500);
+    CHECK(f.result == METADATA_NO_ANSWER);
+    CHECK(f.stats.hash_mismatches == 1);  // not asked twice
+    CHECK(f.torrent.empty());
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: peers that cannot give it, and the deadline") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "x.bin", 16384);
+    fx::Swarm swarm(data, 16384);
+
+    SUBCASE("a peer without the extension protocol") {
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 2000);
+        CHECK(f.result == METADATA_NO_ANSWER);
+        CHECK(f.stats.peers_connected == 1);
+        CHECK(f.stats.peers_no_metadata == 1);
+        CHECK(swarm.metadataRequests() == 0);
+    }
+    SUBCASE("a peer that offers it and never sends it: the deadline ends the wait") {
+        swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 1500);
+        const uint64_t took = now_ms() - before;
+        CHECK(f.result == METADATA_NO_ANSWER);
+        CHECK(took >= 1400);
+        CHECK(took < 3000);
+    }
+    SUBCASE("nobody to ask") {
+        // A tracker that answers with a peer on a closed port is still a peer;
+        // a link whose only peer is refused by the engine has none.
+        torrent_debug_loopback_peers(0);
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 800);
+        CHECK(f.result == METADATA_NO_PEERS);
+        CHECK(f.stats.peers_found == 0);
+    }
+    SUBCASE("cancelled") {
+        swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+        std::atomic<bool> cancel{false};
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            cancel = true;
+        });
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 20000, &cancel);
+        later.join();
+        CHECK(f.result == METADATA_CANCELLED);
+        CHECK(now_ms() - before < 1500);
+    }
+    torrent_debug_loopback_peers(0);
 }

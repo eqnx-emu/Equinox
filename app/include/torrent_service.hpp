@@ -24,10 +24,30 @@
 #include <thread>
 #include <vector>
 
-// Queued: waits its turn, also while a suspend is in force.
-enum class TorrentState { Queued, Verifying, Running, Paused, Failed, Done };
+// Queued: waits its turn, also while a suspend is in force. FetchingInfo: a
+// magnet link whose file list is being asked of its peers. Choosing: the list
+// came, with several files, and the user has not chosen yet.
+enum class TorrentState { Queued, Verifying, Running, Paused, Failed, Done, FetchingInfo, Choosing };
 // Why a Paused one is paused. DiskFull: resume tries again.
 enum class TorrentPause { None, User, DiskFull };
+
+// Why a torrent was not taken, or why a magnet link failed.
+enum class TorrentRefusal {
+    None,
+    NotTorrent,      // unreadable, too large or not a torrent
+    NoTracker,       // peers are only found through trackers
+    PiecesTooLarge,  // over kMaxPieceLength
+    TooManyFiles,    // over kMaxFiles
+    NoFiles,         // nothing chosen, or a file that is not in it
+    Exists,          // <destDir>/<name> is there already
+    Queued,          // already in the queue
+    NameTaken,       // another torrent of the queue downloads to the same name
+    NotSaved,        // the queue's copy of the .torrent could not be written
+    BadMagnet,       // not a magnet link with a v1 info hash
+    NoPeerSource,    // a magnet link with no tracker (tr) and no peer (x.pe)
+    NoPeers,         // its trackers and peers gave nobody to ask, in time
+    NoMetadata,      // there were peers; none sent the file list, in time
+};
 
 struct TorrentStatus {
     std::string id;  // the info hash in hex
@@ -45,6 +65,8 @@ struct TorrentStatus {
     uint32_t filesTotal = 0;
     std::string dest;   // the file, or the folder of a torrent with several
     std::string error;  // Failed, and Paused by a full card
+    // Failed for one of these reasons: said in the user's language, not `error`.
+    TorrentRefusal why = TorrentRefusal::None;
 };
 
 struct TorrentEvent {
@@ -85,20 +107,6 @@ class TorrentSpeedHistory {
     Clock::time_point last_{};
 };
 
-// Why a .torrent was not taken.
-enum class TorrentRefusal {
-    None,
-    NotTorrent,      // unreadable, too large or not a torrent
-    NoTracker,       // peers are only found through trackers
-    PiecesTooLarge,  // over kMaxPieceLength
-    TooManyFiles,    // over kMaxFiles
-    NoFiles,         // nothing chosen, or a file that is not in it
-    Exists,          // <destDir>/<name> is there already
-    Queued,          // already in the queue
-    NameTaken,       // another torrent of the queue downloads to the same name
-    NotSaved,        // the queue's copy of the .torrent could not be written
-};
-
 class TorrentService {
   public:
     // What bounds the engine's memory next to a stream. The peer cap is
@@ -113,6 +121,8 @@ class TorrentService {
     static constexpr size_t kMaxTorrentFileSize = 4 * 1024 * 1024;
     // Above this the engine stores files flat, outside the torrent's folder.
     static constexpr uint32_t kMaxFiles = 1024;
+    // How long a magnet link asks for its file list before it fails.
+    static constexpr uint32_t kMetadataTimeoutMs = 60 * 1000;
 
     // Where the user puts .torrent files, where downloads go, and where the
     // queue and its copies of the .torrent files are kept.
@@ -142,6 +152,21 @@ class TorrentService {
     // <destDir>/<name>.part and becomes <destDir>/<name> when whole.
     TorrentRefusal submitTorrentFile(const std::string& torrentPath, const std::string& destDir,
                                      const std::vector<uint32_t>& files = {});
+    // Queues a magnet link: FetchingInfo until a peer sends its file list
+    // (trackers and x.pe peers of the link only: no DHT, no peer exchange),
+    // which does not wait for the download in front of it. Then Queued, or
+    // Choosing when it has several files. `name` is shown until then.
+    TorrentRefusal submitMagnet(const std::string& magnet, const std::string& destDir,
+                                const std::string& name = {});
+    // The files of a Choosing one. False when `id` is not Choosing.
+    bool pendingFiles(const std::string& id, TorrentInfo& info) const;
+    // A Choosing one becomes Queued with these files; empty for all.
+    TorrentRefusal chooseFiles(const std::string& id, const std::vector<uint32_t>& files);
+    // The info hash of a magnet link, in hex, or empty.
+    static std::string magnetId(const std::string& magnet);
+    // Test hook: 0 puts kMetadataTimeoutMs back.
+    void debugMetadataTimeout(uint32_t ms);
+
     void pause(const std::string& id);
     void resume(const std::string& id);  // a Paused or Failed one
     void cancel(const std::string& id);  // out of the queue; deletes what it downloaded
@@ -161,6 +186,7 @@ class TorrentService {
 
   private:
     struct Task;
+    struct FetchJob;
     using Clock = std::chrono::steady_clock;
 
     TorrentService() = default;
@@ -170,6 +196,9 @@ class TorrentService {
     bool openEngine(Task& task, std::string& error);
     void closeEngine(Task& task, bool checkpoint);
     bool finish(Task& task, std::string& error);
+    // Lock held; unlock while they touch the card. True when something changed.
+    bool stepFetch(std::unique_lock<std::mutex>& lock);
+    void fetched(std::unique_lock<std::mutex>& lock, FetchJob& job);
     // Lock held.
     std::shared_ptr<Task> find(const std::string& id) const;
     TorrentRefusal refusalFor(const Task& task) const;
@@ -190,6 +219,10 @@ class TorrentService {
     std::vector<std::shared_ptr<Task>> tasks_;
     bool dirty_ = false;
     Clock::time_point nextSave_{};
+
+    std::shared_ptr<FetchJob> fetch_;                 // the magnet link being asked about
+    std::vector<std::shared_ptr<FetchJob>> zombies_;  // told to stop, still in the resolver
+    uint32_t metadataTimeoutMs_ = kMetadataTimeoutMs;
 
     int nextToken_ = 1;
     std::map<int, std::function<void(const TorrentEvent&)>> listeners_;
