@@ -42,6 +42,10 @@ static bool hwDecodeRequested() {
     return Settings::instance().use_hw_decoding() && PLATFORM_HW_TYPE != AV_HWDEVICE_TYPE_NONE;
 }
 
+// Slices only help software decoding, one per thread. A hardware decoder gets
+// the whole frame in one submission, so extra slices just cost bits.
+static int slicesAsked() { return hwDecodeRequested() ? 1 : 4; }
+
 FFmpegVideoDecoder::FFmpegVideoDecoder() = default;
 
 FFmpegVideoDecoder::~FFmpegVideoDecoder() = default;
@@ -122,8 +126,9 @@ int FFmpegVideoDecoder::configure_decoder_context(bool enable_hw_decode,
 int FFmpegVideoDecoder::open_decoder() {
     auto log_decoder_attempt = [&]() {
         brls::Logger::info(
-            "FFmpeg: Decoder threading mode: hw={} threads={} low_delay={} thread_type={} slice_support={} decoder={}",
+            "FFmpeg: Decoder threading mode: hw={} slices_asked={} threads={} low_delay={} thread_type={} slice_support={} decoder={}",
             m_hw_decode_active ? "on" : "off",
+            slicesAsked(),
             m_decoder_context->thread_count,
             m_use_low_delay ? "on" : "off",
             m_use_decoder_threads ? "slice" : "single",
@@ -635,9 +640,7 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 }
 
 int FFmpegVideoDecoder::capabilities() const {
-    // Slices only help software decoding, one per thread. A hardware decoder gets
-    // the whole frame in one submission, so extra slices just cost bits.
-    const int slices = CAPABILITY_SLICES_PER_FRAME(hwDecodeRequested() ? 1 : 4);
+    const int slices = CAPABILITY_SLICES_PER_FRAME(slicesAsked());
 #if defined(__SWITCH__)
     // With reference frame invalidation the host recovers from a lost frame with
     // a normal frame based on an older one, not with a keyframe. HEVC only: the
