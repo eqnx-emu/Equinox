@@ -144,7 +144,6 @@
         "info": {
             "debug_mode": "Registra ogni secondo come vanno lo streaming e la console (FPS, ritardi, rete, processore, memoria, batteria) per trovare i problemi dopo aver giocato.\n\nDurante uno streaming i dati vanno a Solstice sul PC, la cui pagina Debug li mostra. Senza streaming, o con un PC senza Solstice, restano sulla scheda SD in equinox/debug.\n\nMentre giochi, tieni premuti entrambi gli stick per un secondo per segnare un momento. Usa un po' di processore e di spazio sulla scheda: lasciala spenta quando non stai facendo test."
         },
-        "decoder_threads": "Threads del decodificatore",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
@@ -205,7 +204,6 @@
         "video_bitrate": "Bitrate Video",
         "video_codec": "Codec Video",
         "volume_amplification": "Consenti l'amplificazione del volume",
-        "zero_threads": "0 (Non usare threads)",
         "pc_title": "Qualità · {}",
         "pc_own": "Impostazioni proprie",
         "info": {

@@ -210,7 +210,6 @@
             "usops": "Muda a resolução do monitor do PC para a da transmissão enquanto você joga.\n\nCom o monitor virtual isso já acontece sempre.",
             "codec": "É o formato em que o PC comprime o vídeo antes de enviar.\n\nH.264 é o mais compatível. HEVC (H.265) entrega a mesma qualidade com menos bitrate, ótimo para Wi-Fi.\n\nSe a imagem falhar ou a transmissão não abrir, volte para H.264.",
             "decoder_clock_max": "Mantém o decodificador de vídeo do Switch na velocidade máxima durante todo o jogo. Cada quadro fica pronto antes, o que pode diminuir o atraso, e a bateria dura menos.\n\nDesligado, o Equinox reduz a velocidade do decodificador quando a transmissão permite.\n\nVale a partir do próximo jogo.",
-            "decoder": "Quantos núcleos do processador ajudam a decodificar o vídeo.\n\nMais threads ajudam em resoluções altas, mas usam mais CPU. Na dúvida, deixe o valor padrão.",
             "use_hw_decoding": "Usa o chip de vídeo do aparelho para decodificar a transmissão, em vez do processador. Deixa tudo mais leve e com menos atraso.",
             "bitrate": "É a quantidade de dados por segundo que o PC envia.\n\nMais bitrate deixa a imagem mais limpa, principalmente em cenas rápidas, mas exige uma rede melhor. Se a transmissão travar ou perder quadros, diminua.\n\nO mínimo recomendado para a resolução e o FPS escolhidos aparece ao lado do título.",
             "dithering": "Espalha um ruído bem fino sobre a imagem para disfarçar faixas de cor, comuns em céus e degradês escuros.\n\nA barra controla a intensidade.",
@@ -290,7 +289,6 @@
         "hold_late_frame": "Mostrar quadro atrasado (teste)",
         "debug_marked": "Momento marcado no log de debug",
         "decoder_clock_max": "Decodificador no máximo",
-        "decoder_threads": "Threads do decodificador",
         "frame_pacing": "Ritmo de quadros",
         "frame_pacing_balanced": "Equilibrado",
         "frame_pacing_latency": "Menor latência",
@@ -353,7 +351,6 @@
         "virtual_display": "Monitor virtual",
         "virtual_display_default": "Padrão do PC",
         "volume_amplification": "Amplificar volume",
-        "zero_threads": "0 (Não usar threads)",
         "groups": {
             "video": {
                 "title": "Vídeo",
