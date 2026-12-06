@@ -359,6 +359,19 @@ if(CURL_LIB)
     target_link_libraries(test_install PRIVATE
         torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
 
+    # "My library": the catalog, where it comes from, what an entry says.
+    add_executable(test_library test_library.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+    target_include_directories(test_library PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_library PRIVATE torrent_core ${JANSSON_LIB})
+
     find_library(ARCHIVE_LIB archive REQUIRED)
     add_executable(test_ports
         test_ports.cpp
