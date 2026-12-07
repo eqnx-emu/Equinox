@@ -202,7 +202,10 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
                 const DecodedCache& cache = DecodedCache::shared();
                 emu::liblog::note("Details: picture {} {}{}, decoded cache {} pictures, {} KB",
                                   path.substr(path.find_last_of("/\\") + 1, 8),
-                                  same ? "hit" : hit ? "hit, file changed: decoded again" : "miss: decoded",
+                                  same            ? "hit"
+                                  : !image.pixels ? "miss: not decoded (no longer shown, or unreadable)"
+                                  : hit           ? "hit, file changed: decoded again"
+                                                  : "miss: decoded",
                                   same ? std::string() : fmt::format(" in {} ms", (emu::liblog::nowUs() - start) / 1000),
                                   cache.count(), cache.bytes() / 1024);
                 emu::liblog::flushSoon();
