@@ -1,0 +1,56 @@
+name: Tests
+
+# The unit tests on the PC: only the targets in tests/, no app and no Switch.
+on:
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: PC tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v4
+
+    - name: Set up MSYS2 UCRT64
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        release: false
+        update: true
+        install: >-
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-jansson
+          mingw-w64-ucrt-x86_64-mbedtls
+          mingw-w64-ucrt-x86_64-zlib
+          mingw-w64-ucrt-x86_64-curl
+          mingw-w64-ucrt-x86_64-zstd
+          mingw-w64-ucrt-x86_64-libarchive
+
+    - name: Configure
+      run: cmake -S tests -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build
+      run: cmake --build build/tests --parallel
+
+    - name: Run
+      working-directory: build/tests
+      run: |
+        failed=0
+        for test in test_*.exe; do
+          echo "::group::$test"
+          if ! "./$test"; then
+            failed=$((failed + 1))
+            echo "::error::$test failed"
+          fi
+          echo "::endgroup::"
+        done
+        test "$failed" -eq 0
