@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Equinox: game streaming for the Nintendo Switch</title>
-  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and keeps your PC games, Switch games, retro games and ports side by side.">
+  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and keeps your PC games, retro games, ports and favorites side by side.">
   <meta property="og:title" content="Equinox: game streaming for the Nintendo Switch">
   <meta property="og:description" content="Test your connection, get the right bitrate, and stream your PC's games to the Switch.">
   <meta property="og:image" content="https://eqnx-emu.github.io/Equinox/assets/share.png">
@@ -166,8 +166,8 @@
       <div>
         <h1>Your PC's games, streamed to the Nintendo&nbsp;Switch.</h1>
         <p class="lead">Equinox is a game streaming client for the Switch, built to pair with Solstice. It tests your connection,
-          picks the bitrate and resolution your network can hold, and keeps your PC games, Switch games, retro games and
-          ports side by side.</p>
+          picks the bitrate and resolution your network can hold, and keeps your PC games, retro games, ports and
+          favorites side by side.</p>
         <div class="cta">
           <a class="btn btn-main" href="https://github.com/eqnx-emu/Equinox/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg>
@@ -195,8 +195,6 @@
             <li><b>Home opens on your favorites.</b> <span>From every PC, the Switch and each console, the last one played first,
               each with a badge that says where it runs, and the whole cover of the one in focus. No favorites yet? Home shows the
               games you played last.</span></li>
-            <li><b>The Switch's own games too.</b> <span>The Library lists the games installed on the console and opens them.
-              Opening one closes Equinox.</span></li>
             <li><b>Settings in two areas.</b> <span>Streaming has Video and Play away from home. General has Controls, Audio,
               Keyboard and mouse, Game screen, Accounts and services, and System. The options you rarely touch wait on Advanced
               screens. In a game, the menu keeps the quick actions, and More settings opens the two areas.</span></li>
@@ -210,10 +208,6 @@
           <figure class="screen">
             <img src="assets/pc.webp" width="1280" height="720" loading="lazy" alt="The PC screen: the list of games on a PC, with the cover, a picture and the description of the one in focus">
             <figcaption><b>PC</b>Your PC's games, with their covers and descriptions.</figcaption>
-          </figure>
-          <figure class="screen">
-            <img src="assets/library.webp" width="1280" height="720" loading="lazy" alt="The Library screen: the games installed on the console, with the one in focus">
-            <figcaption><b>Library</b>The games installed on the console.</figcaption>
           </figure>
           <figure class="screen">
             <img src="assets/pcs.webp" width="1280" height="720" loading="lazy" alt="The Your PCs screen: a list of PCs, with the game that the one in focus is running">
@@ -255,7 +249,6 @@
           <ul class="points">
             <li><b>Most need no extra files.</b> <span>The others need the files of a game you own, which Equinox does not provide. The
               screen says which files and where to copy them.</span></li>
-            <li><b>Some are old builds.</b> <span>They may not open on recent firmware.</span></li>
             <li><b>Removing a port keeps your saves.</b> <span>The files you copied stay on the SD card too.</span></li>
           </ul>
         </div>
@@ -323,7 +316,7 @@
             card.</p></li>
           <li><h3>Any game on the HOME Menu</h3><p>Press + on a PC game, a console game or a port and choose Create shortcut, or press X
             on Home. The shortcut opens the game from the HOME Menu, and a port's shortcut has the port's own icon.</p></li>
-          <li><h3>Manage it from the browser</h3><p>Turn it on in Settings, General, System, then open the address on a PC or
+          <li><h3>Manage it from the browser</h3><p>Turn it on in Settings, General, System, Manage from the browser, then open the address on a PC or
             phone on your home network and type the PIN. Change settings, see each installed game with its size, update and DLC,
             delete what you no longer play, and download a zip of your saves. It pauses while you play.</p></li>
           <li><h3>The Switch's own sounds</h3><p>Moving through Equinox plays the console's menu sounds. During a stream they stay
@@ -359,7 +352,7 @@
             <tbody>
               <tr><th scope="row">Connection test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a live preview</td></tr>
               <tr><th scope="row">Recommended stream settings</th><td data-label="Moonlight-Switch">No, set by hand</td><td class="ours" data-label="Equinox"><b>Yes</b>, from the connection test</td></tr>
-              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Home</b> with your favorites, and one screen each for PC games, the games installed on the Switch, emulators, ports and settings</td></tr>
+              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Home</b> with your favorites, and one screen each for PC games, emulators, ports and settings</td></tr>
               <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>On Home</b>, from every PC, the Switch and each console</td></tr>
               <tr><th scope="row">Play away from home</th><td data-label="Moonlight-Switch">A remote address you set up yourself</td><td class="ours" data-label="Equinox"><b>Yes</b>, the console joins Tailscale from Equinox</td></tr>
               <tr><th scope="row">Quality per PC</th><td data-label="Moonlight-Switch">No, one setting for every PC</td><td class="ours" data-label="Equinox"><b>Yes</b>, resolution, FPS and bitrate</td></tr>
@@ -408,8 +401,8 @@
           <li><div><b>Copy it to the SD card</b><span>Put it in <code>sdmc:/switch/Equinox/</code>.</span></div></li>
           <li><div><b>Open the Homebrew Menu from a game</b><span>Hold R while launching any game, so Equinox gets the console's full
             memory.</span></div></li>
-          <li><div><b>Launch Equinox and pair your PC</b><span>Press X to open Your PCs, choose New PC, and type the PIN on the
-            host.</span></div></li>
+          <li><div><b>Launch Equinox and pair your PC</b><span>On the PC screen, press X to open Your PCs, choose New PC, and type
+            the PIN on the host.</span></div></li>
         </ol>
       </div>
     </section>
