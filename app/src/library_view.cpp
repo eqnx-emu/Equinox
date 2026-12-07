@@ -222,6 +222,12 @@ LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()
             status.position.y < getY() + look::kFloor)
             close();
     }));
+    addGestureRecognizer(new PanGestureRecognizer(
+        [this](PanGestureStatus status, Sound*) {
+            if (status.startPosition.x >= getX() + kPanelLeft)
+                details->scrollBy(status.delta.y / kSheetScale);
+        },
+        PanAxis::VERTICAL));
 
     openedAt = getCPUTimeUsec();
     read();
@@ -400,6 +406,20 @@ LibraryView::LibraryView() {
         applyActions();
     };
     grid->onPick = [this](size_t) { openDetails(); };
+
+    // Over the page on the top line: its left half is ZL, its right half ZR.
+    auto* pages = new Box();
+    pages->setPositionType(PositionType::ABSOLUTE);
+    pages->setPositionTop(kTopLine - 34);
+    pages->setPositionLeft(0);
+    pages->setWidth(kLeft + kListTopWidth);
+    pages->setHeight(48);
+    pages->addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
+        const float in = status.position.x - getX() - kLeft - pageLeft;
+        if (status.state == GestureState::END && pageWidth > 0 && in > -16 && in < pageWidth + 16)
+            turnPage(in < pageWidth / 2 ? -1 : 1, false);
+    }));
+    addView(pages);
     grid->updateActionHint(BUTTON_A, "catalog/details"_i18n);
 
     registerAction("catalog/options"_i18n, BUTTON_X, [this](View*) {
@@ -632,6 +652,16 @@ const TorrentStatus* LibraryView::torrentOf(const library::Entry& entry) const {
 
 // MARK: Words
 
+// The page buttons sit by the page, not on the floor: it has no room for two more hints.
+std::string LibraryView::pageText() const {
+    std::string text = brls::getStr("catalog/page", shown.page + 1, shown.pages);
+    if (shown.page > 0)
+        text = "ZL ‹ " + text;
+    if (shown.page + 1 < shown.pages)
+        text += " › ZR";
+    return text;
+}
+
 // "Page 2 of 9  ·  42 games", then what narrows the list.
 std::string LibraryView::topLine() const {
     const size_t all = loaded.catalog.entries.size(), count = arranged.order.size();
@@ -640,13 +670,7 @@ std::string LibraryView::topLine() const {
         add(line, "catalog/updating"_i18n);
     if (all == 0)
         return line;
-    // The page buttons sit by the page, not on the floor: it has no room for two more hints.
-    std::string pageText = brls::getStr("catalog/page", shown.page + 1, shown.pages);
-    if (shown.page > 0)
-        pageText = "ZL ‹ " + pageText;
-    if (shown.page + 1 < shown.pages)
-        pageText += " › ZR";
-    add(line, pageText);
+    add(line, pageText());
     if (search.empty() && !prefs.fitsOnly)
         add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", all));
     else
@@ -1348,6 +1372,10 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     if (!top.empty())
         look::text(vg, look::elided(vg, top, 20, look::textFont(), gridShown ? look::kWidth - 2 * kLeft : kListTopWidth),
                    x + kLeft, y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
+    const std::string page = pageText();
+    const size_t at = loaded.catalog.entries.empty() ? std::string::npos : top.find(page);
+    pageLeft = at == std::string::npos ? 0 : look::measure(vg, top.substr(0, at), 20, look::textFont());
+    pageWidth = at == std::string::npos ? 0 : look::measure(vg, page, 20, look::textFont());
     const std::string foot = footLine();
     if (!foot.empty())
         look::text(vg, look::elided(vg, foot, 16, look::textFont(), look::kWidth - 2 * kLeft), x + kLeft,

@@ -125,6 +125,7 @@ class LibraryView : public brls::Box {
     RoomMenu* menu = nullptr;
     LibraryGrid* grid = nullptr;
     bool gridShown = false;
+    float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
 
     library::Store store;
     library::Loaded loaded;
@@ -186,6 +187,7 @@ class LibraryView : public brls::Box {
     size_t indexOf(const std::string& id) const;  // in the catalog, or npos
     const TorrentStatus* torrentOf(const library::Entry& entry) const;
 
+    std::string pageText() const;
     std::string topLine() const;
     std::string footLine() const;
     std::string badgeText(size_t index, bool brief) const;

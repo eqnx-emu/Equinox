@@ -167,6 +167,13 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
     });
 }
 
+bool RoomDetails::scrollBy(float by) {
+    if (hidden <= 0)
+        return false;
+    scroll = std::clamp(scroll + by, 0.0f, hidden);
+    return true;
+}
+
 void RoomDetails::show(const RoomInfo& next, bool fresh) {
     const bool sameShots = next.shots == info.shots;
     info = next;
@@ -269,6 +276,8 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     for (size_t i = 0; i < facts.size(); i++)
         look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), still(1));
 
+    if (info.text.empty())
+        hidden = 0;
     if (!info.text.empty()) {
         const bool alone = info.big.empty() && info.cover.empty() && info.shots.empty() && info.placeholder.empty();
         const float top = !facts.empty() ? kText - 18 + (facts.size() - 1) * 30 : alone ? kAlone : kFacts - 22;
@@ -278,7 +287,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgTextLineHeight(vg, kLineHeight);
         float bounds[4];
         nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
-        const float hidden = std::max(0.0f, bounds[3] - bounds[1] - (textBottom - top));
+        hidden = std::max(0.0f, bounds[3] - bounds[1] - (textBottom - top));
         const float stick = Application::getControllerState().axes[RIGHT_Y];
         if (std::fabs(stick) > kStickDeadzone)
             scroll += stick * 480 * dt;

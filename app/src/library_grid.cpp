@@ -157,8 +157,10 @@ void LibraryGrid::tap(float x, float y) {
     const size_t index = row * kColumns + column;
     if (column >= kColumns || index >= total || std::fmod(inX, kCardWidth + kGap) > kCardWidth)
         return;
-    select(index);
-    if (onPick)
+    // As in every list: a touch selects, a touch on the selected one opens.
+    if (index != at)
+        select(index);
+    else if (onPick)
         onPick(index);
 }
 
@@ -166,16 +168,19 @@ void LibraryGrid::drag(const PanGestureStatus& status) {
     dragging = status.state == GestureState::START || status.state == GestureState::STAY;
     if (total == 0 || (!dragging && status.state != GestureState::END))
         return;
-    goal = scroll = std::clamp(scroll - status.delta.y, 0.0f, lastScroll());
+    // The delta is where the finger was minus where it is: the cards go
+    // with it, and coast on when it lets go.
+    goal = scroll = std::clamp(scroll + status.delta.y, 0.0f, lastScroll());
     speed = 0;
     if (dragging)
         return;
+    goal = std::clamp(scroll + status.acceleration.distance.y, 0.0f, lastScroll());
     // The selected card stays on the screen, in its column.
     size_t row = at / kColumns;
     const size_t column = at % kColumns;
-    while (row + 1 < rowsOf(total) && row * kRowHeight < scroll)
+    while (row + 1 < rowsOf(total) && row * kRowHeight < goal)
         row++;
-    while (row > 0 && (row + 1) * kRowHeight > scroll + (kBottom - kTop))
+    while (row > 0 && (row + 1) * kRowHeight > goal + (kBottom - kTop))
         row--;
     const size_t next = std::min(row * kColumns + column, total - 1);
     if (next != at) {

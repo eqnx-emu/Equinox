@@ -34,6 +34,9 @@ class RoomList : public brls::Box {
     // Left (-1) and right (1) on the selected row. Unset or false: they go on
     // to whatever the list is in.
     std::function<bool(size_t, int)> onSide;
+    // A finger that moves beside the rows, by so many pixels: over the
+    // details of a room. False: there is nothing to move there, the rows go.
+    std::function<bool(float)> onAside;
 
     // Keeps the place, or the last row when there are fewer now. Never calls
     // onMove.
@@ -64,11 +67,12 @@ class RoomList : public brls::Box {
     size_t slidRow = 0;
     std::string slidTitle;
     float slide = 0, rested = 0; // 1: at its end; seconds
-    float panned = 0;
-    bool compact = false;
+    float panned = 0, coast = 0; // pixels under the finger; pixels still to go after it
+    bool compact = false, aside = false;
     brls::Time lastFrame = 0;
 
     bool step(int direction);
+    void pan(float by);
     void tap(float x, float y);
     float rowY(float distance, bool value) const;
 };

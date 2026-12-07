@@ -18,6 +18,8 @@ constexpr float kLeft = 64;
 constexpr float kBig = 74, kBigMin = 46, kSmall = 34;
 constexpr float kCompactBig = 44, kCompactSmall = 27;
 constexpr float kPanStep = 46;
+// The rows are touched up to here, past the end of their titles.
+constexpr float kBeside = 56;
 // How far from the middle the rows reach.
 constexpr float kAbove = 220, kBelow = 224;
 // A long title: seconds still at each end, and pixels a second between them.
@@ -38,8 +40,10 @@ RoomList::RoomList() {
     setHideHighlight(true);
     setHideClickAnimation(true);
     auto move = [this](ControllerButton button, int direction) {
-        registerAction("", button, [this, direction](View*) { return step(direction); }, true, true,
-                       SOUND_FOCUS_CHANGE);
+        registerAction("", button, [this, direction](View*) {
+            coast = 0;
+            return step(direction);
+        }, true, true, SOUND_FOCUS_CHANGE);
     };
     move(BUTTON_NAV_UP, -1);
     move(BUTTON_NAV_DOWN, 1);
@@ -62,17 +66,33 @@ RoomList::RoomList() {
     }));
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
-            if (status.state == GestureState::START)
-                panned = 0;
-            panned -= status.delta.y;
-            while (std::fabs(panned) >= kPanStep) {
-                const int direction = panned > 0 ? 1 : -1;
-                panned -= direction * kPanStep;
-                if (!step(direction))
-                    break;
+            // The delta is where the finger was minus where it is: the rows
+            // go with it.
+            if (status.state == GestureState::START) {
+                panned = coast = 0;
+                aside = onAside && status.startPosition.x - getX() > kLeft + textWidth + kBeside && onAside(0);
             }
+            if (aside) {
+                onAside(status.delta.y);
+                return;
+            }
+            pan(status.delta.y);
+            if (status.state == GestureState::END)
+                coast = status.acceleration.distance.y;
         },
         PanAxis::VERTICAL));
+}
+
+void RoomList::pan(float by) {
+    panned += by;
+    while (std::fabs(panned) >= kPanStep) {
+        const int direction = panned > 0 ? 1 : -1;
+        panned -= direction * kPanStep;
+        if (!step(direction)) {
+            panned = coast = 0;
+            break;
+        }
+    }
 }
 
 void RoomList::setCount(size_t count) {
@@ -118,6 +138,9 @@ float RoomList::rowY(float d, bool value) const {
 
 void RoomList::tap(float x, float y) {
     Application::giveFocus(this);
+    coast = 0;
+    if (x - getX() > kLeft + textWidth + kBeside)
+        return;
     const float local = y - getY();
     for (size_t i = at > 12 ? at - 12 : 0; i < std::min(total, at + 13); i++) {
         const float base = rowY((float)i - at, false);
@@ -126,7 +149,7 @@ void RoomList::tap(float x, float y) {
         const RoomRow item = row ? row(i) : RoomRow{};
         if (i != at)
             select(i);
-        else if (!item.value.empty() && !item.off && onSide && local > base + 8)
+        else if (!item.value.empty() && !item.fixed && !item.off && onSide && local > base + 8)
             onSide(at, x - getX() < kLeft + 40 ? -1 : 1);
         else if (onPick && !(row && row(at).off))
             onPick(at);
@@ -139,6 +162,11 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
     const Time now = getCPUTimeUsec();
     const float dt = lastFrame ? std::min(0.1f, (now - lastFrame) / 1e6f) : 0;
     lastFrame = now;
+    if (coast != 0) {
+        const float part = std::fabs(coast) < 2 ? coast : coast * (1 - std::exp(-dt * 6));
+        coast -= part;
+        pan(part);
+    }
     look::spring(position, speed, (float)at, 170, dt);
     if (std::fabs(position - at) < 0.002f)
         position = (float)at;

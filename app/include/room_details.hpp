@@ -43,6 +43,8 @@ class RoomDetails : public brls::View {
 
     // Where the text ends. The room's is over the hints; a sheet with more room below moves it.
     float textBottom = 590;
+    // A finger on the text: false when it all fits, and there is nothing to move.
+    bool scrollBy(float by);
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -58,7 +60,7 @@ class RoomDetails : public brls::View {
     Picture cover, shot;
     size_t shotAt = 0;
     brls::Time shownAt = 0, shotSince = 0, lastFrame = 0;
-    float scroll = 0;
+    float scroll = 0, hidden = 0; // of the text: above its top, and what does not fit
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(Picture& picture, const std::string& path, int flags, float width = 0,
