@@ -1674,8 +1674,10 @@ TEST_CASE("seeding: a download that ends seeds at once, and a new one closes the
     const std::string next =
         writeTorrent(dir, fx::torrent(other, "other.iso", kPiece, second.announceUrl()), "other.torrent");
     REQUIRE(service.submitTorrentFile(next, dir.generic_string()) == TorrentRefusal::None);
-    REQUIRE(pump([] { return !status("game.iso").seeding; }));
-    CHECK(state("other.iso") != TorrentState::Queued);
+    // The seed closes before the download opens, in the same worker: once
+    // the download has left the queue, the seed's close came first.
+    REQUIRE(pump([] { return state("other.iso") != TorrentState::Queued; }));
+    CHECK_FALSE(status("game.iso").seeding);
     REQUIRE(pump([] { return state("other.iso") == TorrentState::Done; }));
     // Only the last one seeds.
     REQUIRE(pump([] { return status("other.iso").seeding; }));

@@ -855,6 +855,7 @@ TEST_CASE("upload: four peers unchoked at a time; a slot that frees goes to the 
         REQUIRE(wires.back()->open());
         REQUIRE(wires.back()->send(fx::Wire::handshake(engine.hash(), false, static_cast<char>('a' + i))));
         std::string message;
+        REQUIRE(wires.back()->read(68, message));  // its handshake, then the bitfield
         REQUIRE(wires.back()->next(5, message));
         REQUIRE(wires.back()->sendMessage("\x02"));
         // One at a time: the first four come first.
