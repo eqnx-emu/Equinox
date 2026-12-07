@@ -11,7 +11,7 @@ using namespace emu;
 static std::string lineFor(const std::string& file, const std::string& title) {
     const Console* snes = findConsole("snes");
     REQUIRE(snes != nullptr);
-    ConsolePaths p = pathsFor(*snes);
+    ConsolePaths p = pathsFor(*snes, "sdmc:/equinox");
     RomEntry r{p.roms + "/" + file, file, title};
     return runnerArgs(*snes, p, r, "sdmc:/switch/Equinox.nro", "1|snes|shelf|-1|" + file);
 }

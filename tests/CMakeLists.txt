@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(MOONLIGHT_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 
+# The desktop app turns on the fake console (EQX_FAKE_EMU), which clears the
+# runners' repos and seeds installs through RunnerManifest. The tests check
+# the real console list, so they are built without it.
+remove_definitions(-DEQX_EMU_UI -DEQX_FAKE_EMU)
+
 add_executable(test_stream_capacity
     test_stream_capacity.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/StreamCapacity.cpp")

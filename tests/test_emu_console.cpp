@@ -10,7 +10,7 @@
 TEST_CASE("snes paths") {
     const emu::Console* snes = emu::findConsole("snes");
     REQUIRE(snes != nullptr);
-    emu::ConsolePaths p = emu::pathsFor(*snes);
+    emu::ConsolePaths p = emu::pathsFor(*snes, "sdmc:/equinox");
     CHECK(p.roms == "sdmc:/equinox/roms/snes");
     CHECK(p.saves == "sdmc:/equinox/saves/snes");
     CHECK(p.states == "sdmc:/equinox/states/snes");
