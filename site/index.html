@@ -85,6 +85,8 @@
 
     .more ul { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 56px; }
     .more li { padding-top: 16px; border-top: 3px solid var(--i); }
+    .more li.wide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 56px; align-items: start; }
+    .more li.wide .screen { grid-column: 2; grid-row: 1 / span 2; }
 
     #compare .sub { margin-bottom: 36px; }
     table { width: 100%; border-collapse: collapse; font-size: 16px; }
@@ -118,6 +120,8 @@
 
     @media (max-width: 900px) {
       .hero .wrap, .rooms, .ports, .perf, .pair, .install { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+      .more li.wide { grid-template-columns: minmax(0, 1fr); }
+      .more li.wide .screen { grid-column: 1; grid-row: auto; margin-top: 20px; }
       .hero-mark { width: 150px; grid-row: 1; justify-self: start; box-shadow: 10px 10px 0 var(--f); }
       header.hero { padding-top: 40px; }
       section { padding: 72px 0; }
@@ -202,7 +206,7 @@
         </div>
         <div class="shots">
           <figure class="screen">
-            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: Papercraft Galaxy in focus, a Switch game played today, with its whole cover, over a row of favorites, each with a badge that says where it runs">
+            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: Papercraft Galaxy in focus, a Switch game played today, with the Equinox placeholder where its cover goes, over a row of four Switch favorites">
             <figcaption><b>Home</b>Your favorites from everywhere, the last one played first.</figcaption>
           </figure>
           <figure class="screen">
@@ -316,9 +320,10 @@
             card.</p></li>
           <li><h3>Any game on the HOME Menu</h3><p>Press + on a PC game, a console game or a port and choose Create shortcut, or press X
             on Home. The shortcut opens the game from the HOME Menu, and a port's shortcut has the port's own icon.</p></li>
-          <li><h3>Manage it from the browser</h3><p>Turn it on in Settings, General, System, Manage from the browser, then open the address on a PC or
+          <li class="wide"><h3>Manage it from the browser</h3><p>Turn it on in Settings, General, System, Manage from the browser, then open the address on a PC or
             phone on your home network and type the PIN. Change settings, see each installed game with its size, update and DLC,
-            delete what you no longer play, and download a zip of your saves. It pauses while you play.</p></li>
+            delete what you no longer play, and download a zip of your saves. It pauses while you play.</p>
+            <figure class="screen"><img src="assets/web.webp" width="1280" height="720" loading="lazy" alt="The Settings tab of the browser page: Video with FPS at 60, Resolution at 1080p, Scale at 1.0x, Video bitrate at 20 Mbps and Frame pacing at Lowest latency"></figure></li>
           <li><h3>The Switch's own sounds</h3><p>Moving through Equinox plays the console's menu sounds. During a stream they stay
             quiet.</p></li>
           <li><h3>Touch</h3><p>Lists follow your finger, and a tap on a cover or a screenshot opens it large.</p></li>
