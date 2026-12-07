@@ -201,11 +201,38 @@ uint64_t sizeBytes(const std::string& text) {
 }
 
 std::string searchKey(const std::string& title, const std::string& developer, const std::string& publisher,
-                      const std::vector<std::string>& genre) {
+                      const std::vector<std::string>& genre, const std::string& written) {
     std::string key = fold(title);
     for (const std::string* part : {&developer, &publisher}) key += "\n" + fold(*part);
     for (const std::string& one : genre) key += "\n" + fold(one);
+    if (!written.empty() && written != title) key += "\n" + fold(written);
     return key;
+}
+
+std::string cleanTitle(const std::string& title) {
+    // Each "[" remembers where the text stood; its "]" goes back there.
+    std::string kept;
+    std::vector<size_t> open;
+    for (const char c : title) {
+        if (c == '[') {
+            open.push_back(kept.size());
+            kept += c;
+        } else if (c == ']' && !open.empty()) {
+            kept.resize(open.back());
+            open.pop_back();
+            kept += ' ';
+        } else {
+            kept += c;
+        }
+    }
+    std::string out;
+    for (const char c : kept) {
+        const bool space = c == ' ' || c == '\t';
+        if (!space) out += c;
+        else if (!out.empty() && out.back() != ' ') out += ' ';
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out.empty() ? title : out;
 }
 
 namespace {
@@ -213,7 +240,8 @@ namespace {
 // or no usable magnet.
 bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* details) {
     const json_t* magnet = json_object_get(item, "magnet");
-    entry.title = text(item, "title", kMaxTitle);
+    const std::string written = text(item, "title", kMaxTitle);
+    entry.title = cleanTitle(written);
     if (!json_is_object(item) || entry.title.empty() || !json_is_string(magnet) ||
         json_string_length(magnet) > MAGNET_MAX_URI ||
         strlen(json_string_value(magnet)) != json_string_length(magnet) ||
@@ -233,7 +261,7 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     const std::vector<std::string> genre = list(item, "genre", kMaxListItems, 64);
     const std::string developer = text(item, "developer", kMaxField);
     const std::string publisher = text(item, "publisher", kMaxField);
-    entry.key = searchKey(entry.title, developer, publisher, genre);
+    entry.key = searchKey(entry.title, developer, publisher, genre, written);
     if (!details) return true;
     details->magnet = json_string_value(magnet);
     details->genre = genre;

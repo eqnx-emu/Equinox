@@ -516,7 +516,6 @@
             "voice": "語音",
             "performance": "效能"
         },
-        "declared": "{}（目錄所寫：估計值）",
         "size_unknown": "未知",
         "confirm": "下載 {}？",
         "confirm_warning": "仍然可以下載：大小只是估計值，卡滿時下載會暫停。",

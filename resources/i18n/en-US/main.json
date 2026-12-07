@@ -946,7 +946,6 @@
             "voice": "Voices",
             "performance": "Performance"
         },
-        "declared": "{} (as the catalog says: an estimate)",
         "size_unknown": "unknown",
         "confirm": "Download {}?",
         "confirm_warning": "You can download it anyway: the size is an estimate, and a full card pauses the download.",

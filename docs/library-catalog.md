@@ -13,7 +13,7 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 
 | Field | Type | Notes |
 |---|---|---|
-| `title` | text | Required. |
+| `title` | text | Required. Tags in square brackets (`[NSP]`, `[v1.2.0]`) are not shown; the search still finds them. |
 | `magnet` | text | Required. A `magnet:` link with a BitTorrent v1 info hash. |
 | `size` | text | `"4.2 GB"`, `"850 MB"`, `"3 GiB"`. `KB/MB/GB/TB` count by 1000, `KiB/MiB/GiB/TiB` by 1024. It is what the catalog says, an estimate. |
 | `year` | number | |

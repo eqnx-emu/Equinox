@@ -517,7 +517,6 @@
             "voice": "Voix",
             "performance": "Performances"
         },
-        "declared": "{} (selon le catalogue : une estimation)",
         "size_unknown": "inconnue",
         "confirm": "Télécharger {} ?",
         "confirm_warning": "Vous pouvez télécharger quand même : la taille est une estimation, et une carte pleine met le téléchargement en pause.",

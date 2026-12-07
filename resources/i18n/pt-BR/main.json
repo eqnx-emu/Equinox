@@ -946,7 +946,6 @@
             "voice": "Vozes",
             "performance": "Desempenho"
         },
-        "declared": "{} (como diz o catálogo: é uma estimativa)",
         "size_unknown": "desconhecido",
         "confirm": "Baixar {}?",
         "confirm_warning": "Você pode baixar mesmo assim: o tamanho é uma estimativa, e o cartão cheio pausa o download.",

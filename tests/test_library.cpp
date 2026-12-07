@@ -1197,3 +1197,54 @@ TEST_CASE("pages: a new search starts at page 1; a refresh keeps the selected ga
     CHECK(place.page == 0);
     CHECK(place.position == 0);
 }
+
+TEST_CASE("title: the tags in square brackets are not shown, and the search still finds them") {
+    const auto clean = library::cleanTitle;
+    CHECK(clean("Paper Kite") == "Paper Kite");
+    CHECK(clean("[NSP] Paper Kite") == "Paper Kite");
+    CHECK(clean("Paper Kite [RUS]") == "Paper Kite");
+    CHECK(clean("Paper [v1.2.0] Kite") == "Paper Kite");
+    CHECK(clean("[NSP][RUS] Paper Kite [v1.2.0] [DLC]") == "Paper Kite");
+    CHECK(clean("Paper Kite[DLC]: The Storm") == "Paper Kite : The Storm");
+    CHECK(clean("  Paper   Kite  ") == "Paper Kite");
+    // Parentheses stay.
+    CHECK(clean("Paper Kite (2019) [NSP]") == "Paper Kite (2019)");
+    // One inside another goes with it.
+    CHECK(clean("Paper [a [b] c] Kite") == "Paper Kite");
+    // A bracket that never closes, or closes without opening, is text.
+    CHECK(clean("Paper Kite [beta") == "Paper Kite [beta");
+    CHECK(clean("Paper [NSP] Kite [beta") == "Paper Kite [beta");
+    CHECK(clean("Paper] Kite") == "Paper] Kite");
+    // Only tags: the title as written.
+    CHECK(clean("[NSP][RUS]") == "[NSP][RUS]");
+    CHECK(clean("[ ]") == "[ ]");
+    CHECK(clean("") == "");
+    // Other alphabets pass as they are.
+    CHECK(clean("[RUS] Бумажный змей [NSP]") == "Бумажный змей");
+    CHECK(clean("紙の凧 [日本語]") == "紙の凧");
+    CHECK(clean("Éden [PT-BR]") == "Éden");
+
+    // In the catalog: shown and ordered clean, searched both ways.
+    const std::string text = "[" + entry("[NSP] Zulu [RUS]", kHashA) + "," + entry("alfa [v1.0]", kHashB) + "," +
+                             entry("[DLC]", hashOf(7)) + "]";
+    library::Catalog catalog;
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 3);
+    CHECK(catalog.entries[0].title == "[DLC]");
+    CHECK(catalog.entries[1].title == "alfa");
+    CHECK(catalog.entries[2].title == "Zulu");
+    const auto find = [&](const std::string& search) {
+        library::Query query;
+        query.search = search;
+        std::vector<std::string> titles;
+        for (const size_t i : library::arrange(catalog, {}, query).order) titles.push_back(catalog.entries[i].title);
+        return titles;
+    };
+    using V = std::vector<std::string>;
+    CHECK(find("zulu") == V{"Zulu"});
+    CHECK(find("RUS") == V{"Zulu"});
+    CHECK(find("nsp") == V{"Zulu"});
+    CHECK(find("v1.0") == V{"alfa"});
+    CHECK(find("[nsp] zulu") == V{"Zulu"});
+    CHECK(find("dlc") == V{"[DLC]"});
+}

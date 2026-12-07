@@ -517,7 +517,6 @@
             "voice": "Sprachausgabe",
             "performance": "Leistung"
         },
-        "declared": "{} (laut Katalog: ein Schätzwert)",
         "size_unknown": "unbekannt",
         "confirm": "{} herunterladen?",
         "confirm_warning": "Du kannst trotzdem herunterladen: die Größe ist ein Schätzwert, und eine volle Karte pausiert den Download.",

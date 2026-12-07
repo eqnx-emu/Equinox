@@ -517,7 +517,6 @@
             "voice": "Voci",
             "performance": "Prestazioni"
         },
-        "declared": "{} (secondo il catalogo: è una stima)",
         "size_unknown": "sconosciuta",
         "confirm": "Scaricare {}?",
         "confirm_warning": "Puoi scaricarlo comunque: la dimensione è una stima e, se la scheda si riempie, il download va in pausa.",

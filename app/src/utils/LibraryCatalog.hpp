@@ -34,7 +34,7 @@ constexpr size_t kMaxUrl = 1024;
 // What stays in memory of every game: what the lists, the search, the orders
 // and the badges read. The rest is in the file, where `offset` says.
 struct Entry {
-    std::string title;   // required
+    std::string title;   // required; shown as cleanTitle() leaves it
     std::string id;      // the v1 info hash of its magnet, in hex: what the torrent queue calls it
     // Everything below is optional: absent, null or of the wrong type, it is
     // empty and the entry stays.
@@ -83,9 +83,16 @@ Problem parse(const std::string& text, Catalog& out);
 bool readDetails(const std::string& path, const Entry& entry, Details& out);
 bool detailsIn(const std::string& text, const Entry& entry, Details& out);
 
-// Title, developer, publisher and genres, folded, a line each.
+// Title, developer, publisher and genres, folded, a line each. The title is
+// the one shown; `written`, when it is another, comes last, so a search for
+// a tag that is not shown still finds the game.
 std::string searchKey(const std::string& title, const std::string& developer, const std::string& publisher,
-                      const std::vector<std::string>& genre);
+                      const std::vector<std::string>& genre, const std::string& written = "");
+
+// The title without its tags in square brackets ("[NSP]", "[v1.2.0]"), with
+// the spaces they leave put right. A bracket that never closes stays, and so
+// does a title that is only tags.
+std::string cleanTitle(const std::string& title);
 
 // Lower case and without accents, for comparing and searching: Latin and
 // Cyrillic letters; everything else as it is.

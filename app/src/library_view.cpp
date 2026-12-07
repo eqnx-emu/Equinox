@@ -679,7 +679,7 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
             info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
     };
     const auto about = [&] {
-        line("catalog/about/size"_i18n, entry->size.empty() ? "" : brls::getStr("catalog/declared", entry->size));
+        line("catalog/about/size"_i18n, entry->size);
         line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
         line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
         line("catalog/about/performance"_i18n, more.performance);
@@ -996,8 +996,7 @@ void LibraryView::confirmDownload(size_t index) {
     const library::Fit fit = marked.fits[index].fit;
     std::string message = brls::getStr("catalog/confirm", entry->title) + "\n\n" +
                           "catalog/about/size"_i18n + ": " +
-                          (entry->size.empty() ? "catalog/size_unknown"_i18n
-                                               : brls::getStr("catalog/declared", entry->size));
+                          (entry->size.empty() ? "catalog/size_unknown"_i18n : entry->size);
     if (spaceKnown) {
         message += "\n" + brls::getStr("catalog/free/card", torrentSizeText(space.card));
         if (space.hasInternal)

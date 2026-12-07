@@ -7,6 +7,7 @@
 
 #if defined(EQX_EMU_UI)
 
+#include "LibraryCatalog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "options_sheet.hpp"
@@ -519,7 +520,7 @@ void TorrentRows::addRows(std::vector<RoomItem>& rows, const std::function<void(
         if (installFailed)
             hint = "torrents/retry"_i18n;
         rows.push_back({keyOf(id),
-                        {torrent.name, rowState(torrent, install)},
+                        {library::cleanTitle(torrent.name), rowState(torrent, install)},
                         hint,
                         [this, torrent, installFailed, refresh] {
                             TorrentService& service = TorrentService::instance();
@@ -585,7 +586,7 @@ RoomInfo TorrentRows::infoOf(const std::string& id) const {
             torrent.why != TorrentRefusal::None ? refusalText(torrent.why, torrent.pieceLength) : torrent.error;
         // A magnet link without its file list: no size, no pieces, no figure.
         if (listless(torrent.state) || torrent.bytesTotal == 0) {
-            info.placeholder = torrent.name;
+            info.placeholder = library::cleanTitle(torrent.name);
             if (torrent.state == TorrentState::FetchingInfo)
                 info.text = brls::getStr("torrents/fetching_body", TorrentService::kMetadataTimeoutMs / 1000);
             else if (torrent.state == TorrentState::Choosing)

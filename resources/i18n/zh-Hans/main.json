@@ -516,7 +516,6 @@
             "voice": "语音",
             "performance": "性能"
         },
-        "declared": "{}（目录所写：估计值）",
         "size_unknown": "未知",
         "confirm": "下载 {}？",
         "confirm_warning": "仍然可以下载：大小只是估计值，卡满时下载会暂停。",
