@@ -86,5 +86,6 @@ class RoomDetails : public brls::View {
     void load(Picture& picture, const std::string& path, int flags, float width = 0,
               const std::function<std::string()>& read = nullptr);
     void drop(Picture& picture);
+    static void release(int texture);
     void nextShot();
 };

@@ -21,10 +21,27 @@ void close() {
 }
 } // namespace
 
+ImageViewer* ImageViewer::shown = nullptr;
+
 void ImageViewer::open(int texture, int width, int height) {
-    if (texture <= 0 || width <= 0 || height <= 0)
+    if (texture <= 0 || width <= 0 || height <= 0 || shown)
         return;
-    Application::pushActivity(new Activity(new ImageViewer(texture, width, height)), TransitionAnimation::FADE);
+    shown = new ImageViewer(texture, width, height);
+    Application::pushActivity(new Activity(shown), TransitionAnimation::FADE);
+}
+
+bool ImageViewer::adopt(int texture) {
+    if (!shown || shown->texture != texture || shown->owned)
+        return false;
+    shown->owned = true;
+    return true;
+}
+
+ImageViewer::~ImageViewer() {
+    if (shown == this)
+        shown = nullptr;
+    if (owned)
+        nvgDeleteImage(Application::getNVGContext(), texture);
 }
 
 ImageViewer::ImageViewer(int texture, int width, int height)

@@ -149,9 +149,14 @@ RoomDetails::~RoomDetails() {
     drop(shot);
 }
 
+void RoomDetails::release(int texture) {
+    // An open ImageViewer may still show it: then it is the viewer's to free.
+    if (texture > 0 && !ImageViewer::adopt(texture))
+        nvgDeleteImage(Application::getNVGContext(), texture);
+}
+
 void RoomDetails::drop(Picture& picture) {
-    if (picture.texture > 0)
-        nvgDeleteImage(Application::getNVGContext(), picture.texture);
+    release(picture.texture);
     picture.texture = 0;
 }
 
@@ -178,7 +183,7 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
             if (!*token || ticket->load() != wanted)
                 return;
             // The old picture stays until the new one is ready.
-            target->texture > 0 ? nvgDeleteImage(Application::getNVGContext(), target->texture) : void();
+            release(target->texture);
             target->texture = 0;
             if (!image.pixels)
                 return;
