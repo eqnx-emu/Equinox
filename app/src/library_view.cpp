@@ -951,28 +951,35 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
     fetcher.push(url, priority, [this, token, url, timeout, stop = asked.stop, path = asked.path] {
         if (stop->load())
             return;
-        std::error_code ec;
-        bool here = fs::is_regular_file(emu::fromUtf8(path), ec);
-        if (!here) {
-            // One per job: a job that was stopped never touches the file of the next.
-            const std::string part = path + "." + std::to_string(partNumber++) + ".part";
-            fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
-            std::string error;
-            const Progress cap = [stop](uint64_t done, uint64_t total) {
-                return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
-            };
-            if (httpGetToFile(url, part, timeout, cap, error)) {
-                const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
-                fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
-                here = !ec;
-                // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
-                if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
-                    fetchedSinceTrim = 0;
-                    library::Store().trimImages();
+        // Whatever goes wrong here, the picture is said to have failed: never
+        // left "asked" for ever.
+        bool here = false;
+        try {
+            std::error_code ec;
+            here = fs::is_regular_file(emu::fromUtf8(path), ec);
+            if (!here) {
+                // One per job: a job that was stopped never touches the file of the next.
+                const std::string part = path + "." + std::to_string(partNumber++) + ".part";
+                fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
+                std::string error;
+                const Progress cap = [stop](uint64_t done, uint64_t total) {
+                    return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
+                };
+                if (httpGetToFile(url, part, timeout, cap, error)) {
+                    const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
+                    fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
+                    here = !ec;
+                    // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
+                    if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
+                        fetchedSinceTrim = 0;
+                        library::Store().trimImages();
+                    }
                 }
+                if (!here)
+                    fs::remove(emu::fromUtf8(part), ec);
             }
-            if (!here)
-                fs::remove(emu::fromUtf8(part), ec);
+        } catch (...) {
+            here = false;
         }
         brls::sync([this, token, url, stop, here] {
             if (!*token)
@@ -981,8 +988,8 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             if (found == images.end() || found->second.stop != stop)
                 return;
             found->second.state = here ? Image::Here : Image::Failed;
-            if (here)
-                gridShown ? grid->refresh() : menu->refresh();
+            // A failure too: "Loading…" gives way to the plain card.
+            gridShown ? grid->refresh() : menu->refresh();
         });
     });
 }
