@@ -354,7 +354,11 @@
         "groups": {
             "area_streaming": {
                 "title": "Streaming",
-                "summary": "Video, codec, bitrate and decoder"
+                "summary": "Video, codec, bitrate and playing away from home"
+            },
+            "away": {
+                "title": "Play away from home",
+                "summary": "Tailscale to stream from anywhere"
             },
             "area_general": {
                 "title": "General",
