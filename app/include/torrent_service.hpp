@@ -13,6 +13,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -163,10 +164,14 @@ class TorrentService {
     static constexpr uint32_t kMaxFiles = 1024;
     // The torrents of magnet links kept on the card (see stepFetch): a few KB
     // each, tens for a game of thousands of pieces.
-    static constexpr size_t kKeptTorrents = 256;
-    static constexpr uintmax_t kKeptTorrentBytes = 32 * 1024 * 1024;
+    // Whole pages of the library are fetched ahead (50 games a page): the
+    // ones of the page shown are never the ones that go.
+    static constexpr size_t kKeptTorrents = 1024;
+    static constexpr uintmax_t kKeptTorrentBytes = 64 * 1024 * 1024;
     // How long a magnet link asks for its file list before it fails.
     static constexpr uint32_t kMetadataTimeoutMs = 60 * 1000;
+    // A game of the page fetched ahead: one without peers does not hold the page.
+    static constexpr uint32_t kPrefetchTimeoutMs = 20 * 1000;
 
     // Where the user puts .torrent files, where downloads go, and where the
     // queue and its copies of the .torrent files are kept.
@@ -212,15 +217,33 @@ class TorrentService {
     // A Choosing one becomes Queued with these files; empty for all.
     // `stream`: as in submitTorrentFile, on the place setInstall said.
     TorrentRefusal chooseFiles(const std::string& id, const std::vector<uint32_t>& files, bool stream = false);
-    // The game the library's sheet shows: its file list is fetched before it
-    // is downloaded and kept on the card, where submitMagnet finds it at once.
-    // Nothing is queued. `infoDict`: the catalog's bencoded info dictionary,
-    // kept as is when it is the link's; no peer is asked then. One at a time:
-    // another replaces it. It shares the one fetch of file lists: a magnet
-    // link in the queue that waits for its own goes first, and one of the
-    // same link takes this fetch over. Suspended with the rest.
-    void prefetch(const std::string& magnet, const std::vector<uint8_t>& infoDict = {});
+    // The games of the library on the screen: their file lists are fetched
+    // before they are downloaded and kept on the card, where submitMagnet
+    // finds them at once. Nothing is queued.
+    struct PrefetchItem {
+        std::string id;      // the info hash, in hex
+        bool sheet = false;  // the sheet's game: the whole kMetadataTimeoutMs
+        // Worker thread, unlocked, once the card has no list of `id`: the
+        // magnet link and the catalog's bencoded info dictionary, which is
+        // kept as is when it is the link's (no peer is asked then).
+        std::function<bool(std::string& magnet, std::vector<uint8_t>& infoDict)> details;
+    };
+    // The busy are shown as fetching; nothing asked yet is Unknown.
+    enum class PrefetchState { Unknown, Busy, Ready, Failed };
+    // In order, one at a time, after the card and the catalog. It replaces the
+    // list: the ones that wait no longer and are not in it are forgotten; the
+    // fetch running ends and is kept. One that failed is asked again when it
+    // comes back in a new list, and with the whole time when it is the
+    // sheet's. It shares the one fetch of file lists: a magnet link in the
+    // queue that waits for its own goes first, and one of the same link takes
+    // this fetch over. Suspended with the rest.
+    void prefetch(std::vector<PrefetchItem> items);
+    // The list emptied and the fetch running stopped.
     void stopPrefetch();
+    // Any thread, without waiting for a fetch: a short lock.
+    PrefetchState prefetchState(const std::string& id) const;
+    // Goes up with each change of a state.
+    unsigned prefetchVersion() const { return prefetchVersion_.load(); }
     // Where the prefetch says what it did (library.log). Any thread.
     void setNotes(std::function<void(const std::string&)> note);
     // The info hash of a magnet link, in hex, or empty.
@@ -289,11 +312,20 @@ class TorrentService {
     bool dirty_ = false;
     Clock::time_point nextSave_{};
 
-    // The prefetch (see prefetch()): what was asked, whether the card was
-    // looked at, and whether it is over.
-    std::string prefetchMagnet_, prefetchId_;
-    std::vector<uint8_t> prefetchInfo_;
-    bool prefetchLooked_ = false, prefetchOver_ = false;
+    // The prefetch (see prefetch()): the list, and what is known of each game
+    // it ever had that is not forgotten.
+    struct Prefetched {
+        PrefetchState state = PrefetchState::Busy;
+        bool looked = false;      // the card and the catalog were
+        bool triedWhole = false;  // asked with the whole time
+        std::string magnet;
+    };
+    std::vector<PrefetchItem> prefetchList_;
+    std::map<std::string, Prefetched> prefetched_;
+    bool prefetchStopped_ = false;
+    std::atomic<unsigned> prefetchVersion_{0};
+    void setPrefetched(const std::string& id, PrefetchState state);
+    std::vector<std::string> prefetchIds() const;  // of the list, kept on the card
     std::function<void(const std::string&)> notes_;
     void note(const std::string& line) const;
     // Lock held; unlocks while it touches the card. True when it did something.

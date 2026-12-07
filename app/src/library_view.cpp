@@ -443,6 +443,7 @@ LibraryView::~LibraryView() {
         if (image.stop)
             image.stop->store(true);
     TorrentService::instance().unsubscribe(torrentToken);
+    TorrentService::instance().stopPrefetch();
     InstallService::instance().unsubscribe(installToken);
 }
 
@@ -1050,6 +1051,7 @@ void LibraryView::focus(const library::Entry& entry) {
     // In the list this is where the details of the game are first read: now it is known whether it has screenshots.
     if (!gridShown)
         applyActions();
+    wantTorrents();
 }
 
 void LibraryView::focusSoon() {
@@ -1096,6 +1098,7 @@ void LibraryView::wantCovers() {
     if (!waiting && another) {
         waiting = true;
         waitSince = Clock::now();
+        wantTorrents();  // the page left: its games that wait no longer
     }
 }
 
@@ -1127,6 +1130,7 @@ void LibraryView::waitForCovers() {
         if (perf_on)
             perf_add(PERF_LIBRARY_COVERS, static_cast<uint64_t>(took) * 1000, wanted.size());
         wantAhead();
+        wantTorrents();
     }
 }
 
@@ -1365,16 +1369,41 @@ void LibraryView::download(size_t index) {
 }
 
 
-// Ready when Download is pressed: from the catalog's info_dict, the card, or
-// the peers. One in the queue asks for its own.
-void LibraryView::prefetchTorrent(const library::Entry& entry) {
-    if (torrentOf(entry))
-        return TorrentService::instance().stopPrefetch();
-    const library::Details& found = detailsOf(entry);
-    if (found.infoDictRefused)
-        emu::liblog::note("prefetch {}: the catalog's info_dict is not this torrent's, or not usable",
-                          entry.id.substr(0, 8));
-    TorrentService::instance().prefetch(found.magnet, found.infoDict);
+// Ready when Download is pressed: the sheet's game, the focused one, then the
+// page in its order once its covers are here. One in the queue asks for its own.
+void LibraryView::wantTorrents() {
+    std::vector<TorrentService::PrefetchItem> items;
+    const auto add = [&](const library::Entry* entry, bool sheet) {
+        if (!entry || entry->id.empty() || torrentOf(*entry))
+            return;
+        for (const TorrentService::PrefetchItem& item : items)
+            if (item.id == entry->id)
+                return;
+        TorrentService::PrefetchItem item;
+        item.id = entry->id;
+        item.sheet = sheet;
+        item.details = [file = loaded.file, game = *entry](std::string& magnet, std::vector<uint8_t>& info) {
+            library::Details details;
+            if (!library::readDetails(file, game, details))
+                return false;
+            if (details.infoDictRefused)
+                emu::liblog::note("prefetch {}: the catalog's info_dict is not this torrent's, or not usable",
+                                  game.id.substr(0, 8));
+            magnet = std::move(details.magnet);
+            info = std::move(details.infoDict);
+            return true;
+        };
+        items.push_back(std::move(item));
+    };
+    const library::Entry* selected = selectedEntry();
+    if (LibrarySheet::isOpen())
+        add(selected, true);
+    if (!waiting) {
+        add(selected, false);
+        for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
+            add(entryAt(onPage(i)), false);
+    }
+    TorrentService::instance().prefetch(std::move(items));
 }
 
 void LibraryView::openDetails() {
@@ -1383,7 +1412,6 @@ void LibraryView::openDetails() {
         return;
     // Its pictures first; the next page's covers wait while the sheet is open.
     focus(*entry);
-    prefetchTorrent(*entry);
     aheadHeld = true;
     fetcher.holdAhead(true);
     std::shared_ptr<bool> token = alive;
@@ -1402,15 +1430,14 @@ void LibraryView::openDetails() {
                 grid->select(at + direction);
             else if (!turnPage(direction, direction < 0))
                 return;
-            if (const library::Entry* next = selectedEntry()) {
+            if (const library::Entry* next = selectedEntry())
                 focus(*next);
-                prefetchTorrent(*next);
-            }
         },
         [this, token] {
             if (*token)
                 openShots();
         });
+    wantTorrents();
 }
 
 // Every screenshot the catalog names, in its order: the ones not on the card
@@ -1587,12 +1614,15 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     if (const bool held = LibrarySheet::isOpen(); held != aheadHeld) {
         aheadHeld = held;
         fetcher.holdAhead(held);
-        if (!held)
-            TorrentService::instance().stopPrefetch();
+        wantTorrents();
     }
     // A tracker answered: the cards and the details say it.
-    if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
+    // A file list came or failed: the same.
+    if (const unsigned version = library::SourceFinder::instance().version(),
+        fetched = TorrentService::instance().prefetchVersion();
+        version != sourcesSeen || fetched != prefetchSeen) {
         sourcesSeen = version;
+        prefetchSeen = fetched;
         gridShown ? grid->refresh() : menu->refresh();
     }
     Box::draw(vg, x, y, width, height, style, ctx);

@@ -38,13 +38,13 @@ An optional field with the wrong type is dropped. An entry without `title` or wi
 
 ## File list
 
-A torrent's file list and size come from its info dictionary. Opening a game's details asks for it in the background, so Download shows the files at once:
+A torrent's file list and size come from its info dictionary. The library asks for the lists of the games on the screen in the background, so Download shows the files at once: first the game whose details are open, then the focused one, then the rest of the page in its order, once the page's covers are here. Each comes:
 
-- from the entry's `info_dict`, when it is the magnet's;
-- else from the card, where every list fetched before is kept (`torrents/state/meta`, the last 256 used, 32 MiB at most);
-- else from the peers the magnet names (its trackers and `x.pe`), one game at a time, up to 1 minute. No DHT, no peer exchange.
+- from the card, where every list fetched before is kept (`torrents/state/meta`, the last 1,024 used, 64 MiB at most; the page on the screen is never trimmed);
+- else from the entry's `info_dict`, when it is the magnet's;
+- else from the peers the magnet names (its trackers, HTTP or UDP, and `x.pe`), one game at a time, up to 20 seconds a game, or 1 minute for the game whose details are open. No DHT, no peer exchange.
 
-Closing the details, a stream or a game stops it, and a download that waits for its own file list goes first. `library.log` says where each list came from and how long the peers took.
+Until a list comes, the details show the catalog's `size`. Another page forgets the games that still wait; the one being asked finishes and is kept. A game that failed is asked again when its page is entered again, or with the whole minute when its details are opened. Leaving the library, a stream or a game stops it, and a download that waits for its own file list goes first. `library.log` says where each list came from and how long the peers took.
 
 ## Sources
 
