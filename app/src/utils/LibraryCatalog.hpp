@@ -135,6 +135,9 @@ struct Sources {
     int leechers = -1;
     int downloads = -1;
     std::time_t at = 0;  // when they were asked; 0: never
+    // Peers a tracker gave in an announce, when it says no counts: at least
+    // that many in the swarm, seeds or not. -1: none known.
+    int peers = -1;
 };
 using SourcesById = std::unordered_map<std::string, Sources>;
 constexpr size_t kMaxSources = 5000;  // kept: the ones asked last

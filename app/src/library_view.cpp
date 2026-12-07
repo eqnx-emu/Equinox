@@ -891,17 +891,26 @@ std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) co
     library::Sources sources = library::SourceFinder::instance().get(entry.id);
     if (entry.seeders >= 0)
         sources = {entry.seeders, entry.leechers, -1, 0};
+    // No counts, only the peers an announce gave: at least that many, seeds or not.
+    // "0 peers" says the torrent looks dead.
+    const std::string peers = sources.seeders >= 0 || sources.peers < 0 ? ""
+                              : sources.peers == 0                     ? "catalog/sources/no_peers"_i18n
+                                                                       : brls::getStr("catalog/sources/peers", sources.peers);
     if (brief) {
         // On a cover and a row: the number when it is known, "…" while the
         // details are fetched, "?" when they were asked and nothing came.
         const library::FetchState state = fetchOf(entry);
         const std::string busy = state == library::FetchState::Busy ? "…" : "";
+        if (!peers.empty())
+            return busy.empty() ? peers : peers + " " + busy;
         if (sources.seeders < 0)
             return state == library::FetchState::Failed ? "?" : busy;
         const std::string count = sources.seeders == 1 ? "catalog/sources/one"_i18n
                                                        : brls::getStr("catalog/sources/many", sources.seeders);
         return busy.empty() ? count : count + " " + busy;
     }
+    if (!peers.empty())
+        return peers;
     if (sources.seeders < 0)
         return library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n : "—";
     return sources.leechers < 0 ? std::to_string(sources.seeders)
@@ -914,7 +923,7 @@ library::FetchState LibraryView::fetchOf(const library::Entry& entry) const {
     if (entry.seeders >= 0)
         return library::FetchState::Ready;
     const library::Sources kept = finder.get(entry.id);
-    if (kept.seeders >= 0)
+    if (kept.seeders >= 0 || kept.peers >= 0)
         return library::FetchState::Ready;
     if (finder.asking(entry.id))
         return library::FetchState::Busy;

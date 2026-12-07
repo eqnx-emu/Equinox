@@ -30,6 +30,10 @@ constexpr std::time_t kSourcesFresh = 30 * 60;  // seconds: not asked again befo
 constexpr int kScrapeTimeoutMs = 5000;           // of one tracker
 // Between two requests to the same tracker, whatever the page.
 constexpr std::chrono::milliseconds kTrackerGap{10000};
+// Its counts were asked of the trackers lately: not asked again. Peers alone
+// (from an announce) do not count: the counts are still asked.
+bool fresh(const Sources& kept, std::time_t now);
+
 // A tracker that did not answer while another one did is not asked again for
 // this long: the next pages are not kept waiting behind it. When none answered
 // (no network), none rests.
@@ -86,10 +90,11 @@ class SourceFinder {
     // links are read there, off the UI thread. The page before is not asked
     // any more. An empty one asks nothing.
     void want(const std::string& file, std::vector<Entry> page);
-    // What another request learned of a game (the torrent's announce, when
-    // its tracker says complete/incomplete): kept as if a scrape had said it,
-    // and saved with the next round. One with no seeders (< 0) is ignored.
-    // Any thread; never throws.
+    // What another request learned of a game (the torrent's announce): its
+    // counts when the tracker says them (complete/incomplete), kept as if a
+    // scrape had said them; else only the peers it gave, which leave counts
+    // already known as they are. Saved with the next round. One with neither
+    // (< 0) is ignored. Any thread; never throws.
     void heard(const std::string& id, const Sources& sources) noexcept;
     // As kept, whatever its age; at == 0 when there is nothing.
     Sources get(const std::string& id) const;

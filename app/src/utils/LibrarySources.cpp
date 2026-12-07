@@ -28,12 +28,16 @@ std::vector<std::string> trackersOf(const std::string& magnet) {
     return out;
 }
 
+bool fresh(const Sources& kept, std::time_t now) {
+    return kept.at > 0 && now - kept.at < kSourcesFresh && (kept.seeders >= 0 || kept.peers < 0);
+}
+
 std::map<std::string, std::vector<std::string>> byTracker(const std::vector<Asked>& page, const SourcesById& kept,
                                                           std::time_t now) {
     std::map<std::string, std::vector<std::string>> out;
     for (const Asked& game : page) {
         const auto found = kept.find(game.id);
-        if (found != kept.end() && found->second.at > 0 && now - found->second.at < kSourcesFresh) continue;
+        if (found != kept.end() && fresh(found->second, now)) continue;
         for (const std::string& tracker : game.trackers) {
             std::vector<std::string>& ids = out[tracker];
             if (std::find(ids.begin(), ids.end(), game.id) == ids.end()) ids.push_back(game.id);
@@ -171,12 +175,20 @@ void SourceFinder::want(const std::string& file, std::vector<Entry> page) {
 }
 
 void SourceFinder::heard(const std::string& id, const Sources& sources) noexcept {
-    if (sources.seeders < 0 || id.size() != 40) return;
+    if ((sources.seeders < 0 && sources.peers < 0) || id.size() != 40) return;
     try {
         std::lock_guard<std::mutex> lock(mutex_);
-        Sources kept = sources;
-        kept.at = std::time(nullptr);
-        kept_[id] = kept;
+        Sources& kept = kept_[id];
+        if (sources.seeders >= 0) {
+            const int peers = sources.peers >= 0 ? sources.peers : kept.peers;
+            kept = sources;
+            kept.peers = peers;
+            kept.at = std::time(nullptr);
+        } else {
+            kept.peers = sources.peers;
+            // Only the peers: when the counts were asked stays as it was.
+            if (kept.at == 0) kept.at = std::time(nullptr);
+        }
     } catch (...) {
         return;
     }
@@ -254,7 +266,7 @@ void SourceFinder::run() {
             // The catalog says them already.
             if (entry.seeders >= 0) continue;
             const auto found = kept.find(entry.id);
-            if (found != kept.end() && found->second.at > 0 && now - found->second.at < kSourcesFresh) continue;
+            if (found != kept.end() && fresh(found->second, now)) continue;
             Details details;
             if (readDetails(file, entry, details)) asked.push_back({entry.id, trackersOf(details.magnet)});
         }
@@ -263,9 +275,16 @@ void SourceFinder::run() {
             note("Sources: " + std::to_string(asked.size()) + " of " + std::to_string(page.size()) +
                  " games to ask, " + std::to_string(requests.size()) + " trackers");
         const auto roundStart = Clock::now();
+        const std::time_t roundAt = std::time(nullptr);
 
         lock.lock();
         SourcesById round;  // the most any tracker said of each game, this time
+        // heard() wrote counts for it during this round: newer than what the round copied.
+        const auto heardMeanwhile = [&](const std::string& id) {
+            const auto found = kept_.find(id);
+            return found != kept_.end() && found->second.seeders >= 0 && found->second.at >= roundAt &&
+                   !round.count(id);
+        };
         std::set<std::string> heard;  // games one of whose trackers answered
         bool whole = true;
         size_t answered = 0, resting = 0;
@@ -328,11 +347,17 @@ void SourceFinder::run() {
                 for (size_t i = 0; i < chunk.size(); i++) {
                     heard.insert(chunk[i]);
                     if (said[i].seeders < 0) continue;
+                    // Counts that came another way meanwhile: the larger stays.
+                    const Sources before = heardMeanwhile(chunk[i]) ? kept_[chunk[i]] : Sources{};
                     Sources& most = round[chunk[i]];
+                    most.seeders = std::max(most.seeders, before.seeders);
+                    most.leechers = std::max(most.leechers, before.leechers);
+                    most.downloads = std::max(most.downloads, before.downloads);
                     most.seeders = std::max(most.seeders, said[i].seeders);
                     most.leechers = std::max(most.leechers, said[i].leechers);
                     most.downloads = std::max(most.downloads, said[i].downloads);
                     most.at = at;
+                    most.peers = kept_[chunk[i]].peers;  // what an announce gave stays
                     kept_[chunk[i]] = most;
                 }
                 version_++;
@@ -343,7 +368,8 @@ void SourceFinder::run() {
         if (whole) {
             const std::time_t at = std::time(nullptr);
             for (const Asked& game : asked)
-                if (heard.count(game.id) && !round.count(game.id)) kept_[game.id] = {-1, -1, -1, at};
+                if (heard.count(game.id) && !round.count(game.id) && !heardMeanwhile(game.id))
+                    kept_[game.id] = {-1, -1, -1, at, kept_[game.id].peers};
         }
         // One answered: the network works, the silent ones are down. None
         // did: no network, and every tracker is asked again on the next page.

@@ -727,18 +727,19 @@ SourcesById Store::sources() const {
     const char* id;
     json_t* value;
     json_object_foreach(root, id, value) {
-        // [seeders, leechers, downloads, asked at]
-        if (!json_is_array(value) || json_array_size(value) != 4 || strlen(id) != 40) continue;
-        long long n[4];
+        // [seeders, leechers, downloads, asked at, peers]; the peers are newer: four is fine.
+        const size_t size = json_is_array(value) ? json_array_size(value) : 0;
+        if ((size != 4 && size != 5) || strlen(id) != 40) continue;
+        long long n[5] = {0, 0, 0, 0, -1};
         bool good = true;
-        for (size_t i = 0; i < 4; i++) {
+        for (size_t i = 0; i < size; i++) {
             const json_t* item = json_array_get(value, i);
             good = good && json_is_integer(item);
             n[i] = good ? json_integer_value(item) : 0;
         }
         if (!good || n[3] <= 0) continue;
         const auto count = [](long long v) { return static_cast<int>(std::clamp<long long>(v, -1, INT32_MAX)); };
-        out[id] = {count(n[0]), count(n[1]), count(n[2]), static_cast<std::time_t>(n[3])};
+        out[id] = {count(n[0]), count(n[1]), count(n[2]), static_cast<std::time_t>(n[3]), count(n[4])};
     }
     json_decref(root);
     return out;
@@ -754,8 +755,8 @@ bool Store::setSources(const SourcesById& all) const {
     json_t* root = json_object();
     for (const auto& [id, one] : kept)
         json_object_set_new(root, id.c_str(),
-                            json_pack("[iiiI]", one.seeders, one.leechers, one.downloads,
-                                      static_cast<json_int_t>(one.at)));
+                            json_pack("[iiiIi]", one.seeders, one.leechers, one.downloads,
+                                      static_cast<json_int_t>(one.at), one.peers));
     char* dumped = json_dumps(root, JSON_COMPACT);
     json_decref(root);
     const bool saved = dumped && writeFile(folder_ + "/cache/sources.json", dumped);
