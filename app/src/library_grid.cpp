@@ -268,6 +268,10 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
                 words.badge = look::elided(vg, shown.badge, 15, look::boldFont(), kCardWidth - 28);
                 words.badgeWidth = look::measure(vg, words.badge, 15, look::boldFont()) + 16;
             }
+            if (!shown.sources.empty()) {
+                words.sources = look::elided(vg, shown.sources, 14, look::textFont(), kCardWidth - 28);
+                words.sourcesWidth = look::measure(vg, words.sources, 14, look::textFont()) + 12;
+            }
         }
         if (on)
             look::rect(vg, cx - 5, cy - 5, kCardWidth + 10, kCoverHeight + 10, a(colors.ink));
@@ -290,6 +294,11 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
         if (!words.badge.empty()) {
             look::rect(vg, cx + 6, cy + 6, words.badgeWidth, 24, a(colors.ink));
             look::text(vg, words.badge, cx + 14, cy + 23, 15, look::boldFont(), a(colors.wall));
+        }
+        if (!words.sources.empty()) {
+            const float sx = cx + kCardWidth - 6 - words.sourcesWidth, sy = cy + kCoverHeight - 26;
+            look::rect(vg, sx, sy, words.sourcesWidth, 20, a(look::fade(colors.wall, 0.85f)));
+            look::text(vg, words.sources, sx + 6, sy + 15, 14, look::textFont(), a(colors.ink));
         }
         look::text(vg, on ? words.titleOn : words.title, cx, cy + kCoverHeight + 22, 16,
                    on ? look::boldFont() : look::textFont(),

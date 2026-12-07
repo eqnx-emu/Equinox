@@ -127,18 +127,43 @@ class Swarm {
         }
     }
 
-    // One announce, answered with the seed as the only peer.
+    // A scrape: every hash asked has the seed, 2 fetching it and 5 downloads.
+    static std::string scrapeBody(const std::string& line) {
+        std::string body = "d5:filesd";
+        for (size_t at = line.find("info_hash="); at != std::string::npos; at = line.find("info_hash=", at)) {
+            at += 10;
+            std::string hash;
+            while (at < line.size() && line[at] != '&' && line[at] != ' ') {
+                if (line[at] == '%' && at + 2 < line.size()) {
+                    hash += static_cast<char>(std::stoi(line.substr(at + 1, 2), nullptr, 16));
+                    at += 3;
+                } else {
+                    hash += line[at++];
+                }
+            }
+            body += "20:" + hash + "d8:completei1e10:downloadedi5e10:incompletei2ee";
+        }
+        return body + "ee";
+    }
+
+    // One announce, answered with the seed as the only peer; or one scrape.
     bool serveTracker(Peer& peer) {
         if (peer.in.find("\r\n\r\n") == std::string::npos) return true;
+        const std::string line = peer.in.substr(0, peer.in.find("\r\n"));
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            announces_.push_back(peer.in.substr(0, peer.in.find("\r\n")));
+            announces_.push_back(line);
         }
-        std::string body = "d8:intervali1800e5:peers6:";
-        body += std::string("\x7f\x00\x00\x01", 4);
-        body += static_cast<char>(seedPort_ >> 8);
-        body += static_cast<char>(seedPort_ & 0xFF);
-        body += "e";
+        std::string body;
+        if (line.find("/scrape?") != std::string::npos) {
+            body = scrapeBody(line);
+        } else {
+            body = "d8:intervali1800e5:peers6:";
+            body += std::string("\x7f\x00\x00\x01", 4);
+            body += static_cast<char>(seedPort_ >> 8);
+            body += static_cast<char>(seedPort_ & 0xFF);
+            body += "e";
+        }
         const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: " +
                                   std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
                                   body;

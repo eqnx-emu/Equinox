@@ -457,6 +457,11 @@
         "title": "Libreria",
         "loading": "Lettura della libreria…",
         "covers_loading": "Caricamento copertine {} di {}",
+        "sources": {
+            "one": "1 fonte",
+            "many": "{} fonti",
+            "leechers": "{} in download"
+        },
         "shots": {
             "see": "Vedi immagini",
             "loading": "Caricamento immagine…",
@@ -554,7 +559,8 @@
             "size": "Dimensione",
             "interface": "Interfaccia",
             "voice": "Voci",
-            "performance": "Prestazioni"
+            "performance": "Prestazioni",
+            "sources": "Fonti"
         },
         "size_unknown": "sconosciuta",
         "queued": "{} è in coda. Seguilo in Download.",
@@ -568,7 +574,8 @@
             "size_small": "Prima i più piccoli",
             "installed_last": "Installati per ultimi",
             "installed_first": "Prima gli installati",
-            "fits_first": "Prima quelli che ci stanno"
+            "fits_first": "Prima quelli che ci stanno",
+            "sources_most": "Più fonti"
         }
     }
 }

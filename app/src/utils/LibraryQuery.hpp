@@ -121,6 +121,7 @@ bool placeFor(const Disks& disks, Where wanted, Where& place);
 struct Mark {
     bool installed = false;
     Fit fit = Fit::Unknown;
+    int seeders = -1;  // as kept, whatever its age: -1 without
 };
 
 struct Query {

@@ -135,6 +135,12 @@ Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Q
                      : mark.installed || mark.fit == Fit::NotNeeded ? 4 : 3;
         }
         break;
+    case Sort::SourcesMost:
+        for (size_t i : out.order) {
+            const int seeders = markOf(i).seeders;
+            key[i] = seeders < 0 ? last : last - 1 - static_cast<uint64_t>(seeders);
+        }
+        break;
     }
     std::stable_sort(out.order.begin(), out.order.end(), [&](size_t a, size_t b) { return key[a] < key[b]; });
     return out;

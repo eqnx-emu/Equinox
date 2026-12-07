@@ -14,6 +14,7 @@
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryQuery.hpp"
+#include "LibrarySources.hpp"
 #include "library_grid.hpp"
 #include "library_shots.hpp"
 #include "room_menu.hpp"
@@ -139,6 +140,8 @@ class LibraryView : public brls::Box {
     bool waiting = false;
     Clock::time_point waitSince{};
     brls::ThreadPool fetcher{4};  // pictures downloaded at once
+    std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
+    unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(bool refresh);
@@ -189,6 +192,9 @@ class LibraryView : public brls::Box {
     Covers coversProgress() const;
     void waitForCovers();
     void drawCoversNote(NVGcontext* vg, float x, float y);
+    // The trackers of the page shown, when it is another page.
+    void wantSources();
+    std::string sourcesText(const library::Entry& entry, bool brief) const;
 
     void act(size_t index);
     library::Act actAt(size_t index) const;

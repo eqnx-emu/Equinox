@@ -135,6 +135,8 @@ const char* sortKey(library::Sort sort) {
         return "catalog/sort/installed_first";
     case library::Sort::FitsFirst:
         return "catalog/sort/fits_first";
+    case library::Sort::SourcesMost:
+        return "catalog/sort/sources_most";
     }
     return "catalog/sort/title_az";
 }
@@ -403,6 +405,7 @@ LibraryView::LibraryView() {
 
 LibraryView::~LibraryView() {
     *alive = false;
+    library::SourceFinder::instance().want("", {});
     if (stopLoad)
         stopLoad->store(true);
     for (auto& [url, image] : images)
@@ -570,8 +573,15 @@ void LibraryView::remark(bool force) {
 void LibraryView::arrange() {
     const perflog::Scope timed(PERF_LIBRARY_ARRANGE);
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
-    for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++)
+    // Only what is kept: the order does not wait for any tracker, nor move when one answers.
+    const library::SourcesById sources = prefs.sort == library::Sort::SourcesMost
+                                              ? library::SourceFinder::instance().all()
+                                              : library::SourcesById{};
+    for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++) {
         marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
+        if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end())
+            marks[i].seeders = found->second.seeders;
+    }
     arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly});
 }
 
@@ -781,6 +791,7 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
         line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
         line("catalog/about/performance"_i18n, more.performance);
+        line("catalog/about/sources"_i18n, sourcesText(*entry, false));
     };
     info.text = fitText(index);
     // In the sheet the facts come first; in the list, the description.
@@ -804,6 +815,7 @@ GridCard LibraryView::cardOf(size_t index) const {
     card.title = entry->title;
     card.cover = imageFile(entry->cover);
     card.badge = badgeText(index, true);
+    card.sources = sourcesText(*entry, true);
     // Only what does not fit is marked: the ones that do stay clean.
     const library::Fit fit = marker.marked().fits[index].fit;
     const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
@@ -830,6 +842,32 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     content.action = actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
     return content;
+}
+
+// "3 sources" on a card, nothing there without a value; "Sources: 3 · 5
+// downloading" in the details, "—" without.
+std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
+    const library::Sources sources = library::SourceFinder::instance().get(entry.id);
+    if (sources.seeders < 0)
+        return brief ? "" : "—";
+    if (!brief)
+        return std::to_string(sources.seeders) + kBetween +
+               brls::getStr("catalog/sources/leechers", std::max(0, sources.leechers));
+    return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
+}
+
+void LibraryView::wantSources() {
+    std::vector<std::string> ids;
+    std::vector<library::Entry> page;
+    for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
+        if (const library::Entry* entry = entryAt(onPage(i))) {
+            ids.push_back(entry->id);
+            page.push_back(*entry);
+        }
+    if (ids == sourcesOf)
+        return;
+    sourcesOf = std::move(ids);
+    library::SourceFinder::instance().want(loaded.file, std::move(page));
 }
 
 // MARK: Pictures
@@ -1039,6 +1077,7 @@ void LibraryView::fill(bool reset) {
     grid->refresh();
     if (any)
         selectedId = entries[arranged.order[place.position]].id;
+    wantSources();
 
     if (any && prefs.grid) {
         showGrid(true);
@@ -1315,7 +1354,7 @@ void LibraryView::openOptions() {
 
 void LibraryView::openSort() {
     std::vector<OptionsSheet::Item> items;
-    for (int i = 0; i <= static_cast<int>(library::Sort::FitsFirst); i++) {
+    for (int i = 0; i <= static_cast<int>(library::Sort::SourcesMost); i++) {
         const library::Sort sort = static_cast<library::Sort>(i);
         items.push_back({brls::getStr(sortKey(sort)), [this, sort] {
                              prefs.sort = sort;
@@ -1393,6 +1432,11 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         remark(false);
     if (waiting)
         waitForCovers();
+    // A tracker answered: the cards and the details say it.
+    if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
+        sourcesSeen = version;
+        gridShown ? grid->refresh() : menu->refresh();
+    }
     Box::draw(vg, x, y, width, height, style, ctx);
 
     if (linesStale || now - linesAt >= std::chrono::seconds(1)) {

@@ -886,6 +886,11 @@
         "title": "Library",
         "loading": "Reading the library…",
         "covers_loading": "Loading covers {} of {}",
+        "sources": {
+            "one": "1 source",
+            "many": "{} sources",
+            "leechers": "{} downloading"
+        },
         "shots": {
             "see": "See pictures",
             "loading": "Loading picture…",
@@ -983,7 +988,8 @@
             "size": "Size",
             "interface": "Interface",
             "voice": "Voices",
-            "performance": "Performance"
+            "performance": "Performance",
+            "sources": "Sources"
         },
         "size_unknown": "unknown",
         "queued": "{} is in the queue. Follow it in Downloads.",
@@ -997,7 +1003,8 @@
             "size_small": "Smallest first",
             "installed_last": "Installed last",
             "installed_first": "Installed first",
-            "fits_first": "What fits first"
+            "fits_first": "What fits first",
+            "sources_most": "Most sources"
         }
     }
 }
