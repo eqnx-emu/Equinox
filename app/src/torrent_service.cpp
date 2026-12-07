@@ -1192,8 +1192,8 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
     }
     if (made) {
         for (const std::shared_ptr<Task>& other : tasks_)
-            if (other != old && !other->finalPath.empty() && other->finalPath == made->finalPath &&
-                other->status.state != TorrentState::Done)
+            if (other != old && !other->cancelled && !other->finalPath.empty() &&
+                other->finalPath == made->finalPath && other->status.state != TorrentState::Done)
                 why = TorrentRefusal::NameTaken;
         const std::string copy = stateDir_ + "/" + job.id + ".torrent", stateDir = stateDir_;
         lock.unlock();
@@ -1364,6 +1364,11 @@ void TorrentService::worker() {
                 tasks_.erase(gone);
                 dirty_ = true;
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
+                // Added again before it went (the sheet opened again from the kept
+                // torrent): its files are the new one's now.
+                const bool again = std::any_of(tasks_.begin(), tasks_.end(), [&cancelled](const auto& other) {
+                    return other->status.id == cancelled->status.id;
+                });
                 lock.unlock();
                 // What it installed of the package it was in is undone too; a
                 // Done one only leaves the list.
@@ -1373,8 +1378,8 @@ void TorrentService::worker() {
                     InstallService::instance().remove(cancelled->status.id);
                 std::error_code ec;
                 // A magnet link without its file list has downloaded nothing.
-                if (!cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
-                fs::remove(emu::fromUtf8(copy), ec);
+                if (!again && !cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
+                if (!again) fs::remove(emu::fromUtf8(copy), ec);
                 lock.lock();
                 post(TorrentEvent{cancelled->status, true});
                 continue;
