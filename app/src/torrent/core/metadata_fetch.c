@@ -13,13 +13,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define IO_TIMEOUT_MS      5000
+/* A peer gets CONNECT_MS to connect, then HELLO_MS for the BitTorrent and
+   extension handshakes, then BLOCK_MS for each block of the dictionary; all
+   of it within PEER_BUDGET_MS. Up to `slots` peers at once (MAX_SLOTS), and
+   at most MAX_FETCHING of them download the dictionary: the others wait their
+   turn with their handshake done. */
+#define CONNECT_MS         3000
+#define HELLO_MS           3000
+#define BLOCK_MS           5000
 #define PEER_BUDGET_MS     20000
 #define ROUND_PAUSE_MS     3000
 #define MAX_KNOWN_PEERS    64
+#define MAX_SLOTS          METADATA_MAX_SLOTS
+#define MAX_FETCHING       2
+#define BLOCKS_IN_FLIGHT   4
 #define METADATA_BLOCK     (16 * 1024)
 #define MAX_FRAME          (METADATA_BLOCK + 1024)
-#define FRAMES_PER_ANSWER  64
+#define MAX_SKIPPED        (4 * 1024 * 1024)
+#define IN_MAX             (4 + 2 + MAX_FRAME) /* length, type, extension id, payload */
+#define OUT_MAX            512
 #define MSG_EXTENDED       20
 /* The id peers address our ut_metadata messages with. */
 #define LOCAL_UT_METADATA  1
@@ -27,8 +39,7 @@
 typedef struct {
     metadata_cancel_cb cancel;
     void *cancel_user;
-    uint64_t deadline;      /* of the whole fetch */
-    uint64_t peer_deadline; /* of the peer in hand */
+    uint64_t deadline; /* of the whole fetch */
     int cancelled;
 } fetch_t;
 
@@ -39,91 +50,91 @@ static int stopped(fetch_t *f) {
 
 static int tracker_stop(void *user) { return stopped((fetch_t *)user); }
 
-/* 1 when fd is ready for events before timeout_ms, the peer's budget or a stop. */
-static int wait_fd(fetch_t *f, socket_t fd, short events, int timeout_ms) {
-    const uint64_t until = now_ms() + (uint64_t)timeout_ms;
-    for (;;) {
-        const uint64_t now = now_ms();
-        if (stopped(f) || now >= until || now >= f->peer_deadline) return 0;
-        struct pollfd pfd;
-        memset(&pfd, 0, sizeof(pfd));
-        pfd.fd = fd;
-        pfd.events = events;
-        const int rc = poll(&pfd, 1, 100);
-        if (rc < 0) return 0;
-        if (rc > 0) return (pfd.revents & (events | POLLERR | POLLHUP)) != 0;
-    }
+typedef enum { SLOT_FREE, SLOT_CONNECT, SLOT_HELLO, SLOT_EXT, SLOT_PIECES } slot_state_t;
+
+typedef enum {
+    PEER_GOING,
+    PEER_GOT_IT,
+    PEER_UNREACHABLE,
+    PEER_NO_METADATA,
+    PEER_WRONG_HASH,
+    PEER_FAILED,
+} peer_result_t;
+
+typedef struct {
+    slot_state_t state;
+    socket_t fd;
+    uint32_t peer;   /* in the known list */
+    uint64_t budget; /* the end of its PEER_BUDGET_MS */
+    uint64_t until;  /* the end of the step it is in */
+    int shaken;      /* its BitTorrent handshake came */
+    uint8_t in[IN_MAX];
+    size_t in_len;
+    uint32_t skip; /* bytes of a message not for us still to drop */
+    uint8_t out[OUT_MAX];
+    size_t out_len;
+    int64_t ext, size; /* its ut_metadata id; metadata_size */
+    uint8_t *data, *have;
+    uint32_t blocks, next, in_flight, got;
+} slot_t;
+
+typedef struct {
+    fetch_t f;
+    const magnet_t *magnet;
+    const uint8_t *peer_id;
+    metadata_stats_t *stats;
+    const uint8_t *tried; /* attempts per known peer: 1 is the first */
+    uint64_t began;
+    uint32_t fetching; /* slots in SLOT_PIECES */
+    uint8_t *info;     /* the dictionary that came */
+    size_t info_len;
+} run_t;
+
+static uint32_t be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static int send_all(fetch_t *f, socket_t fd, const uint8_t *data, size_t len) {
-    size_t sent = 0;
-    while (sent < len) {
-        const ssize_t n = net_send(fd, data + sent, len - sent);
-        if (n < 0) return 0;
-        sent += (size_t)n;
-        if (sent < len && !wait_fd(f, fd, POLLOUT, IO_TIMEOUT_MS)) return 0;
-    }
+static uint64_t sooner(uint64_t a, uint64_t b) { return a < b ? a : b; }
+
+static int queue_out(slot_t *s, const void *data, size_t len) {
+    if (s->out_len + len > OUT_MAX) return 0;
+    memcpy(s->out + s->out_len, data, len);
+    s->out_len += len;
     return 1;
 }
 
-static int recv_all(fetch_t *f, socket_t fd, uint8_t *data, size_t len) {
-    size_t got = 0;
-    while (got < len) {
-        const int n = net_recv(fd, data + got, len - got);
-        if (n > 0) {
-            got += (size_t)n;
-            continue;
-        }
-        if (n == 0 || !net_would_block()) return 0;
-        if (!wait_fd(f, fd, POLLIN, IO_TIMEOUT_MS)) return 0;
-    }
-    return 1;
-}
-
-static int send_extended(fetch_t *f, socket_t fd, uint8_t id, const char *body) {
-    uint8_t frame[256];
+static int queue_extended(slot_t *s, uint8_t id, const char *body) {
     const size_t body_len = strlen(body);
-    if (body_len + 6 > sizeof(frame)) return 0;
     const uint32_t len = (uint32_t)body_len + 2;
-    frame[0] = (uint8_t)(len >> 24);
-    frame[1] = (uint8_t)(len >> 16);
-    frame[2] = (uint8_t)(len >> 8);
-    frame[3] = (uint8_t)len;
-    frame[4] = MSG_EXTENDED;
-    frame[5] = id;
-    memcpy(frame + 6, body, body_len);
-    return send_all(f, fd, frame, body_len + 6);
+    const uint8_t head[6] = {(uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8),
+                             (uint8_t)len, MSG_EXTENDED, id};
+    if (s->out_len + sizeof(head) + body_len > OUT_MAX) return 0;
+    return queue_out(s, head, sizeof(head)) && queue_out(s, body, body_len);
 }
 
-/* The next extended message: its extension id in *id, its payload in frame.
-   Other messages (bitfield, have, unchoke...) are read and dropped. */
-static int recv_extended(fetch_t *f, socket_t fd, uint8_t *frame, uint8_t *id, size_t *len) {
-    for (int i = 0; i < FRAMES_PER_ANSWER; i++) {
-        uint8_t head[4];
-        if (!recv_all(f, fd, head, 4)) return 0;
-        uint32_t size = (uint32_t)head[0] << 24 | (uint32_t)head[1] << 16 |
-                        (uint32_t)head[2] << 8 | head[3];
-        if (size == 0) continue; /* keep-alive */
-        uint8_t type;
-        if (!recv_all(f, fd, &type, 1)) return 0;
-        size--;
-        if (type != MSG_EXTENDED || size < 1 || size > MAX_FRAME) {
-            /* Not for us: skip it, however long (a bitfield may be large). */
-            if (size > 4 * 1024 * 1024) return 0;
-            while (size > 0) {
-                const size_t part = size < MAX_FRAME ? size : MAX_FRAME;
-                if (!recv_all(f, fd, frame, part)) return 0;
-                size -= (uint32_t)part;
-            }
-            continue;
-        }
-        if (!recv_all(f, fd, id, 1)) return 0;
-        size--;
-        if (size && !recv_all(f, fd, frame, size)) return 0;
-        *len = size;
-        return 1;
-    }
-    return 0;
+/* As much as the socket takes now. */
+static int flush_out(slot_t *s) {
+    if (!s->out_len) return 1;
+    const ssize_t n = net_send(s->fd, s->out, s->out_len);
+    if (n < 0) return 0;
+    memmove(s->out, s->out + n, s->out_len - (size_t)n);
+    s->out_len -= (size_t)n;
+    return 1;
+}
+
+static void slot_close(run_t *r, slot_t *s) {
+    if (s->fd != INVALID_SOCK) net_close(s->fd);
+    if (s->state == SLOT_PIECES) r->fetching--;
+    free(s->data);
+    free(s->have);
+    memset(s, 0, sizeof(*s));
+    s->fd = INVALID_SOCK;
+}
+
+/* What its failure was, from how far it got. */
+static peer_result_t failure_of(const slot_t *s) {
+    if (!s->shaken) return PEER_UNREACHABLE;
+    return s->state == SLOT_HELLO ? PEER_NO_METADATA : PEER_FAILED;
 }
 
 static int dict_int(const be_node_t *dict, const char *key, int64_t *value) {
@@ -135,120 +146,195 @@ static int dict_int(const be_node_t *dict, const char *key, int64_t *value) {
     return 1;
 }
 
-typedef enum { PEER_GOT_IT, PEER_UNREACHABLE, PEER_NO_METADATA, PEER_WRONG_HASH, PEER_FAILED } peer_result_t;
+static int request_blocks(slot_t *s) {
+    char body[64];
+    while (s->in_flight < BLOCKS_IN_FLIGHT && s->next < s->blocks) {
+        snprintf(body, sizeof(body), "d8:msg_typei0e5:piecei%ue", s->next);
+        if (!queue_extended(s, (uint8_t)s->ext, body)) return 0;
+        s->next++;
+        s->in_flight++;
+    }
+    return 1;
+}
 
-static peer_result_t fetch_from_peer(fetch_t *f, const magnet_t *magnet,
-                                     const uint8_t peer_id[20], const uint8_t compact[6],
-                                     uint8_t **info, size_t *info_len, int *connected) {
+/* Its turn to download the dictionary, when one of the MAX_FETCHING is free. */
+static int start_pieces(run_t *r, slot_t *s) {
+    if (s->state != SLOT_EXT || r->fetching >= MAX_FETCHING) return 1;
+    s->blocks = (uint32_t)((s->size + METADATA_BLOCK - 1) / METADATA_BLOCK);
+    s->data = malloc((size_t)s->size);
+    s->have = calloc(s->blocks, 1);
+    if (!s->data || !s->have) return 0;
+    s->state = SLOT_PIECES;
+    r->fetching++;
+    s->until = sooner(now_ms() + BLOCK_MS, s->budget);
+    return request_blocks(s);
+}
+
+static peer_result_t on_extended(run_t *r, slot_t *s, uint8_t id, const uint8_t *payload, size_t len) {
+    const char *cursor = (const char *)payload;
+    const char *end = (const char *)payload + len;
+    if (id == 0) {
+        /* Its extension handshake: its id for ut_metadata and the size. */
+        if (s->state != SLOT_HELLO) return PEER_GOING;
+        be_node_t root, map;
+        int64_t ext = 0, size = 0;
+        if (!be_decode(&cursor, end, &root) || root.type != BE_DICT ||
+            !be_dict_get(root.buf, root.buf + root.raw_len, "m", 1, &map) || map.type != BE_DICT ||
+            !dict_int(&map, "ut_metadata", &ext) || ext <= 0 || ext > 255 ||
+            !dict_int(&root, "metadata_size", &size) || size <= 0 || size > METADATA_MAX_SIZE)
+            return PEER_NO_METADATA;
+        s->ext = ext;
+        s->size = size;
+        s->state = SLOT_EXT;
+        s->until = s->budget; /* its turn may take a while */
+        if (r->tried[s->peer] == 1) r->stats->peers_ut_metadata++;
+        return start_pieces(r, s) ? PEER_GOING : PEER_FAILED;
+    }
+    if (id != LOCAL_UT_METADATA || s->state != SLOT_PIECES) return PEER_GOING;
+    be_node_t header;
+    int64_t type = -1, piece = -1;
+    if (!be_decode(&cursor, end, &header) || header.type != BE_DICT || !dict_int(&header, "msg_type", &type) ||
+        !dict_int(&header, "piece", &piece))
+        return PEER_FAILED;
+    if (type == 2) return PEER_FAILED; /* rejected */
+    if (type != 1 || piece < 0 || piece >= (int64_t)s->next || s->have[piece]) return PEER_GOING;
+    const size_t offset = (size_t)piece * METADATA_BLOCK;
+    const size_t expected = (size_t)s->size - offset < METADATA_BLOCK ? (size_t)s->size - offset : METADATA_BLOCK;
+    if ((size_t)(end - cursor) != expected) return PEER_FAILED;
+    memcpy(s->data + offset, cursor, expected);
+    s->have[piece] = 1;
+    s->got++;
+    s->in_flight--;
+    const uint64_t now = now_ms();
+    if (!r->stats->first_block_ms) r->stats->first_block_ms = now > r->began ? (uint32_t)(now - r->began) : 1;
+    s->until = sooner(now + BLOCK_MS, s->budget);
+    if (s->got < s->blocks) return request_blocks(s) ? PEER_GOING : PEER_FAILED;
+
+    uint8_t digest[20];
+    sha1(s->data, (size_t)s->size, digest);
+    const char *dict_at = (const char *)s->data;
+    be_node_t dict;
+    if (memcmp(digest, r->magnet->info_hash, 20) != 0 ||
+        !be_decode(&dict_at, (const char *)s->data + s->size, &dict) || dict.type != BE_DICT ||
+        dict.raw_len != (size_t)s->size)
+        return PEER_WRONG_HASH;
+    r->info = s->data;
+    r->info_len = (size_t)s->size;
+    s->data = NULL;
+    return PEER_GOT_IT;
+}
+
+/* The messages in its buffer, whole ones only; the rest waits for more. */
+static peer_result_t parse_in(run_t *r, slot_t *s) {
+    size_t at = 0;
+    peer_result_t result = PEER_GOING;
+    while (result == PEER_GOING) {
+        const size_t left = s->in_len - at;
+        const uint8_t *p = s->in + at;
+        if (!s->shaken) {
+            if (left < 68) break;
+            if (p[0] != 19 || memcmp(p + 1, "BitTorrent protocol", 19) != 0 ||
+                memcmp(p + 28, r->magnet->info_hash, 20) != 0) {
+                result = PEER_UNREACHABLE;
+                break;
+            }
+            s->shaken = 1;
+            at += 68;
+            if (r->tried[s->peer] == 1) r->stats->peers_connected++;
+            if (!(p[25] & 0x10)) {
+                result = PEER_NO_METADATA;
+                break;
+            }
+            char body[160];
+            snprintf(body, sizeof(body), "d1:md11:ut_metadatai%dee1:v%d:%se", LOCAL_UT_METADATA,
+                     (int)strlen(TORRENT_USER_AGENT), TORRENT_USER_AGENT);
+            if (!queue_extended(s, 0, body)) result = PEER_FAILED;
+            continue;
+        }
+        if (s->skip) {
+            const size_t drop = left < s->skip ? left : s->skip;
+            s->skip -= (uint32_t)drop;
+            at += drop;
+            if (s->skip) break;
+            continue;
+        }
+        if (left < 4) break;
+        const uint32_t size = be32(p);
+        if (size == 0) { /* keep-alive */
+            at += 4;
+            continue;
+        }
+        if (left < 5) break;
+        if (p[4] != MSG_EXTENDED || size < 2 || size - 2 > MAX_FRAME) {
+            /* Not for us (a bitfield may be large): dropped as it comes. */
+            if (size > MAX_SKIPPED) {
+                result = PEER_FAILED;
+                break;
+            }
+            s->skip = size;
+            at += 4;
+            continue;
+        }
+        if (left < 4 + (size_t)size) break;
+        result = on_extended(r, s, p[5], p + 6, size - 2);
+        at += 4 + (size_t)size;
+    }
+    memmove(s->in, s->in + at, s->in_len - at);
+    s->in_len -= at;
+    return result;
+}
+
+static peer_result_t read_slot(run_t *r, slot_t *s) {
+    for (;;) {
+        const int n = net_recv(s->fd, s->in + s->in_len, IN_MAX - s->in_len);
+        if (n == 0) return failure_of(s);
+        if (n < 0) return net_would_block() ? PEER_GOING : failure_of(s);
+        s->in_len += (size_t)n;
+        const peer_result_t result = parse_in(r, s);
+        if (result != PEER_GOING) return result;
+    }
+}
+
+static void slot_open(slot_t *s, const uint8_t compact[6], uint32_t peer) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     memcpy(&addr.sin_addr.s_addr, compact, 4);
     memcpy(&addr.sin_port, compact + 4, 2);
+    const socket_t fd = net_tcp_connect(&addr);
+    if (fd == INVALID_SOCK) return;
+    const uint64_t now = now_ms();
+    s->fd = fd;
+    s->peer = peer;
+    s->state = SLOT_CONNECT;
+    s->budget = now + PEER_BUDGET_MS;
+    s->until = sooner(now + CONNECT_MS, s->budget);
+}
 
-    f->peer_deadline = now_ms() + PEER_BUDGET_MS;
-    socket_t fd = net_tcp_connect(&addr);
-    if (fd == INVALID_SOCK) return PEER_UNREACHABLE;
-
-    peer_result_t result = PEER_UNREACHABLE;
-    uint8_t *frame = NULL, *data = NULL, *have = NULL;
-
+/* Connected: our handshake goes. */
+static peer_result_t on_connected(run_t *r, slot_t *s) {
+    if (net_socket_error(s->fd) != 0) return PEER_UNREACHABLE;
     uint8_t hs[68];
-    if (!wait_fd(f, fd, POLLOUT, IO_TIMEOUT_MS) || net_socket_error(fd) != 0) goto out;
     memset(hs, 0, sizeof(hs));
     hs[0] = 19;
     memcpy(hs + 1, "BitTorrent protocol", 19);
     hs[25] = 0x10; /* the extension protocol */
-    memcpy(hs + 28, magnet->info_hash, 20);
-    memcpy(hs + 48, peer_id, 20);
-    if (!send_all(f, fd, hs, sizeof(hs)) || !recv_all(f, fd, hs, sizeof(hs)) || hs[0] != 19 ||
-        memcmp(hs + 1, "BitTorrent protocol", 19) != 0 ||
-        memcmp(hs + 28, magnet->info_hash, 20) != 0)
-        goto out;
-    *connected = 1;
-    result = PEER_NO_METADATA;
-    if (!(hs[25] & 0x10)) goto out;
+    memcpy(hs + 28, r->magnet->info_hash, 20);
+    memcpy(hs + 48, r->peer_id, 20);
+    if (!queue_out(s, hs, sizeof(hs))) return PEER_FAILED;
+    s->state = SLOT_HELLO;
+    s->until = sooner(now_ms() + HELLO_MS, s->budget);
+    return PEER_GOING;
+}
 
-    frame = malloc(MAX_FRAME);
-    if (!frame) {
-        result = PEER_FAILED;
-        goto out;
+/* Counts it and lets the slot go. */
+static void slot_done(run_t *r, slot_t *s, peer_result_t result, uint8_t *tried) {
+    if (result == PEER_NO_METADATA && tried[s->peer] == 1) r->stats->peers_no_metadata++;
+    if (result == PEER_WRONG_HASH) {
+        r->stats->hash_mismatches++;
+        tried[s->peer] = 2; /* not asked again */
     }
-    char body[160];
-    snprintf(body, sizeof(body), "d1:md11:ut_metadatai%dee1:v%d:%se", LOCAL_UT_METADATA,
-             (int)strlen(TORRENT_USER_AGENT), TORRENT_USER_AGENT);
-    if (!send_extended(f, fd, 0, body)) goto out;
-
-    /* The peer's handshake: its id for ut_metadata and the size of the dictionary. */
-    int64_t peer_ext = 0, size = 0;
-    for (;;) {
-        uint8_t id;
-        size_t len;
-        if (!recv_extended(f, fd, frame, &id, &len)) goto out;
-        if (id != 0) continue;
-        const char *cursor = (const char *)frame;
-        be_node_t root, map;
-        if (!be_decode(&cursor, (const char *)frame + len, &root) || root.type != BE_DICT ||
-            !be_dict_get(root.buf, root.buf + root.raw_len, "m", 1, &map) || map.type != BE_DICT ||
-            !dict_int(&map, "ut_metadata", &peer_ext) || peer_ext <= 0 || peer_ext > 255 ||
-            !dict_int(&root, "metadata_size", &size) || size <= 0 || size > METADATA_MAX_SIZE)
-            goto out;
-        break;
-    }
-
-    result = PEER_FAILED;
-    const uint32_t blocks = (uint32_t)((size + METADATA_BLOCK - 1) / METADATA_BLOCK);
-    data = malloc((size_t)size);
-    have = calloc(blocks, 1);
-    if (!data || !have) goto out;
-    /* One block at a time: the dictionary is small and the peer may be slow. */
-    for (uint32_t block = 0; block < blocks; block++) {
-        snprintf(body, sizeof(body), "d8:msg_typei0e5:piecei%ue", block);
-        if (!send_extended(f, fd, (uint8_t)peer_ext, body)) goto out;
-        while (!have[block]) {
-            uint8_t id;
-            size_t len;
-            if (!recv_extended(f, fd, frame, &id, &len)) goto out;
-            if (id != LOCAL_UT_METADATA) continue;
-            const char *cursor = (const char *)frame;
-            const char *end = (const char *)frame + len;
-            be_node_t header;
-            int64_t type = -1, piece = -1;
-            if (!be_decode(&cursor, end, &header) || header.type != BE_DICT ||
-                !dict_int(&header, "msg_type", &type) || !dict_int(&header, "piece", &piece))
-                goto out;
-            if (type == 2) goto out; /* rejected */
-            if (type != 1 || piece != (int64_t)block) continue;
-            const size_t offset = (size_t)block * METADATA_BLOCK;
-            const size_t expected =
-                (size_t)size - offset < METADATA_BLOCK ? (size_t)size - offset : METADATA_BLOCK;
-            if ((size_t)(end - cursor) != expected) goto out;
-            memcpy(data + offset, cursor, expected);
-            have[block] = 1;
-        }
-    }
-
-    uint8_t digest[20];
-    sha1(data, (size_t)size, digest);
-    const char *cursor = (const char *)data;
-    be_node_t dict;
-    if (memcmp(digest, magnet->info_hash, 20) != 0 ||
-        !be_decode(&cursor, (const char *)data + size, &dict) || dict.type != BE_DICT ||
-        dict.raw_len != (size_t)size) {
-        result = PEER_WRONG_HASH;
-        goto out;
-    }
-    *info = data;
-    *info_len = (size_t)size;
-    data = NULL;
-    result = PEER_GOT_IT;
-
-out:
-    net_close(fd);
-    free(frame);
-    free(data);
-    free(have);
-    return result;
+    slot_close(r, s);
 }
 
 uint8_t *metadata_build_torrent(const magnet_t *magnet, const uint8_t *info, size_t info_len,
@@ -292,7 +378,7 @@ static uint32_t add_peers(uint8_t *known, uint32_t count, const uint8_t *compact
 }
 
 metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[20],
-                                 uint32_t timeout_ms, metadata_cancel_cb cancel,
+                                 uint32_t timeout_ms, uint32_t slots, metadata_cancel_cb cancel,
                                  void *cancel_user, uint8_t **torrent, size_t *torrent_len,
                                  metadata_stats_t *stats) {
     metadata_stats_t local;
@@ -300,80 +386,128 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
     memset(stats, 0, sizeof(*stats));
     *torrent = NULL;
     *torrent_len = 0;
+    if (slots == 0 || slots > MAX_SLOTS) slots = MAX_SLOTS;
 
-    fetch_t f;
-    memset(&f, 0, sizeof(f));
-    f.cancel = cancel;
-    f.cancel_user = cancel_user;
-    f.deadline = now_ms() + timeout_ms;
+    run_t r;
+    memset(&r, 0, sizeof(r));
+    r.f.cancel = cancel;
+    r.f.cancel_user = cancel_user;
+    r.began = now_ms();
+    r.f.deadline = r.began + timeout_ms;
+    r.magnet = magnet;
+    r.peer_id = peer_id;
+    r.stats = stats;
 
     net_init();
     metainfo_t *mi = calloc(1, sizeof(*mi)); /* for the announce: hash and trackers */
     uint8_t *known = malloc(MAX_KNOWN_PEERS * 6);
     uint8_t *tried = calloc(MAX_KNOWN_PEERS, 1);
     uint8_t *found = malloc(MAX_KNOWN_PEERS * 6);
+    slot_t *slot = calloc(slots, sizeof(*slot));
+    struct pollfd *pfds = calloc(slots, sizeof(*pfds));
+    uint32_t *pfd_slot = calloc(slots, sizeof(*pfd_slot));
     metadata_result_t result = METADATA_NO_MEMORY;
-    if (!mi || !known || !tried || !found) goto out;
+    if (!mi || !known || !tried || !found || !slot || !pfds || !pfd_slot) goto out;
+    for (uint32_t k = 0; k < slots; k++) slot[k].fd = INVALID_SOCK;
+    r.tried = tried;
     memcpy(mi->info_hash, magnet->info_hash, 20);
     mi->num_trackers = magnet->num_trackers;
     memcpy(mi->trackers, magnet->trackers, sizeof(mi->trackers));
 
     uint32_t count = 0;
-    for (;;) {
+    for (uint8_t round = 1;; round++) {
         count = add_peers(known, count, magnet->peers, magnet->num_peers);
-        if (mi->num_trackers > 0 && !stopped(&f)) {
+        if (mi->num_trackers > 0 && !stopped(&r.f)) {
             /* left is unknown before the metadata: any non-zero value. */
             const uint32_t n = tracker_announce_stats(mi, peer_id, 6881, 0, 1, 0, found,
                                                       MAX_KNOWN_PEERS, TRACKER_EVENT_NONE,
-                                                      tracker_stop, &f, &stats->swarm);
+                                                      tracker_stop, &r.f, &stats->swarm);
             const uint32_t before = count;
             count = add_peers(known, count, found, n);
             stats->tracker_peers += count - before; /* new ones, each once */
         }
         stats->peers_found = count;
 
-        for (uint32_t i = 0; i < count && !stopped(&f); i++) {
-            if (tried[i] >= 2) continue; /* twice is enough for one peer */
-            tried[i]++;
-            uint8_t *info = NULL;
-            size_t info_len = 0;
-            int connected = 0;
-            const peer_result_t peer =
-                fetch_from_peer(&f, magnet, peer_id, known + i * 6, &info, &info_len, &connected);
-            if (connected && tried[i] == 1) stats->peers_connected++;
-            if (peer == PEER_NO_METADATA && tried[i] == 1) stats->peers_no_metadata++;
-            if (peer == PEER_WRONG_HASH) {
-                stats->hash_mismatches++;
-                tried[i] = 2;
+        /* Each peer once a round, twice at most; up to `slots` at once. */
+        uint32_t next = 0;
+        while (!stopped(&r.f)) {
+            for (uint32_t k = 0; k < slots; k++) {
+                while (slot[k].state == SLOT_FREE && next < count) {
+                    const uint32_t i = next++;
+                    if (tried[i] >= round || tried[i] >= 2) continue;
+                    tried[i]++;
+                    if (tried[i] == 1) stats->peers_tried++;
+                    slot_open(&slot[k], known + i * 6, i);
+                }
             }
-            if (peer == PEER_GOT_IT) {
-                *torrent = metadata_build_torrent(magnet, info, info_len, torrent_len);
-                free(info);
-                result = *torrent ? METADATA_OK : METADATA_NO_MEMORY;
-                goto out;
+            uint32_t n = 0;
+            for (uint32_t k = 0; k < slots; k++) {
+                if (slot[k].state == SLOT_FREE) continue;
+                pfds[n].fd = slot[k].fd;
+                pfds[n].events = slot[k].state == SLOT_CONNECT ? POLLOUT
+                                 : (short)(POLLIN | (slot[k].out_len ? POLLOUT : 0));
+                pfds[n].revents = 0;
+                pfd_slot[n++] = k;
             }
+            if (n == 0) break; /* every peer of the round asked */
+            if (poll(pfds, n, 100) < 0)
+                for (uint32_t j = 0; j < n; j++) pfds[j].revents = 0;
+            const uint64_t now = now_ms();
+            for (uint32_t j = 0; j < n; j++) {
+                slot_t *s = &slot[pfd_slot[j]];
+                const short ev = pfds[j].revents;
+                peer_result_t peer = PEER_GOING;
+                if (s->state == SLOT_CONNECT) {
+                    if (ev & (POLLOUT | POLLERR | POLLHUP))
+                        peer = (ev & POLLOUT) ? on_connected(&r, s) : PEER_UNREACHABLE;
+                } else if (ev & (POLLIN | POLLERR | POLLHUP)) {
+                    peer = read_slot(&r, s);
+                }
+                if (peer == PEER_GOING && !flush_out(s)) peer = failure_of(s);
+                if (peer == PEER_GOING && now >= s->until) peer = failure_of(s);
+                if (peer == PEER_GOT_IT) {
+                    *torrent = metadata_build_torrent(magnet, r.info, r.info_len, torrent_len);
+                    result = *torrent ? METADATA_OK : METADATA_NO_MEMORY;
+                    goto out;
+                }
+                if (peer != PEER_GOING) slot_done(&r, s, peer, tried);
+            }
+            /* One that finished may let one waiting download the dictionary. */
+            for (uint32_t k = 0; k < slots; k++)
+                if (slot[k].state == SLOT_EXT && (!start_pieces(&r, &slot[k]) || !flush_out(&slot[k])))
+                    slot_done(&r, &slot[k], PEER_FAILED, tried);
         }
+        for (uint32_t k = 0; k < slots; k++)
+            if (slot[k].state != SLOT_FREE) slot_close(&r, &slot[k]);
 
         /* Nobody had it: a pause, then the sources again until the deadline. */
         const uint64_t pause = now_ms() + ROUND_PAUSE_MS;
-        while (!stopped(&f) && now_ms() < pause) {
-            struct pollfd none;
-            memset(&none, 0, sizeof(none));
-            none.fd = INVALID_SOCK;
+        while (!stopped(&r.f) && now_ms() < pause) {
 #ifdef _WIN32
             Sleep(50);
 #else
+            struct pollfd none;
+            memset(&none, 0, sizeof(none));
+            none.fd = INVALID_SOCK;
             poll(&none, 0, 50);
 #endif
         }
-        if (stopped(&f)) break;
+        if (stopped(&r.f)) break;
     }
-    result = f.cancelled ? METADATA_CANCELLED : count == 0 ? METADATA_NO_PEERS : METADATA_NO_ANSWER;
+    result = r.f.cancelled ? METADATA_CANCELLED : count == 0 ? METADATA_NO_PEERS : METADATA_NO_ANSWER;
 
 out:
+    if (slot)
+        for (uint32_t k = 0; k < slots; k++)
+            if (slot[k].state != SLOT_FREE) slot_close(&r, &slot[k]);
+    stats->took_ms = (uint32_t)(now_ms() - r.began);
+    free(r.info);
     free(mi);
     free(known);
     free(tried);
     free(found);
+    free(slot);
+    free(pfds);
+    free(pfd_slot);
     return result;
 }

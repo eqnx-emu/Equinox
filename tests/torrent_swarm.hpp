@@ -7,6 +7,7 @@ extern "C" {
 }
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -66,15 +67,14 @@ class Swarm {
         metadata_ = std::move(info);
     }
     int metadataRequests() const { return metadataRequests_; }
+    // When each connection to the seed came, in steady-clock milliseconds.
+    std::vector<int64_t> seedConnections() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return seedConnections_;
+    }
 
-  private:
-    struct Peer {
-        socket_t fd;
-        bool tracker;
-        bool shaken = false;
-        std::string in;
-    };
-
+    // A socket listening on 127.0.0.1. Never accepted, it is a mute peer: the
+    // connection is made and nothing ever comes.
     static socket_t listener(uint16_t& port) {
         const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
         sockaddr_in addr{};
@@ -85,6 +85,14 @@ class Swarm {
         port = net_local_port(fd);
         return fd;
     }
+
+  private:
+    struct Peer {
+        socket_t fd;
+        bool tracker;
+        bool shaken = false;
+        std::string in;
+    };
 
     static bool sendAll(socket_t fd, const void* data, size_t size) {
         const char* p = static_cast<const char*>(data);
@@ -108,7 +116,14 @@ class Swarm {
             for (size_t i = 0; i < 2; i++) {
                 if (!(fds[i].revents & POLLIN)) continue;
                 const socket_t fd = static_cast<socket_t>(accept(fds[i].fd, nullptr, nullptr));
-                if (fd != INVALID_SOCK) peers_.push_back({fd, i == 0});
+                if (fd == INVALID_SOCK) continue;
+                peers_.push_back({fd, i == 0});
+                if (i == 1) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    seedConnections_.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count());
+                }
             }
             for (size_t i = known; i-- > 0;) {
                 if (!fds[i + 2].revents) continue;
@@ -274,6 +289,7 @@ class Swarm {
     std::atomic<int64_t> corruptAt_{-1};
     mutable std::mutex mutex_;
     std::vector<std::string> announces_;
+    std::vector<int64_t> seedConnections_;
     Metadata metadataMode_ = Metadata::None;
     std::string metadata_;
     std::atomic<int> metadataRequests_{0};
