@@ -385,6 +385,18 @@
         "virtual_display_default": "Padrão do PC",
         "volume_amplification": "Amplificar volume",
         "groups": {
+            "area_streaming": {
+                "title": "Streaming",
+                "summary": "Vídeo, codec, bitrate e jogar fora de casa"
+            },
+            "away": {
+                "title": "Jogar fora de casa",
+                "summary": "Tailscale para transmitir de qualquer lugar"
+            },
+            "area_general": {
+                "title": "Geral",
+                "summary": "Controles, áudio, teclado, contas, tela de jogo e sistema"
+            },
             "web": {
                 "title": "Gerenciar pelo navegador",
                 "summary": "Configurações, jogos, saves e instalação pelo PC ou celular"
