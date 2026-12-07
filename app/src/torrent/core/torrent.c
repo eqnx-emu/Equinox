@@ -6,6 +6,7 @@
  */
 #include "torrent.h"
 #include "client_identity.h"
+#include "dht.h"
 #include "piece.h"
 #include "tracker.h"
 #include "net.h"
@@ -205,6 +206,11 @@ struct torrent {
     uint64_t last_connect_ms;
 
     socket_t listen_fd;
+
+    /* Equinox: the search of this torrent on the shared DHT engine (dht.h);
+       NULL for a private torrent or when the engine cannot start. */
+    dht_session_t *dht;
+    uint32_t       dht_peers; /* found by the DHT and queued, each once */
 
     /* The announce in flight, or NULL. See announce_job_t. */
     struct announce_job *announce;
@@ -1257,6 +1263,27 @@ static void announce_collect(torrent_t *t) {
 }
 
 
+/* Equinox: drain the peers the DHT found into the same queue as the
+   trackers'. Called every tick, right after announce_collect. */
+static void dht_collect(torrent_t *t) {
+    if (!t->dht)
+        return;
+    uint8_t found[32][6];
+    int n = dht_session_poll(t->dht, found, 32);
+    for (int i = 0; i < n; i++) {
+        uint32_t ip;
+        uint16_t port;
+        memcpy(&ip, found[i], 4);
+        memcpy(&port, found[i] + 4, 2);
+        if (!torrent_add_peer(t, ip, port))
+            continue; /* known, blocked or the queue is full */
+        t->dht_peers++;
+        const uint8_t *a = found[i];
+        log_msg("[torrent] peer %u.%u.%u.%u:%u from dht\n", a[0], a[1], a[2],
+                a[3], (unsigned)ntohs(port));
+    }
+}
+
 /* ---- create ---- */
 
 /* Sum of piece lengths lying entirely in skipped storage ranges. Storage
@@ -1363,6 +1390,12 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
         log_msg("[torrent] listening on TCP %u\n", (unsigned)t->listen_port);
     }
 
+    /* The DHT announces the port of the incoming connections (0 when the
+       listen failed: a lookup only). A private torrent stays off it. */
+    t->dht = mi->is_private ? NULL : dht_attach(mi->info_hash, t->listen_port);
+    if (!mi->is_private && !t->dht)
+        log_msg("[torrent] DHT unavailable: trackers only\n");
+
     /* Kick off the first tracker announce off-thread; peers are drained by
        announce_collect on an upcoming torrent_tick. */
     t->last_tracker_ms  = now_ms();
@@ -1404,6 +1437,10 @@ void torrent_destroy(torrent_t *t) {
         announce_release(t, 0, 0);
     else
         announce_release(t, 1, TORRENT_ANNOUNCE_WAIT_MS);
+    if (t->dht) {
+        dht_detach(t->dht);
+        t->dht = NULL;
+    }
     log_msg("[torrent] destroying peers\n");
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++)
         if (t->peers[i]) {
@@ -1565,6 +1602,7 @@ int torrent_tick(torrent_t *t) {
     /* Re-announce tracker off-thread. Drain a finished run, then start the
        next one if due and none is in flight — never block the event loop. */
     announce_collect(t);
+    dht_collect(t);
     if (!t->announce) {
         uint64_t since = now - t->last_tracker_ms;
         int due = since >= TRACKER_REANNOUNCE_MS;

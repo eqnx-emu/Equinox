@@ -322,8 +322,12 @@ if(CURL_LIB)
     # The torrent engine (C, ported from PiPEnx) and the service on top of it.
     # torrent_fetch is a manual tool: it downloads a real torrent.
     file(GLOB TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/core/*.c")
+    list(APPEND TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/vendor/dht/dht.c")
+    set_source_files_properties("${MOONLIGHT_ROOT}/app/src/torrent/vendor/dht/dht.c" PROPERTIES
+        COMPILE_DEFINITIONS "DHT_MAX_HASHES=128;DHT_MAX_PEERS=64;DHT_MAX_SEARCHES=32")
     add_library(torrent_core STATIC ${TORRENT_CORE_SRC})
-    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test")
+    # The DHT stays off the network in the tests that do not test it.
+    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test" EQX_DHT_OFF_BY_DEFAULT)
     target_link_libraries(torrent_core PUBLIC ${CURL_LIB})
     if(WIN32)
         target_link_libraries(torrent_core PUBLIC ws2_32)
@@ -333,6 +337,11 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src"
         "${MOONLIGHT_ROOT}/extern")
     target_link_libraries(test_torrent_core PRIVATE torrent_core)
+    add_executable(test_torrent_dht test_torrent_dht.cpp)
+    target_include_directories(test_torrent_dht PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_torrent_dht PRIVATE torrent_core)
     # The torrent service starts installs as it downloads: the installer too.
     find_library(ZSTD_LIB zstd REQUIRED)
     foreach(target test_torrent_service torrent_fetch)
