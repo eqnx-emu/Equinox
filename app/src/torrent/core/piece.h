@@ -1,6 +1,9 @@
 /*
  * Ported from PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
- * GPL-3.0). Equinox lowered PIECE_BUF_POOL_MAX from 4 to 1.
+ * GPL-3.0). Equinox lowered PIECE_BUF_POOL_MAX from 4 to 1, and made the
+ * cap of piece_mgr_set_buf_limit hold on every path: the second pass of the
+ * picker, a block that comes late for a reset piece, and the buffer of a
+ * reset piece (returned at once). piece_mgr_release_stranded is Equinox's.
  */
 #pragma once
 #include <stdint.h>
@@ -135,6 +138,14 @@ void         piece_mgr_set_buf_limit(piece_mgr_t *pm, uint32_t max_inflight);
    the piece buffer — that happens on the first got_block. */
 void piece_mgr_mark_pending(piece_mgr_t *pm, uint32_t idx);
 
+/* At the cap, a PENDING piece that nobody is sending (no block of it is
+   requested) and that `reachable` says no connected peer has would hold its
+   place forever. Each such piece is reset: its blocks are dropped and its
+   buffer returned. Does nothing below the cap. Returns how many. */
+uint32_t piece_mgr_release_stranded(piece_mgr_t *pm,
+                                    int (*reachable)(void *user, uint32_t piece),
+                                    void *user);
+
 /*
  * Receive a block.  Returns:
  *   2 = piece complete and verified inline (worker unavailable; have_bf
@@ -142,7 +153,8 @@ void piece_mgr_mark_pending(piece_mgr_t *pm, uint32_t idx);
  *   1 = block stored. On the last block of a piece the slot moves to
  *       PS_HASHING and verification completes asynchronously in
  *       piece_mgr_drain_hash_results / piece_mgr_hash_flush.
- *   3 = transient drop (piece-buffer OOM): the block was NOT stored, no
+ *   3 = transient drop (piece-buffer OOM, or a block of a piece that is
+ *       not open while the cap is reached): the block was NOT stored, no
  *       request bookkeeping was cleared, and storage_error is untouched —
  *       the caller must not count the bytes as received nor cancel
  *       duplicate (hedged) requests, so the scheduler can ask again once

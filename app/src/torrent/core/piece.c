@@ -118,6 +118,11 @@ static void slot_set_state(piece_mgr_t *pm, piece_slot_t *sl,
         pm->inflight_pieces--;
 }
 
+static int at_buf_cap(const piece_mgr_t *pm) {
+    return pm->max_inflight_pieces &&
+           pm->inflight_pieces >= pm->max_inflight_pieces;
+}
+
 static void reset_piece(piece_mgr_t *pm, uint32_t idx) {
     piece_slot_t *sl = &pm->slots[idx];
     if (sl->state == PS_DONE && pm->num_done > 0) {
@@ -130,9 +135,10 @@ static void reset_piece(piece_mgr_t *pm, uint32_t idx) {
         pm->available_bf[idx / 8] &=
             (uint8_t)~(1u << (7 - idx % 8));
     }
-    /* sl->buf is kept as-is: the block bitmap below is what guards against
-       stale data, and every block is fully rewritten before the piece is
-       hashed again. */
+    /* The buffer goes back at once: an EMPTY slot is not counted against
+       the cap, so one that kept its buffer would be memory nobody counts. */
+    piece_buf_put(pm, sl->buf);
+    sl->buf = NULL;
     memset(sl->have_blocks, 0, block_bitmap_size(sl->num_blocks));
     memset(sl->request_counts, 0, sl->num_blocks);
     sl->num_blocks_done = 0;
@@ -204,7 +210,7 @@ static void hash_apply(piece_mgr_t *pm, const piece_hash_job_t *job) {
     }
     if (!job->ok) {
         log_msg("[piece] SHA1 MISMATCH piece %u — resetting\n", job->idx);
-        sl->buf = job->buf; /* keep for re-download, like reset_piece */
+        sl->buf = job->buf; /* reset_piece returns it */
         reset_piece(pm, job->idx);
         status = 0;
     } else {
@@ -472,6 +478,12 @@ int piece_mgr_got_block(piece_mgr_t *pm, uint32_t idx, uint32_t offset,
         return -1;
     }
 
+    /* A block that comes late for a piece that was reset would open it again
+       past the cap: dropped, as when there is no buffer. */
+    if (sl->state == PS_EMPTY && at_buf_cap(pm)) {
+        piece_mgr_clear_all_block_requests(pm, idx, blk);
+        return 3;
+    }
     if (!sl->buf) {
         sl->buf = piece_buf_get(pm);
         if (!sl->buf) {
@@ -697,11 +709,6 @@ void piece_mgr_clear_all_block_requests(piece_mgr_t *pm, uint32_t idx,
     sl->request_counts[block] = 0;
 }
 
-static int at_buf_cap(const piece_mgr_t *pm) {
-    return pm->max_inflight_pieces &&
-           pm->inflight_pieces >= pm->max_inflight_pieces;
-}
-
 static int slot_has_requestable_block(const piece_slot_t *slot) {
     if (!slot || !slot->request_counts)
         return 0;
@@ -786,12 +793,37 @@ uint32_t piece_mgr_pick_excluding(const piece_mgr_t *pm,
         if (pm->slots[i].state == PS_PENDING &&
             !slot_has_requestable_block(&pm->slots[i]))
             continue;
+        /* The cap holds here too: a peer with none of the open pieces waits. */
+        if (pm->slots[i].state == PS_EMPTY && at_buf_cap(pm))
+            continue;
         if (!bf_has(pm->have_bf, i)) {
             if (i / 8 < bf_bytes && bf_has(peer_bf, i))
                 return i;
         }
     }
     return (uint32_t)-1;
+}
+
+uint32_t piece_mgr_release_stranded(piece_mgr_t *pm,
+                                    int (*reachable)(void *user, uint32_t piece),
+                                    void *user) {
+    uint32_t released = 0;
+    if (!pm || !reachable || !at_buf_cap(pm))
+        return 0;
+    for (uint32_t i = 0; i < pm->num_pieces; i++) {
+        piece_slot_t *sl = &pm->slots[i];
+        int asked = 0;
+        if (sl->state != PS_PENDING)
+            continue;
+        for (uint32_t b = 0; b < sl->num_blocks && !asked; b++)
+            asked = sl->request_counts[b] != 0;
+        if (asked || reachable(user, i))
+            continue;
+        log_msg("[piece] piece %u has no peer left - released\n", i);
+        reset_piece(pm, i);
+        released++;
+    }
+    return released;
 }
 
 uint32_t piece_mgr_pick(const piece_mgr_t *pm,

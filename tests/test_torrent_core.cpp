@@ -154,6 +154,78 @@ TEST_CASE("pieces: verified blocks reach the file, a bad piece does not") {
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("pieces: no more in flight than the cap, whatever the peers have") {
+    const std::vector<uint8_t> data = fx::payload(6 * kPiece);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-cap");
+    storage_t* store = storage_open(&parsed.mi, dir.generic_string().c_str());
+    REQUIRE(store);
+    piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+    REQUIRE(pm);
+    piece_mgr_set_buf_limit(pm, 2);
+    // One peer has the first two pieces, another the next two, a seed all six.
+    const uint8_t first[] = {0xC0}, second[] = {0x30}, seed[] = {0xFC};
+    const auto open = [&](const uint8_t* has) {
+        const uint32_t piece = piece_mgr_pick(pm, has, 1);
+        if (piece != UINT32_MAX) piece_mgr_mark_pending(pm, piece);
+        return piece;
+    };
+    const auto ask = [&](uint32_t piece) {
+        for (uint32_t block = 0; block < 2; block++) piece_mgr_mark_block_requested(pm, piece, block);
+    };
+    CHECK(open(first) == 0);
+    ask(0);
+    CHECK(open(first) == 1);
+    ask(1);
+    CHECK(pm->inflight_pieces == 2);
+    // Every block of the two is asked for: a peer with other pieces waits, and so does the seed.
+    CHECK(open(second) == UINT32_MAX);
+    CHECK(open(seed) == UINT32_MAX);
+    CHECK(pm->inflight_pieces == 2);
+
+    // A piece that is being sent, or that a peer still has, keeps its place.
+    const auto nobody = [](void*, uint32_t) { return 0; };
+    const auto somebody = [](void*, uint32_t) { return 1; };
+    CHECK(piece_mgr_release_stranded(pm, nobody, nullptr) == 0);
+    for (uint32_t block = 0; block < 2; block++) piece_mgr_clear_block_requested(pm, 0, block);
+    CHECK(piece_mgr_release_stranded(pm, somebody, nullptr) == 0);
+    // Half of piece 0 came, then its peers left: it gives its place, and its buffer.
+    REQUIRE(piece_mgr_got_block(pm, 0, 0, data.data(), BLOCK_SIZE) == 1);
+    CHECK(pm->slots[0].buf != nullptr);
+    CHECK(piece_mgr_release_stranded(pm, nobody, nullptr) == 1);
+    CHECK(pm->slots[0].state == PS_EMPTY);
+    CHECK(pm->slots[0].buf == nullptr);
+    CHECK(pm->inflight_pieces == 1);
+    CHECK(open(second) == 2);
+    CHECK(pm->inflight_pieces == 2);
+    // A block of piece 0 that comes late does not open a third.
+    CHECK(piece_mgr_got_block(pm, 0, 0, data.data(), BLOCK_SIZE) == 3);
+    CHECK(pm->inflight_pieces == 2);
+
+    // A piece that fails its hash leaves no buffer behind.
+    std::vector<uint8_t> corrupt = data;
+    corrupt[2 * kPiece + 7] ^= 0xFF;
+    feedPiece(pm, corrupt, 2);
+    piece_mgr_hash_flush(pm);
+    CHECK(pm->slots[2].state == PS_EMPTY);
+    CHECK(pm->slots[2].buf == nullptr);
+    CHECK(pm->inflight_pieces == 1);
+
+    // And the download still ends.
+    for (uint32_t piece = 0; piece < 6; piece++) {
+        if (pm->slots[piece].state == PS_EMPTY) piece_mgr_mark_pending(pm, piece);
+        CHECK(pm->inflight_pieces <= 2);
+        feedPiece(pm, data, piece);
+        piece_mgr_hash_flush(pm);
+    }
+    CHECK(pm->num_done == 6);
+    CHECK(pm->inflight_pieces == 0);
+    CHECK(piece_mgr_verify_all(pm) == 1);
+    piece_mgr_destroy(pm);
+    storage_close(store);
+}
+
 TEST_CASE("resume: a saved bitfield is trusted, the disk scan and the final pass are not fooled") {
     const std::vector<uint8_t> data = fx::payload(kSize);
     Parsed parsed(fx::torrent(data, "game.iso", kPiece));

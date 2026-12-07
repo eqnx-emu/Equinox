@@ -199,6 +199,7 @@ struct torrent {
     uint32_t hedge_effective_ms; /* last adaptive threshold, for telemetry */
     uint32_t schedule_cursor;
     uint64_t last_hedge_ms;
+    uint64_t last_stranded_ms;
 
     uint64_t last_tracker_ms;
     uint64_t last_connect_ms;
@@ -862,7 +863,23 @@ static void schedule_requests(torrent_t *t, peer_t *p, uint64_t now) {
     }
 }
 
+static int piece_reachable(void *user, uint32_t piece) {
+    const torrent_t *t = (const torrent_t*)user;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        const peer_t *peer = t->peers[i];
+        if (peer && peer->state == PS_ACTIVE && peer_has_piece(peer, piece))
+            return 1;
+    }
+    return 0;
+}
+
 static void schedule_all_peers(torrent_t *t, uint64_t now) {
+    /* Equinox: the pieces in flight are capped, so one whose peers all left
+       must give its place to a piece somebody has. Once a second. */
+    if (now - t->last_stranded_ms >= 1000) {
+        t->last_stranded_ms = now;
+        piece_mgr_release_stranded(t->pm, piece_reachable, t);
+    }
     uint32_t start = t->schedule_cursor++ % MAX_ACTIVE_PEERS;
     for (uint32_t n = 0; n < MAX_ACTIVE_PEERS; ++n) {
         uint32_t index = (start + n) % MAX_ACTIVE_PEERS;
