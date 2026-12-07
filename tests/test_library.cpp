@@ -2077,19 +2077,41 @@ TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
     Ran slow, fast;
     library::ImageQueue queue(2);  // one worker for anything, one only for Now
     // Covers that hang: the worker for anything takes one, the others wait.
-    REQUIRE(queue.push("cover1", P::Page, slow.job("cover1")));
+    std::atomic<int> coverOnReserved{-1}, shotOnReserved{-1};
+    REQUIRE(queue.push("cover1", P::Page, [&](P at) {
+        coverOnReserved = queue.onReserved() ? 1 : 0;
+        slow.job("cover1")(at);
+    }));
     REQUIRE(slow.waitStarted(1));
+    CHECK(coverOnReserved == 0);
     CHECK(queue.push("cover2", P::Page, slow.job("cover2")));
     CHECK(queue.push("ahead1", P::Ahead, slow.job("ahead1")));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     // The worker for Now took none of them.
     CHECK(queue.waiting() == 2);
-    CHECK(queue.push("shot1", P::Now, fast.quick("shot1")));
+    CHECK(queue.push("shot1", P::Now, [&](P at) {
+        shotOnReserved = queue.onReserved() ? 1 : 0;
+        fast.quick("shot1")(at);
+    }));
     REQUIRE(fast.waitRan(1));
     CHECK(fast.ran() == std::vector<std::string>{"shot1"});
+    // The log can tell: it ran on the worker kept for Now.
+    CHECK(shotOnReserved == 1);
+    CHECK(!queue.onReserved());  // not a worker at all
     CHECK(queue.waiting() == 2);
     slow.release();
     REQUIRE(slow.waitRan(3));
+}
+
+TEST_CASE("pictures: a queue of one worker and none kept for Now takes anything") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue cards(1, 0);  // as the card's queue
+    CHECK(cards.push("ahead", P::Ahead, ran.quick("ahead")));
+    REQUIRE(ran.waitRan(1));
+    CHECK(cards.push("page", P::Page, ran.quick("page")));
+    REQUIRE(ran.waitRan(2));
+    CHECK(ran.ran() == std::vector<std::string>{"ahead", "page"});
 }
 
 TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {

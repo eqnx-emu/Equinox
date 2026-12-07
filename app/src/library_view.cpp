@@ -991,29 +991,100 @@ bool LibraryView::coming(const std::string& url) const {
 
 // Once per picture: from the card when it is there, else from its address,
 // up to kMaxImageBytes. Asked for again while it waits: it moves up, never down.
+// The card is looked at on its own thread (`cards`), the network has its own
+// workers (`fetcher`): a picture kept on the card never waits for a download.
 void LibraryView::want(const std::string& url, long timeout, library::ImagePriority priority) {
     if (url.empty())
         return;
     if (const auto found = images.find(url); found != images.end()) {
         if (found->second.state == Image::Asked)
-            fetcher.raise(url, priority);
+            reprioritize(url, priority, false);
         return;
     }
     Asked asked;
     asked.stop = std::make_shared<std::atomic<bool>>(false);
+    asked.priority = std::make_shared<std::atomic<int>>(static_cast<int>(priority));
     asked.path = store.imagePath(url);
     images[url] = asked;
     std::shared_ptr<bool> token = alive;
     const int64_t queuedUs = emu::liblog::nowUs();
-    fetcher.push(url, priority, [this, token, url, timeout, queuedUs, stop = asked.stop, path = asked.path](
-                                    library::ImagePriority at) {
+    const std::string path = asked.path;
+    const auto stop = asked.stop;
+    // Its file's name, not its address: short, and no catalog URL in the log.
+    // `slot`: of the network, "now" (kept for the game focused) or "any".
+    const auto note = [path, queuedUs](library::ImagePriority at, const char* how, uint64_t got, int64_t startUs,
+                                       const char* slot) {
+        try {
+            const std::string name = path.substr(path.find_last_of("/\\") + 1, 8);
+            emu::liblog::note("Library: picture {} {} {}{}{}, {} KB, waited {} ms, took {} ms", library::nameOf(at),
+                              name, how, *slot ? ", slot " : "", slot, got / 1024, (startUs - queuedUs) / 1000,
+                              (emu::liblog::nowUs() - startUs) / 1000);
+            emu::liblog::flushSoon();
+        } catch (...) {
+        }
+    };
+    // Here or failed, on the UI thread: a failure too, so "Loading…" gives way to the plain card.
+    const auto done = [this, token, url, stop](bool here) {
+        brls::sync([this, token, url, stop, here] {
+            if (!*token)
+                return;
+            const auto found = images.find(url);
+            if (found == images.end() || found->second.stop != stop)
+                return;
+            found->second.state = here ? Image::Here : Image::Failed;
+            gridShown ? grid->refresh() : menu->refresh();
+        });
+    };
+    const auto download = [this, url, timeout, path, stop, note, done](library::ImagePriority at) {
         if (stop->load())
             return;
         // Whatever goes wrong here, the picture is said to have failed: never
         // left "asked" for ever.
         bool here = false;
         const int64_t startUs = emu::liblog::nowUs();
-        const char* how = "card";
+        const char* how = "failed";
+        uint64_t got = 0;
+        try {
+            std::error_code ec;
+            // One per job: a job that was stopped never touches the file of the next.
+            const std::string part = path + "." + std::to_string(partNumber++) + ".part";
+            fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
+            std::string error;
+            const Progress cap = [stop](uint64_t done, uint64_t total) {
+                return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
+            };
+            if (httpGetToFile(url, part, timeout, cap, error)) {
+                const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
+                fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
+                here = !ec;
+                if (here) {
+                    how = "fetched";
+                    got = size;
+                }
+                // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
+                if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
+                    fetchedSinceTrim = 0;
+                    library::Store().trimImages();
+                }
+            }
+            if (!here)
+                fs::remove(emu::fromUtf8(part), ec);
+        } catch (...) {
+            here = false;
+            how = "failed";
+        }
+        // No longer wanted while it came: not a failure of the network.
+        if (!here && stop->load())
+            how = "stopped";
+        note(at, how, got, startUs, fetcher.onReserved() ? "now" : "any");
+        done(here);
+    };
+    cards.push(url, priority, [this, url, path, stop, wanted = asked.priority, note, done, download](
+                                  library::ImagePriority at) {
+        if (stop->load())
+            return;
+        const int64_t startUs = emu::liblog::nowUs();
+        bool here = false;
         uint64_t got = 0;
         try {
             std::error_code ec;
@@ -1024,58 +1095,44 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
                 got = ec ? 0 : size;
                 fs::last_write_time(emu::fromUtf8(path), fs::file_time_type::clock::now(), ec);
             }
-            if (!here) {
-                how = "failed";
-                // One per job: a job that was stopped never touches the file of the next.
-                const std::string part = path + "." + std::to_string(partNumber++) + ".part";
-                fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
-                std::string error;
-                const Progress cap = [stop](uint64_t done, uint64_t total) {
-                    return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
-                };
-                if (httpGetToFile(url, part, timeout, cap, error)) {
-                    const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
-                    fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
-                    here = !ec;
-                    if (here) {
-                        how = "fetched";
-                        got = size;
-                    }
-                    // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
-                    if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
-                        fetchedSinceTrim = 0;
-                        library::Store().trimImages();
-                    }
-                }
-                if (!here)
-                    fs::remove(emu::fromUtf8(part), ec);
-            }
         } catch (...) {
             here = false;
-            how = "failed";
         }
-        // No longer wanted while it came: not a failure of the network.
-        if (!here && stop->load())
-            how = "stopped";
-        // Its file's name, not its address: short, and no catalog URL in the log.
-        try {
-            const std::string name = path.substr(path.find_last_of("/\\") + 1, 8);
-            emu::liblog::note("Library: picture {} {} {}, {} KB, waited {} ms, took {} ms", library::nameOf(at), name,
-                              how, got / 1024, (startUs - queuedUs) / 1000, (emu::liblog::nowUs() - startUs) / 1000);
-            emu::liblog::flushSoon();
-        } catch (...) {
+        if (here) {
+            note(at, "card", got, startUs, "");
+            done(true);
+            return;
         }
-        brls::sync([this, token, url, stop, here] {
-            if (!*token)
-                return;
-            const auto found = images.find(url);
-            if (found == images.end() || found->second.stop != stop)
-                return;
-            found->second.state = here ? Image::Here : Image::Failed;
-            // A failure too: "Loading…" gives way to the plain card.
-            gridShown ? grid->refresh() : menu->refresh();
-        });
+        // To the network, at the priority asked last. Asked again while this
+        // looked: reprioritize() may have missed it in both queues, so it is
+        // read once more after the push.
+        if (!fetcher.push(url, static_cast<library::ImagePriority>(wanted->load()), download)) {
+            note(at, "failed", 0, startUs, "");
+            done(false);
+            return;
+        }
+        fetcher.prioritize(url, static_cast<library::ImagePriority>(wanted->load()));
     });
+}
+
+void LibraryView::reprioritize(const std::string& url, library::ImagePriority priority, bool exact) {
+    const auto found = images.find(url);
+    if (found == images.end() || !found->second.priority)
+        return;
+    std::atomic<int>& wanted = *found->second.priority;
+    if (exact)
+        wanted = static_cast<int>(priority);
+    else if (wanted.load() < static_cast<int>(priority))
+        wanted = static_cast<int>(priority);
+    const auto now = static_cast<library::ImagePriority>(wanted.load());
+    if (!fetcher.prioritize(url, now))
+        cards.prioritize(url, now);
+}
+
+bool LibraryView::dropImage(const std::string& url) {
+    const bool fromCards = cards.drop(url);
+    const bool fromNetwork = fetcher.drop(url);
+    return fromCards || fromNetwork;
 }
 
 void LibraryView::focus(const library::Entry& entry) {
@@ -1090,11 +1147,11 @@ void LibraryView::focus(const library::Entry& entry) {
         if (contains(urls, url))
             continue;
         if (contains(wanted, url) || contains(ahead, url)) {
-            fetcher.prioritize(url, contains(wanted, url) ? library::ImagePriority::Page : library::ImagePriority::Ahead);
+            reprioritize(url, contains(wanted, url) ? library::ImagePriority::Page : library::ImagePriority::Ahead, true);
             continue;
         }
         const auto found = images.find(url);
-        if (found != images.end() && found->second.state == Image::Asked && fetcher.drop(url)) {
+        if (found != images.end() && found->second.state == Image::Asked && dropImage(url)) {
             found->second.stop->store(true);
             images.erase(found);
         }
@@ -1135,7 +1192,7 @@ void LibraryView::wantCovers() {
                 contains(focused, url))
                 continue;
             found->second.stop->store(true);
-            fetcher.drop(url);
+            dropImage(url);
             images.erase(found);
         }
     ahead.clear();
@@ -1217,6 +1274,7 @@ void LibraryView::drawCoversNote(NVGcontext* vg, float x, float y) {
 }
 
 void LibraryView::forgetImages() {
+    cards.clear();
     fetcher.clear();
     for (auto& [url, image] : images)
         image.stop->store(true);
