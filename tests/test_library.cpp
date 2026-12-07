@@ -1831,8 +1831,9 @@ TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker
         REQUIRE(settle(finder));
         CHECK(finder.requests() == 0);
     }
-    SUBCASE("trackers that do not answer: \"—\", and not asked again for a while") {
-        trackers.silent = {kT1, kT2};
+    SUBCASE("a tracker answers and does not know it: \"—\", not asked again for a while") {
+        trackers.seeders[kT1] = {};
+        trackers.silent = {kT2};
         library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
         finder.want((dir / "library.json").generic_string(), page);
         REQUIRE(settle(finder));
@@ -1842,6 +1843,23 @@ TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker
         finder.want((dir / "library.json").generic_string(), {page[1], page[0]});
         REQUIRE(settle(finder));
         CHECK(finder.requests() == 2);
+    }
+    SUBCASE("no tracker answers (no network): what was kept stays, and the next page asks again") {
+        const std::time_t old = std::time(nullptr) - library::kSourcesFresh - 5;
+        REQUIRE(store.setSources({{kHashA, {7, 1, 0, old}}}));
+        trackers.silent = {kT1, kT2};
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 2);
+        CHECK(finder.get(kHashA).seeders == 7);
+        CHECK(finder.get(kHashB).at == 0);
+        CHECK(store.sources().at(kHashA).seeders == 7);
+        trackers.silent.clear();
+        finder.want((dir / "library.json").generic_string(), {page[1], page[0]});
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 4);
+        CHECK(finder.get(kHashA).seeders == 5);
     }
 }
 

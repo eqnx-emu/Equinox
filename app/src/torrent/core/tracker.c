@@ -584,11 +584,12 @@ static int http_scrape(const char *url, const uint8_t (*hashes)[20], size_t coun
     return ok;
 }
 
-/* Sends req and waits for a datagram from addr, sending it again every
-   UDP_SCRAPE_RESEND_MS, until deadline. Its length, or 0. */
+/* Sends req and waits for the tracker's reply to it (from addr, with
+   `action` and `txid`), sending it again every UDP_SCRAPE_RESEND_MS, until
+   deadline. Its length, or 0; 0 at once for an error reply (action 3). */
 static size_t udp_ask(socket_t fd, const struct sockaddr_in *addr, const uint8_t *req,
-                      size_t req_len, uint8_t *resp, size_t cap, uint64_t deadline,
-                      const tracker_cancel_t *cancel) {
+                      size_t req_len, uint8_t *resp, size_t cap, uint32_t action,
+                      uint32_t txid, uint64_t deadline, const tracker_cancel_t *cancel) {
     for (;;) {
         uint64_t now = now_ms();
         if (now >= deadline || tracker_cancelled(cancel)) return 0;
@@ -601,9 +602,13 @@ static size_t udp_ask(socket_t fd, const struct sockaddr_in *addr, const uint8_t
             struct sockaddr_in from;
             socklen_t alen = sizeof(from);
             ssize_t n = recvfrom(fd, (void *)resp, cap, 0, (struct sockaddr *)&from, &alen);
-            /* Another sender on our port is not the tracker: still waiting. */
-            if (n >= 8 && from.sin_addr.s_addr == addr->sin_addr.s_addr && from.sin_port == addr->sin_port)
-                return (size_t)n;
+            /* Another sender, or a late reply to a request before (a connect sent
+               twice): still waiting. */
+            if (n < 8 || from.sin_addr.s_addr != addr->sin_addr.s_addr ||
+                from.sin_port != addr->sin_port || rd32be(resp + 4) != txid)
+                continue;
+            if (rd32be(resp) == action) return (size_t)n;
+            if (rd32be(resp) == 3) return 0;
         }
     }
 }
@@ -620,8 +625,8 @@ static int udp_scrape(const char *host, uint16_t port, const uint8_t (*hashes)[2
     uint32_t txid = 0;
     rand_bytes((uint8_t *)&txid, sizeof(txid));
     udp_build_connect_packet(req, txid);
-    size_t n = udp_ask(fd, &addr, req, 16, resp, sizeof(resp), deadline, cancel);
-    if (n < 16 || rd32be(resp) != UDP_CONNECT || rd32be(resp + 4) != txid) {
+    size_t n = udp_ask(fd, &addr, req, 16, resp, sizeof(resp), UDP_CONNECT, txid, deadline, cancel);
+    if (n < 16) {
         log_msg("[tracker] UDP scrape %s:%u: no connect\n", host, port);
         net_close(fd);
         return 0;
@@ -630,7 +635,7 @@ static int udp_scrape(const char *host, uint16_t port, const uint8_t (*hashes)[2
     wr32be(req + 8, UDP_SCRAPE);
     wr32be(req + 12, ++txid);
     for (size_t i = 0; i < count; i++) memcpy(req + 16 + 20 * i, hashes[i], 20);
-    n = udp_ask(fd, &addr, req, 16 + 20 * count, resp, sizeof(resp), deadline, cancel);
+    n = udp_ask(fd, &addr, req, 16 + 20 * count, resp, sizeof(resp), UDP_SCRAPE, txid, deadline, cancel);
     net_close(fd);
     int ok = n > 0 && tracker_parse_udp_scrape(resp, n, txid, count, out);
     if (!ok) log_msg("[tracker] UDP scrape %s:%u: no answer\n", host, port);

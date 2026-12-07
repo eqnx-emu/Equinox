@@ -42,6 +42,7 @@ A card says how many sources (seeders) its game has, and its details say how man
 - one request per tracker for the whole page (a scrape: HTTP, by the `/scrape` address next to `/announce`, or UDP), up to 5 seconds each, off the screen's thread;
 - each answer is kept on the card (`library/cache/sources.json`, the 5,000 asked last) and shown at once the next time; a game is asked again only when its value is 30 minutes old, and a tracker gets at most one request every 10 seconds;
 - nothing is asked for pages you do not open, or while a stream or a game runs;
-- a link without trackers, or trackers that do not answer or have no scrape, shows "—".
+- a link without trackers, or trackers that do not answer or have no scrape, shows "—"; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
+- the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
 
 X, "Sort by", "Most sources" orders by the values kept when you pick it: it does not wait for the trackers, and it does not move while they answer. Games without a value go last.

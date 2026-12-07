@@ -1365,9 +1365,14 @@ void TorrentService::worker() {
                 dirty_ = true;
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
                 // Added again before it went (the sheet opened again from the kept
-                // torrent): its files are the new one's now.
+                // torrent): its copy is the new one's now. Its part folder goes
+                // unless a torrent of the same name already downloads into it; the
+                // new one starts from nothing, with only the files it chose.
                 const bool again = std::any_of(tasks_.begin(), tasks_.end(), [&cancelled](const auto& other) {
                     return other->status.id == cancelled->status.id;
+                });
+                const bool inUse = std::any_of(tasks_.begin(), tasks_.end(), [&cancelled](const auto& other) {
+                    return other->engine && other->partDir == cancelled->partDir;
                 });
                 lock.unlock();
                 // What it installed of the package it was in is undone too; a
@@ -1378,7 +1383,7 @@ void TorrentService::worker() {
                     InstallService::instance().remove(cancelled->status.id);
                 std::error_code ec;
                 // A magnet link without its file list has downloaded nothing.
-                if (!again && !cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
+                if (!inUse && !cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
                 if (!again) fs::remove(emu::fromUtf8(copy), ec);
                 lock.lock();
                 post(TorrentEvent{cancelled->status, true});

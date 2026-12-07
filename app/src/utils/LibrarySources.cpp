@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <set>
 
 namespace library {
 
@@ -91,9 +92,11 @@ SourceFinder::~SourceFinder() {
     worker_.join();
 }
 
+// Never destroyed: leaving the app does not wait for a name lookup that does
+// not return (it cannot be cancelled), as torrent_destroy does not either.
 SourceFinder& SourceFinder::instance() {
-    static SourceFinder finder;
-    return finder;
+    static SourceFinder* finder = new SourceFinder();
+    return *finder;
 }
 
 void SourceFinder::want(const std::string& file, std::vector<Entry> page) {
@@ -168,6 +171,7 @@ void SourceFinder::run() {
 
         lock.lock();
         SourcesById round;  // the most any tracker said of each game, this time
+        std::set<std::string> heard;  // games one of whose trackers answered
         bool whole = true;
         for (const auto& [tracker, ids] : requests) {
             for (size_t first = 0; first < ids.size() && whole; first += TRACKER_SCRAPE_MAX) {
@@ -190,9 +194,11 @@ void SourceFinder::run() {
                 };
                 const bool answered = scrape_(tracker, chunk, said, stop) && said.size() == chunk.size();
                 lock.lock();
+                // No answer (no network, a refusal): nothing learned, the old values stay.
                 if (!answered) continue;
                 const std::time_t at = std::time(nullptr);
                 for (size_t i = 0; i < chunk.size(); i++) {
+                    heard.insert(chunk[i]);
                     if (said[i].seeders < 0) continue;
                     Sources& most = round[chunk[i]];
                     most.seeders = std::max(most.seeders, said[i].seeders);
@@ -205,11 +211,11 @@ void SourceFinder::run() {
             }
             if (!whole) break;
         }
-        // Asked of all their trackers and known by none: "—" for kSourcesFresh too.
+        // A tracker of theirs answered and none knew them: "—" for kSourcesFresh too.
         if (whole) {
             const std::time_t at = std::time(nullptr);
             for (const Asked& game : asked)
-                if (!game.trackers.empty() && !round.count(game.id)) kept_[game.id] = {-1, -1, -1, at};
+                if (heard.count(game.id) && !round.count(game.id)) kept_[game.id] = {-1, -1, -1, at};
         }
         if (!requests.empty()) {
             const SourcesById save = kept_;
