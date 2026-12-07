@@ -627,7 +627,11 @@ void LibraryView::remark(bool force) {
         }
     }
     linesStale = true;
-    grid->refresh();
+    // A step of a download: the cards of the queue on the page; fill() below does them all.
+    if (!changed && gridShown)
+        for (size_t at = 0; at < shown.count; at++)
+            if (queued.count(loaded.catalog.entries[onPage(at)].id))
+                grid->refresh(at);
     if (changed) {
         if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly}))
             arrange();

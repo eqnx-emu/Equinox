@@ -1002,6 +1002,16 @@ TEST_CASE("marks: a download's progress marks nothing again; a new state marks i
     CHECK(done.touched == std::vector<size_t>{7});
     CHECK(marker.marked().badges[7] == library::Badge::Paused);
     CHECK(marker.marked().badges[8] == library::Badge::None);
+    const auto sameAsWhole = [&](const std::vector<InstallStatus>& installs) {
+        const library::Marked whole = library::markAll(catalog, console, queue, installs, space);
+        CHECK(whole.badges == marker.marked().badges);
+        bool fits = true;
+        for (size_t i = 0; i < whole.fits.size(); i++)
+            fits = fits && whole.fits[i].fit == marker.marked().fits[i].fit &&
+                   whole.fits[i].missing == marker.marked().fits[i].missing;
+        CHECK(fits);
+    };
+    sameAsWhole({});
 
     // Downloaded: 1.5 GB less to write in the queue, more than kDrift, so
     // every entry is judged again.
@@ -1019,11 +1029,13 @@ TEST_CASE("marks: a download's progress marks nothing again; a new state marks i
     done = marker.update(catalog, byId, console, queue, {install}, space, false);
     CHECK(done.touched == std::vector<size_t>{7});
     CHECK(marker.marked().badges[7] == library::Badge::Installing);
+    sameAsWhole({install});
     install.state = InstallState::Done;
     done = marker.update(catalog, byId, console, queue, {install}, space, false);
     CHECK(done.touched == std::vector<size_t>{7});
     CHECK(marker.marked().badges[7] == library::Badge::Installed);
     CHECK(marker.passes() == 2);
+    sameAsWhole({install});
 
     // A new torrent of 30 GB: what the others need moved by more than kDrift, all are marked again.
     TorrentStatus big;
