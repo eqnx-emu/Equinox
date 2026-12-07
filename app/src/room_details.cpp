@@ -295,6 +295,11 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             const float k = std::min(boxW / shot.width, boxH / shot.height), w = shot.width * k, h = shot.height * k;
             picture(shot, {(beside ? kRight - w : kLeft) + slide, kBottom - h, w, h});
         }
+        // A picture still being decoded: say so where it will stand, not an empty side.
+        const bool waiting = (!info.cover.empty() && !hasCover) || (!info.shots.empty() && !hasShot);
+        if (waiting && !hasCover && !hasShot)
+            look::text(vg, brls::getStr("library/details/loading"), kLeft + slide, (kTop + kBottom) / 2, 24,
+                       look::textFont(), still(0.6f));
     }
 
     const std::vector<std::string>& facts = laid.facts;

@@ -708,6 +708,7 @@
             "step_done": "Finishing",
             "facts_pending": "Genre, players, developer and year show up after downloading the data.",
             "synopsis_empty": "No synopsis for this game.",
+            "loading": "Loading…",
             "no_data": "Nothing downloaded for this game yet. Its screenshots, details and synopsis show up after downloading its data.",
             "players_one": "1 player",
             "players_many": "{} players",
