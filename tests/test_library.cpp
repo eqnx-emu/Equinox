@@ -1293,6 +1293,94 @@ TEST_CASE("screenshots: a step stops at the ends; the one shown and its neighbou
     CHECK(steps == 8);
 }
 
+TEST_CASE("download sheet: what is picked, and where it fits, follow the files that are on") {
+    using namespace library;
+    const uint64_t GB = 1000ull * 1000 * 1000;
+    // A game of 6 GB, an update of 1 GB, a text file and a video of 2 GB.
+    const std::vector<PickFile> files = {{6 * GB, true}, {1 * GB, true}, {4000, false}, {2 * GB, false}};
+    const auto pick = [&](std::vector<bool> on) { return pickedOf(files, on); };
+
+    // The total follows the boxes; only packages count for the install.
+    Picked all = pick({true, true, true, true});
+    CHECK(all.files == 4);
+    CHECK(all.bytes == 9 * GB + 4000);
+    CHECK(all.packages == 7 * GB);
+    Picked some = pick({false, true, true, false});
+    CHECK(some.files == 2);
+    CHECK(some.bytes == 1 * GB + 4000);
+    CHECK(some.packages == 1 * GB);
+    // None on, and a list of boxes shorter than the files.
+    CHECK(pick({false, false, false, false}).files == 0);
+    CHECK(pick({false, false, false, false}).bytes == 0);
+    CHECK(pick({true}).files == 1);
+    CHECK(pick({}).bytes == 0);
+
+    Space space;
+    space.card = 20 * GB;
+    space.hasInternal = true;
+    space.internal = 7 * GB;  // 7 GB of packages plus the margin do not fit
+    Disks disks = disksFor(all, 0, space);
+    CHECK(disks.download);
+    CHECK(disks.asked);
+    CHECK(disks.card);  // 20 - 9 leaves room for 7 more
+    CHECK_FALSE(disks.internal);
+    CHECK(disks.internalMissing == kInternalMargin);
+    Where place = Where::Internal;
+    CHECK(placeFor(disks, Where::Internal, place));  // wanted there, moved to the one that takes it
+    CHECK(place == Where::Card);
+
+    // Without the big game the selection fits where the catalog's size did not.
+    disks = disksFor(some, 0, space);
+    CHECK(disks.card);
+    CHECK(disks.internal);
+    CHECK(placeFor(disks, Where::Internal, place));
+    CHECK(place == Where::Internal);
+    CHECK(placeFor(disks, Where::Card, place));
+    CHECK(place == Where::Card);
+
+    // A card that takes the download and not the install beside it.
+    space.card = 12 * GB;
+    disks = disksFor(all, 0, space);
+    CHECK(disks.download);
+    CHECK_FALSE(disks.card);
+    CHECK(disks.cardMissing == 4 * GB + 4000);
+    CHECK_FALSE(placeFor(disks, Where::Card, place));  // neither: nothing is said
+    // What the rest of the queue will still write counts against the card.
+    space.card = 20 * GB;
+    CHECK(disksFor(all, 0, space).card);
+    CHECK_FALSE(disksFor(all, 5 * GB, space).card);
+    // Not even the download: no place is asked, and what is missing is said.
+    disks = disksFor(all, 15 * GB, space);
+    CHECK_FALSE(disks.download);
+    CHECK(disks.downloadMissing == 4 * GB + 4000);
+    CHECK_FALSE(disks.asked);
+
+    // Nothing that installs is on: download only, no place asked.
+    disks = disksFor(pick({false, false, true, true}), 0, space);
+    CHECK(disks.download);
+    CHECK_FALSE(disks.asked);
+    CHECK_FALSE(placeFor(disks, Where::Card, place));
+    // Nothing on at all.
+    disks = disksFor(pick({false, false, false, false}), 0, space);
+    CHECK(disks.download);
+    CHECK_FALSE(disks.asked);
+
+    // A PC, or a console that does not say: no internal memory to pick.
+    space.hasInternal = false;
+    disks = disksFor(some, 0, space);
+    CHECK(disks.card);
+    CHECK_FALSE(disks.internal);
+    CHECK(placeFor(disks, Where::Internal, place));
+    CHECK(place == Where::Card);
+    // The margin of the internal memory, to the byte.
+    space.hasInternal = true;
+    space.internal = 1 * GB + kInternalMargin;
+    CHECK(disksFor(some, 0, space).internal);
+    space.internal--;
+    CHECK_FALSE(disksFor(some, 0, space).internal);
+    CHECK(disksFor(some, 0, space).internalMissing == 1);
+}
+
 TEST_CASE("install: where a game goes is asked, told, kept, and never swapped unasked") {
     using library::InstallStep;
     using library::Where;

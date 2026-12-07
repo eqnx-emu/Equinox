@@ -779,13 +779,6 @@
         "add_body": "Copy your .torrent files to {} on the SD card, then pick one here. Downloads are saved in {}.",
         "add_empty": "No .torrent files in {}. Copy them to that folder and try again.",
         "added": "{} was added to the queue",
-        "files": {
-            "download": "Download {} of {} files",
-            "all": "Select all",
-            "none": "Clear selection",
-            "on": "Download",
-            "off": "Skip"
-        },
         "refused": {
             "not_torrent": "This file is not a torrent Equinox can read.",
             "no_tracker": "This torrent has no tracker. Equinox finds peers only through trackers.",
@@ -852,6 +845,19 @@
         "choose_notice": "{}: choose its files in Downloads.",
         "fetching_body": "Asking the peers of the magnet link for its list of files. It gives up after {} seconds.",
         "choosing_body": "This torrent has several files. Choose the ones to download."
+    },
+    "download": {
+        "fetching": "Fetching information…",
+        "fetching_sub": "It can take up to 1 minute. B cancels.",
+        "retry": "Try again",
+        "summary": "{} of {} files",
+        "one": "1 file",
+        "all": "Select all",
+        "none": "Clear selection",
+        "install_on": "Install on",
+        "short": "{} short",
+        "card_short": "The card is {} short for this download. It pauses when the card is full.",
+        "no_packages": "No file that installs is selected: download only."
     },
     "catalog": {
         "title": "Library",
@@ -955,9 +961,6 @@
             "performance": "Performance"
         },
         "size_unknown": "unknown",
-        "confirm": "Download {}?",
-        "install_choose": "Where should it install after the download?",
-        "confirm_warning": "You can download it anyway: the size is an estimate, and a full card pauses the download.",
         "queued": "{} is in the queue. Follow it in Downloads.",
         "sort": {
             "title": "Sort by",

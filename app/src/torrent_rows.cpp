@@ -5,6 +5,8 @@
 
 #include "torrent_rows.hpp"
 
+#include "download_sheet.hpp"
+
 #if defined(EQX_EMU_UI)
 
 #include "LibraryCatalog.hpp"
@@ -212,66 +214,6 @@ void say(const std::string& message) {
     dialog->open();
 }
 
-void said(TorrentRefusal refusal, const std::string& name) {
-    if (refusal == TorrentRefusal::None)
-        Application::notify(brls::getStr("torrents/added", name));
-    else
-        say(refusalText(refusal));
-}
-
-// The files of a torrent with several: each row turns one on or off, the
-// first row hands the ones that are on to `done`.
-using FilesChosen = std::function<void(const std::vector<uint32_t>&)>;
-void chooseFiles(std::shared_ptr<const TorrentInfo> info, std::shared_ptr<std::vector<bool>> chosen, size_t at,
-                 FilesChosen done) {
-    std::vector<uint32_t> files;
-    uint64_t bytes = 0;
-    for (size_t i = 0; i < info->files.size(); i++) {
-        if (!(*chosen)[i])
-            continue;
-        files.push_back(static_cast<uint32_t>(i));
-        bytes += info->files[i].size;
-    }
-    const bool all = files.size() == info->files.size();
-
-    std::vector<OptionsSheet::Item> items;
-    items.push_back({brls::getStr("torrents/files/download", files.size(), info->files.size()),
-                     [files, done] { done(files); }, sizeText(bytes), files.empty()});
-    items.push_back({all ? "torrents/files/none"_i18n : "torrents/files/all"_i18n, [info, chosen, all, done] {
-                         std::fill(chosen->begin(), chosen->end(), !all);
-                         chooseFiles(info, chosen, 1, done);
-                     }});
-    for (size_t i = 0; i < info->files.size(); i++) {
-        const bool on = (*chosen)[i];
-        items.push_back({info->files[i].path,
-                         [info, chosen, i, done] {
-                             (*chosen)[i] = !(*chosen)[i];
-                             chooseFiles(info, chosen, i + 2, done);
-                         },
-                         sizeText(info->files[i].size) + kBetween +
-                             (on ? "torrents/files/on"_i18n : "torrents/files/off"_i18n)});
-    }
-    OptionsSheet::open(info->name, std::move(items), at);
-}
-
-// A .torrent picked from the folder: straight to the queue, or through the
-// choice of its files.
-void add(const std::string& path) {
-    auto info = std::make_shared<TorrentInfo>();
-    const TorrentRefusal refusal = TorrentService::inspect(path, *info);
-    if (refusal != TorrentRefusal::None) {
-        say(refusalText(refusal, info->pieceLength));
-        return;
-    }
-    const FilesChosen submit = [path, name = info->name](const std::vector<uint32_t>& files) {
-        said(TorrentService::instance().submitTorrentFile(path, TorrentService::downloadsFolder(), files), name);
-    };
-    if (info->files.size() < 2)
-        submit({});
-    else
-        chooseFiles(info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0, submit);
-}
-
 void openAdd() {
     const std::string folder = TorrentService::torrentsFolder();
     std::error_code ec;
@@ -292,7 +234,8 @@ void openAdd() {
     std::sort(names.begin(), names.end());
     std::vector<OptionsSheet::Item> items;
     for (const std::string& name : names)
-        items.push_back({name.substr(0, name.size() - 8), [path = folder + "/" + name] { add(path); }});
+        items.push_back({name.substr(0, name.size() - 8),
+                         [path = folder + "/" + name] { DownloadSheet::openTorrent(path); }});
     OptionsSheet::open("torrents/add"_i18n, std::move(items));
 }
 
@@ -429,15 +372,6 @@ void installDownloaded(const TorrentStatus& torrent, const std::vector<std::stri
 
 } // namespace
 
-void chooseTorrentFiles(const std::string& id) {
-    auto info = std::make_shared<TorrentInfo>();
-    if (!TorrentService::instance().pendingFiles(id, *info))
-        return;
-    chooseFiles(info, std::make_shared<std::vector<bool>>(info->files.size(), true), 0,
-                [id, name = info->name](const std::vector<uint32_t>& files) {
-                    said(TorrentService::instance().chooseFiles(id, files), name);
-                });
-}
 
 // MARK: - TorrentRows
 
@@ -574,7 +508,7 @@ void TorrentRows::addRows(std::vector<RoomItem>& rows, const std::function<void(
                                 return;
                             }
                             if (torrent.state == TorrentState::Choosing) {
-                                chooseTorrentFiles(torrent.id);
+                                DownloadSheet::openQueued(torrent.id);
                                 return;
                             }
                             if (active(torrent.state))
@@ -699,7 +633,8 @@ void watchMagnets() {
     // Never unsubscribed: it lives as long as the app.
     TorrentService::instance().subscribe([waiting](const TorrentEvent& event) {
         const TorrentStatus& torrent = event.status;
-        if (event.removed || torrent.state != TorrentState::Choosing) {
+        // The sheet that asked for the list is open on it: the user is looking at the files.
+        if (event.removed || torrent.state != TorrentState::Choosing || DownloadSheet::deciding(torrent.id)) {
             waiting->erase(torrent.id);
             return;
         }

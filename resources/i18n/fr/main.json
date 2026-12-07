@@ -350,13 +350,6 @@
         "add_body": "Copiez vos fichiers .torrent dans {} sur la carte SD, puis choisissez-en un ici. Les téléchargements sont enregistrés dans {}.",
         "add_empty": "Aucun fichier .torrent dans {}. Copiez-les dans ce dossier et réessayez.",
         "added": "{} a été ajouté à la file",
-        "files": {
-            "download": "Télécharger {} fichiers sur {}",
-            "all": "Tout sélectionner",
-            "none": "Tout désélectionner",
-            "on": "Télécharger",
-            "off": "Ignorer"
-        },
         "refused": {
             "not_torrent": "Ce fichier n'est pas un torrent qu'Equinox peut lire.",
             "no_tracker": "Ce torrent n'a pas de tracker. Equinox ne trouve des pairs que par les trackers.",
@@ -423,6 +416,19 @@
         "choose_notice": "{} : choisissez ses fichiers dans Téléchargements.",
         "fetching_body": "Demande de la liste des fichiers aux pairs du lien magnet. Abandon après {} secondes.",
         "choosing_body": "Ce torrent contient plusieurs fichiers. Choisissez ceux à télécharger."
+    },
+    "download": {
+        "fetching": "Récupération des informations…",
+        "fetching_sub": "Cela peut prendre jusqu’à 1 minute. B annule.",
+        "retry": "Réessayer",
+        "summary": "{} sur {} fichiers",
+        "one": "1 fichier",
+        "all": "Tout sélectionner",
+        "none": "Tout désélectionner",
+        "install_on": "Installer sur",
+        "short": "il manque {}",
+        "card_short": "Il manque {} sur la carte pour ce téléchargement. Il se met en pause quand la carte est pleine.",
+        "no_packages": "Aucun fichier installable sélectionné : téléchargement seul."
     },
     "catalog": {
         "title": "Bibliothèque",
@@ -526,9 +532,6 @@
             "performance": "Performances"
         },
         "size_unknown": "inconnue",
-        "confirm": "Télécharger {} ?",
-        "install_choose": "Où l'installer après le téléchargement ?",
-        "confirm_warning": "Vous pouvez télécharger quand même : la taille est une estimation, et une carte pleine met le téléchargement en pause.",
         "queued": "{} est dans la file. Suivez-le dans Téléchargements.",
         "sort": {
             "title": "Trier par",

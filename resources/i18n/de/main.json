@@ -350,13 +350,6 @@
         "add_body": "Kopiere deine .torrent-Dateien nach {} auf der SD-Karte und wähle hier eine aus. Downloads werden in {} gespeichert.",
         "add_empty": "Keine .torrent-Dateien in {}. Kopiere sie in diesen Ordner und versuche es erneut.",
         "added": "{} wurde zur Warteschlange hinzugefügt",
-        "files": {
-            "download": "{} von {} Dateien laden",
-            "all": "Alle auswählen",
-            "none": "Auswahl aufheben",
-            "on": "Laden",
-            "off": "Überspringen"
-        },
         "refused": {
             "not_torrent": "Diese Datei ist kein Torrent, den Equinox lesen kann.",
             "no_tracker": "Dieser Torrent hat keinen Tracker. Equinox findet Peers nur über Tracker.",
@@ -423,6 +416,19 @@
         "choose_notice": "{}: Wähle die Dateien in Downloads.",
         "fetching_body": "Die Peers des Magnet-Links werden nach der Dateiliste gefragt. Nach {} Sekunden wird aufgegeben.",
         "choosing_body": "Dieser Torrent enthält mehrere Dateien. Wähle aus, welche geladen werden."
+    },
+    "download": {
+        "fetching": "Informationen werden abgerufen…",
+        "fetching_sub": "Das kann bis zu 1 Minute dauern. B bricht ab.",
+        "retry": "Erneut versuchen",
+        "summary": "{} von {} Dateien",
+        "one": "1 Datei",
+        "all": "Alle auswählen",
+        "none": "Auswahl aufheben",
+        "install_on": "Installieren auf",
+        "short": "es fehlen {}",
+        "card_short": "Auf der Karte fehlen {} für diesen Download. Er pausiert, wenn die Karte voll ist.",
+        "no_packages": "Keine installierbare Datei ausgewählt: Es wird nur heruntergeladen."
     },
     "catalog": {
         "title": "Bibliothek",
@@ -526,9 +532,6 @@
             "performance": "Leistung"
         },
         "size_unknown": "unbekannt",
-        "confirm": "{} herunterladen?",
-        "install_choose": "Wohin nach dem Download installieren?",
-        "confirm_warning": "Du kannst trotzdem herunterladen: die Größe ist ein Schätzwert, und eine volle Karte pausiert den Download.",
         "queued": "{} ist in der Warteschlange. Verfolge es in Downloads.",
         "sort": {
             "title": "Sortieren nach",

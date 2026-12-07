@@ -204,7 +204,6 @@ class LibraryView : public brls::Box {
     void waitForCovers();
 
     void act(size_t index);
-    void confirmDownload(size_t index);
     void openDetails();
     // The screenshots of the selected game, full screen.
     void openShots();

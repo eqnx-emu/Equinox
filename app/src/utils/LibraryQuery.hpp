@@ -84,6 +84,35 @@ struct InstallPlan {
 // chosen: what was said with the download, or null.
 InstallPlan installPlan(uint64_t size, bool cardKnown, const Space& space, const Where* chosen);
 
+// The download sheet: the files of a torrent, the ones the user left on,
+// and where their packages can install.
+struct PickFile {
+    uint64_t size = 0;
+    bool package = false;  // installs on the console (.nsp, .nsz)
+};
+struct Picked {
+    size_t files = 0;
+    uint64_t bytes = 0;     // of the files that are on: what the download writes
+    uint64_t packages = 0;  // of the ones among them that install
+};
+// `on` has one per file; a shorter one leaves the rest off.
+Picked pickedOf(const std::vector<PickFile>& files, const std::vector<bool>& on);
+
+// The same rule as fitOf, over what was picked instead of the catalog's
+// estimate: the download goes whole to the card, an install there needs the
+// packages once more, one on the internal memory keeps kInternalMargin free.
+struct Disks {
+    bool download = false;         // the card takes the download
+    uint64_t downloadMissing = 0;  // what it lacks for it
+    bool asked = false;            // there is a place to say: packages picked, on a card that takes the download
+    bool card = false, internal = false;  // may be chosen
+    uint64_t cardMissing = 0, internalMissing = 0;  // what each lacks
+};
+Disks disksFor(const Picked& picked, uint64_t committed, const Space& space);
+// Where it installs: `wanted` while that place may be chosen, else the other
+// one. False when neither may, or nothing is asked: nothing is said then.
+bool placeFor(const Disks& disks, Where wanted, Where& place);
+
 // What the room knows of each entry, in the catalog's order.
 struct Mark {
     bool installed = false;

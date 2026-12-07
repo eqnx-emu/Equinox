@@ -350,13 +350,6 @@
         "add_body": "Copia i tuoi file .torrent in {} sulla scheda SD e scegline uno qui. I download vengono salvati in {}.",
         "add_empty": "Nessun file .torrent in {}. Copiali in quella cartella e riprova.",
         "added": "{} è stato aggiunto alla coda",
-        "files": {
-            "download": "Scarica {} di {} file",
-            "all": "Seleziona tutti",
-            "none": "Deseleziona tutti",
-            "on": "Scarica",
-            "off": "Salta"
-        },
         "refused": {
             "not_torrent": "Questo file non è un torrent che Equinox può leggere.",
             "no_tracker": "Questo torrent non ha tracker. Equinox trova i peer solo tramite i tracker.",
@@ -423,6 +416,19 @@
         "choose_notice": "{}: scegli i file in Download.",
         "fetching_body": "Richiesta dell'elenco dei file ai peer del link magnet. Si rinuncia dopo {} secondi.",
         "choosing_body": "Questo torrent contiene più file. Scegli quali scaricare."
+    },
+    "download": {
+        "fetching": "Recupero delle informazioni…",
+        "fetching_sub": "Può richiedere fino a 1 minuto. B annulla.",
+        "retry": "Riprova",
+        "summary": "{} di {} file",
+        "one": "1 file",
+        "all": "Seleziona tutti",
+        "none": "Deseleziona tutti",
+        "install_on": "Installa su",
+        "short": "mancano {}",
+        "card_short": "Mancano {} sulla scheda per questo download. Va in pausa quando la scheda è piena.",
+        "no_packages": "Nessun file installabile selezionato: solo download."
     },
     "catalog": {
         "title": "Libreria",
@@ -526,9 +532,6 @@
             "performance": "Prestazioni"
         },
         "size_unknown": "sconosciuta",
-        "confirm": "Scaricare {}?",
-        "install_choose": "Dove installarlo dopo il download?",
-        "confirm_warning": "Puoi scaricarlo comunque: la dimensione è una stima e, se la scheda si riempie, il download va in pausa.",
         "queued": "{} è in coda. Seguilo in Download.",
         "sort": {
             "title": "Ordina per",

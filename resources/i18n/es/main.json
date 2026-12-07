@@ -350,13 +350,6 @@
         "add_body": "Copia tus archivos .torrent en {} de la tarjeta SD y elige uno aquí. Las descargas se guardan en {}.",
         "add_empty": "No hay archivos .torrent en {}. Cópialos en esa carpeta e inténtalo de nuevo.",
         "added": "{} se añadió a la cola",
-        "files": {
-            "download": "Descargar {} de {} archivos",
-            "all": "Marcar todos",
-            "none": "Desmarcar todos",
-            "on": "Descargar",
-            "off": "No descargar"
-        },
         "refused": {
             "not_torrent": "Este archivo no es un torrent que Equinox pueda leer.",
             "no_tracker": "Este torrent no tiene tracker. Equinox solo encuentra pares mediante trackers.",
@@ -423,6 +416,19 @@
         "choose_notice": "{}: elige sus archivos en Descargas.",
         "fetching_body": "Pidiendo a los peers del enlace magnet su lista de archivos. Se abandona a los {} segundos.",
         "choosing_body": "Este torrent tiene varios archivos. Elige cuáles descargar."
+    },
+    "download": {
+        "fetching": "Buscando información…",
+        "fetching_sub": "Puede tardar hasta 1 minuto. B cancela.",
+        "retry": "Reintentar",
+        "summary": "{} de {} archivos",
+        "one": "1 archivo",
+        "all": "Marcar todos",
+        "none": "Desmarcar todos",
+        "install_on": "Instalar en",
+        "short": "faltan {}",
+        "card_short": "Faltan {} en la tarjeta para esta descarga. Se pausa cuando la tarjeta se llena.",
+        "no_packages": "Ningún archivo instalable seleccionado: solo se descargará."
     },
     "catalog": {
         "title": "Biblioteca",
@@ -526,9 +532,6 @@
             "performance": "Rendimiento"
         },
         "size_unknown": "desconocido",
-        "confirm": "¿Descargar {}?",
-        "install_choose": "¿Dónde instalarlo después de descargar?",
-        "confirm_warning": "Puedes descargarlo igualmente: el tamaño es una estimación, y si la tarjeta se llena la descarga se pausa.",
         "queued": "{} está en la cola. Síguelo en Descargas.",
         "sort": {
             "title": "Ordenar por",

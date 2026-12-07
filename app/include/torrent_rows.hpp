@@ -64,14 +64,11 @@ std::string torrentSizeText(uint64_t bytes);
 // Why a torrent or a magnet link was not taken, in the user's language.
 // `pieceLength`: of the torrent, when it was refused for its pieces.
 std::string torrentRefusalText(TorrentRefusal refusal, uint64_t pieceLength = 0);
-// The files of a magnet link that waits for the choice: each row turns one
-// on or off, the first row queues the ones that are on.
-void chooseTorrentFiles(const std::string& id);
-
 // From start, for as long as the app runs: one notification each time a full
 // card pauses a torrent, whatever screen is open.
 void watchTorrentDiskStops();
-// From start too: a magnet link whose files are to be chosen says so once.
+// From start too: a magnet link whose files are to be chosen says so once,
+// unless the download sheet is open on it.
 void watchMagnets();
 // From start too: when an installation ends, the Switch room reads the
 // console again and the user is asked about the downloaded files; a failed

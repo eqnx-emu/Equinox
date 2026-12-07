@@ -28,6 +28,42 @@ Fitting fitOf(uint64_t size, uint64_t toDownload, uint64_t committed, const Spac
     return result;
 }
 
+Picked pickedOf(const std::vector<PickFile>& files, const std::vector<bool>& on) {
+    Picked out;
+    for (size_t i = 0; i < files.size() && i < on.size(); i++) {
+        if (!on[i]) continue;
+        out.files++;
+        out.bytes += files[i].size;
+        if (files[i].package) out.packages += files[i].size;
+    }
+    return out;
+}
+
+Disks disksFor(const Picked& picked, uint64_t committed, const Space& space) {
+    Disks out;
+    const uint64_t card = space.card > committed ? space.card - committed : 0;
+    out.download = card >= picked.bytes;
+    if (!out.download) out.downloadMissing = picked.bytes - card;
+    out.asked = out.download && picked.packages > 0;
+    if (!out.asked) return out;
+    const uint64_t left = card - picked.bytes;
+    out.card = left >= picked.packages;
+    if (!out.card) out.cardMissing = picked.packages - left;
+    if (space.hasInternal) {
+        const uint64_t need = picked.packages + kInternalMargin;
+        out.internal = space.internal >= need;
+        if (!out.internal) out.internalMissing = need - space.internal;
+    }
+    return out;
+}
+
+bool placeFor(const Disks& disks, Where wanted, Where& place) {
+    if (!disks.asked || (!disks.card && !disks.internal)) return false;
+    const bool there = wanted == Where::Card ? disks.card : disks.internal;
+    place = there ? wanted : wanted == Where::Card ? Where::Internal : Where::Card;
+    return true;
+}
+
 InstallPlan installPlan(uint64_t size, bool cardKnown, const Space& space, const Where* chosen) {
     const bool onCard = !cardKnown || space.card >= size;
     const bool onInternal = space.hasInternal && space.internal >= kInternalMargin &&

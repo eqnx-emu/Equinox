@@ -727,6 +727,61 @@ TEST_CASE("magnet: the file list comes from a peer and the download goes on as a
     CHECK(service.submitMagnet(link, dir.generic_string()) == TorrentRefusal::Exists);
 }
 
+TEST_CASE("magnet: asked by the download sheet, one file waits too; cancelling leaves nothing in the queue") {
+    const fs::path dir = fx::freshDir("equinox-magnet-ask");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "asked.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Mute, info);  // offers the list, never sends it
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    {
+        Started started(dir);
+        TorrentService& service = started.service;
+        // Cancelled while the list is asked for: out of the queue, nothing on the card.
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
+        service.cancel(id);
+        REQUIRE(pump([&] { return service.snapshot().empty(); }));
+        CHECK_FALSE(fs::exists(dir / "asked.bin.part"));
+        CHECK_FALSE(fs::exists(dir / "state" / (id + ".torrent")));
+
+        // Asked again, and closed before the list came: it still waits for the user after a restart.
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
+        brls::runSync();
+    }
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    {
+        Started started(dir);
+        TorrentService& service = started.service;
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+        TorrentInfo pending;
+        REQUIRE(service.pendingFiles(id, pending));
+        REQUIRE(pending.files.size() == 1);
+        CHECK(pending.files[0].size == kSize);
+        // Nothing is downloaded before the sheet says so.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(statusOf(id).state == TorrentState::Choosing);
+        CHECK(swarm.bytesSent() == 0);
+        // Cancelled with the list on the screen: gone too, with the copy of the torrent.
+        service.cancel(id);
+        REQUIRE(pump([&] { return service.snapshot().empty(); }));
+        CHECK_FALSE(fs::exists(dir / "asked.bin"));
+
+        // Confirmed: the place is said first, then the files; both are kept and it downloads.
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+        service.setInstall(id, TorrentInstall::Internal);
+        REQUIRE(service.chooseFiles(id, {}) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
+        CHECK(statusOf(id).install == TorrentInstall::Internal);
+        CHECK(fx::readFile(dir / "asked.bin") == data);
+    }
+    Started started(dir);
+    CHECK(statusOf(id).state == TorrentState::Done);
+    CHECK(statusOf(id).install == TorrentInstall::Internal);
+}
+
 TEST_CASE("magnet: several files wait for a choice; a direct peer is enough, without a tracker") {
     const fs::path dir = fx::freshDir("equinox-magnet-files");
     const std::vector<uint8_t> data = fx::payload(4 * kPiece + 5000);

@@ -349,13 +349,6 @@
         "add_body": "将 .torrent 文件复制到 SD 卡的 {}，然后在这里选择。下载内容保存在 {}。",
         "add_empty": "{} 中没有 .torrent 文件。请复制到该文件夹后重试。",
         "added": "{} 已加入队列",
-        "files": {
-            "download": "下载 {} / {} 个文件",
-            "all": "全选",
-            "none": "取消全选",
-            "on": "下载",
-            "off": "跳过"
-        },
         "refused": {
             "not_torrent": "此文件不是 Equinox 能读取的种子。",
             "no_tracker": "此种子没有 Tracker。Equinox 只通过 Tracker 寻找节点。",
@@ -422,6 +415,19 @@
         "choose_notice": "{}：请在下载中选择文件。",
         "fetching_body": "正在向磁力链接的节点请求文件列表。{} 秒后放弃。",
         "choosing_body": "这个种子包含多个文件。请选择要下载的文件。"
+    },
+    "download": {
+        "fetching": "正在获取信息…",
+        "fetching_sub": "最多需要 1 分钟。按 B 取消。",
+        "retry": "重试",
+        "summary": "{} / {} 个文件",
+        "one": "1 个文件",
+        "all": "全选",
+        "none": "取消全选",
+        "install_on": "安装到",
+        "short": "还差 {}",
+        "card_short": "存储卡还差 {} 才能完成此下载。存储卡满时会暂停。",
+        "no_packages": "未选择可安装的文件：仅下载。"
     },
     "catalog": {
         "title": "资料库",
@@ -525,9 +531,6 @@
             "performance": "性能"
         },
         "size_unknown": "未知",
-        "confirm": "下载 {}？",
-        "install_choose": "下载后安装到哪里？",
-        "confirm_warning": "仍然可以下载：大小只是估计值，卡满时下载会暂停。",
         "queued": "{} 已加入队列。可在下载中查看进度。",
         "sort": {
             "title": "排序方式",

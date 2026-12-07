@@ -177,8 +177,10 @@ class TorrentService {
     // (trackers and x.pe peers of the link only: no DHT, no peer exchange),
     // which does not wait for the download in front of it. Then Queued, or
     // Choosing when it has several files. `name` is shown until then.
+    // ask: Choosing also with one file: nothing is downloaded before
+    // chooseFiles, which is what the download sheet calls.
     TorrentRefusal submitMagnet(const std::string& magnet, const std::string& destDir,
-                                const std::string& name = {});
+                                const std::string& name = {}, bool ask = false);
     // The files of a Choosing one. False when `id` is not Choosing.
     bool pendingFiles(const std::string& id, TorrentInfo& info) const;
     // A Choosing one becomes Queued with these files; empty for all.

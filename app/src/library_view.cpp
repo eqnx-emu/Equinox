@@ -8,6 +8,7 @@
 #if defined(EQX_EMU_UI)
 
 #include "HttpDownload.hpp"
+#include "download_sheet.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "emu/PathUtf8.hpp"
@@ -549,23 +550,13 @@ void LibraryView::readConsole() {
             ids.insert(list->begin(), list->end());
         const std::string stamp = library::Store().cardStamp();
         library::Space free;
-        bool known = InstallService::instance().freeSpace(InstallTarget::SdCard, free.card);
+        bool known = readInstallSpace(free);
         if (!known) {
             std::error_code ec;
             const fs::space_info disk = fs::space(emu::fromUtf8(library::folder()).parent_path(), ec);
             known = !ec;
             free.card = known ? static_cast<uint64_t>(disk.available) : 0;
         }
-#if defined(PLATFORM_SWITCH)
-        // On a PC there is one disk: no internal memory to install on.
-        free.hasInternal = InstallService::instance().freeSpace(InstallTarget::Internal, free.internal);
-#else
-        // Made up, to try the screen on a PC. EQX_INTERNAL_FREE: its free space, in MB.
-        if (const char* made = std::getenv("EQX_INTERNAL_FREE")) {
-            free.hasInternal = true;
-            free.internal = std::strtoull(made, nullptr, 10) * 1000 * 1000;
-        }
-#endif
         brls::sync([this, token, ticket, ids = std::move(ids), free, known, stamp] {
             if (!*token || ticket != consoleTicket)
                 return;
@@ -1142,90 +1133,24 @@ void LibraryView::act(size_t index) {
         return;
     const TorrentStatus* torrent = torrentOf(*entry);
     if (!torrent) {
-        confirmDownload(index);
-        return;
-    }
-    // In the queue already: its files are to be chosen, or it is followed
-    // in the downloads room.
-    const std::string id = entry->id;
-    const bool choosing = torrent->state == TorrentState::Choosing;
-    LibrarySheet::close([id, choosing] {
-        if (choosing)
-            chooseTorrentFiles(id);
-        else
-            HomeView::showDownload(TorrentRows::keyOf(id));
-    });
-}
-
-// The title, what the catalog says it weighs and what is free, before
-// anything is queued. What does not fit is said, not refused: the size is an
-// estimate, and a full card pauses the download.
-void LibraryView::confirmDownload(size_t index) {
-    const library::Entry* entry = entryAt(index);
-    if (!entry)
-        return;
-    // The link is in the file. Gone from there: the file is another one, and is read again.
-    const std::string magnet = detailsOf(*entry).magnet;
-    if (magnet.empty()) {
-        if (!loading)
+        // The link is in the file. Gone from there: the file is another one, and is read again.
+        const std::string magnet = detailsOf(*entry).magnet;
+        if (!magnet.empty())
+            DownloadSheet::openMagnet(entry->title, magnet);
+        else if (!loading)
             load(false);
         return;
     }
-    const library::Fit fit = marked.fits[index].fit;
-    std::string message = brls::getStr("catalog/confirm", entry->title) + "\n\n" +
-                          "catalog/about/size"_i18n + ": " +
-                          (entry->size.empty() ? "catalog/size_unknown"_i18n : entry->size);
-    // Where it installs is said now and kept with the queue: asked when both
-    // have room, told when only one has.
-    const library::Offer offer = spaceKnown ? library::offerOf(fit) : library::Offer::None;
-    if (spaceKnown) {
-        // With a choice, what is free is on each button.
-        if (offer != library::Offer::Choose) {
-            message += "\n" + brls::getStr("catalog/free/card", torrentSizeText(space.card));
-            if (space.hasInternal)
-                message += kBetween + brls::getStr("catalog/free/internal", torrentSizeText(space.internal));
-        }
-        if (const std::string fits = fitText(index); !fits.empty())
-            message += "\n\n" + fits;
-        if (fit == library::Fit::No || fit == library::Fit::DownloadOnly)
-            message += "\n" + "catalog/confirm_warning"_i18n;
+    // In the queue already: a link that still waits for its files goes back
+    // to the sheet; anything else is followed in the downloads room.
+    if (torrent->state == TorrentState::Choosing) {
+        DownloadSheet::openQueued(entry->id);
+        return;
     }
-    if (offer == library::Offer::Choose)
-        message += "\n\n" + "catalog/install_choose"_i18n;
-    const auto download = [this, token = alive, magnet, id = entry->id, title = entry->title](TorrentInstall where) {
-        return [this, token, magnet, id, title, where] {
-            const TorrentRefusal refusal =
-                TorrentService::instance().submitMagnet(magnet, TorrentService::downloadsFolder(), title);
-            if (refusal != TorrentRefusal::None) {
-                say(torrentRefusalText(refusal));
-                return;
-            }
-            if (where != TorrentInstall::Unset)
-                TorrentService::instance().setInstall(id, where);
-            Application::notify(brls::getStr("catalog/queued", title));
-            if (*token)
-                stale = true;
-        };
-    };
-    auto* confirm = new Dialog(message);
-    if (offer == library::Offer::Choose) {
-        // The card first, where the focus starts; cancelling is the third button, and B.
-        const auto place = [](const std::string& name, uint64_t free) {
-            return name + " (" + torrentSizeText(free) + ")";
-        };
-        confirm->addButton(place("torrents/install/sd"_i18n, space.card), download(TorrentInstall::SdCard));
-        confirm->addButton(place("torrents/install/internal"_i18n, space.internal),
-                           download(TorrentInstall::Internal));
-        confirm->addButton("common/cancel"_i18n, [] {});
-    } else {
-        confirm->addButton("common/cancel"_i18n, [] {});
-        confirm->addButton("catalog/download"_i18n,
-                           download(offer == library::Offer::Card       ? TorrentInstall::SdCard
-                                    : offer == library::Offer::Internal ? TorrentInstall::Internal
-                                                                        : TorrentInstall::Unset));
-    }
-    confirm->open();
+    const std::string id = entry->id;
+    LibrarySheet::close([id] { HomeView::showDownload(TorrentRows::keyOf(id)); });
 }
+
 
 void LibraryView::openDetails() {
     const library::Entry* entry = selectedEntry();

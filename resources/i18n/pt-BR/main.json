@@ -779,13 +779,6 @@
         "add_body": "Copie seus arquivos .torrent para {} no cartão SD e escolha um aqui. Os downloads ficam em {}.",
         "add_empty": "Nenhum arquivo .torrent em {}. Copie os arquivos para essa pasta e tente de novo.",
         "added": "{} entrou na fila",
-        "files": {
-            "download": "Baixar {} de {} arquivos",
-            "all": "Marcar todos",
-            "none": "Desmarcar todos",
-            "on": "Baixar",
-            "off": "Não baixar"
-        },
         "refused": {
             "not_torrent": "Este arquivo não é um torrent que o Equinox consiga ler.",
             "no_tracker": "Este torrent não tem tracker. O Equinox só encontra peers por trackers.",
@@ -852,6 +845,19 @@
         "choose_notice": "{}: escolha os arquivos em Downloads.",
         "fetching_body": "Pedindo aos peers do link magnet a lista de arquivos. Desiste depois de {} segundos.",
         "choosing_body": "Este torrent tem vários arquivos. Escolha quais baixar."
+    },
+    "download": {
+        "fetching": "Buscando informações…",
+        "fetching_sub": "Pode levar até 1 minuto. B cancela.",
+        "retry": "Tentar de novo",
+        "summary": "{} de {} arquivos",
+        "one": "1 arquivo",
+        "all": "Marcar todos",
+        "none": "Desmarcar todos",
+        "install_on": "Instalar em",
+        "short": "faltam {}",
+        "card_short": "Faltam {} no cartão para este download. Ele pausa quando o cartão enche.",
+        "no_packages": "Nenhum arquivo instalável marcado: só o download."
     },
     "catalog": {
         "title": "Biblioteca",
@@ -955,9 +961,6 @@
             "performance": "Desempenho"
         },
         "size_unknown": "desconhecido",
-        "confirm": "Baixar {}?",
-        "install_choose": "Onde instalar depois de baixar?",
-        "confirm_warning": "Você pode baixar mesmo assim: o tamanho é uma estimativa, e o cartão cheio pausa o download.",
         "queued": "{} entrou na fila. Acompanhe em Downloads.",
         "sort": {
             "title": "Ordenar por",

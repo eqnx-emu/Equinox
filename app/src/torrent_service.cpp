@@ -198,6 +198,7 @@ struct TorrentService::Task {
     // Without `parsed`, the file list has not come yet and `mi` is empty.
     std::string magnet;
     std::vector<std::array<uint8_t, 6>> peers;  // compact, dialed without a tracker
+    bool ask = false;  // its files are chosen by the user even when it has one
 
     // Worker thread only.
     torrent_t* engine = nullptr;
@@ -461,10 +462,11 @@ void TorrentService::debugMetadataTimeout(uint32_t ms) {
 }
 
 TorrentRefusal TorrentService::submitMagnet(const std::string& magnet, const std::string& destDir,
-                                            const std::string& name) {
+                                            const std::string& name, bool ask) {
     TorrentRefusal refusal = TorrentRefusal::None;
     const std::shared_ptr<Task> task = Task::makeMagnet(magnet, destDir, name, refusal);
     if (!task) return refusal;
+    task->ask = ask;
     std::lock_guard<std::mutex> lock(mutex_);
     // Its name is not known yet: only the torrent itself can be in the way.
     // A finished one stays: what it downloaded is on the card.
@@ -712,6 +714,7 @@ void TorrentService::post(TorrentEvent event) {
 //    failed | done, "pause": user | disk, "error", "done": bytes,
 //    "files": [chosen indices], absent for all,
 //    "magnet": the link it came from, "name": shown before its file list,
+//    "ask": true while a link waits for its list and for the user's choice,
 //    "why": a TorrentRefusal for a failed link, "piece": its piece length when that is why,
 //    "install": a TorrentInstall, when the place was said with the download}]}
 // state is also fetching (a magnet link without its file list: it has no
@@ -744,6 +747,7 @@ void TorrentService::load() {
         };
         const std::string id = text("id"), dest = text("dest"), state = text("state");
         const std::string magnet = text("magnet");
+        const bool ask = json_is_true(json_object_get(entry, "ask"));
         if (!isId(id) || dest.empty() || find(id)) continue;
         std::vector<uint32_t> files;
         size_t at;
@@ -764,10 +768,11 @@ void TorrentService::load() {
             task->magnet = magnet;
             task->peers = linked->peers;
             // The list came and the choice did not: closed in between.
-            if (state == "choosing" || (state == "fetching" && task->mi.num_files > 1))
+            if (state == "choosing" || (state == "fetching" && (task->mi.num_files > 1 || ask)))
                 task->status.state = TorrentState::Choosing;
         } else if (!task) {
             task = linked;  // its file list is still to come
+            if (task) task->ask = ask;
         }
         if (!task) {
             brls::Logger::warning("TorrentService: dropped {} from the saved queue", id);
@@ -829,6 +834,7 @@ void TorrentService::save(std::unique_lock<std::mutex>& lock) {
         if (!task->magnet.empty()) {
             json_object_set_new(entry, "magnet", json_string(task->magnet.c_str()));
             if (!task->parsed) json_object_set_new(entry, "name", json_string(status.name.c_str()));
+            if (task->ask && !task->parsed) json_object_set_new(entry, "ask", json_true());
         }
         if (status.install != TorrentInstall::Unset)
             json_object_set_new(entry, "install", json_integer(static_cast<json_int_t>(status.install)));
@@ -1024,7 +1030,7 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
     made->magnet = old->magnet;
     made->peers = old->peers;
     made->status.install = old->status.install;
-    made->status.state = made->mi.num_files > 1 ? TorrentState::Choosing : TorrentState::Queued;
+    made->status.state = made->mi.num_files > 1 || old->ask ? TorrentState::Choosing : TorrentState::Queued;
     *it = made;
     post(TorrentEvent{made->status});
 }
