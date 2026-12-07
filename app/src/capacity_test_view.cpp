@@ -164,7 +164,7 @@ CapacityTestView::~CapacityTestView() {
         windowFocusSubscription);
     if (session) {
         session->stop(launchedByTest);
-        delete session;
+        MoonlightSession::release(session);
         session = nullptr;
     }
     Application::getPlatform()->disableScreenDimming(false);
@@ -963,7 +963,7 @@ void CapacityTestView::closeSession(bool terminateApp) {
     if (!session)
         return;
     session->stop(terminateApp ? 1 : 0);
-    delete session;
+    MoonlightSession::release(session);
     session = nullptr;
 }
 

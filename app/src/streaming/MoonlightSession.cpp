@@ -590,7 +590,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                 // Stopped while it connected: stop() could only
                                 // interrupt, and a start that got through anyway
                                 // is undone here.
-                                if (result == 0 && m_stop_requested)
+                                const bool stopped = m_stop_requested || m_released;
+                                if (result == 0 && stopped)
                                     LiStopConnection();
                                 const bool gone = settle();
                                 // One start at a time; a released one goes
@@ -603,7 +604,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                 if (gone)
                                     return;
                                 // A failed start ends the stream, so downloads go on.
-                                if (result != 0) {
+                                if (result != 0 || stopped) {
                                     hold->release();
                                     if (!m_interrupted)
                                         DebugMode::instance().event("error", error);
@@ -717,8 +718,9 @@ void MoonlightSession::interrupt() {
 
 void MoonlightSession::restart() {
     // Queued from the decoder thread with brls::sync; the user may have
-    // stopped the stream before it ran. Don't bring it back.
-    if (m_stop_requested || m_is_terminated)
+    // stopped the stream before it ran. Don't bring it back. A start still
+    // running is the reconnection already.
+    if (m_stop_requested || m_is_terminated || m_pending > 0)
         return;
 
     if (m_config_override) {
