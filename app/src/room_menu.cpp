@@ -47,6 +47,7 @@ RoomMenu::RoomMenu(bool underHeader) : Box(Axis::COLUMN), lift(underHeader ? kHe
         return side != nullptr;
     };
     list->onAside = [this](float by) { return details->scrollBy(by); };
+    list->onTapAside = [this](Point point) { details->openPictureAt(point); };
     addView(list);
 }
 

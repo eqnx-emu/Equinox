@@ -30,6 +30,10 @@ class SettingsView : public SettingsMenu {
     ~SettingsView() override;
 
     static const std::vector<std::string>& groups();
+    // The two areas of Settings: "area_streaming" and "area_general", and
+    // the groups each one lists.
+    static const std::vector<std::string>& areas();
+    static const std::vector<std::string>& groupsIn(const std::string& area);
 
   private:
     std::string group;
@@ -60,6 +64,7 @@ class SettingsView : public SettingsMenu {
     void feel();
     void playing();
     void more();
+    void area(const std::string& id);
     void pcStream();
 
     // A screen of its own: beside the game while one streams.

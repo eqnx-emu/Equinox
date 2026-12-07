@@ -159,6 +159,13 @@ bool isInside(View* view, View* ancestor) {
     return false;
 }
 
+// How far the sheet has come in, 0 to 1: the panel slides in from the right.
+float sheetIn(Time openedAt) {
+    return Settings::instance().reduce_motion()
+               ? 1
+               : look::easeOut(std::min(1.0f, (getCPUTimeUsec() - openedAt) / 1e6f / kSheetSeconds));
+}
+
 } // namespace
 
 // MARK: - LibrarySheet
@@ -224,9 +231,18 @@ LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()
     });
     setActionAvailable(BUTTON_LSB, false);
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
-        if (status.state == GestureState::END && status.position.x < getX() + kPanelLeft &&
-            status.position.y < getY() + look::kFloor)
+        if (status.state != GestureState::END || status.position.y >= getY() + look::kFloor)
+            return;
+        // Where the panel is now: it may still be sliding in.
+        const float panel = getX() + kPanelLeft + (1 - sheetIn(openedAt)) * kPanelWidth;
+        if (status.position.x < panel) {
             close();
+            return;
+        }
+        // On the panel: back to the details' own space, where a picture opens large.
+        const float left = panel + kPanelPad - kDetailsLeft * kSheetScale;
+        const float top = getY() + kSheetTop - kDetailsTop * kSheetScale;
+        details->openPictureAt({(status.position.x - left) / kSheetScale, (status.position.y - top) / kSheetScale});
     }));
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
@@ -266,9 +282,7 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
     const Time now = getCPUTimeUsec();
     if (now - readAt > kSheetReadUsec)
         read();
-    const float in = Settings::instance().reduce_motion()
-                         ? 1
-                         : look::easeOut(std::min(1.0f, (now - openedAt) / 1e6f / kSheetSeconds));
+    const float in = sheetIn(openedAt);
     const look::Colors colors = look::colorsOf(look::current());
 
     // The grid stays behind, darker; the floor and its hints are the room's.
@@ -803,6 +817,8 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         about();
     if (!sheet)
         info.note = badgeText(index, false);
+    if (!sheet && info.note.empty())
+        info.note = loadingText(*entry);
     return info;
 }
 
@@ -838,6 +854,8 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     content.key = entry->id;
     content.title = entry->title;
     content.state = badgeText(index, false);
+    if (content.state.empty())
+        content.state = loadingText(*entry);
     content.info = infoOf(index, true);
     content.action = actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
@@ -849,11 +867,26 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
 std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
     const library::Sources sources = library::SourceFinder::instance().get(entry.id);
     if (sources.seeders < 0)
-        return brief ? "" : "—";
+        return brief                                                    ? ""
+               : library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n
+                                                                    : "—";
     if (!brief)
         return std::to_string(sources.seeders) + kBetween +
                brls::getStr("catalog/sources/leechers", std::max(0, sources.leechers));
     return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
+}
+
+// "Loading details…" while its cover, a screenshot or its sources are still
+// asked for: without it the details look final while parts are on the way.
+std::string LibraryView::loadingText(const library::Entry& entry) const {
+    const auto coming = [this](const std::string& url) {
+        const auto found = images.find(url);
+        return !url.empty() && found != images.end() && found->second.state == Image::Asked;
+    };
+    bool waiting = coming(entry.cover) || library::SourceFinder::instance().asking(entry.id);
+    for (const std::string& shot : detailsOf(entry).screenshots)
+        waiting = waiting || coming(shot);
+    return waiting ? "catalog/details_loading"_i18n : "";
 }
 
 void LibraryView::wantSources() {

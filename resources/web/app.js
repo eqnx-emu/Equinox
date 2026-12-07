@@ -96,7 +96,12 @@ function ask(text, items) {
 
 // MARK: - Login
 
+// The room of each tab, as on the console: its colours paint the page.
+const rooms = { games: 'pc', install: 'hosts', saves: 'hosts', settings: 'settings' };
+function enter(room) { document.documentElement.dataset.room = room; }
+
 function showLogin(message) {
+  enter('pc');
   $('tabs').hidden = true;
   for (const s of document.querySelectorAll('.tab')) s.hidden = true;
   $('login').hidden = false;
@@ -124,6 +129,7 @@ async function login(event) {
 let current = 'games';
 function show(tab) {
   current = tab;
+  enter(rooms[tab] || 'pc');
   for (const b of document.querySelectorAll('#tabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
   for (const s of document.querySelectorAll('.tab')) s.hidden = s.id !== tab;
   if (tab === 'games') loadGames();
