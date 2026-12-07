@@ -83,6 +83,11 @@ class LibraryView : public brls::Box {
     // Back in the room: the card, the console and the disks may have changed.
     void lookAgain();
 
+    // The address of the catalog (`catalog`) or of its statistics was saved
+    // elsewhere (the browser page): an open library reads again, as when it
+    // is typed here. UI thread.
+    static void urlChanged(bool catalog);
+
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -151,7 +156,11 @@ class LibraryView : public brls::Box {
     unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
+    static std::vector<LibraryView*> views;  // the ones alive, for urlChanged()
+
     void load(bool refresh);
+    // Another catalog address, or none: what was shown is not its catalog.
+    void catalogChanged();
     void readConsole();
     // The queue again, and with it every badge; rows only when one changed.
     void remark(bool force);

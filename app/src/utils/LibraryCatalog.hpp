@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "LibraryUrl.hpp"
+
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -30,7 +32,6 @@ constexpr size_t kMaxField = 200;
 constexpr size_t kMaxDescription = 4000;
 constexpr size_t kMaxListItems = 16;     // genres, languages
 constexpr size_t kMaxScreenshots = 8;
-constexpr size_t kMaxUrl = 1024;
 
 // What stays in memory of every game: what the lists, the search, the orders
 // and the badges read. The rest is in the file, where `offset` says.
@@ -149,9 +150,6 @@ constexpr size_t kMaxSources = 5000;  // kept: the ones asked last
 std::string folder();        // <data>/library
 std::string userFile();      // <folder>/library.json: the user's, never written
 std::string settingsFile();  // <folder>/settings.json: the URL and how the room is shown
-
-// http:// or https://, at most kMaxUrl, no spaces or control characters.
-bool validUrl(const std::string& url);
 
 // The body of `url` into the file `path`, stopping past kMaxBytes: None,
 // Network or TooLarge.

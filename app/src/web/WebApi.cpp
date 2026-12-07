@@ -6,6 +6,7 @@
 #include "WebApi.hpp"
 #include "WebText.hpp"
 
+#include "LibraryUrl.hpp"
 #include "Multipart.hpp"
 #include "emu/PathUtf8.hpp"
 
@@ -269,6 +270,8 @@ HttpReply WebApi::route(const HttpRequest& request) {
         backend_.did("settings");
         return HttpReply::json(200, result);
     }
+    if (n == 2 && at(1) == "library")
+        return library(request);
     if (n == 2 && at(1) == "games" && m == "GET") {
         std::string games = backend_.games();
         return games.empty() ? HttpReply::error(503, "console") : HttpReply::json(200, games);
@@ -358,6 +361,50 @@ HttpReply WebApi::route(const HttpRequest& request) {
     if (n == 4 && at(1) == "uploads" && at(3) == "install" && m == "POST" && safeId(at(2)))
         return submit(at(2), request);
     return HttpReply::error(404, "not_found");
+}
+
+// MARK: - My library
+
+// GET: {"url":…, "stats_url":…, "max":…}. PUT {"values":{"url":…, "stats_url":…},
+// "confirm":true}: either one, as typed; empty forgets it. Each is checked as
+// the console's keyboard checks it, and none is saved when one is not a URL.
+HttpReply WebApi::library(const HttpRequest& request) {
+    const auto current = [this]() {
+        std::string url, statsUrl;
+        if (!backend_.libraryUrls(url, statsUrl))
+            return HttpReply::error(503, "console");
+        return HttpReply::json(200, "{\"url\":" + jsonString(url) + ",\"stats_url\":" + jsonString(statsUrl) +
+                                        ",\"max\":" + std::to_string(library::kMaxUrl) + "}");
+    };
+    if (request.method == "GET")
+        return current();
+    if (request.method != "PUT")
+        return HttpReply::error(405, "method");
+    Json body = parse(request.body);
+    json_t* values = body ? json_object_get(body.get(), "values") : nullptr;
+    if (!json_is_object(values) || json_object_size(values) == 0)
+        return HttpReply::error(400, "values");
+    if (!json_is_true(json_object_get(body.get(), "confirm")))
+        return HttpReply::error(409, "confirm");
+    std::optional<std::string> url, statsUrl;
+    const char* key;
+    json_t* value;
+    json_object_foreach(values, key, value) {
+        const std::string name = key;
+        std::optional<std::string>* into = name == "url" ? &url : name == "stats_url" ? &statsUrl : nullptr;
+        std::string typed;
+        // Read to its length: a NUL inside would be refused, not cut there.
+        if (!into || !json_is_string(value) ||
+            !library::typedUrl(std::string(json_string_value(value), json_string_length(value)), typed))
+            return HttpReply::json(422, "{\"error\":\"invalid\",\"field\":" + jsonString(name) + "}");
+        *into = typed;
+    }
+    std::string error;
+    if (!backend_.setLibraryUrls(url, statsUrl, error))
+        return error == "busy" ? HttpReply::error(503, "console")
+                               : HttpReply::json(500, "{\"error\":" + jsonString(error) + "}");
+    backend_.did("library");
+    return current();
 }
 
 // MARK: - Uploads

@@ -136,17 +136,6 @@ std::time_t modified(const std::string& path) {
 
 }  // namespace
 
-bool validUrl(const std::string& url) {
-    if (url.size() > kMaxUrl) return false;
-    const std::string start = lower(url.substr(0, 8));
-    const size_t scheme = start.compare(0, 7, "http://") == 0 ? 7 : start.compare(0, 8, "https://") == 0 ? 8 : 0;
-    if (scheme == 0 || url.size() == scheme) return false;
-    return std::none_of(url.begin(), url.end(), [](char c) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        return u <= 0x20 || u == 0x7f || c == '"' || c == '<' || c == '>' || c == '\\';
-    });
-}
-
 std::string fold(const std::string& text) {
     // U+00C0..U+00FF and U+0100..U+017F, each as its plain letter.
     static const char kLatin1[] = "aaaaaaaceeeeiiiidnooooo\0ouuuuy\0saaaaaaaceeeeiiiidnooooo\0ouuuuy\0y";

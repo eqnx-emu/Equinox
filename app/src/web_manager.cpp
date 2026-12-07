@@ -6,6 +6,7 @@
 #include "web_manager.hpp"
 
 #include "DebugMode.hpp"
+#include "LibraryCatalog.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "download_service.hpp"
@@ -14,6 +15,7 @@
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "install_service.hpp"
+#include "library_view.hpp"
 #include "look.hpp"
 #include "metrics_hud.hpp"
 #include "web/ConsoleGames.hpp"
@@ -766,6 +768,57 @@ class Manager : public web::Backend {
             json_array_append_new(out, j);
         }
         return dump(out);
+    }
+
+    // On the UI thread, as the library room reads and writes the same file.
+    bool libraryUrls(std::string& url, std::string& statsUrl) override {
+        const auto both = onUi([] {
+            const library::Store store;
+            return std::make_pair(store.url(), store.statsUrl());
+        });
+        if (!both)
+            return false;
+        url = both->first;
+        statsUrl = both->second;
+        return true;
+    }
+
+    bool setLibraryUrls(const std::optional<std::string>& url, const std::optional<std::string>& statsUrl,
+                        std::string& error) override {
+        // Nothing here throws: Store reports with false and error codes.
+        const std::optional<std::string> done = onUi([url, statsUrl]() -> std::string {
+            library::Store store;
+            bool catalog = false, stats = false;
+            if (url && *url != store.url()) {
+                if (!store.setUrl(*url))
+                    return "url";
+                catalog = true;
+            }
+            if (statsUrl && *statsUrl != store.statsUrl()) {
+                if (!store.setStatsUrl(*statsUrl))
+                    return "stats_url";
+                stats = true;
+            }
+            // What typing it in the room does: the catalog (and with it the
+            // statistics) read again by an open library.
+#if defined(EQX_EMU_UI)
+            if (catalog || stats)
+                LibraryView::urlChanged(catalog);
+#endif
+            if (catalog || stats)
+                emu::liblog::write(std::string("web: library ") + (catalog ? "catalog" : "") +
+                                   (catalog && stats ? " and " : "") + (stats ? "statistics" : "") +
+                                   " address saved");
+            return "";
+        });
+        if (!done) {
+            error = "busy";
+            return false;
+        }
+        error = *done;
+        if (!error.empty())
+            error += ": not_saved";
+        return error.empty();
     }
 
     void did(const std::string& action) override {

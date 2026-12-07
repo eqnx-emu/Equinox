@@ -209,7 +209,8 @@
                 "backup_all": "every save backed up",
                 "remove": "game deleted",
                 "remove_content": "update or DLC deleted",
-                "install": "install sent"
+                "install": "install sent",
+                "library": "library addresses saved"
             }
         },
         "away": {
@@ -1144,6 +1145,12 @@
         "takes_later": "These take effect in the next game.",
         "confirm": "Confirm",
         "cancel_button": "Back",
-        "http_note": "No HTTPS: use this page only on your own network."
+        "http_note": "No HTTPS: use this page only on your own network.",
+        "library_title": "Library",
+        "library_text": "The addresses the console's Library uses. Leave one empty to use none. An open Library reads again.",
+        "library_url": "Catalog URL",
+        "library_stats_url": "Statistics URL",
+        "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
+        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one."
     }
 }

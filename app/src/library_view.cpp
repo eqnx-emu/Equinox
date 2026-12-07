@@ -330,7 +330,19 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
 
 // MARK: - LibraryView
 
+std::vector<LibraryView*> LibraryView::views;
+
+void LibraryView::urlChanged(bool catalog) {
+    for (LibraryView* view : std::vector<LibraryView*>(views)) {
+        if (catalog)
+            view->catalogChanged();
+        else
+            view->load(false);  // the catalog again, from its copy: the new statistics come with it
+    }
+}
+
 LibraryView::LibraryView() {
+    views.push_back(this);
     prefs = store.prefs();
     // What the trackers do, for the tests on the console. Hosts only.
     library::SourceFinder::instance().setLog([](const std::string& line) {
@@ -440,6 +452,7 @@ LibraryView::LibraryView() {
 }
 
 LibraryView::~LibraryView() {
+    views.erase(std::remove(views.begin(), views.end(), this), views.end());
     *alive = false;
     library::SourceFinder::instance().want("", {});
     if (stopLoad)
@@ -1608,8 +1621,8 @@ void LibraryView::askUrl() {
         [this, token](const std::string& text) {
             if (!*token)
                 return;
-            const std::string url = trimmed(text);
-            if (!url.empty() && !library::validUrl(url)) {
+            std::string url;
+            if (!library::typedUrl(text, url)) {
                 say("catalog/url_invalid"_i18n);
                 return;
             }
@@ -1617,18 +1630,21 @@ void LibraryView::askUrl() {
                 say("catalog/url_not_saved"_i18n);
                 return;
             }
-            // Another address, or none: what was shown is not its catalog.
-            // With no copy of the new one, this is its first load.
-            loaded = {};
-            marker = {};
-            arranged = {};
-            byId.clear();
-            selectedId.clear();
-            page = 0;
-            fill();
-            load(false);
+            catalogChanged();
         },
         "catalog/url"_i18n, "catalog/url_hint"_i18n, library::kMaxUrl, store.url(), 0);
+}
+
+void LibraryView::catalogChanged() {
+    // With no copy of the new one, this is its first load.
+    loaded = {};
+    marker = {};
+    arranged = {};
+    byId.clear();
+    selectedId.clear();
+    page = 0;
+    fill();
+    load(false);
 }
 
 void LibraryView::askStatsUrl() {
@@ -1637,8 +1653,8 @@ void LibraryView::askStatsUrl() {
         [this, token](const std::string& text) {
             if (!*token)
                 return;
-            const std::string url = trimmed(text);
-            if (!url.empty() && !library::validUrl(url)) {
+            std::string url;
+            if (!library::typedUrl(text, url)) {
                 say("catalog/url_invalid"_i18n);
                 return;
             }

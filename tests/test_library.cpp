@@ -339,6 +339,19 @@ TEST_CASE("catalog: pictures only from http and https, never a path of the card"
     CHECK(!library::validUrl(""));
 }
 
+TEST_CASE("typed address: trimmed, empty forgets it, anything else must be a URL") {
+    std::string url = "kept";
+    CHECK(library::typedUrl("  http://192.168.1.10:8000/library.json \r\n", url));
+    CHECK(url == "http://192.168.1.10:8000/library.json");
+    CHECK(library::typedUrl(" \t ", url));
+    CHECK(url.empty());
+    url = "kept";
+    CHECK(!library::typedUrl("library.json", url));
+    CHECK(!library::typedUrl("https://a.example/x y.json", url));
+    CHECK(!library::typedUrl("https://" + std::string(library::kMaxUrl, 'a'), url));
+    CHECK(url == "kept");
+}
+
 TEST_CASE("source: the URL when there is one, else the file on the card; never both") {
     const fs::path dir = fx::freshDir("equinox-library-source");
     library::Store store(dir.generic_string());
