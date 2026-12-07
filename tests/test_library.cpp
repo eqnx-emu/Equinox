@@ -2251,6 +2251,9 @@ TEST_CASE("sources: the trackers that know the most games first, udp before http
     CHECK(library::hostOf("udp://tracker.one.test:6969/announce") == "tracker.one.test");
     CHECK(library::hostOf("http://tracker.two.test/announce?key=x") == "tracker.two.test");
     CHECK(library::hostOf("tracker.three.test") == "tracker.three.test");
+    CHECK(library::hostOf("http://someone:secret@tracker.four.test/announce") == "tracker.four.test");
+    CHECK(library::hostOf("udp://[2001:db8::1]:6969/announce") == "2001:db8::1");
+    CHECK(library::hostOf("udp://[2001:db8::1") == "");
 }
 
 TEST_CASE("sources: a tracker that did not answer rests; the round says so in the log, hosts only") {
@@ -2262,9 +2265,10 @@ TEST_CASE("sources: a tracker that did not answer rests; the round says so in th
     trackers.silent.insert(kT2);
     trackers.seeders[kT1][kHashA] = 3;
     trackers.seeders[kT1][kHashB] = 5;
-    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    // Before the finder: it may still log while it is destroyed.
     std::mutex linesLock;
     std::vector<std::string> lines;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
     finder.setLog([&](const std::string& line) {
         std::lock_guard<std::mutex> lock(linesLock);
         lines.push_back(line);

@@ -56,8 +56,17 @@ std::vector<Request> inOrder(std::map<std::string, std::vector<std::string>> req
 
 std::string hostOf(const std::string& tracker) {
     const size_t scheme = tracker.find("://");
-    const size_t from = scheme == std::string::npos ? 0 : scheme + 3;
-    const size_t to = tracker.find_first_of(":/?", from);
+    size_t from = scheme == std::string::npos ? 0 : scheme + 3;
+    // A user and password before the host never go to the log.
+    const size_t pathAt = tracker.find_first_of("/?#", from);
+    const size_t at = tracker.rfind('@', pathAt == std::string::npos ? std::string::npos : pathAt);
+    if (at != std::string::npos && at >= from) from = at + 1;
+    // [2001:db8::1]:6969: the address between the brackets.
+    if (from < tracker.size() && tracker[from] == '[') {
+        const size_t close = tracker.find(']', from);
+        return close == std::string::npos ? "" : tracker.substr(from + 1, close - from - 1);
+    }
+    const size_t to = tracker.find_first_of(":/?#", from);
     return tracker.substr(from, to == std::string::npos ? std::string::npos : to - from);
 }
 

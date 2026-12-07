@@ -476,7 +476,7 @@ void LibraryView::load(bool refresh) {
     brls::async([this, token, ticket, refresh, stop = stopLoad] {
         const library::Store disk;
         // Straight to the file: the catalog is never whole in memory.
-        const library::FetchState fetch = [stop](const std::string& url, const std::string& path) {
+        const library::Fetch fetch = [stop](const std::string& url, const std::string& path) {
             std::string error;
             bool tooLarge = false;
             const Progress cap = [&tooLarge, &stop](uint64_t done, uint64_t total) {
@@ -893,11 +893,11 @@ std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) co
         sources = {entry.seeders, entry.leechers, -1, 0};
     if (brief) {
         // On a cover and a row: the number when it is known, "…" while the
-        // details are fetched, "?" when they were asked and nothing came.
+        // details are fetched, nothing when they were asked and nothing came.
         const library::FetchState state = fetchOf(entry);
         const std::string busy = state == library::FetchState::Busy ? "…" : "";
         if (sources.seeders < 0)
-            return state == library::FetchState::Failed ? "?" : busy;
+            return busy;
         const std::string count = sources.seeders == 1 ? "catalog/sources/one"_i18n
                                                        : brls::getStr("catalog/sources/many", sources.seeders);
         return busy.empty() ? count : count + " " + busy;
