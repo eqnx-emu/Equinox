@@ -672,6 +672,7 @@
         "queue_empty": "Rien dans la file.",
         "queued": "Dans la file",
         "running": "Installation {n} sur {m}",
+        "waiting": "En attente du téléchargement",
         "done": "Installé",
         "already": "Déjà installé",
         "failed": "Échec : {e}",

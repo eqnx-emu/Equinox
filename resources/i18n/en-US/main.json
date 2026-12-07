@@ -1099,6 +1099,7 @@
         "queue_empty": "Nothing in the queue.",
         "queued": "In the queue",
         "running": "Installing {n} of {m}",
+        "waiting": "Waiting for the download",
         "done": "Installed",
         "already": "Already installed",
         "failed": "Failed: {e}",

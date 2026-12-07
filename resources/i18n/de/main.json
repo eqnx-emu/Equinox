@@ -672,6 +672,7 @@
         "queue_empty": "Nichts in der Warteschlange.",
         "queued": "In der Warteschlange",
         "running": "Installiere {n} von {m}",
+        "waiting": "Wartet auf den Download",
         "done": "Installiert",
         "already": "Schon installiert",
         "failed": "Fehlgeschlagen: {e}",

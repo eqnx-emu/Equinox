@@ -672,6 +672,7 @@
         "queue_empty": "Niente in coda.",
         "queued": "In coda",
         "running": "Installazione {n} di {m}",
+        "waiting": "In attesa del download",
         "done": "Installato",
         "already": "Già installato",
         "failed": "Non riuscita: {e}",

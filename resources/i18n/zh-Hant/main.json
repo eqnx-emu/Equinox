@@ -671,6 +671,7 @@
         "queue_empty": "佇列是空的。",
         "queued": "佇列中",
         "running": "正在安裝第 {n} 個，共 {m} 個",
+        "waiting": "正在等待下載",
         "done": "已安裝",
         "already": "已安裝過",
         "failed": "失敗：{e}",

@@ -330,7 +330,8 @@ function drawQueue(installs) {
     let status = t(names[i.state] || i.state, { n: Math.min(i.packagesDone + 1, i.packages), m: i.packages, e: i.error || '' });
     if (i.state === 'done' && i.already) status = t('already');
     if (i.state === 'failed') status = t('failed', { e: i.error || '' });
-    if (i.state === 'running' && i.bps) status += ' · ' + t('speed', { speed: size(i.bps) });
+    if (i.state === 'running' && i.waiting) status = t('waiting');
+    else if (i.state === 'running' && i.bps) status += ' · ' + t('speed', { speed: size(i.bps) });
     const busy = i.state === 'queued' || i.state === 'running';
     return el('li', {},
       el('div', { class: 'line' }, el('span', {}, i.name), el('span', { class: 'muted' }, status)),

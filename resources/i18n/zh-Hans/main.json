@@ -671,6 +671,7 @@
         "queue_empty": "队列为空。",
         "queued": "排队中",
         "running": "正在安装第 {n} 个，共 {m} 个",
+        "waiting": "正在等待下载",
         "done": "已安装",
         "already": "已安装过",
         "failed": "失败：{e}",

@@ -754,6 +754,10 @@ class Manager : public web::Backend {
             json_object_set_new(j, "total", json_integer((json_int_t)s.bytesTotal));
             json_object_set_new(j, "bps", json_integer((json_int_t)s.writeBps));
             json_object_set_new(j, "already", json_boolean(s.alreadyInstalled));
+            // Installed as a torrent downloads: listed until the torrent goes;
+            // `waiting` for bytes the download has not brought yet.
+            json_object_set_new(j, "streamed", json_boolean(s.streamed));
+            json_object_set_new(j, "waiting", json_boolean(s.waiting));
             if (!s.error.empty())
                 json_object_set_new(j, "error", json_string(s.error.c_str()));
             json_array_append_new(out, j);

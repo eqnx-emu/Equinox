@@ -672,6 +672,7 @@
         "queue_empty": "Nada en la cola.",
         "queued": "En la cola",
         "running": "Instalando {n} de {m}",
+        "waiting": "Esperando la descarga",
         "done": "Instalado",
         "already": "Ya estaba instalado",
         "failed": "Falló: {e}",

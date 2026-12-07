@@ -671,6 +671,7 @@
         "queue_empty": "대기열이 비었습니다.",
         "queued": "대기 중",
         "running": "{m}개 중 {n}개 설치 중",
+        "waiting": "다운로드 대기 중",
         "done": "설치됨",
         "already": "이미 설치됨",
         "failed": "실패: {e}",
