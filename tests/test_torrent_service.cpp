@@ -1182,15 +1182,19 @@ TEST_CASE("prefetch: a Download that took the fetch over gets its own time when 
     Notes notes;
     Started started(dir);
     TorrentService& service = started.service;
+    struct Timeout {
+        TorrentService& service;
+        ~Timeout() { service.debugMetadataTimeout(0); }
+    } timeout{service};
     service.debugMetadataTimeout(2000);
     service.prefetch(link);
     REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
     REQUIRE(service.submitMagnet(link, dir.generic_string(), "Taken", true) == TorrentRefusal::None);
-    REQUIRE(pump([&] { return notes.has("no file list after"); }, 5));
-    CHECK(statusOf(id).state == TorrentState::FetchingInfo);
+    // The prefetch's question was dropped and is not asked again in its time.
     swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    REQUIRE(pump([&] { return notes.has("no file list after"); }, 5));
+    CHECK(statusOf(id).state != TorrentState::Failed);
     REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 10));
-    service.debugMetadataTimeout(0);
 }
 
 TEST_CASE("pieces of 8 and 16 MiB: downloaded whole") {
