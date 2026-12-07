@@ -1251,6 +1251,15 @@ TEST_CASE("prefetch: another page forgets the games that wait; the fetch running
     REQUIRE(pump([&] { return noteAt(notes, slow.id, "cancelled") >= 0; }));
     CHECK(stateOf(service, slow.id) != Fetch::Failed);
     REQUIRE(pump([&] { return stateOf(service, slow.id) == Fetch::Failed; }));
+    {
+        // Asked in the time of the page three times: first, back on the page, after the sheet.
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        CHECK(std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
+                  return line.find(slow.id.substr(0, 8)) != std::string::npos &&
+                         line.find("asking the peers") != std::string::npos &&
+                         line.find("(the sheet's)") == std::string::npos;
+              }) == 3);
+    }
 }
 
 TEST_CASE("prefetch: the games of the page on the card are never the ones trimmed") {
