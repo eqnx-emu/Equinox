@@ -12,6 +12,9 @@
 #include "install_service.hpp"
 #include "torrent/core/util.h"
 #include "torrent_fixtures.hpp"
+#include "torrent_service.hpp"
+#include "torrent_swarm.hpp"
+#include "torrent/core/torrent.h"
 
 #include <borealis.hpp>
 #include <mbedtls/aes.h>
@@ -23,6 +26,11 @@
 #include <atomic>
 #include <random>
 #include <thread>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -392,7 +400,8 @@ struct Engine {
                 uint32_t file = 0;
                 uint64_t offset = 0;
                 fileAt(i * piece, file, offset);
-                if (!buffer.wants(file, offset)) break;
+                const uint64_t from = buffer.at(file, offset);
+                if (!buffer.wants(from, std::min<uint64_t>(total, from + piece))) break;
                 window.push_back(i);
             }
             if (window.empty()) {
@@ -437,7 +446,7 @@ TEST_CASE("streamed: the pieces as they come, out of order, install byte for byt
     engine.start();
     REQUIRE(app.waitFor("s1", InstallState::Done));
     CHECK(!engine.refused);
-    CHECK(buffer->most() <= limit + 256 * 1024);  // a piece that starts inside the limit
+    CHECK(buffer->most() <= limit);
     CHECK(app.status("s1").packagesDone == 2);
     checkInstalled(dir / "state", "s1-0", base);
     checkInstalled(dir / "state", "s1-1", update);
@@ -965,6 +974,316 @@ TEST_CASE("closed in the middle: back as interrupted, to resume or to clean") {
     }
 }
 
+// MARK: - Installed as it downloads: the torrent and the installer together
+
+namespace {
+
+namespace fx = torrent_fixtures;
+
+std::string game(const char* id, const char* ext) { return std::string("Game [") + id + "]" + ext; }
+
+// Both services: the torrent queue in <dir>/torrents, the installs in <dir>/state.
+struct Both {
+    TorrentService& torrents = TorrentService::instance();
+    InstallService& installs = InstallService::instance();
+    explicit Both(const fs::path& dir) {
+        torrent_debug_loopback_peers(1);
+        installs.debugBlockDelay(0);
+        installs.start((dir / "state").generic_string());
+        torrents.start((dir / "torrents").generic_string());
+    }
+    ~Both() {
+        torrents.shutdown();
+        installs.shutdown();
+        brls::runSync();
+    }
+    TorrentStatus torrent(const std::string& id) {
+        for (const TorrentStatus& t : torrents.snapshot())
+            if (t.id == id) return t;
+        TorrentStatus none;
+        none.state = TorrentState::Failed;
+        none.error = "not in the queue";
+        return none;
+    }
+    InstallStatus install(const std::string& id) {
+        InstallStatus found;
+        found.state = InstallState::Failed;
+        found.error = "not in the list";
+        installs.find(id, found);
+        return found;
+    }
+    bool gone(const std::string& id) {
+        InstallStatus found;
+        return torrent(id).error == "not in the queue" && !installs.find(id, found);
+    }
+};
+
+// A torrent named "Game" of these files, one after the other, and its seed.
+struct Seeded {
+    std::vector<uint8_t> data;
+    std::unique_ptr<fx::Swarm> swarm;
+    std::string path, id;
+    Seeded(const fs::path& dir, const std::vector<std::pair<std::string, const std::vector<uint8_t>*>>& files,
+           size_t piece) {
+        std::vector<fx::File> list;
+        for (const auto& file : files) {
+            data.insert(data.end(), file.second->begin(), file.second->end());
+            list.push_back({file.first, file.second->size()});
+        }
+        swarm = std::make_unique<fx::Swarm>(data, piece);
+        const std::string text = fx::multiTorrent(data, "Game", list, piece, swarm->announceUrl());
+        path = write(dir / "Game.torrent", std::vector<uint8_t>(text.begin(), text.end()));
+        TorrentInfo info;
+        REQUIRE(TorrentService::inspect(path, info) == TorrentRefusal::None);
+        id = info.id;
+    }
+};
+
+// No package of the torrent anywhere under `dir`.
+bool packagesOnCard(const fs::path& dir) {
+    std::error_code ec;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.size() > 4 && (name.substr(name.size() - 4) == ".nsp" || name.substr(name.size() - 4) == ".nsz"))
+            return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("installing as it downloads: the memory of piece buffers and held bytes is one budget") {
+    // 4, 8 and 16 MiB pieces: in flight, held for the installer, all of it.
+    struct Row {
+        int64_t piece;
+        uint32_t inflight;
+        int64_t held;
+    };
+    for (const Row row : {Row{4 * 1024 * 1024, 2, 48 * 1024 * 1024}, Row{8 * 1024 * 1024, 2, 32 * 1024 * 1024},
+                          Row{16 * 1024 * 1024, 1, 16 * 1024 * 1024}}) {
+        CAPTURE(row.piece);
+        CHECK(TorrentService::streamInflightPieces(row.piece) == row.inflight);
+        CHECK(TorrentService::streamHeldBytes(row.piece) == row.held);
+        CHECK((row.inflight + TorrentService::kSparePieceBuffers) * row.piece + row.held ==
+              TorrentService::kPieceMemory);
+    }
+}
+
+TEST_CASE("installing as it downloads: base, update and add-on in that order; only the other file reaches the card") {
+    const fs::path dir = freshDir("stream_torrent_order");
+    const Package base = nsz(5 * 1024 * 1024 + 11, 16, 601), update = plainNsp(2 * 1024 * 1024 + 5, 611),
+                  dlc = plainNsp(1024 * 1024 + 3, 621);
+    const std::vector<uint8_t> notes = noise(5000, 631);
+    // Not the order they install in, and pieces across files.
+    Seeded seeded(dir, {{game(kDlcId, ".nsp"), &dlc.bytes}, {"notes.txt", &notes}, {game(kUpdateId, ".nsp"), &update.bytes},
+                        {game(kBaseId, ".nsz"), &base.bytes}},
+                  256 * 1024);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    CHECK(both.torrent(seeded.id).stream);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    const InstallStatus install = both.install(seeded.id);
+    CHECK(install.state == InstallState::Done);
+    CHECK(install.streamed);
+    REQUIRE(install.paths.size() == 3);
+    CHECK(install.paths[0].find(kBaseId) != std::string::npos);
+    CHECK(install.paths[1].find(kUpdateId) != std::string::npos);
+    CHECK(install.paths[2].find(kDlcId) != std::string::npos);
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+    checkInstalled(dir / "state", seeded.id + "-1", update);
+    checkInstalled(dir / "state", seeded.id + "-2", dlc);
+    CHECK(readFile(dir / "dl" / "Game" / "notes.txt") == notes);
+    CHECK(!packagesOnCard(dir / "dl"));
+    CHECK(!fs::exists(dir / "dl" / "Game.part"));
+    const std::vector<TorrentFile> kept = both.torrents.finishedFiles(seeded.id);
+    REQUIRE(kept.size() == 1);
+    CHECK(kept[0].path == (dir / "dl" / "Game" / "notes.txt").generic_string());
+}
+
+TEST_CASE("installing as it downloads: only packages, nothing is left on the card") {
+    const fs::path dir = freshDir("stream_torrent_only");
+    const Package base = plainNsp(3 * 1024 * 1024 + 1, 641);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 64 * 1024);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+    CHECK(fs::is_empty(dir / "dl"));
+    CHECK(both.torrents.finishedFiles(seeded.id).empty());
+}
+
+TEST_CASE("installing as it downloads: a restart goes on from the install's journal, without what it installed") {
+    const fs::path dir = freshDir("stream_torrent_restart");
+    const Package base = plainNsp(44 * 1024 * 1024, 651);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 1024 * 1024);
+    seeded.swarm->setBlockDelay(1);
+    {
+        Both both(dir);
+        REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {},
+                                                TorrentInstall::SdCard, true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 34 * 1024 * 1024; }, 120));
+    }
+    seeded.swarm->setBlockDelay(0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const uint64_t sent = seeded.swarm->bytesSent();
+    {
+        Both both(dir);
+        CHECK(both.torrent(seeded.id).stream);
+        CHECK(both.install(seeded.id).state == InstallState::Interrupted);
+        REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+        CHECK(both.install(seeded.id).state == InstallState::Done);
+    }
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+    // From the journal (32 MiB at least), with the piece it is in.
+    const uint64_t again = seeded.swarm->bytesSent() - sent;
+    MESSAGE("downloaded again after the restart: " << again / 1024 << " KiB of " << base.bytes.size() / 1024);
+    CHECK(again <= base.bytes.size() - 31 * 1024 * 1024);
+    CHECK(!packagesOnCard(dir / "dl"));
+}
+
+TEST_CASE("installing as it downloads: pause, pause all and a suspend stop it; it goes on after") {
+    const fs::path dir = freshDir("stream_torrent_pause");
+    const Package base = nsz(12 * 1024 * 1024, 16, 661);
+    Seeded seeded(dir, {{game(kBaseId, ".nsz"), &base.bytes}}, 256 * 1024);
+    seeded.swarm->setBlockDelay(1);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 1024 * 1024; }));
+    // Paused, the download stops; the install waits for it.
+    both.torrents.pause(seeded.id);
+    REQUIRE(pump([&] { return both.install(seeded.id).waiting; }));
+    CHECK(both.install(seeded.id).state == InstallState::Running);
+    const uint64_t sent = seeded.swarm->bytesSent();
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK(seeded.swarm->bytesSent() - sent <= 2 * 256 * 1024);  // what was in flight
+    both.torrents.resume(seeded.id);
+    REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 4 * 1024 * 1024; }));
+    both.torrents.pauseAll();
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Paused; }));
+    both.torrents.resumePaused();
+    REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 6 * 1024 * 1024; }));
+    // A game starts: both stop within the two seconds the console gives.
+    bool torrentStopped = false, installStopped = false;
+    const auto asked = Clock::now();
+    both.torrents.suspend([&] { torrentStopped = true; });
+    both.installs.suspend([&] { installStopped = true; });
+    REQUIRE(pump([&] { return torrentStopped && installStopped; }));
+    const double took = std::chrono::duration<double>(Clock::now() - asked).count();
+    MESSAGE("suspended in " << took << " s");
+    CHECK(took < 2.0);
+    both.installs.resumeAll();
+    both.torrents.resumeAll();
+    seeded.swarm->setBlockDelay(0);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+}
+
+TEST_CASE("installing as it downloads: cancelled, it undoes the install and leaves nothing") {
+    const fs::path dir = freshDir("stream_torrent_cancel");
+    const Package base = nsz(8 * 1024 * 1024, 16, 671);
+    const std::vector<uint8_t> notes = noise(300 * 1024, 672);
+    Seeded seeded(dir, {{game(kBaseId, ".nsz"), &base.bytes}, {"notes.txt", &notes}}, 256 * 1024);
+    seeded.swarm->setBlockDelay(2);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 1024 * 1024; }));
+    both.torrents.cancel(seeded.id);
+    // The rollback ends after the entry leaves the list.
+    REQUIRE(pump([&] {
+        return both.gone(seeded.id) && fs::is_empty(dir / "dl") && !leftovers(dir / "state", seeded.id + "-0");
+    }));
+}
+
+TEST_CASE("installing as it downloads: taken out of the installs, the download goes too") {
+    const fs::path dir = freshDir("stream_torrent_removed");
+    const Package base = nsz(8 * 1024 * 1024, 16, 675);
+    Seeded seeded(dir, {{game(kBaseId, ".nsz"), &base.bytes}}, 256 * 1024);
+    seeded.swarm->setBlockDelay(2);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 1024 * 1024; }));
+    both.installs.remove(seeded.id);
+    // The rollback ends after the entry leaves the list.
+    REQUIRE(pump([&] {
+        return both.gone(seeded.id) && fs::is_empty(dir / "dl") && !leftovers(dir / "state", seeded.id + "-0");
+    }));
+}
+
+TEST_CASE("installing as it downloads: a piece that fails its SHA-1 never reaches the installer") {
+    const fs::path dir = freshDir("stream_torrent_sha1");
+    const Package base = plainNsp(4 * 1024 * 1024, 681);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 256 * 1024);
+    seeded.swarm->corruptOnce(2 * 1024 * 1024 + 4321);  // in the content, past the header
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    checkInstalled(dir / "state", seeded.id + "-0", base);  // byte for byte: the bad piece came again
+    CHECK(seeded.swarm->bytesSent() > base.bytes.size());
+}
+
+TEST_CASE("installing as it downloads: the installer's error stops the download with it, and nothing stays") {
+    const fs::path dir = freshDir("stream_torrent_bad");
+    Package bad = plainNsp(3 * 1024 * 1024, 691);
+    std::memset(bad.bytes.data(), 0x5a, 64);  // no PFS0 header
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &bad.bytes}}, 256 * 1024);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Failed; }, 60));
+    const InstallStatus install = both.install(seeded.id);
+    CHECK(install.state == InstallState::Failed);
+    CHECK(!install.error.empty());
+    CHECK(both.torrent(seeded.id).error == install.error);
+    CHECK(!leftovers(dir / "state", seeded.id + "-0"));
+    CHECK(!packagesOnCard(dir / "dl"));
+}
+
+TEST_CASE("installing as it downloads: the console fills up in the middle: said, undone, and it can go on") {
+    const fs::path dir = freshDir("stream_torrent_full");
+    const Package base = plainNsp(6 * 1024 * 1024, 701);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 256 * 1024);
+    pkg::debugInstallRoom(2 * 1024 * 1024);
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Failed; }, 60));
+    CHECK(both.torrent(seeded.id).error == "not enough space on the console");
+    CHECK(both.install(seeded.id).state == InstallState::Failed);
+    CHECK(!leftovers(dir / "state", seeded.id + "-0"));
+    CHECK(!packagesOnCard(dir / "dl"));
+    // Room made: resume downloads what it needs and installs.
+    pkg::debugInstallRoom(0);
+    both.torrents.resume(seeded.id);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+}
+
+TEST_CASE("installing as it downloads: a slow seed, or none for a while: it waits and says so, without failing") {
+    const fs::path dir = freshDir("stream_torrent_slow");
+    const Package base = plainNsp(2 * 1024 * 1024, 711);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 64 * 1024);
+    seeded.swarm->setBlockDelay(1500);  // a block every second and a half
+    Both both(dir);
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return both.install(seeded.id).waiting; }));
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    CHECK(both.install(seeded.id).state == InstallState::Running);
+    CHECK(both.install(seeded.id).waiting);
+    const TorrentState state = both.torrent(seeded.id).state;
+    CHECK((state == TorrentState::Running || state == TorrentState::Verifying));
+    seeded.swarm->setBlockDelay(0);
+    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+    CHECK(!both.install(seeded.id).waiting);
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+}
+
 // Not a test: where an install spends its time (read, decode, write), for the
 // performance log's item on the installer. Run with --no-skip -tc="bench*".
 TEST_CASE("bench: an install's read, decode and write" * doctest::skip()) {
@@ -997,6 +1316,78 @@ TEST_CASE("bench: an install's read, decode and write" * doctest::skip()) {
                            << " MB out, " << seconds << " s | read " << 100.0 * read.total_us / busy << "% ("
                            << read.total_us / 1000.0 / in << " ms/MB) | decode " << 100.0 * decode.total_us / busy
                            << "% | backend " << 100.0 * store.total_us / busy << "%");
+        }
+    }
+    perf_on = 0;
+}
+
+// Not a test: installing as it downloads against downloading and then
+// installing, from a local seed, for the performance log's numbers. Run with
+// --no-skip -tc="bench: installing as it downloads*".
+TEST_CASE("bench: installing as it downloads, or after" * doctest::skip()) {
+    perf_on = 1;
+    struct Kind {
+        const char* name;
+        Package package;
+    };
+    Kind kinds[] = {{"nsp", plainNsp(128 * 1024 * 1024, 801)}, {"nsz", nsz(128 * 1024 * 1024, 20, 803)}};
+    for (Kind& kind : kinds) {
+        const std::string file = game(kBaseId, kind.name[2] == 'z' ? ".nsz" : ".nsp");
+        for (size_t piece : {size_t(4) * 1024 * 1024, size_t(16) * 1024 * 1024}) {
+            for (bool stream : {false, true}) {
+                const fs::path dir = freshDir("stream_bench");
+                Seeded seeded(dir, {{file, &kind.package.bytes}}, piece);
+                for (int k = 0; k < PERF_COUNTERS; k++)
+                    perf_take(k);
+                // The most this process held while it ran, above what it held before.
+                std::atomic<bool> over{false};
+                std::atomic<uint64_t> most{0};
+                const auto memory = [] {
+#if defined(_WIN32)
+                    PROCESS_MEMORY_COUNTERS counters{};
+                    K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
+                    return static_cast<uint64_t>(counters.WorkingSetSize);
+#else
+                    return uint64_t(0);
+#endif
+                };
+                const uint64_t before = memory();
+                std::thread sampler([&] {
+                    while (!over) {
+                        most = std::max<uint64_t>(most, memory());
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                });
+                const auto at = Clock::now();
+                {
+                    Both both(dir);
+                    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {},
+                                                            TorrentInstall::SdCard, stream) == TorrentRefusal::None);
+                    REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 600));
+                    if (!stream) {
+                        REQUIRE(both.installs.submit(seeded.id, "Game", {(dir / "dl" / "Game" / file).generic_string()},
+                                                     InstallTarget::SdCard));
+                        REQUIRE(pump([&] { return both.install(seeded.id).state == InstallState::Done; }, 600));
+                    }
+                    CHECK(both.install(seeded.id).state == InstallState::Done);
+                }
+                const double seconds = std::chrono::duration<double>(Clock::now() - at).count();
+                over = true;
+                sampler.join();
+                const perf_counter_t held = perf_take(PERF_STREAM_HELD), full = perf_take(PERF_STREAM_FULL),
+                                     starved = perf_take(PERF_STREAM_STARVED);
+                const double size = static_cast<double>(kind.package.bytes.size()) / (1024 * 1024);
+                MESSAGE(std::string(kind.name) << " " << piece / (1024 * 1024) << " MiB pieces, "
+                                  << std::string(stream ? "as it downloads" : "after") << ": " << seconds << " s, "
+                                  << size / seconds << " MB/s | memory +"
+                                  << static_cast<double>(most - std::min(most.load(), before)) / (1024 * 1024)
+                                  << " MiB | held max " << static_cast<double>(held.max_us) / (1024 * 1024)
+                                  << " MiB | engine held back x" << full.count << " " << full.total_us / 1000
+                                  << " ms | installer waited x" << starved.count << " " << starved.total_us / 1000
+                                  << " ms | on the card: "
+                                  << std::string(packagesOnCard(dir / "dl") ? "the package" : "nothing"));
+                CHECK(held.max_us <= static_cast<uint64_t>(TorrentService::streamHeldBytes(static_cast<int64_t>(piece))));
+            }
         }
     }
     perf_on = 0;

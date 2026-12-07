@@ -47,8 +47,14 @@ class StreamBuffer {
     // The engine (its thread). What a verified piece holds of `file` at
     // `offset`. Never waits. False after abort().
     bool put(uint32_t file, uint64_t offset, const uint8_t* data, size_t size);
-    // Whether the byte of `file` at `offset` may be asked for now.
-    bool wants(uint32_t file, uint64_t offset) const;
+    // Where the byte of `file` at `offset` is in all the packages' bytes, in
+    // install order; UINT64_MAX when `file` is not a package.
+    uint64_t at(uint32_t file, uint64_t offset) const;
+    // Whether a piece whose package bytes start at `from` (a position of at())
+    // and end at `to` may be asked for now: some are past the installer, and
+    // all fit in the limit, or it holds the byte the installer needs next.
+    // So no more than `limit` is ever held.
+    bool wants(uint64_t from, uint64_t to) const;
     // The engine opens again: what was held is dropped and asked for again.
     void dropHeld();
 
@@ -57,6 +63,9 @@ class StreamBuffer {
     std::string error() const;
 
     bool begun() const;
+    // Counts the begin()s that did not go on from where the installer was: the
+    // engine opens again after each, from that point.
+    uint32_t starts() const;
     // Where the installer stands: the package it reads, and the next byte of it.
     size_t package() const;
     uint64_t position() const;
@@ -80,6 +89,9 @@ class StreamBuffer {
     uint64_t heldBytes_ = 0, most_ = 0;
     uint64_t next_ = 0;  // the position the installer needs next
     size_t index_ = 0;
+    uint32_t starts_ = 0;
+    // For the performance log: since when the engine is held back, 0 if not.
+    mutable uint64_t fullSince_ = 0;
     bool begun_ = false, waiting_ = false;
     std::string error_;
 };

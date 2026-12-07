@@ -93,6 +93,10 @@ std::unique_ptr<InstallBackend> createInstallBackend(
     const std::string& workingRoot,
     InstallStorageTarget target = InstallStorageTarget::SdCard);
 
+// Equinox, tests: the PC backend refuses to write more than this many bytes
+// of one package, as a console that fills up does. 0: no limit.
+void debugInstallRoom(uint64_t bytes);
+
 // Equinox. What an install created on the console, written ahead: see the
 // Switch backend. One file per task, next to its journal.
 inline std::string installLedgerPath(const std::string& root,

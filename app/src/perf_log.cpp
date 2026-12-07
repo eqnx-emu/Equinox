@@ -134,6 +134,12 @@ void lines(uint64_t now) {
     const perf_counter_t remark = perf_take(PERF_LIBRARY_REMARK), arrange = perf_take(PERF_LIBRARY_ARRANGE),
                          fill = perf_take(PERF_LIBRARY_FILL), covers = perf_take(PERF_LIBRARY_COVERS),
                          draw = perf_take(PERF_LIBRARY_DRAW);
+    const perf_counter_t held = perf_take(PERF_STREAM_HELD), full = perf_take(PERF_STREAM_FULL),
+                         starved = perf_take(PERF_STREAM_STARVED);
+    if (held.count + full.count + starved.count > 0)
+        write(format("perf %us stream held max %.1f MB | engine held back x%llu %.0f ms | installer waited x%llu %.0f ms",
+                     at, mb(held.max_us), static_cast<unsigned long long>(full.count), ms(full.total_us),
+                     static_cast<unsigned long long>(starved.count), ms(starved.total_us)));
     if (remark.count + arrange.count + fill.count + covers.count + draw.count > 0)
         write(format("perf %us library draw (with remark) %.3f/%.1f ms x%llu | remark %.2f/%.1f ms x%llu | arrange %.2f/%.1f ms "
                      "x%llu | fill %.2f/%.1f ms x%llu | covers %llu pages %.0f ms each",

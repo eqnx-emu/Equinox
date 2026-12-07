@@ -26,7 +26,8 @@ void log_msg(const char *fmt, ...);
 
 /* Equinox: the counters of the performance log (app/src/perf_log.cpp). Off,
    a measured place costs the test of perf_on; on, a few atomic adds. `us` is
-   a time, or for PERF_HASH_QUEUE the length of the queue a piece joins. */
+   a time, or for PERF_HASH_QUEUE the length of the queue a piece joins, for
+   PERF_STREAM_HELD the bytes held after a put. */
 enum {
     PERF_TORRENT_TICK,
     PERF_STORAGE_WRITE,
@@ -41,6 +42,9 @@ enum {
     PERF_LIBRARY_FILL,
     PERF_LIBRARY_COVERS,
     PERF_LIBRARY_DRAW,
+    PERF_STREAM_HELD,     /* install while downloading: a piece's bytes held for the installer */
+    PERF_STREAM_FULL,     /* the engine held back: as much held as allowed */
+    PERF_STREAM_STARVED,  /* the installer waited for bytes */
     PERF_COUNTERS
 };
 typedef struct {

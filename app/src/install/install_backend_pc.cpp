@@ -15,11 +15,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <vector>
 
 namespace pkg {
 namespace {
+
+std::atomic<uint64_t> room{0};  // debugInstallRoom
 
 namespace fs = std::filesystem;
 
@@ -190,6 +193,10 @@ public:
     }
 
     bool writeFile(const uint8_t* data, size_t size) override {
+        if (room && installed_ + size > room) {
+            error_ = "not enough space on the console";
+            return false;
+        }
         if (!file_ || writtenFile_ + size > expectedFile_ ||
             std::fwrite(data, 1, size, file_) != size) {
             error_ = "Unable to write PC installation file.";
@@ -403,6 +410,8 @@ bool sweepInstallLedger(const std::string& workingRoot,
     }
     return true;
 }
+
+void debugInstallRoom(uint64_t bytes) { room = bytes; }
 
 } // namespace pkg
 

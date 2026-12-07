@@ -2,6 +2,8 @@
 
 #include "stream_buffer.hpp"
 
+#include "torrent/core/util.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -27,7 +29,9 @@ int StreamBuffer::indexOf(uint32_t file) const {
 void StreamBuffer::begin(size_t index, uint64_t offset) {
     std::lock_guard<std::mutex> lock(mutex_);
     index_ = std::min(index, packages_.size());
-    next_ = index_ < packages_.size() ? base(index_) + std::min(offset, packages_[index_].size) : 0;
+    const uint64_t next = index_ < packages_.size() ? base(index_) + std::min(offset, packages_[index_].size) : 0;
+    if (!begun_ || next != next_) starts_++;
+    next_ = next;
     // What is held before that point is not wanted any more.
     while (!held_.empty() && held_.begin()->first + held_.begin()->second.size() <= next_) {
         heldBytes_ -= held_.begin()->second.size();
@@ -62,6 +66,7 @@ StreamBuffer::Read StreamBuffer::read(size_t index, uint64_t offset, uint8_t* ou
             end = std::max<uint64_t>(end, it->first + it->second.size());
         return end >= at + size;
     };
+    const uint64_t waitedFrom = perf_on && error_.empty() && !ready() ? now_us() : 0;
     while (error_.empty() && !ready()) {
         waiting_ = true;
         came_.wait_for(lock, std::chrono::milliseconds(100));
@@ -75,6 +80,7 @@ StreamBuffer::Read StreamBuffer::read(size_t index, uint64_t offset, uint8_t* ou
         }
     }
     waiting_ = false;
+    if (waitedFrom) perf_add(PERF_STREAM_STARVED, now_us() - waitedFrom, 0);
     if (!error_.empty()) return Read::Failed;
     size_t copied = 0;
     while (copied < size) {
@@ -125,16 +131,24 @@ bool StreamBuffer::put(uint32_t file, uint64_t offset, const uint8_t* data, size
         from = stop;
     }
     most_ = std::max(most_, heldBytes_);
+    if (perf_on) perf_add(PERF_STREAM_HELD, heldBytes_, size);
     came_.notify_all();
     return true;
 }
 
-bool StreamBuffer::wants(uint32_t file, uint64_t offset) const {
-    std::lock_guard<std::mutex> lock(mutex_);
+uint64_t StreamBuffer::at(uint32_t file, uint64_t offset) const {
     const int index = indexOf(file);
-    if (!error_.empty() || !begun_ || index < 0) return false;
-    const uint64_t at = base(index) + offset;
-    return at >= next_ && at < next_ + limit_;
+    return index < 0 ? UINT64_MAX : base(index) + offset;
+}
+
+bool StreamBuffer::wants(uint64_t from, uint64_t to) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool room = from <= next_ || to <= next_ + limit_;
+    if (perf_on && room == (fullSince_ != 0)) {
+        if (room) perf_add(PERF_STREAM_FULL, now_us() - fullSince_, 0);
+        fullSince_ = room ? 0 : now_us();
+    }
+    return error_.empty() && begun_ && to > next_ && room;
 }
 
 void StreamBuffer::dropHeld() {
@@ -162,6 +176,11 @@ bool StreamBuffer::begun() const {
 size_t StreamBuffer::package() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return index_;
+}
+
+uint32_t StreamBuffer::starts() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return starts_;
 }
 
 uint64_t StreamBuffer::position() const {

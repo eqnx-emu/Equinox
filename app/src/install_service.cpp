@@ -563,6 +563,9 @@ void InstallService::worker() {
             case Outcome::Cancelled:
                 break;
         }
+        // Over: what it held of the download goes. A failed stream comes back
+        // only from its torrent.
+        if (outcome == Outcome::Done || outcome == Outcome::Failed) next->buffer.reset();
         if (next->cancel) entries_.erase(std::find(entries_.begin(), entries_.end(), next));
         dirty_ = true;
         post(InstallEvent{next->status, next->cancel});
