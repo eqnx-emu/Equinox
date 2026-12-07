@@ -2324,6 +2324,80 @@ TEST_CASE("sources: what an announce learned counts as the game's sources, and s
     CHECK(store.sources().at(kHashA).seeders == 12);
 }
 
+TEST_CASE("sources: peers alone from an announce; kept with the counts, saved, and the counts still asked") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-peers");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    FakeTrackers trackers;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    library::Sources onlyPeers;
+    onlyPeers.peers = 20;
+    finder.heard(kHashA, onlyPeers);
+    CHECK(finder.get(kHashA).peers == 20);
+    CHECK(finder.get(kHashA).seeders == -1);
+    CHECK(!finder.asking(kHashA));
+    // Peers are not counts: the trackers are still asked, and their counts keep the peers.
+    CHECK(!library::fresh(finder.get(kHashA), std::time(nullptr)));
+    trackers.seeders[kT1][kHashA] = 6;
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+    CHECK(finder.get(kHashA).seeders == 6);
+    CHECK(finder.get(kHashA).peers == 20);
+    // Saved with the five values, and read back.
+    CHECK(store.sources().at(kHashA).peers == 20);
+    CHECK(store.sources().at(kHashA).seeders == 6);
+    // "0 peers" is a value too: a torrent that looks dead.
+    onlyPeers.peers = 0;
+    finder.heard(kHashB, onlyPeers);
+    CHECK(finder.get(kHashB).peers == 0);
+}
+
+TEST_CASE("sources: a file of four values (before the peers) is still read") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-four");
+    const library::Store store(dir.generic_string());
+    fs::create_directories(dir / "cache");
+    write(dir / "cache" / "sources.json", "{\"" + kHashA + "\": [3, 1, 0, 1700000000]}");
+    const library::SourcesById read = store.sources();
+    REQUIRE(read.count(kHashA));
+    CHECK(read.at(kHashA).seeders == 3);
+    CHECK(read.at(kHashA).peers == -1);
+}
+
+TEST_CASE("sources: counts heard while a round runs are not lost when its tracker knew nothing") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-meanwhile");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false, release = false;
+    const library::SourceFinder::Scrape scrape = [&](const std::string&, const std::vector<std::string>& ids,
+                                                      std::vector<library::Sources>& out,
+                                                      const std::function<bool()>&) {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return release; });
+        out.assign(ids.size(), library::Sources{});  // knew none
+        return true;
+    };
+    library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    finder.want((dir / "library.json").generic_string(), page);
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        REQUIRE(changed.wait_for(lock, std::chrono::seconds(2), [&] { return entered; }));
+    }
+    finder.heard(kHashA, {5, 2, -1, 0});
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    changed.notify_all();
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashA).seeders == 5);
+}
+
 TEST_CASE("details: one state for the sources and the torrent's prefetch") {
     using F = library::FetchState;
     CHECK(library::combined(F::Busy, F::Ready) == F::Busy);

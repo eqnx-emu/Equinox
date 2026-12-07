@@ -941,7 +941,9 @@
             "one": "1 source",
             "many": "{} sources",
             "leechers": "{} downloading",
-            "loading": "Looking…"
+            "loading": "Looking…",
+            "peers": "{}+ peers",
+            "no_peers": "0 peers"
         },
         "shots": {
             "see": "See pictures",
