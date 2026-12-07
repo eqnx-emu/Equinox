@@ -285,8 +285,11 @@ static int hash_enqueue(piece_mgr_t *pm, uint32_t idx, piece_slot_t *sl,
         /* Backpressure: wait for the HEAD job (not hash inline — that would
            write this piece ahead of the queued ones) and apply it, freeing
            a ring slot. Bounded by at most one in-flight hash. */
+        const uint64_t waited = perf_on ? now_us() : 0; /* Equinox: the performance log */
         while (!pm->hash_q[pm->hash_q_head].done)
             pthread_cond_wait(&pm->hash_done_cond, &pm->hash_mutex);
+        if (waited)
+            perf_add(PERF_HASH_WAIT, now_us() - waited, 0);
         piece_hash_job_t head = pm->hash_q[pm->hash_q_head];
         pm->hash_q_head = (pm->hash_q_head + 1) % PIECE_HASH_QUEUE_MAX;
         pm->hash_q_count--;
@@ -303,6 +306,8 @@ static int hash_enqueue(piece_mgr_t *pm, uint32_t idx, piece_slot_t *sl,
     job->done = 0;
     job->ok   = 0;
     pm->hash_q_count++;
+    if (perf_on)
+        perf_add(PERF_HASH_QUEUE, pm->hash_q_count, 0);
     pthread_cond_signal(&pm->hash_cond);
     pthread_mutex_unlock(&pm->hash_mutex);
     sl->buf = NULL;

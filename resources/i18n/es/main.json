@@ -249,7 +249,10 @@
             "pc_own": "Desactivado: este PC transmite con la resolución, los FPS y el bitrate de Ajustes > Vídeo. Activado: guarda los suyos, a partir de esos. La prueba de conexión los ajusta en el PC probado."
         },
         "warn_stream_pause": "Aviso antes del stream",
-        "warn_stream_pause_note": "Pregunta antes de abrir un streaming cuando hay una descarga o instalación en curso."
+        "warn_stream_pause_note": "Pregunta antes de abrir un streaming cuando hay una descarga o instalación en curso.",
+        "downloads": "Descargas",
+        "install_while": "Instalar mientras se descarga",
+        "install_while_note": "Lo que ofrece primero la descarga de un juego. Los paquetes van directo a la consola y no ocupan la tarjeta; para reinstalarlo o compartirlo hay que descargarlo de nuevo."
     },
     "streaming": {
         "metrics_loss": "pérdida",
@@ -461,7 +464,16 @@
         "choose": "Elegir archivos",
         "choose_notice": "{}: elige sus archivos en Descargas.",
         "fetching_body": "Pidiendo a los peers del enlace magnet su lista de archivos. Se abandona a los {} segundos.",
-        "choosing_body": "Este torrent tiene varios archivos. Elige cuáles descargar."
+        "choosing_body": "Este torrent tiene varios archivos. Elige cuáles descargar.",
+        "stream": {
+            "state": "Descargando e instalando",
+            "waiting": "esperando datos",
+            "downloaded": "Descargado",
+            "installed": "Instalado",
+            "card": "En la tarjeta SD",
+            "card_note": "solo los archivos que no se instalan",
+            "done": "{} se instaló."
+        }
     },
     "download": {
         "fetching": "Buscando información…",
@@ -474,7 +486,11 @@
         "install_on": "Instalar en",
         "short": "faltan {}",
         "card_short": "Faltan {} en la tarjeta para esta descarga. Se pausa cuando la tarjeta se llena.",
-        "no_packages": "Ningún archivo instalable seleccionado: solo se descargará."
+        "no_packages": "Ningún archivo instalable seleccionado: solo se descargará.",
+        "stream": "Instalar mientras se descarga",
+        "after": "Descargar y luego instalar",
+        "stream_note": "El juego no queda en la tarjeta: reinstalar o compartir exige descargarlo otra vez.",
+        "no_memory": "No hay memoria suficiente para instalar mientras se descarga: hacen falta {} y hay {} libres. Descárgalo e instálalo después."
     },
     "catalog": {
         "title": "Biblioteca",
@@ -557,7 +573,8 @@
         "badge": {
             "downloading": "Descargando {}%",
             "fetching": "Buscando…",
-            "choosing": "Elige archivos"
+            "choosing": "Elige archivos",
+            "streaming": "Instalando {}%"
         },
         "card": {
             "no_fit": "No cabe",

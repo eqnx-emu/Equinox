@@ -57,6 +57,8 @@ class LibraryGrid : public brls::Box {
     bool ready();
     // What `card` gives changed: the cards are asked again at the next frame.
     void refresh() { cards.clear(); }
+    // Only the card at `index`.
+    void refresh(size_t index) { cards.erase(index); }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;

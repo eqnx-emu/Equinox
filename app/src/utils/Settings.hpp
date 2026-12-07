@@ -156,6 +156,11 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool warn_stream_pause() const { return m_warn_stream_pause; }
     void set_warn_stream_pause(bool warn) { m_warn_stream_pause = warn; }
 
+    // What the download sheet offers first for a torrent with packages:
+    // installed as it downloads, or downloaded and then installed.
+    [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
+    void set_install_while_downloading(bool on) { m_install_while_downloading = on; }
+
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
@@ -418,6 +423,7 @@ class Settings : public Singleton<Settings> {
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
     bool m_warn_stream_pause = true;
+    bool m_install_while_downloading = false;
     bool m_away_from_home = false;
     bool m_web_manager = false;
     std::string m_screenscraper_user;

@@ -249,7 +249,10 @@
             "pc_own": "Désactivé : ce PC diffuse avec la résolution, les FPS et le débit de Paramètres > Vidéo. Activé : il garde les siens, à partir de ceux-ci. Le test de connexion les règle pour le PC testé."
         },
         "warn_stream_pause": "Alerte avant streaming",
-        "warn_stream_pause_note": "Demande avant d'ouvrir un streaming lorsqu'un téléchargement ou une installation est en cours."
+        "warn_stream_pause_note": "Demande avant d'ouvrir un streaming lorsqu'un téléchargement ou une installation est en cours.",
+        "downloads": "Téléchargements",
+        "install_while": "Installer pendant le téléchargement",
+        "install_while_note": "Ce que propose d'abord le téléchargement d'un jeu. Les paquets vont directement sur la console sans prendre de place sur la carte ; pour réinstaller ou partager, il faut retélécharger."
     },
     "streaming": {
         "metrics_loss": "perte",
@@ -461,7 +464,16 @@
         "choose": "Choisir les fichiers",
         "choose_notice": "{} : choisissez ses fichiers dans Téléchargements.",
         "fetching_body": "Demande de la liste des fichiers aux pairs du lien magnet. Abandon après {} secondes.",
-        "choosing_body": "Ce torrent contient plusieurs fichiers. Choisissez ceux à télécharger."
+        "choosing_body": "Ce torrent contient plusieurs fichiers. Choisissez ceux à télécharger.",
+        "stream": {
+            "state": "Téléchargement et installation",
+            "waiting": "en attente de données",
+            "downloaded": "Téléchargé",
+            "installed": "Installé",
+            "card": "Sur la carte SD",
+            "card_note": "seulement les fichiers qui ne s'installent pas",
+            "done": "{} est installé."
+        }
     },
     "download": {
         "fetching": "Récupération des informations…",
@@ -474,7 +486,11 @@
         "install_on": "Installer sur",
         "short": "il manque {}",
         "card_short": "Il manque {} sur la carte pour ce téléchargement. Il se met en pause quand la carte est pleine.",
-        "no_packages": "Aucun fichier installable sélectionné : téléchargement seul."
+        "no_packages": "Aucun fichier installable sélectionné : téléchargement seul.",
+        "stream": "Installer pendant le téléchargement",
+        "after": "Télécharger, puis installer",
+        "stream_note": "Le jeu ne reste pas sur la carte : réinstaller ou partager impose de le retélécharger.",
+        "no_memory": "Pas assez de mémoire pour installer pendant le téléchargement : il faut {} et {} sont libres. Téléchargez puis installez ensuite."
     },
     "catalog": {
         "title": "Bibliothèque",
@@ -557,7 +573,8 @@
         "badge": {
             "downloading": "Téléchargement {} %",
             "fetching": "Récupération…",
-            "choosing": "Choisir fichiers"
+            "choosing": "Choisir fichiers",
+            "streaming": "Installation {}%"
         },
         "card": {
             "no_fit": "Ne tient pas",

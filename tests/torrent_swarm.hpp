@@ -50,6 +50,8 @@ class Swarm {
     uint64_t bytesSent() const { return sent_; }
     // Milliseconds before each block is sent: keeps a download in the middle.
     void setBlockDelay(int ms) { delayMs_ = ms; }
+    // The byte at `at` of the data goes out wrong, once.
+    void corruptOnce(uint64_t at) { corruptAt_ = static_cast<int64_t>(at); }
     uint16_t seedPort() const { return seedPort_; }
     std::string seedAddress() const { return "127.0.0.1:" + std::to_string(seedPort_); }
 
@@ -187,6 +189,11 @@ class Swarm {
                 if (delayMs_ > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs_));
                 std::string out = be32(9 + size) + '\x07' + be32(index) + be32(begin);
                 out.append(reinterpret_cast<const char*>(data_.data()) + at, size);
+                const int64_t wrong = corruptAt_;
+                if (wrong >= 0 && static_cast<uint64_t>(wrong) >= at && static_cast<uint64_t>(wrong) < at + size) {
+                    out[13 + (static_cast<uint64_t>(wrong) - at)] ^= 0x5a;
+                    corruptAt_ = -1;
+                }
                 if (!sendAll(peer.fd, out.data(), out.size())) return false;
                 sent_ += size;
             }
@@ -239,6 +246,7 @@ class Swarm {
     std::atomic<bool> stop_{false};
     std::atomic<int> delayMs_{0};
     std::atomic<uint64_t> sent_{0};
+    std::atomic<int64_t> corruptAt_{-1};
     mutable std::mutex mutex_;
     std::vector<std::string> announces_;
     Metadata metadataMode_ = Metadata::None;

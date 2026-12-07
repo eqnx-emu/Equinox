@@ -73,6 +73,9 @@ struct TorrentStatus {
     TorrentRefusal why = TorrentRefusal::None;
     uint64_t pieceLength = 0;  // of a link refused as PiecesTooLarge: said with the reason
     TorrentInstall install = TorrentInstall::Unset;  // kept with the queue
+    // Installs as it downloads: its packages go from the verified pieces to
+    // the installer and never reach the card. The other chosen files do.
+    bool stream = false;
 };
 
 struct TorrentEvent {
@@ -137,6 +140,22 @@ class TorrentService {
                    ? static_cast<uint32_t>(buffers - kSparePieceBuffers)
                    : kMaxInflightPieces;
     }
+    // Installing as it downloads, the piece buffers and the bytes held for the
+    // installer share kPieceMemory: one piece fewer in flight when no piece's
+    // worth would be left to hold. 4 MiB pieces: 2 in flight, 48 MiB held;
+    // 8 MiB: 2, 32 MiB; 16 MiB: 1, 16 MiB.
+    static constexpr uint32_t streamInflightPieces(int64_t pieceLength) {
+        const uint32_t inflight = inflightPieces(pieceLength);
+        if (inflight == 0) return 0;
+        return kPieceMemory / pieceLength - kSparePieceBuffers - inflight >= 1 ? inflight : inflight - 1;
+    }
+    static constexpr int64_t streamHeldBytes(int64_t pieceLength) {
+        return kPieceMemory - (streamInflightPieces(pieceLength) + kSparePieceBuffers) * pieceLength;
+    }
+    // What the installer takes next to them, as it does after a download: its
+    // 1 MiB block, the 4 MiB NCZ output and the zstd window (8 MiB at the
+    // levels nsz uses without --long).
+    static constexpr int64_t kInstallerMemory = 16 * 1024 * 1024;
     // Block requests in flight per peer (16 KiB each).
     static constexpr uint32_t kRequestPipeline = 16;
     static constexpr size_t kMaxTorrentFileSize = 4 * 1024 * 1024;
@@ -171,8 +190,11 @@ class TorrentService {
     // Queues the torrent. `files`: indices into TorrentInfo::files, empty for
     // all; files left out take no space. It downloads into
     // <destDir>/<name>.part and becomes <destDir>/<name> when whole.
+    // `stream`: its packages install as they come, on `install` (see
+    // TorrentStatus::stream); ignored without a package among the files.
     TorrentRefusal submitTorrentFile(const std::string& torrentPath, const std::string& destDir,
-                                     const std::vector<uint32_t>& files = {});
+                                     const std::vector<uint32_t>& files = {},
+                                     TorrentInstall install = TorrentInstall::Unset, bool stream = false);
     // Queues a magnet link: FetchingInfo until a peer sends its file list
     // (trackers and x.pe peers of the link only: no DHT, no peer exchange),
     // which does not wait for the download in front of it. Then Queued, or
@@ -184,7 +206,8 @@ class TorrentService {
     // The files of a Choosing one. False when `id` is not Choosing.
     bool pendingFiles(const std::string& id, TorrentInfo& info) const;
     // A Choosing one becomes Queued with these files; empty for all.
-    TorrentRefusal chooseFiles(const std::string& id, const std::vector<uint32_t>& files);
+    // `stream`: as in submitTorrentFile, on the place setInstall said.
+    TorrentRefusal chooseFiles(const std::string& id, const std::vector<uint32_t>& files, bool stream = false);
     // The info hash of a magnet link, in hex, or empty.
     static std::string magnetId(const std::string& magnet);
     // Test hook: 0 puts kMetadataTimeoutMs back.
@@ -213,6 +236,7 @@ class TorrentService {
     struct Task;
     struct FetchJob;
     using Clock = std::chrono::steady_clock;
+    enum class StreamStep { Wait, Open, Finish, Fail };
 
     TorrentService() = default;
 
@@ -221,6 +245,9 @@ class TorrentService {
     bool openEngine(Task& task, std::string& error);
     void closeEngine(Task& task, bool checkpoint);
     bool finish(Task& task, std::string& error);
+    // Lock held. What a streamed one does next: wait for its installer, open
+    // its engine, finish, or fail with `error`.
+    StreamStep stepStream(Task& task, std::string& error);
     // Lock held; unlock while they touch the card. True when something changed.
     bool stepFetch(std::unique_lock<std::mutex>& lock);
     void fetched(std::unique_lock<std::mutex>& lock, FetchJob& job);

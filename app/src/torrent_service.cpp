@@ -8,6 +8,8 @@
 #include "emu/DataRoot.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/ReplaceFile.hpp"
+#include "install/stream_buffer.hpp"
+#include "install_service.hpp"
 #include "torrent/core/client_identity.h"
 #include "torrent/core/magnet.h"
 #include "torrent/core/metadata_fetch.h"
@@ -154,6 +156,12 @@ bool isId(const std::string& id) {
     return id.size() == 40 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+// A stream's engine, on its thread: a verified piece's package bytes go to
+// the installer; a piece is asked for once the installer has room for it.
+int putToStream(void* user, uint32_t file, int64_t offset, const uint8_t* data, size_t size) {
+    return static_cast<pkg::StreamBuffer*>(user)->put(file, static_cast<uint64_t>(offset), data, size) ? 1 : 0;
+}
+
 }  // namespace
 
 void TorrentSpeedHistory::advance(Clock::time_point now, uint32_t bps) {
@@ -194,6 +202,11 @@ struct TorrentService::Task {
     std::vector<uint32_t> files;  // the chosen ones, ascending; empty: all
     std::vector<storage_file_config_t> configs;  // one per file
     uint32_t leftOutPieces = 0;  // pieces with no byte of a chosen file
+    uint64_t leftOutBytes = 0;   // theirs
+    // Installs as it downloads (TorrentStatus::stream): the files that are
+    // packages, in install order. Their configs are SINK.
+    bool stream = false;
+    std::vector<uint32_t> packages;
     // It came as a magnet link: kept to ask again, and for its x.pe peers.
     // Without `parsed`, the file list has not come yet and `mi` is empty.
     std::string magnet;
@@ -202,6 +215,14 @@ struct TorrentService::Task {
 
     // Worker thread only.
     torrent_t* engine = nullptr;
+    // A stream's: shared with its install. `opened`: the buffer's starts() the
+    // engine opened at. `complete`: every piece came; the install goes on.
+    std::shared_ptr<pkg::StreamBuffer> buffer;
+    uint32_t opened = 0;
+    bool complete = false;
+    // Of each piece, where its first package byte still to come is in the
+    // installer's order, and how many there are: {UINT64_MAX, 0} for none.
+    std::vector<std::pair<uint64_t, uint64_t>> spans;
     uint32_t checkpointPieces = 0;
     Clock::time_point nextCheckpoint{};
     Clock::time_point nextEvent{};
@@ -247,7 +268,7 @@ struct TorrentService::Task {
 
     static std::shared_ptr<Task> make(const std::vector<uint8_t>& data, const std::string& destDir,
                                       std::vector<uint32_t> files, TorrentRefusal& refusal,
-                                      bool direct = false) {
+                                      bool direct = false, bool stream = false) {
         auto task = std::make_shared<Task>();
         metainfo_t& mi = task->mi;
         refusal = parse(data, mi, task->parsed, direct);
@@ -265,6 +286,7 @@ struct TorrentService::Task {
         task->configs.assign(mi.num_files, storage_file_config_t{});
         uint64_t chosenBytes = 0;
         int64_t needed = 0, last = -1;  // pieces needed; the last one counted
+        uint64_t neededBytes = 0;
         for (uint32_t i = 0; i < mi.num_files; i++) {
             const bool chosen =
                 files.empty() || std::binary_search(files.begin(), files.end(), i);
@@ -274,7 +296,11 @@ struct TorrentService::Task {
             chosenBytes += static_cast<uint64_t>(file.length);
             const int64_t from = std::max(file.offset / mi.piece_length, last + 1);
             const int64_t to = (file.offset + file.length - 1) / mi.piece_length;
-            if (to >= from) needed += to - from + 1;
+            if (to >= from) {
+                needed += to - from + 1;
+                neededBytes += static_cast<uint64_t>(std::min(mi.total_length, (to + 1) * mi.piece_length) -
+                                                     from * mi.piece_length);
+            }
             last = std::max(last, to);
         }
         if (chosenBytes == 0) {
@@ -283,6 +309,24 @@ struct TorrentService::Task {
         }
         task->files = std::move(files);
         task->leftOutPieces = mi.num_pieces - static_cast<uint32_t>(needed);
+        task->leftOutBytes = static_cast<uint64_t>(mi.total_length) - neededBytes;
+        if (stream) {
+            // The chosen packages: what goes to the installer, base game first.
+            std::vector<std::string> paths;
+            for (uint32_t i = 0; i < mi.num_files; i++)
+                if (task->configs[i].mode == STORAGE_FILE_DISK && mi.files[i].length > 0 &&
+                    InstallService::installable(mi.files[i].path))
+                    paths.push_back(mi.files[i].path);
+            InstallService::order(paths);
+            for (const std::string& path : paths)
+                for (uint32_t i = 0; i < mi.num_files; i++)
+                    if (task->configs[i].mode == STORAGE_FILE_DISK && path == mi.files[i].path) {
+                        task->configs[i].mode = STORAGE_FILE_SINK;
+                        task->packages.push_back(i);
+                        break;
+                    }
+            task->stream = !task->packages.empty();
+        }
 
         task->destDir = destDir;
         task->finalPath = destDir + "/" + mi.name;
@@ -300,6 +344,7 @@ struct TorrentService::Task {
         status.filesChosen =
             task->files.empty() ? mi.num_files : static_cast<uint32_t>(task->files.size());
         status.dest = task->finalPath;
+        status.stream = task->stream;
         return task;
     }
 };
@@ -388,15 +433,17 @@ TorrentRefusal TorrentService::inspect(const std::string& torrentPath, TorrentIn
 
 TorrentRefusal TorrentService::submitTorrentFile(const std::string& torrentPath,
                                                  const std::string& destDir,
-                                                 const std::vector<uint32_t>& files) {
+                                                 const std::vector<uint32_t>& files,
+                                                 TorrentInstall install, bool stream) {
     const std::vector<uint8_t> data = readFile(torrentPath, kMaxTorrentFileSize);
     TorrentRefusal refusal = TorrentRefusal::None;
-    const std::shared_ptr<Task> task = Task::make(data, destDir, files, refusal);
+    const std::shared_ptr<Task> task = Task::make(data, destDir, files, refusal, false, stream);
     if (!task) {
         brls::Logger::warning("TorrentService: {} refused ({})", torrentPath,
                               static_cast<int>(refusal));
         return refusal;
     }
+    task->status.install = install;
     std::error_code ec;
     if (fs::exists(emu::fromUtf8(task->finalPath), ec)) return TorrentRefusal::Exists;
 
@@ -496,7 +543,7 @@ bool TorrentService::pendingFiles(const std::string& id, TorrentInfo& info) cons
     return true;
 }
 
-TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vector<uint32_t>& files) {
+TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vector<uint32_t>& files, bool stream) {
     std::string copy, destDir, magnet;
     bool direct = false;
     {
@@ -510,7 +557,7 @@ TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vec
     }
     TorrentRefusal refusal = TorrentRefusal::None;
     const std::shared_ptr<Task> chosen =
-        Task::make(readFile(copy, kMaxTorrentFileSize), destDir, files, refusal, direct);
+        Task::make(readFile(copy, kMaxTorrentFileSize), destDir, files, refusal, direct, stream);
     if (!chosen) return refusal;
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -600,6 +647,7 @@ void TorrentService::cancel(const std::string& id) {
 
 void TorrentService::clear(const std::string& id) {
     std::string copy;
+    bool stream = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto it = std::find_if(tasks_.begin(), tasks_.end(), [&id](const auto& task) {
@@ -607,6 +655,7 @@ void TorrentService::clear(const std::string& id) {
         });
         if (it == tasks_.end()) return;
         const std::shared_ptr<Task> task = *it;
+        stream = task->stream;
         tasks_.erase(it);
         dirty_ = true;
         copy = stateDir_ + "/" + id + ".torrent";
@@ -615,6 +664,10 @@ void TorrentService::clear(const std::string& id) {
     }
     std::error_code ec;
     fs::remove(emu::fromUtf8(copy), ec);
+    // Its install, kept listed while the download was not over, goes with it.
+    InstallStatus install;
+    if (stream && InstallService::instance().find(id, install) && install.streamed)
+        InstallService::instance().remove(id);
 }
 
 void TorrentService::pauseAll() {
@@ -661,6 +714,8 @@ std::vector<TorrentFile> TorrentService::finishedFiles(const std::string& id) co
     for (uint32_t i = 0; i < mi.num_files; i++) {
         if (!task->files.empty() && !std::binary_search(task->files.begin(), task->files.end(), i))
             continue;
+        // Installed as it came: not on the card.
+        if (std::find(task->packages.begin(), task->packages.end(), i) != task->packages.end()) continue;
         files.push_back({mi.is_multi ? task->finalPath + "/" + mi.files[i].path : task->finalPath,
                          static_cast<uint64_t>(std::max<int64_t>(mi.files[i].length, 0))});
     }
@@ -718,7 +773,8 @@ void TorrentService::post(TorrentEvent event) {
 //    "magnet": the link it came from, "name": shown before its file list,
 //    "ask": true while a link waits for its list and for the user's choice,
 //    "why": a TorrentRefusal for a failed link, "piece": its piece length when that is why,
-//    "install": a TorrentInstall, when the place was said with the download}]}
+//    "install": a TorrentInstall, when the place was said with the download,
+//    "stream": true when its packages install as they come}]}
 // state is also fetching (a magnet link without its file list: it has no
 // .torrent copy yet) and choosing.
 // An entry that cannot be understood, or whose .torrent copy is gone, is
@@ -750,6 +806,7 @@ void TorrentService::load() {
         const std::string id = text("id"), dest = text("dest"), state = text("state");
         const std::string magnet = text("magnet");
         const bool ask = json_is_true(json_object_get(entry, "ask"));
+        const bool stream = json_is_true(json_object_get(entry, "stream"));
         if (!isId(id) || dest.empty() || find(id)) continue;
         std::vector<uint32_t> files;
         size_t at;
@@ -764,7 +821,7 @@ void TorrentService::load() {
         if (linked && linked->status.id != id) linked.reset();
         std::shared_ptr<Task> task =
             Task::make(readFile(stateDir_ + "/" + id + ".torrent", kMaxTorrentFileSize), dest, files,
-                       refusal, linked && !linked->peers.empty());
+                       refusal, linked && !linked->peers.empty(), stream);
         if (task && task->status.id != id) task.reset();
         if (task && linked) {
             task->magnet = magnet;
@@ -840,6 +897,7 @@ void TorrentService::save(std::unique_lock<std::mutex>& lock) {
         }
         if (status.install != TorrentInstall::Unset)
             json_object_set_new(entry, "install", json_integer(static_cast<json_int_t>(status.install)));
+        if (task->stream) json_object_set_new(entry, "stream", json_true());
         if (status.state == TorrentState::Failed && status.why != TorrentRefusal::None)
             json_object_set_new(entry, "why", json_integer(static_cast<json_int_t>(status.why)));
         if (status.state == TorrentState::Failed && status.pieceLength > 0)
@@ -890,8 +948,56 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
         bitfield = loadCheckpoint(task.checkpointPath, task.mi);
 
     torrent_options_t options{};
+    std::vector<uint32_t> order;
+    if (task.stream) {
+        // From where the installer reads: what it holds from an engine before
+        // is asked for again, the packages it installed are left out, and so
+        // is what it read of the one it is in. Pieces go in its order.
+        pkg::StreamBuffer& buffer = *task.buffer;
+        const pkg::StreamBuffer::Start start = buffer.reopen();
+        const size_t current = start.package;
+        const uint64_t position = start.position;
+        const metainfo_t& mi = task.mi;
+        const int64_t length = mi.piece_length;
+        task.spans.assign(mi.num_pieces, {UINT64_MAX, 0});
+        std::vector<bool> listed(mi.num_pieces, false);
+        for (size_t k = 0; k < task.packages.size(); k++) {
+            const uint32_t f = task.packages[k];
+            storage_file_config_t& config = task.configs[f];
+            config.mode = k < current ? STORAGE_FILE_SKIP : STORAGE_FILE_SINK;
+            config.sink = putToStream;
+            config.user = &buffer;
+            config.ready_bytes = k == current ? position : 0;
+            if (k < current) continue;
+            const mi_file_t& file = mi.files[f];
+            const int64_t from = file.offset + static_cast<int64_t>(config.ready_bytes);
+            const int64_t end = file.offset + file.length;
+            for (int64_t piece = from / length; from < end && piece <= (end - 1) / length; piece++) {
+                const int64_t lo = std::max(piece * length, from), hi = std::min((piece + 1) * length, end);
+                const uint64_t at = buffer.at(f, static_cast<uint64_t>(lo - file.offset));
+                std::pair<uint64_t, uint64_t>& span = task.spans[piece];
+                span.first = std::min(span.first, at);
+                span.second += static_cast<uint64_t>(hi - lo);
+                if (!listed[piece]) order.push_back(static_cast<uint32_t>(piece));
+                listed[piece] = true;
+            }
+        }
+        for (uint32_t piece = 0; piece < mi.num_pieces; piece++)
+            if (!listed[piece]) order.push_back(piece);
+        options.strict_piece_order = 1;
+        options.piece_order = order.data();
+        options.piece_order_count = static_cast<uint32_t>(order.size());
+        options.request_allowed = [](void* user, uint32_t piece) -> int {
+            const Task& task = *static_cast<const Task*>(user);
+            const std::pair<uint64_t, uint64_t>& span = task.spans[piece];
+            return span.first == UINT64_MAX || task.buffer->wants(span.first, span.first + span.second);
+        };
+        options.request_allowed_user = &task;
+        task.opened = start.starts;
+    }
     options.files = task.configs.data();
-    options.max_inflight_pieces = inflightPieces(task.mi.piece_length);
+    options.max_inflight_pieces =
+        task.stream ? streamInflightPieces(task.mi.piece_length) : inflightPieces(task.mi.piece_length);
     options.request_pipeline_limit = kRequestPipeline;
     options.have_bitfield = bitfield.empty() ? nullptr : bitfield.data();
     options.have_bitfield_len = static_cast<uint32_t>(bitfield.size());
@@ -1064,6 +1170,11 @@ bool TorrentService::finish(Task& task, std::string& error) {
         error = "a path in this torrent is too long for the card";
         return false;
     }
+    // Only packages, all installed: nothing to keep.
+    if (task.stream && !fs::exists(part / emu::fromUtf8(task.mi.name), ec)) {
+        fs::remove_all(part, ec);
+        return true;
+    }
     fs::rename(part / emu::fromUtf8(task.mi.name), emu::fromUtf8(task.finalPath), ec);
     if (ec) {
         error = "rename: " + ec.message();
@@ -1071,6 +1182,67 @@ bool TorrentService::finish(Task& task, std::string& error) {
     }
     fs::remove_all(part, ec);
     return true;
+}
+
+TorrentService::StreamStep TorrentService::stepStream(Task& task, std::string& error) {
+    InstallService& installs = InstallService::instance();
+    const std::string& id = task.status.id;
+    InstallStatus install;
+    const bool known = installs.find(id, install) && install.streamed;
+    // Also when the app closed or it paused between its last package and the
+    // last piece: the engine opens again for what is not a package. A Done one
+    // of an earlier download of it goes when this one submits.
+    if (known && install.state == InstallState::Done && (task.buffer || task.status.bytesDone > 0)) {
+        if (task.complete) {
+            task.buffer.reset();
+            return StreamStep::Finish;
+        }
+        if (!task.buffer) {
+            std::vector<pkg::StreamBuffer::Package> packages;
+            for (uint32_t file : task.packages)
+                packages.push_back({file, static_cast<uint64_t>(task.mi.files[file].length)});
+            task.buffer = std::make_shared<pkg::StreamBuffer>(std::move(packages), 0);
+            task.buffer->begin(task.packages.size(), 0);  // all installed
+        }
+        return StreamStep::Open;
+    }
+    if (task.buffer && !task.buffer->error().empty()) {
+        error = task.buffer->error();
+        task.buffer.reset();
+        task.complete = false;
+        // Taken out of the installs: out of the queue too.
+        if (error == "cancelled") {
+            task.cancelled = true;
+            wake_.notify_all();
+            return StreamStep::Wait;
+        }
+        return StreamStep::Fail;
+    }
+    if (!task.buffer) {
+        std::vector<pkg::StreamBuffer::Package> packages;
+        std::vector<std::string> paths;
+        std::vector<uint64_t> sizes;
+        for (uint32_t file : task.packages) {
+            const uint64_t size = static_cast<uint64_t>(task.mi.files[file].length);
+            packages.push_back({file, size});
+            paths.push_back("torrent:" + id + "/" + task.mi.files[file].path);
+            sizes.push_back(size);
+        }
+        auto buffer = std::make_shared<pkg::StreamBuffer>(std::move(packages),
+                                                          static_cast<uint64_t>(streamHeldBytes(task.mi.piece_length)));
+        const InstallTarget target =
+            task.status.install == TorrentInstall::Internal ? InstallTarget::Internal : InstallTarget::SdCard;
+        if (!installs.submitStream(id, task.status.name, std::move(paths), std::move(sizes), target, buffer)) {
+            error = "another install of it is not over";
+            return StreamStep::Fail;
+        }
+        task.buffer = std::move(buffer);
+        task.complete = false;
+    }
+    if (!task.buffer->begun()) return StreamStep::Wait;
+    if (task.complete && task.buffer->starts() == task.opened) return StreamStep::Wait;  // it installs the rest
+    task.complete = false;
+    return StreamStep::Open;
 }
 
 void TorrentService::worker() {
@@ -1096,6 +1268,10 @@ void TorrentService::worker() {
         }
         if (stepFetch(lock)) continue;
         if (quitting_) break;
+        // A stream paused or failed: its installer parks instead of holding
+        // the install worker; it goes on when the download does.
+        for (const std::shared_ptr<Task>& other : tasks_)
+            if (other->buffer) other->buffer->park(!running(other->status.state));
 
         if (allowed) {
             const auto gone = std::find_if(tasks_.begin(), tasks_.end(),
@@ -1106,6 +1282,12 @@ void TorrentService::worker() {
                 dirty_ = true;
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
                 lock.unlock();
+                // What it installed of the package it was in is undone too; a
+                // Done one only leaves the list.
+                InstallStatus install;
+                if (cancelled->stream && InstallService::instance().find(cancelled->status.id, install) &&
+                    install.streamed)
+                    InstallService::instance().remove(cancelled->status.id);
                 std::error_code ec;
                 // A magnet link without its file list has downloaded nothing.
                 if (!cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
@@ -1149,9 +1331,40 @@ void TorrentService::worker() {
             save(lock);
             continue;
         }
+        if (current->stream && !task) {
+            std::string error;
+            const StreamStep step = stepStream(*current, error);
+            if (step == StreamStep::Wait) {
+                wake_.wait_for(lock, std::chrono::milliseconds(100));
+                continue;
+            }
+            if (step != StreamStep::Open) {
+                bool finished = false;
+                if (step == StreamStep::Finish) {
+                    lock.unlock();
+                    finished = finish(*current, error);
+                    lock.lock();
+                }
+                TorrentStatus& status = current->status;
+                status.state = finished ? TorrentState::Done : TorrentState::Failed;
+                status.error = finished ? std::string() : error.empty() ? "failed" : error;
+                status.downBps = 0;
+                status.peers = 0;
+                if (finished) {
+                    status.bytesDone = status.bytesTotal;
+                    status.piecesDone = status.piecesTotal;
+                } else {
+                    brls::Logger::error("TorrentService: {}: {}", status.name, status.error);
+                }
+                current->live = false;
+                dirty_ = true;
+                post(TorrentEvent{status});
+                continue;
+            }
+        }
 
         std::string error;
-        bool failed = false, done = false, diskFull = false;
+        bool failed = false, done = false, diskFull = false, parked = false;
         torrent_stat_t stat{};
         lock.unlock();
         if (!task) {
@@ -1173,9 +1386,21 @@ void TorrentService::worker() {
                 }
                 task->nextDirect = now + kDirectPeersEvery;
             }
+            const uint64_t tickAt = perf_on ? now_us() : 0;
             const int result = torrent_tick(task->engine);
+            if (tickAt)
+                perf_add(PERF_TORRENT_TICK, now_us() - tickAt, 0);
             torrent_stat(task->engine, &stat);
-            if (result < 0) {
+            // A stream's engine closes when its installer stopped, starts again
+            // from elsewhere or failed, and when every piece came: what it does
+            // next is the installer's (stepStream).
+            const bool stream = task->stream;
+            if (stream && (result == 0 || !task->buffer->error().empty() || !task->buffer->begun() ||
+                           task->buffer->starts() != task->opened)) {
+                task->complete = result == 0;
+                closeEngine(*task, true);
+                parked = true;
+            } else if (result < 0) {
                 error = torrent_last_error(task->engine);
                 diskFull = torrent_disk_full(task->engine);
                 closeEngine(*task, true);
@@ -1204,10 +1429,11 @@ void TorrentService::worker() {
             task->live = true;
             task->speeds.advance(
                 now, static_cast<uint32_t>(std::min<uint64_t>(stat.speed_bps, UINT32_MAX)));
-            // The engine counts the pieces of left-out files as done.
-            status.bytesDone = std::min<uint64_t>(
-                stat.completed_bytes - std::min(stat.completed_bytes, stat.skipped_bytes),
-                status.bytesTotal);
+            // The engine counts the pieces of left-out files as done; a stream's
+            // also those of what is installed, which are done.
+            const uint64_t leftOut = current->stream ? current->leftOutBytes : stat.skipped_bytes;
+            status.bytesDone =
+                std::min<uint64_t>(stat.completed_bytes - std::min(stat.completed_bytes, leftOut), status.bytesTotal);
             status.piecesDone = std::min(
                 stat.num_pieces_done - std::min(stat.num_pieces_done, current->leftOutPieces),
                 status.piecesTotal);
@@ -1216,6 +1442,12 @@ void TorrentService::worker() {
             // A pause that arrived during the tick stays.
             if (running(status.state))
                 status.state = stat.verifying ? TorrentState::Verifying : TorrentState::Running;
+        }
+        if (parked) {
+            status.downBps = 0;
+            status.peers = 0;
+            current->live = false;
+            task.reset();
         }
         if (failed || done) {
             // A full card is the user's to fix: paused, and resume tries again.

@@ -249,7 +249,10 @@
             "pc_own": "关闭：此电脑使用“设置 > 视频”中的分辨率、帧率和码率串流。开启：以这些为起点，保存此电脑自己的值。连接测试会为所测试的电脑设置这些值。"
         },
         "warn_stream_pause": "串流暂停下载前提醒",
-        "warn_stream_pause_note": "有下载或安装正在进行时，打开串流前先询问。"
+        "warn_stream_pause_note": "有下载或安装正在进行时，打开串流前先询问。",
+        "downloads": "下载",
+        "install_while": "边下载边安装",
+        "install_while_note": "下载游戏时默认的方式。安装包直接装到主机，不占用存储卡；要重新安装或做种，需要重新下载。"
     },
     "streaming": {
         "metrics_loss": "丢包",
@@ -460,7 +463,16 @@
         "choose": "选择文件",
         "choose_notice": "{}：请在下载中选择文件。",
         "fetching_body": "正在向磁力链接的节点请求文件列表。{} 秒后放弃。",
-        "choosing_body": "这个种子包含多个文件。请选择要下载的文件。"
+        "choosing_body": "这个种子包含多个文件。请选择要下载的文件。",
+        "stream": {
+            "state": "正在下载并安装",
+            "waiting": "等待数据",
+            "downloaded": "已下载",
+            "installed": "已安装",
+            "card": "SD 卡上",
+            "card_note": "仅不安装的文件",
+            "done": "{} 已安装。"
+        }
     },
     "download": {
         "fetching": "正在获取信息…",
@@ -473,7 +485,11 @@
         "install_on": "安装到",
         "short": "还差 {}",
         "card_short": "存储卡还差 {} 才能完成此下载。存储卡满时会暂停。",
-        "no_packages": "未选择可安装的文件：仅下载。"
+        "no_packages": "未选择可安装的文件：仅下载。",
+        "stream": "边下载边安装",
+        "after": "下载后再安装",
+        "stream_note": "游戏不会留在存储卡上：重新安装或做种需要重新下载。",
+        "no_memory": "内存不足，无法边下载边安装：需要 {}，可用 {}。请下载后再安装。"
     },
     "catalog": {
         "title": "资料库",
@@ -556,7 +572,8 @@
         "badge": {
             "downloading": "下载中 {}%",
             "fetching": "获取中…",
-            "choosing": "选择文件"
+            "choosing": "选择文件",
+            "streaming": "安装中 {}%"
         },
         "card": {
             "no_fit": "放不下",

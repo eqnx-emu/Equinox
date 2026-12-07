@@ -249,7 +249,10 @@
             "pc_own": "Aus: Dieser PC streamt mit Auflösung, FPS und Bitrate aus Einstellungen > Video. An: Er behält eigene Werte, ausgehend von diesen. Der Verbindungstest setzt sie für den getesteten PC."
         },
         "warn_stream_pause": "Warnung vor Stream-Pause",
-        "warn_stream_pause_note": "Fragt nach, bevor ein Stream geöffnet wird, während ein Download oder eine Installation läuft."
+        "warn_stream_pause_note": "Fragt nach, bevor ein Stream geöffnet wird, während ein Download oder eine Installation läuft.",
+        "downloads": "Downloads",
+        "install_while": "Während des Downloads installieren",
+        "install_while_note": "Was ein Spiel-Download zuerst anbietet. Die Pakete gehen direkt auf die Konsole und belegen keinen Platz auf der Karte; zum Neuinstallieren oder Seeden muss erneut heruntergeladen werden."
     },
     "streaming": {
         "metrics_loss": "Paketverlust",
@@ -461,7 +464,16 @@
         "choose": "Dateien wählen",
         "choose_notice": "{}: Wähle die Dateien in Downloads.",
         "fetching_body": "Die Peers des Magnet-Links werden nach der Dateiliste gefragt. Nach {} Sekunden wird aufgegeben.",
-        "choosing_body": "Dieser Torrent enthält mehrere Dateien. Wähle aus, welche geladen werden."
+        "choosing_body": "Dieser Torrent enthält mehrere Dateien. Wähle aus, welche geladen werden.",
+        "stream": {
+            "state": "Wird geladen und installiert",
+            "waiting": "wartet auf Daten",
+            "downloaded": "Geladen",
+            "installed": "Installiert",
+            "card": "Auf der SD-Karte",
+            "card_note": "nur Dateien, die nicht installiert werden",
+            "done": "{} ist installiert."
+        }
     },
     "download": {
         "fetching": "Informationen werden abgerufen…",
@@ -474,7 +486,11 @@
         "install_on": "Installieren auf",
         "short": "es fehlen {}",
         "card_short": "Auf der Karte fehlen {} für diesen Download. Er pausiert, wenn die Karte voll ist.",
-        "no_packages": "Keine installierbare Datei ausgewählt: Es wird nur heruntergeladen."
+        "no_packages": "Keine installierbare Datei ausgewählt: Es wird nur heruntergeladen.",
+        "stream": "Während des Downloads installieren",
+        "after": "Herunterladen, dann installieren",
+        "stream_note": "Das Spiel bleibt nicht auf der Karte: Neu installieren oder Seeden heißt neu laden.",
+        "no_memory": "Nicht genug Speicher, um während des Downloads zu installieren: nötig sind {}, frei sind {}. Lade es herunter und installiere es danach."
     },
     "catalog": {
         "title": "Bibliothek",
@@ -557,7 +573,8 @@
         "badge": {
             "downloading": "Lädt {}%",
             "fetching": "Wird abgerufen…",
-            "choosing": "Dateien wählen"
+            "choosing": "Dateien wählen",
+            "streaming": "Installiert {}%"
         },
         "card": {
             "no_fit": "Passt nicht",

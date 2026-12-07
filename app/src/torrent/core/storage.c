@@ -584,7 +584,19 @@ static int find_file(storage_t *s, int64_t off,
     return 1;
 }
 
+static int write_at(storage_t *s, int64_t offset, const uint8_t *data, size_t len);
+
+/* Equinox: timed for the performance log. */
 int storage_write(storage_t *s, int64_t offset, const uint8_t *data, size_t len) {
+    if (!perf_on)
+        return write_at(s, offset, data, len);
+    const uint64_t at = now_us();
+    const int ok = write_at(s, offset, data, len);
+    perf_add(PERF_STORAGE_WRITE, now_us() - at, len);
+    return ok;
+}
+
+static int write_at(storage_t *s, int64_t offset, const uint8_t *data, size_t len) {
     if (g_debug_no_space) {
         s->no_space = 1;
         storage_set_error(s, "not enough space (test)");
@@ -701,7 +713,19 @@ write_fail:
     }
 }
 
+static int flush_all(storage_t *s);
+
+/* Equinox: timed for the performance log. */
 int storage_flush(storage_t *s) {
+    if (!perf_on)
+        return flush_all(s);
+    const uint64_t at = now_us();
+    const int ok = flush_all(s);
+    perf_add(PERF_STORAGE_FLUSH, now_us() - at, 0);
+    return ok;
+}
+
+static int flush_all(storage_t *s) {
     if (!s) return 0;
     for (uint32_t i = 0; i < s->num_files; i++) {
         struct file_handle *fh = &s->files[i];

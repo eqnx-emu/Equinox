@@ -101,6 +101,10 @@ Picked pickedOf(const std::vector<PickFile>& files, const std::vector<bool>& on)
 // The same rule as fitOf, over what was picked instead of the catalog's
 // estimate: the download goes whole to the card, an install there needs the
 // packages once more, one on the internal memory keeps kInternalMargin free.
+// `stream`, installed as it downloads: only the files that are not packages
+// reach the card, and the packages need their size on the place they install
+// plus kInternalMargin there, the card included: what fails for room in the
+// middle cannot be read again from the card, it is downloaded again.
 struct Disks {
     bool download = false;         // the card takes the download
     uint64_t downloadMissing = 0;  // what it lacks for it
@@ -108,7 +112,7 @@ struct Disks {
     bool card = false, internal = false;  // may be chosen
     uint64_t cardMissing = 0, internalMissing = 0;  // what each lacks
 };
-Disks disksFor(const Picked& picked, uint64_t committed, const Space& space);
+Disks disksFor(const Picked& picked, uint64_t committed, const Space& space, bool stream = false);
 // Where it installs: `wanted` while that place may be chosen, else the other
 // one. False when neither may, or nothing is asked: nothing is said then.
 bool placeFor(const Disks& disks, Where wanted, Where& place);

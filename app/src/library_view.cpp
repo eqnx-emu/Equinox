@@ -9,6 +9,7 @@
 
 #include "HttpDownload.hpp"
 #include "download_sheet.hpp"
+#include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "emu/PathUtf8.hpp"
@@ -599,6 +600,7 @@ void LibraryView::readConsole() {
 }
 
 void LibraryView::remark(bool force) {
+    const perflog::Scope timed(PERF_LIBRARY_REMARK);
     stale = false;
     lastRead = Clock::now();
     torrents = TorrentService::instance().snapshot();
@@ -627,7 +629,11 @@ void LibraryView::remark(bool force) {
         }
     }
     linesStale = true;
-    grid->refresh();
+    // A step of a download: the cards of the queue on the page; fill() below does them all.
+    if (!changed && gridShown)
+        for (size_t at = 0; at < shown.count; at++)
+            if (queued.count(loaded.catalog.entries[onPage(at)].id))
+                grid->refresh(at);
     if (changed) {
         if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly}))
             arrange();
@@ -642,6 +648,7 @@ void LibraryView::remark(bool force) {
 }
 
 void LibraryView::arrange() {
+    const perflog::Scope timed(PERF_LIBRARY_ARRANGE);
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
     for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++)
         marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
@@ -749,6 +756,16 @@ std::string LibraryView::badgeText(size_t index, bool brief) const {
         const TorrentStatus* torrent = torrentOf(*entry);
         if (!torrent || torrent->bytesTotal == 0)
             return "torrents/state/running"_i18n;
+        // Installing as it downloads: both as one, as in Downloads.
+        if (torrent->stream) {
+            const auto install = std::find_if(installs.begin(), installs.end(),
+                                              [torrent](const InstallStatus& i) { return i.id == torrent->id; });
+            std::string text = brls::getStr("catalog/badge/streaming",
+                                            library::streamPercent(*torrent, install == installs.end() ? nullptr : &*install));
+            if (!brief && torrent->state == TorrentState::Running)
+                text += kBetween + brls::getStr("torrents/speed", torrentSizeText(torrent->downBps));
+            return text;
+        }
         const int percent = std::clamp(static_cast<int>(torrent->bytesDone * 100 / torrent->bytesTotal), 0, 99);
         std::string text = brls::getStr("catalog/badge/downloading", percent);
         if (!brief && torrent->state == TorrentState::Running)
@@ -1021,6 +1038,8 @@ void LibraryView::waitForCovers() {
             failed += imageFile(url).empty() ? 1 : 0;
         brls::Logger::info("Library: the {} covers of the page in {} ms, {} missing", wanted.size(),
                            static_cast<long long>(took), failed);
+        if (perf_on)
+            perf_add(PERF_LIBRARY_COVERS, static_cast<uint64_t>(took) * 1000, wanted.size());
         return;
     }
     // Not while another activity comes or goes (the sheet fading out): a
@@ -1082,6 +1101,7 @@ bool LibraryView::turnPage(int direction, bool back) {
 }
 
 void LibraryView::fill(bool reset) {
+    const perflog::Scope timed(PERF_LIBRARY_FILL);
     const std::vector<library::Entry>& entries = loaded.catalog.entries;
     const bool any = !arranged.order.empty() && marker.marked().badges.size() == entries.size();
     const library::Place place = library::placeAfter(loaded.catalog, arranged, selectedId, perPage(), page, reset);
@@ -1437,6 +1457,7 @@ void LibraryView::savePrefs() {
 
 void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                        FrameContext* ctx) {
+    const perflog::Scope timed(PERF_LIBRARY_DRAW);
     const Clock::time_point now = Clock::now();
     if (consoleStale && now - lastConsole >= kConsoleEvery)
         readConsole();

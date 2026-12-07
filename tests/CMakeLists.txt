@@ -328,9 +328,17 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src"
         "${MOONLIGHT_ROOT}/extern")
     target_link_libraries(test_torrent_core PRIVATE torrent_core)
+    # The torrent service starts installs as it downloads: the installer too.
+    find_library(ZSTD_LIB zstd REQUIRED)
     foreach(target test_torrent_service torrent_fetch)
         add_executable(${target} ${target}.cpp
             "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
             "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
         target_include_directories(${target} PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/stubs"
@@ -338,17 +346,18 @@ if(CURL_LIB)
             "${MOONLIGHT_ROOT}/app/src"
             "${MOONLIGHT_ROOT}/app/src/utils"
             "${MOONLIGHT_ROOT}/extern")
-        target_link_libraries(${target} PRIVATE torrent_core ${JANSSON_LIB})
+        target_link_libraries(${target} PRIVATE torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
     endforeach()
 
     # The package installer (ported from PiPEnx), against its PC backend.
-    find_library(ZSTD_LIB zstd REQUIRED)
     add_executable(test_install test_install.cpp
         "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
+        "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
     target_include_directories(test_install PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/stubs"

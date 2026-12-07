@@ -177,7 +177,7 @@ bool RoomDetails::scrollBy(float by) {
 void RoomDetails::show(const RoomInfo& next, bool fresh) {
     const bool sameShots = next.shots == info.shots;
     if (next.facts != info.facts || next.text != info.text || next.big != info.big || next.note != info.note ||
-        next.placeholder != info.placeholder || next.graph.empty() != info.graph.empty())
+        next.placeholder != info.placeholder)
         laid = {};
     info = next;
     if (fresh) {

@@ -22,6 +22,34 @@ uint64_t now_us(void) {
            (uint64_t)(ts.tv_nsec / 1000u);
 }
 
+int perf_on = 0;
+static _Atomic uint64_t g_perf[PERF_COUNTERS][4];
+
+void perf_add(int counter, uint64_t us, uint64_t bytes) {
+    if (counter < 0 || counter >= PERF_COUNTERS)
+        return;
+    _Atomic uint64_t *c = g_perf[counter];
+    atomic_fetch_add_explicit(&c[0], 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&c[1], us, memory_order_relaxed);
+    uint64_t most = atomic_load_explicit(&c[2], memory_order_relaxed);
+    while (us > most && !atomic_compare_exchange_weak_explicit(&c[2], &most, us, memory_order_relaxed,
+                                                               memory_order_relaxed)) {
+    }
+    atomic_fetch_add_explicit(&c[3], bytes, memory_order_relaxed);
+}
+
+perf_counter_t perf_take(int counter) {
+    perf_counter_t out = {0, 0, 0, 0};
+    if (counter < 0 || counter >= PERF_COUNTERS)
+        return out;
+    _Atomic uint64_t *c = g_perf[counter];
+    out.count = atomic_exchange_explicit(&c[0], 0, memory_order_relaxed);
+    out.total_us = atomic_exchange_explicit(&c[1], 0, memory_order_relaxed);
+    out.max_us = atomic_exchange_explicit(&c[2], 0, memory_order_relaxed);
+    out.bytes = atomic_exchange_explicit(&c[3], 0, memory_order_relaxed);
+    return out;
+}
+
 static _Atomic(log_sink_fn) g_log_sink;
 
 void log_set_sink(log_sink_fn sink) {

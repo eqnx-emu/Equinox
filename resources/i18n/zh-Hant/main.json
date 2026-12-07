@@ -249,7 +249,10 @@
             "pc_own": "關閉：此電腦使用「設定 > 影像」中的解析度、幀率和位元率串流。開啟：以這些為起點，保存此電腦自己的值。連線測試會為所測試的電腦設定這些值。"
         },
         "warn_stream_pause": "串流暫停下載前提醒",
-        "warn_stream_pause_note": "有下載或安裝正在進行時，開啟串流前先詢問。"
+        "warn_stream_pause_note": "有下載或安裝正在進行時，開啟串流前先詢問。",
+        "downloads": "下載",
+        "install_while": "邊下載邊安裝",
+        "install_while_note": "下載遊戲時預設的方式。安裝包直接裝到主機，不佔用記憶卡；要重新安裝或做種，需要重新下載。"
     },
     "streaming": {
         "metrics_loss": "丟包",
@@ -460,7 +463,16 @@
         "choose": "選擇檔案",
         "choose_notice": "{}：請在下載中選擇檔案。",
         "fetching_body": "正在向磁力連結的節點請求檔案列表。{} 秒後放棄。",
-        "choosing_body": "這個種子包含多個檔案。請選擇要下載的檔案。"
+        "choosing_body": "這個種子包含多個檔案。請選擇要下載的檔案。",
+        "stream": {
+            "state": "正在下載並安裝",
+            "waiting": "等待資料",
+            "downloaded": "已下載",
+            "installed": "已安裝",
+            "card": "SD 卡上",
+            "card_note": "僅不安裝的檔案",
+            "done": "{} 已安裝。"
+        }
     },
     "download": {
         "fetching": "正在取得資訊…",
@@ -473,7 +485,11 @@
         "install_on": "安裝到",
         "short": "還差 {}",
         "card_short": "記憶卡還差 {} 才能完成此下載。記憶卡滿時會暫停。",
-        "no_packages": "未選擇可安裝的檔案：僅下載。"
+        "no_packages": "未選擇可安裝的檔案：僅下載。",
+        "stream": "邊下載邊安裝",
+        "after": "下載後再安裝",
+        "stream_note": "遊戲不會留在記憶卡上：重新安裝或做種需要重新下載。",
+        "no_memory": "記憶體不足，無法邊下載邊安裝：需要 {}，可用 {}。請下載後再安裝。"
     },
     "catalog": {
         "title": "資料庫",
@@ -556,7 +572,8 @@
         "badge": {
             "downloading": "下載中 {}%",
             "fetching": "取得中…",
-            "choosing": "選擇檔案"
+            "choosing": "選擇檔案",
+            "streaming": "安裝中 {}%"
         },
         "card": {
             "no_fit": "放不下",

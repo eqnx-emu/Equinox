@@ -753,6 +753,12 @@ void SettingsView::system() {
     if (!stream)
         add("web", "settings/groups/web/title"_i18n, s.web_manager() ? "hints/on"_i18n : "hints/off"_i18n,
             "settings/groups/web/summary"_i18n, [this] { open("web"); }, nullptr);
+    if (!stream) {
+        section = "settings/downloads"_i18n;
+        toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
+               [](bool on) { Settings::instance().set_install_while_downloading(on); },
+               "settings/install_while_note"_i18n);
+    }
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);

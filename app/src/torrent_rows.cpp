@@ -9,6 +9,7 @@
 
 #if defined(EQX_EMU_UI)
 
+#include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryQuery.hpp"
 #include "emu/PathUtf8.hpp"
@@ -139,9 +140,33 @@ std::string targetText(InstallTarget target) {
     return target == InstallTarget::Internal ? "torrents/install/internal"_i18n : "torrents/install/sd"_i18n;
 }
 
+// Installs as it downloads, and is not over: one row for both.
+bool streaming(const TorrentStatus& torrent) { return torrent.stream && torrent.state != TorrentState::Done; }
+
+// "Downloading and installing", or the state that stopped it.
+std::string streamStateText(const TorrentStatus& torrent) {
+    return active(torrent.state) ? "torrents/stream/state"_i18n : stateText(torrent.state);
+}
+
+// Its speed and peers, or that the install waits for bytes nobody sends.
+std::string streamFacts(const TorrentStatus& torrent, const InstallStatus* install) {
+    if (torrent.state != TorrentState::Running && torrent.state != TorrentState::Verifying)
+        return "";
+    if (torrent.downBps == 0 && install && install->waiting)
+        return kBetween + "torrents/stream/waiting"_i18n;
+    return kBetween + speedText(torrent.downBps) + kBetween + peersText(torrent.peers);
+}
+
 // What a row says under its name: "Downloading · 61% · 5,2 MB/s · 4 peers",
-// or, once it is being installed, "Installing · 43% · 12,1 MB/s".
+// or, once it is being installed, "Installing · 43% · 12,1 MB/s", or both at
+// once: "Downloading and installing · 42% · 5,2 MB/s · 4 peers".
 std::string rowState(const TorrentStatus& torrent, const InstallStatus* install) {
+    if (streaming(torrent)) {
+        std::string line = streamStateText(torrent);
+        if (!listless(torrent.state))
+            line += kBetween + brls::getStr("downloads/percent", library::streamPercent(torrent, install));
+        return line + streamFacts(torrent, install);
+    }
     if (install) {
         std::string line = installStateText(*install);
         if (install->state == InstallState::Running || (installing(*install) && install->bytesDone > 0))
@@ -419,6 +444,9 @@ void TorrentRows::resumePaused() const { TorrentService::instance().resumePaused
 
 std::string TorrentRows::cancelHint(const TorrentStatus& torrent) const {
     const InstallStatus* install = installOf(torrent.id);
+    // Installing as it downloads: the download goes, and what it installed of the package it was in.
+    if (streaming(torrent))
+        return "downloads/action/cancel"_i18n;
     return install && installing(*install)       ? "torrents/install/cancel"_i18n
            : torrent.state == TorrentState::Done ? "torrents/remove"_i18n
                                                  : "downloads/action/cancel"_i18n;
@@ -426,7 +454,9 @@ std::string TorrentRows::cancelHint(const TorrentStatus& torrent) const {
 
 void TorrentRows::cancel(const TorrentStatus& torrent) const {
     const InstallStatus* install = installOf(torrent.id);
-    if (install && installing(*install)) {
+    if (streaming(torrent)) {
+        confirmCancel(torrent);
+    } else if (install && installing(*install)) {
         confirmCancelInstall(*install);
     } else if (torrent.state == TorrentState::Done) {
         // An interrupted installation is cleaned up as it goes.
@@ -463,7 +493,8 @@ void TorrentRows::openFinished(const TorrentStatus& torrent) const {
             items.push_back({"torrents/install/action"_i18n, [torrent, paths] { installDownloaded(torrent, paths); },
                              sizeText(bytesOf(paths))});
     }
-    if (install && install->state == InstallState::Done) {
+    // Installed as it came, only the files that are not packages are on the card.
+    if (install && install->state == InstallState::Done && !downloadedOf(id).empty()) {
         const InstallStatus done = *install;
         items.push_back({"torrents/install/delete"_i18n, [done] { confirmDelete(done); },
                          brls::getStr("torrents/install/delete_sub", sizeText(bytesOf(downloadedOf(done.id))))});
@@ -491,7 +522,8 @@ void TorrentRows::addRows(std::vector<RoomItem>& rows, const std::function<void(
         else if (state == TorrentState::Choosing)
             hint = "torrents/choose"_i18n;
         const InstallStatus* install = installOf(id);
-        const bool installFailed = install && install->state == InstallState::Failed;
+        // One that installs as it downloads fails with its download, which tries both again.
+        const bool installFailed = install && install->state == InstallState::Failed && !torrent.stream;
         if (installFailed)
             hint = "torrents/retry"_i18n;
         rows.push_back({keyOf(id),
@@ -536,6 +568,43 @@ RoomInfo TorrentRows::infoOf(const std::string& id) const {
         const auto line = [&info](const std::string& name, const std::string& value) {
             info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
         };
+        if (streaming(torrent)) {
+            const InstallStatus* install = installOf(id);
+            const int percent = library::streamPercent(torrent, install);
+            info.big = brls::getStr("downloads/percent", percent);
+            info.progress = percent / 100.0f;
+            info.facts = streamStateText(torrent) + streamFacts(torrent, install);
+            if (torrent.state == TorrentState::Running || torrent.state == TorrentState::Verifying) {
+                const TorrentSpeedHistory::Samples speeds = TorrentService::instance().speedHistory(id);
+                info.graph.assign(speeds.begin(), speeds.end());
+                info.graphPeak =
+                    brls::getStr("torrents/peak", speedText(*std::max_element(speeds.begin(), speeds.end())));
+            }
+            if (torrent.state == TorrentState::Failed)
+                line("torrents/tile/error"_i18n, install && install->state == InstallState::Failed
+                                                     ? install->error
+                                                     : torrent.why != TorrentRefusal::None
+                                                           ? refusalText(torrent.why, torrent.pieceLength)
+                                                           : torrent.error);
+            if (torrent.state == TorrentState::Paused)
+                line("torrents/tile/reason"_i18n, torrent.pause == TorrentPause::DiskFull
+                                                      ? "torrents/reason/disk"_i18n
+                                                      : "torrents/reason/user"_i18n);
+            line("torrents/stream/downloaded"_i18n,
+                 brls::getStr("torrents/of", sizeText(torrent.bytesDone), sizeText(torrent.bytesTotal)));
+            if (install) {
+                line("torrents/stream/installed"_i18n,
+                     brls::getStr("torrents/of", sizeText(install->bytesDone), sizeText(install->bytesTotal)));
+                line("torrents/install/tile/target"_i18n, targetText(install->target));
+                if (install->paths.size() > 1)
+                    line("torrents/install/tile/package"_i18n,
+                         brls::getStr("torrents/of",
+                                      std::min<size_t>(install->packagesDone + 1, install->paths.size()),
+                                      install->paths.size()));
+            }
+            line("torrents/stream/card"_i18n, "torrents/stream/card_note"_i18n);
+            return info;
+        }
         if (const InstallStatus* install = installOf(id)) {
             // The installation, not the download: no network graph.
             info.big = brls::getStr("downloads/percent", installPercent(*install));
@@ -665,6 +734,11 @@ void watchInstalls() {
         // Sent from the browser: web_manager deletes its files and says so.
         if (install.id.rfind("web-", 0) == 0)
             return;
+        // Installed as it came: its packages were never on the card.
+        if (install.streamed) {
+            Application::notify(brls::getStr("torrents/stream/done", install.name));
+            return;
+        }
         if (install.alreadyInstalled) {
             say(brls::getStr("torrents/install/already_message", install.name));
             return;
@@ -681,7 +755,8 @@ void watchInstalls() {
 void offerInterruptedInstalls() {
     std::vector<InstallStatus> left;
     for (const InstallStatus& install : InstallService::instance().snapshot())
-        if (install.state == InstallState::Interrupted)
+        // One that installs as it downloads goes on with its download.
+        if (install.state == InstallState::Interrupted && !install.streamed)
             left.push_back(install);
     if (left.empty())
         return;

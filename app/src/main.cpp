@@ -22,6 +22,7 @@
 #include "install_service.hpp"
 #include "torrent_service.hpp"
 #include "web_manager.hpp"
+#include "perf_log.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
@@ -208,6 +209,7 @@ int main(int argc, char* argv[]) {
     brls::Application::enableDebuggingView(Settings::instance().write_log());
     DebugMode::instance().apply(Settings::instance().debug_mode());
 
+    perflog::start();
     DownloadService::instance().start();
     TorrentService::instance().start();
     InstallService::instance().start();
@@ -227,6 +229,7 @@ int main(int argc, char* argv[]) {
 
     // Run the app.
     while (brls::Application::mainLoop()) {
+        perflog::frame();
     }
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped

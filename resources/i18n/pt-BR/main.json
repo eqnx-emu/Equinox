@@ -425,7 +425,10 @@
         "pc_title": "Qualidade · {}",
         "pc_own": "Ajustes próprios",
         "warn_stream_pause": "Aviso antes do streaming",
-        "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento."
+        "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento.",
+        "downloads": "Downloads",
+        "install_while": "Instalar enquanto baixa",
+        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo."
     },
     "streaming": {
         "intro_opening": "Abrindo {}…",
@@ -888,7 +891,16 @@
         "choose": "Escolher arquivos",
         "choose_notice": "{}: escolha os arquivos em Downloads.",
         "fetching_body": "Pedindo aos peers do link magnet a lista de arquivos. Desiste depois de {} segundos.",
-        "choosing_body": "Este torrent tem vários arquivos. Escolha quais baixar."
+        "choosing_body": "Este torrent tem vários arquivos. Escolha quais baixar.",
+        "stream": {
+            "state": "Baixando e instalando",
+            "waiting": "aguardando dados",
+            "downloaded": "Baixado",
+            "installed": "Instalado",
+            "card": "No cartão SD",
+            "card_note": "só os arquivos que não se instalam",
+            "done": "{} foi instalado."
+        }
     },
     "download": {
         "fetching": "Buscando informações…",
@@ -901,7 +913,11 @@
         "install_on": "Instalar em",
         "short": "faltam {}",
         "card_short": "Faltam {} no cartão para este download. Ele pausa quando o cartão enche.",
-        "no_packages": "Nenhum arquivo instalável marcado: só o download."
+        "no_packages": "Nenhum arquivo instalável marcado: só o download.",
+        "stream": "Instalar enquanto baixa",
+        "after": "Baixar e depois instalar",
+        "stream_note": "O jogo não fica no cartão: reinstalar ou semear exige baixar de novo.",
+        "no_memory": "Falta memória para instalar enquanto baixa: são precisos {} e há {} livres. Baixe e instale depois."
     },
     "catalog": {
         "title": "Biblioteca",
@@ -984,7 +1000,8 @@
         "badge": {
             "downloading": "Baixando {}%",
             "fetching": "Buscando…",
-            "choosing": "Escolha arquivos"
+            "choosing": "Escolha arquivos",
+            "streaming": "Instalando {}%"
         },
         "card": {
             "no_fit": "Não cabe",
