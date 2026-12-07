@@ -109,6 +109,18 @@ void MoonlightSession::log_stream(const std::string& end) {
     });
 }
 
+// Workers inside LiStartConnection, which may be setting up the stream's
+// audio on audren; the UI sounds come back only once none is. UI thread only.
+static int s_connecting = 0;
+static bool s_resume_sounds = false;
+
+static void resume_sounds() {
+    if (s_connecting > 0)
+        s_resume_sounds = true;
+    else
+        brls::Application::getAudioPlayer()->resume();
+}
+
 MoonlightSession* MoonlightSession::activeSession() {
     return m_active_session;
 }
@@ -125,6 +137,7 @@ MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
     m_generation = ++m_session_generation;
 
     // The stream renders its audio through audren, which the UI sounds hold.
+    s_resume_sounds = false;
     brls::Application::getAudioPlayer()->suspend();
 
     m_video_decoder = m_provider->video_decoder();
@@ -149,7 +162,7 @@ MoonlightSession::~MoonlightSession() {
         delete m_audio_renderer;
     }
 
-    brls::Application::getAudioPlayer()->resume();
+    resume_sounds();
 
     m_active_session = nullptr;
 }
@@ -505,6 +518,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                 if (result.isSuccess()) {
                     m_launched = true;
                     m_config = result.value();
+                    s_connecting++;
                     brls::async([this, hold, callback]() mutable {
                         auto m_data =
                             GameStreamClient::instance().server_data(m_address);
@@ -526,7 +540,16 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                 "MoonlightSession: LiStartConnection failed: {}",
                                 result);
                             LiStopConnection();
-
+                        }
+                        // The stream's audio is set up or freed by now; the
+                        // session may be gone, so this does not touch it.
+                        brls::sync([] {
+                            if (--s_connecting == 0 && s_resume_sounds) {
+                                s_resume_sounds = false;
+                                brls::Application::getAudioPlayer()->resume();
+                            }
+                        });
+                        if (result != 0) {
                             if (s_failed_stage >= 0) {
                                 char ports[128] = {};
                                 LiStringifyPortFlags(

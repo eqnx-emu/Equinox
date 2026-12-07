@@ -8,6 +8,7 @@
 #include "look.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 using namespace brls;
@@ -83,6 +84,19 @@ void RoomList::setCount(size_t count) {
         position = (float)at;
         speed = 0;
     }
+}
+
+bool pageTurned(bool moved) {
+    // A held button repeats every 100 ms: only a new press sounds the error.
+    static std::chrono::steady_clock::time_point lastEdge;
+    const auto now = std::chrono::steady_clock::now();
+    if (moved)
+        brls::Application::getAudioPlayer()->play(brls::SOUND_FOCUS_CHANGE);
+    else if (now - lastEdge > std::chrono::milliseconds(250))
+        brls::Application::getAudioPlayer()->play(brls::SOUND_CLICK_ERROR);
+    if (!moved)
+        lastEdge = now;
+    return true;
 }
 
 bool RoomList::turnPage(int direction) {

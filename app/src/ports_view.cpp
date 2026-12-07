@@ -90,10 +90,10 @@ PortsView::PortsView() : refresher([this] { fill(); }) {
         return true;
     });
     const auto page = [this](int direction) {
-        return [this, direction](View*) { return turnPage(direction); };
+        return [this, direction](View*) { return pageTurned(turnPage(direction)); };
     };
-    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true, SOUND_FOCUS_CHANGE);
-    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true, SOUND_FOCUS_CHANGE);
+    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true, SOUND_NONE);
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true, SOUND_NONE);
     onMove = [this] { setActionAvailable(BUTTON_START, changeable(selected()) || playable(selected())); };
     onSettled = [this] { loadImage(); };
     refresher.now();

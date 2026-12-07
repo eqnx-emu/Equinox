@@ -22,6 +22,11 @@ struct RoomRow {
     bool fixed = false;   // the value changes only by picking it
 };
 
+// The listener of a page action (D-pad left or right): it always takes the
+// button, so the focus does not leave the list at its ends; there it sounds
+// the error once per press.
+bool pageTurned(bool moved);
+
 class RoomList : public brls::Box {
   public:
     RoomList();
