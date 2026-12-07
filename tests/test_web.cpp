@@ -6,6 +6,7 @@
 #include "web/WebApi.hpp"
 #include "web/WebAuth.hpp"
 #include "web/WebConfig.hpp"
+#include "web/WebText.hpp"
 #include "web/ZipStream.hpp"
 #include "emu/PathUtf8.hpp"
 #include "install/parted_file.hpp"
@@ -647,7 +648,10 @@ class FakeBackend : public Backend {
         result = R"({"ok":true})";
         return true;
     }
-    std::string games() override { return R"([{"id":"0100000000010000","title":"Lantern Harbor"}])"; }
+    std::string games() override {
+        return std::string(R"([{"id":"0100000000010000","title":"Lantern Harbor)") + gamesExtra + R"("}])";
+    }
+    std::string gamesExtra;  // after the title, for the glyph test
     std::string icon(uint64_t id) override { return id == 0x0100000000010000ull ? "\xFF\xD8jpeg" : ""; }
     std::string contents(uint64_t) override { return "[]"; }
     bool remove(uint64_t id, uint64_t content, std::string&) override {
@@ -1162,6 +1166,50 @@ TEST_CASE("server: malformed requests") {
         c.sendAll(start + std::string(HttpServer::kInBuffer - start.size(), 'a'));
         CHECK(c.read().status == 431);
     }
+}
+
+TEST_CASE("button glyphs: each known one by name, an unknown one as ?, other text intact") {
+    const std::pair<char32_t, std::string> known[] = {
+        {0xE0E0, "A"},  {0xE0E1, "B"},  {0xE0E2, "X"},  {0xE0E3, "Y"},   {0xE0E4, "L"},  {0xE0E5, "R"},
+        {0xE0E6, "ZL"}, {0xE0E7, "ZR"}, {0xE0EB, "\u2191"}, {0xE0EC, "\u2193"}, {0xE0ED, "\u2190"},
+        {0xE0EE, "\u2192"}, {0xE0EF, "+"}, {0xE0F0, "\u2212"}, {0xE104, "L3"}, {0xE105, "R3"}};
+    const auto utf8 = [](char32_t cp) {
+        std::string s;
+        s += (char)(0xE0 | (cp >> 12));
+        s += (char)(0x80 | ((cp >> 6) & 0x3F));
+        s += (char)(0x80 | (cp & 0x3F));
+        return s;
+    };
+    for (const auto& [glyph, name] : known) {
+        CAPTURE((unsigned)glyph);
+        CHECK(readableKeys("press " + utf8(glyph) + "!") == "press \u27e6" + name + "\u27e7!");
+    }
+    // The console's own line, as the page got it.
+    CHECK(readableKeys("Trocar \uE0E2/\uE0E3 e \uE0E0/\uE0E1") ==
+          "Trocar \u27e6X\u27e7/\u27e6Y\u27e7 e \u27e6A\u27e7/\u27e6B\u27e7");
+    // Unknown, at both ends of the private use area.
+    CHECK(readableKeys("\uE016 Natinusala") == "\u27e6?\u27e7 Natinusala");
+    CHECK(readableKeys(utf8(0xE000) + utf8(0xF8FF)) == "\u27e6?\u27e7\u27e6?\u27e7");
+    // Untouched: plain and accented text, other scripts, emoji, a cut sequence.
+    for (const std::string text : {std::string("Configura\u00e7\u00f5es: v\u00eddeo"), std::string("\u65e5\u672c\u8a9e \uFF01"),
+                                   std::string("\U0001F3AE"), std::string("\xEE\x80"), std::string()})
+        CHECK(readableKeys(text) == text);
+}
+
+TEST_CASE("routes: what the console writes reaches the page without its glyphs") {
+    Running run;
+    Client c(run.server.port());
+    const std::string session = run.login(c);
+    run.backend.gamesExtra = " \uE0E0";
+    Response games = c.ask("GET", "/api/games", "", session);
+    CHECK(games.body.find("Lantern Harbor \u27e6A\u27e7") != std::string::npos);
+    run.backend.failSettings = "no value for \uE0E0";
+    Response r = c.ask("GET", "/api/settings", "", session);
+    CHECK(r.status == 500);
+    CHECK(r.body.find("no value for \u27e6A\u27e7") != std::string::npos);
+    CHECK(r.body.find("\xEE") == std::string::npos);
+    // The page's own files are left as they are.
+    CHECK(c.ask("GET", "/").body.find("Equinox") != std::string::npos);
 }
 
 TEST_CASE("names an upload may have") {

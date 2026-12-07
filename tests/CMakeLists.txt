@@ -425,6 +425,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/web/WebApi.cpp"
         "${MOONLIGHT_ROOT}/app/src/web/WebAuth.cpp"
         "${MOONLIGHT_ROOT}/app/src/web/WebConfig.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebText.cpp"
         "${MOONLIGHT_ROOT}/app/src/web/ZipStream.cpp"
         "${MOONLIGHT_ROOT}/extern/picohttpparser/picohttpparser.c")
     target_include_directories(test_web PRIVATE

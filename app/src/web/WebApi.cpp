@@ -4,6 +4,7 @@
 //
 
 #include "WebApi.hpp"
+#include "WebText.hpp"
 
 #include "Multipart.hpp"
 #include "emu/PathUtf8.hpp"
@@ -144,6 +145,22 @@ std::optional<HttpReply> WebApi::gate(const HttpRequest& request, bool& authoriz
 }
 
 HttpReply WebApi::handle(const HttpRequest& request) {
+    // Every text of the console that reaches the page, errors included: its
+    // button glyphs are in no font the browser has.
+    HttpReply reply;
+    try {
+        reply = serve(request);
+    } catch (const Busy&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw std::runtime_error(readableKeys(e.what()));  // the server answers 500 with it
+    }
+    if (reply.type == "application/json")
+        reply.body = readableKeys(reply.body);
+    return reply;
+}
+
+HttpReply WebApi::serve(const HttpRequest& request) {
     bool authorized = false;
     if (auto refused = gate(request, authorized))
         return *refused;

@@ -106,6 +106,7 @@ class WebApi : public HttpHandler {
 
   private:
     friend class UploadSink;
+    HttpReply serve(const HttpRequest& request);
     HttpReply route(const HttpRequest& request);
     HttpReply login(const HttpRequest& request);
     HttpReply begin(const HttpRequest& request);

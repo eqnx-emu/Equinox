@@ -11,6 +11,20 @@ function t(key, vars) {
   return text;
 }
 
+// The console's button names come as ⟦A⟧: drawn as keys.
+function keys(text) {
+  return String(text).split(/⟦([^⟧]*)⟧/).map((part, i) => (i % 2 ? el('kbd', { class: 'key' }, part) : part));
+}
+
+// For places that hold only text (a select's options).
+function plain(text) {
+  return String(text).replace(/⟦([^⟧]*)⟧/g, '$1');
+}
+
+function put(node, text) {
+  node.replaceChildren(...keys(text));
+}
+
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -18,7 +32,12 @@ function el(tag, attrs, ...children) {
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  for (const c of children) {
+    if (c === null || c === undefined) continue;
+    if (typeof c !== 'string') node.append(c);
+    else if (tag === 'option' || tag === 'kbd') node.append(plain(c));
+    else node.append(...keys(c));
+  }
   return node;
 }
 
@@ -32,7 +51,7 @@ function size(bytes) {
 
 function toast(text) {
   const box = $('toast');
-  box.textContent = text;
+  put(box, text);
   box.hidden = false;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { box.hidden = true; }, 4000);
@@ -66,7 +85,7 @@ function problem(e) {
 function ask(text, items) {
   return new Promise((resolve) => {
     const dialog = $('confirm');
-    $('confirm-text').textContent = text;
+    put($('confirm-text'), text);
     const list = $('confirm-list');
     list.replaceChildren(...(items || []).map((i) => el('li', {}, i)));
     dialog.returnValue = '';
@@ -81,7 +100,7 @@ function showLogin(message) {
   $('tabs').hidden = true;
   for (const s of document.querySelectorAll('.tab')) s.hidden = true;
   $('login').hidden = false;
-  $('login-error').textContent = message || '';
+  put($('login-error'), message || '');
   $('pin').focus();
 }
 
@@ -94,9 +113,9 @@ async function login(event) {
     $('login').hidden = true;
     start();
   } catch (e) {
-    if (e.status === 401) $('login-error').textContent = e.body.wait ? t('locked', { s: e.body.wait }) : t('wrong_pin');
-    else if (e.status === 429) $('login-error').textContent = t('locked', { s: e.body.wait });
-    else $('login-error').textContent = problem(e);
+    if (e.status === 401) put($('login-error'), e.body.wait ? t('locked', { s: e.body.wait }) : t('wrong_pin'));
+    else if (e.status === 429) put($('login-error'), t('locked', { s: e.body.wait }));
+    else put($('login-error'), problem(e));
   }
 }
 
@@ -124,10 +143,10 @@ const places = { sd: 'where_sd', nand: 'where_nand', card: 'where_card', other: 
 
 async function loadGames() {
   const state = $('games-state');
-  state.textContent = t('loading');
+  put(state, t('loading'));
   let games;
-  try { games = await api('GET', '/api/games'); } catch (e) { state.textContent = problem(e); return; }
-  state.textContent = games.length ? '' : t('games_empty');
+  try { games = await api('GET', '/api/games'); } catch (e) { put(state, problem(e)); return; }
+  put(state, games.length ? '' : t('games_empty'));
   games.sort((a, b) => a.title.localeCompare(b.title));
   $('game-list').replaceChildren(...games.map(gameCard));
 }
@@ -214,7 +233,7 @@ function choose(list) {
   const packages = [], left = [];
   for (const f of list) (/\.(nsp|nsz)$/i.test(f.name) ? packages : left).push(f);
   for (const f of packages) if (!chosen.some((c) => c.name === f.name)) chosen.push(f);
-  $('left-out').textContent = left.length ? t('only_packages', { names: left.map((f) => f.name).join(', ') }) : '';
+  put($('left-out'), left.length ? t('only_packages', { names: left.map((f) => f.name).join(', ') }) : '');
   drawChosen();
 }
 
@@ -258,16 +277,16 @@ function upload(id, file, onProgress) {
 }
 
 async function send() {
-  $('install-error').textContent = '';
+  put($('install-error'), '');
   const target = $('target').value;
   let batch;
   try {
     batch = await api('POST', '/api/uploads', { files: chosen.map((f) => ({ name: f.name, size: f.size })), target });
   } catch (e) {
     const b = e.body || {};
-    $('install-error').textContent = b.error === 'no_space'
+    put($('install-error'), b.error === 'no_space'
       ? t('no_space', { where: t(b.where === 'nand' ? 'target_nand' : 'target_sd'), need: size(b.need), free: size(b.free) })
-      : b.error === 'name' ? t('bad_name', { name: b.name }) : problem(e);
+      : b.error === 'name' ? t('bad_name', { name: b.name }) : problem(e));
     return;
   }
   sending = { id: batch.id, xhr: null };
@@ -283,21 +302,21 @@ async function send() {
         drawChosen(progress);
         const seconds = (Date.now() - started) / 1000;
         const bytes = sent + p * files[i].size;
-        $('install-error').textContent = '';
-        $('space').textContent = t('sending', { n: i + 1, m: files.length }) + ' · ' + t('speed', { speed: size(bytes / Math.max(seconds, 0.1)) });
+        put($('install-error'), '');
+        put($('space'), t('sending', { n: i + 1, m: files.length }) + ' · ' + t('speed', { speed: size(bytes / Math.max(seconds, 0.1)) }));
       });
       sent += files[i].size;
     }
     await api('POST', '/api/uploads/' + batch.id + '/install', {});
     toast(t('sent'));
     chosen = [];
-    $('left-out').textContent = '';
+    put($('left-out'), '');
   } catch (e) {
-    if (e.status !== -1) $('install-error').textContent = problem(e);
+    if (e.status !== -1) put($('install-error'), problem(e));
     try { await api('DELETE', '/api/uploads/' + batch.id); } catch (ignored) { /* already gone */ }
   }
   sending = null;
-  $('space').textContent = '';
+  put($('space'), '');
   drawChosen();
   loadSpace();
   pollQueue();
@@ -309,7 +328,7 @@ async function clearChosen() {
     return;
   }
   chosen = [];
-  $('left-out').textContent = '';
+  put($('left-out'), '');
   drawChosen();
 }
 
@@ -355,10 +374,10 @@ let changes = {};
 
 async function loadSettings() {
   const state = $('settings-state');
-  state.textContent = t('loading');
+  put(state, t('loading'));
   let data;
-  try { data = await api('GET', '/api/settings'); } catch (e) { state.textContent = problem(e); return; }
-  state.textContent = '';
+  try { data = await api('GET', '/api/settings'); } catch (e) { put(state, problem(e)); return; }
+  put(state, '');
   fields = data.fields;
   changes = {};
   $('settings-save').disabled = true;
@@ -435,7 +454,7 @@ async function saveSettings() {
 async function boot() {
   try { words = await (await fetch('/api/strings')).json(); } catch (e) { words = {}; }
   if (words.locale) document.documentElement.lang = words.locale;
-  for (const node of document.querySelectorAll('[data-t]')) node.textContent = t(node.dataset.t);
+  for (const node of document.querySelectorAll('[data-t]')) put(node, t(node.dataset.t));
   $('target').options[0].textContent = t('target_sd');
   $('target').options[1].textContent = t('target_nand');
 
@@ -457,7 +476,7 @@ async function boot() {
 
   try {
     const hello = await api('GET', '/api/hello');
-    $('version').textContent = hello.about && hello.about.version ? 'v' + hello.about.version : '';
+    put($('version'), hello.about && hello.about.version ? 'v' + hello.about.version : '');
     if (hello.paired) start(); else showLogin();
   } catch (e) { showLogin(problem(e)); }
 }
