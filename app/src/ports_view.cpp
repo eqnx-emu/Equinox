@@ -9,6 +9,7 @@
 
 #include "HttpDownload.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/Library.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emulators.hpp"
@@ -49,14 +50,14 @@ void openProgram(const std::string& program) {
             return;
         if (R_FAILED(envSetNextLoad(path.c_str(), ("\"" + path + "\"").c_str()))) {
             LaunchIntro::uncover();
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
             showError("emu/cannot_launch"_i18n);
             return;
         }
         romfsExit();
         Application::quit();
     };
-    DownloadService::instance().suspend(go);
+    transfers::suspend(go);
     LaunchIntro::cover(go);
 #else
     Application::notify(program);

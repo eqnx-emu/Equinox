@@ -24,7 +24,9 @@ constexpr int kCoverMinW = 288;
 constexpr int kCoverMinH = 336;
 
 // Reads path as RGBA. An image larger than needed to cover minW x minH
-// pixels is scaled down to that, keeping its shape; 0 keeps it whole.
+// pixels is scaled down to that, keeping its shape; 0 keeps it whole. A
+// strip (very long or very tall) is scaled further: its longer side is at
+// most twice the larger of minW and minH.
 DecodedImage decodeImageFile(const std::string& path, int minW = 0, int minH = 0);
 // The same, of a file already in memory.
 DecodedImage decodeImageData(const std::string& data, int minW = 0, int minH = 0);

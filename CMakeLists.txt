@@ -90,8 +90,13 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/ffmpeg/*.cpp
     app/src/streaming/switch/*.cpp
     app/src/utils/*.cpp
+    app/src/torrent/core/*.c
+    app/src/install/*.cpp
     app/src/utils/emu/*.cpp
-    extern/lzma/*.c)
+    app/src/web/*.cpp
+    extern/lzma/*.c
+    extern/picohttpparser/picohttpparser.c
+    extern/qrcodegen/qrcodegen.cpp)
 
 if (PLATFORM_SWITCH)
     list(REMOVE_ITEM MAIN_SRC ${CMAKE_CURRENT_SOURCE_DIR}/app/src/streaming/audio/SDLAudioRenderer.cpp)
@@ -102,6 +107,8 @@ if (PLATFORM_SWITCH)
     list(APPEND MAIN_SRC
             ${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c
             app/src/switch/wrapper.c
+            extern/libnx-ipcext/source/es.c
+            extern/libnx-ipcext/source/ns-ext.c
             app/src/streaming/video/deko3d/DKVideoRenderer.cpp)
 else ()
     configure_file("${CMAKE_SOURCE_DIR}/app/platforms/windows/windows.manifest.in" "${CMAKE_BINARY_DIR}/app.manifest")
@@ -154,6 +161,11 @@ else ()
     add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}.data)
 endif ()
 
+if (PLATFORM_SWITCH)
+    # es and ns calls libnx does not have, for the package installer
+    target_include_directories(${PROJECT_NAME} PRIVATE extern/libnx-ipcext/include)
+endif ()
+
 target_include_directories(${PROJECT_NAME} PUBLIC
         app/include
         app/include/gestures
@@ -171,6 +183,8 @@ target_include_directories(${PROJECT_NAME} PUBLIC
         app/src/utils
         extern/CImg
         extern/lzma
+        extern/picohttpparser
+        extern/qrcodegen
         ${MBEDTLS_INCLUDE_DIRS}
         ${APP_PLATFORM_INCLUDE})
 target_compile_options(${PROJECT_NAME} PRIVATE
@@ -289,6 +303,12 @@ endif ()
 
 # Emulator screens: the Switch ships them; the desktop build can show them
 # with a fake console whose games open nothing, to try the screens out.
+# Test builds: stdout and the log go to `nxlink -s` on the PC that sent the NRO.
+option(EQX_NXLINK "Switch: send the log to nxlink" OFF)
+if (PLATFORM_SWITCH AND EQX_NXLINK)
+    add_definitions(-DEQX_NXLINK)
+endif ()
+
 option(EQX_FAKE_EMU "Desktop: show the emulator screens with a fake console" ON)
 if (PLATFORM_SWITCH)
     add_definitions(-DEQX_EMU_UI)

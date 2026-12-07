@@ -15,10 +15,12 @@
 #include "console_shelf_view.hpp"
 #include "download_service.hpp"
 #include "downloads_view.hpp"
+#include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
+#include "library_view.hpp"
 #include "ports_view.hpp"
 #include "switch_view.hpp"
 #else
@@ -55,6 +57,10 @@ std::string clockText() {
 }
 } // namespace
 
+// The games of the console are played from the library, which marks the ones
+// that are installed. The room of the Switch stays in the code, out of the menu.
+constexpr bool kSwitchRoom = false;
+
 HomeView::HomeView() {
     instance = this;
     setFocusable(true);
@@ -63,8 +69,11 @@ HomeView::HomeView() {
 
     main.rooms.push_back({"home", [this] { return makeFavorites(); }, [this] { favorites->lookAgain(); }});
 #if defined(EQX_EMU_UI)
-    // The Switch library comes first on the right of Home.
-    main.rooms.push_back({"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
+    // The library comes first on the right of Home.
+    if (kSwitchRoom)
+        main.rooms.push_back(
+            {"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
+    main.rooms.push_back({"library", [this] { return library = new LibraryView(); }, [this] { library->lookAgain(); }});
 #endif
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
@@ -641,6 +650,26 @@ void HomeView::streamEnded() {
     if (instance->favorites)
         instance->favorites->lookAgain();
     instance->pcs.refresh();
+}
+
+void HomeView::installedChanged() {
+#if defined(EQX_EMU_UI)
+    if (instance && instance->installed)
+        instance->installed->load();
+#endif
+}
+
+void HomeView::showDownload(const std::string& key) {
+#if defined(EQX_EMU_UI)
+    if (!instance)
+        return;
+    Floor& main = instance->main;
+    Room& room = main.rooms[main.find("downloads")];
+    instance->go(main, main.find("downloads"), true);
+    instance->showPage(room);
+    if (auto* page = dynamic_cast<DownloadsView*>(room.page))
+        page->reveal(key);
+#endif
 }
 
 void HomeView::hostAdded(const Host& host) {

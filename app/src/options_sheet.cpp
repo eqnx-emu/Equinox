@@ -15,7 +15,13 @@ using namespace brls::literals;
 namespace {
 constexpr float kPanelWidth = 590, kTopHeight = 92;
 
+// A second tap while the sheet fades would pop it twice.
+bool closing = false;
+
 void closeThen(std::function<void()> action) {
+    if (closing)
+        return;
+    closing = true;
     if (!action)
         action = [] {};
     Application::popActivity(TransitionAnimation::FADE, std::move(action));
@@ -29,6 +35,7 @@ void OptionsSheet::open(const std::string& title, std::vector<Item> items, size_
 
 OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, size_t selected)
     : Box(Axis::ROW), title(title), items(std::move(options)) {
+    closing = false;
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
 

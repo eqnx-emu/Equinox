@@ -245,6 +245,8 @@ Equinox exists thanks to:
   [FFmpeg](https://github.com/averne/FFmpeg).
 - [Cooler3D](https://github.com/Cooler3Ds) for help with the deko3d renderer and performance.
 - The forwarder installer is adapted from [sphaira](https://github.com/ITotalJustice/sphaira).
+- The torrent engine is ported from [PiPEnx](https://github.com/i3sey/pipensx); see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - The optional Tailscale client is [tailscale-nx](https://github.com/UnderwaterOverground/tailscale-nx)
   by UnderwaterOverground (engine BSD-3-Clause, socket layer GPL-2.0-or-later), built from
   [our fork](https://github.com/eqnx-emu/tailscale-nx); its package carries the notices.

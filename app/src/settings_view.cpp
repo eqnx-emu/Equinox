@@ -21,13 +21,15 @@
 #include "streaming_view.hpp"
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
-#ifdef EQX_TAILSCALE
 #include "qrcodegen.hpp"
+#include "web_manager.hpp"
+#ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
 #endif
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <fmt/core.h>
 
 using namespace brls;
@@ -93,8 +95,8 @@ std::string buttonNames(const std::vector<ControllerButton>& buttons) {
 
 } // namespace
 
-#ifdef EQX_TAILSCALE
-// The login link as a QR code, for a phone to open.
+// A link as a QR code, for a phone to open: Tailscale's login, the browser
+// manager's page.
 class QrView : public View {
   public:
     void show(const std::string& text) {
@@ -136,7 +138,6 @@ class QrView : public View {
     std::vector<bool> modules;
     int size = 0;
 };
-#endif
 
 const std::vector<std::string>& SettingsView::groups() {
     static const std::vector<std::string> ids{"video", "controls", "audio", "input", "screen", "accounts", "system"};
@@ -201,6 +202,21 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         watch.start(500);
     }
 #endif
+    if (group == "web") {
+        qr = new QrView();
+        qr->setPositionType(PositionType::ABSOLUTE);
+        qr->setPositionTop(20);
+        qr->setPositionLeft(616);
+        qr->setWidth(560);
+        qr->setHeight(300);
+        addView(qr);
+        seen = webmgr::changes();
+        watch.setCallback([this] {
+            if (webmgr::changes() != seen)
+                fill();
+        });
+        watch.start(1000);
+    }
     if (group == "controls" && !stream) {
         registerAction("common/edit"_i18n, BUTTON_Y, [this](View*) {
             editLayout(Settings::instance().get_current_mapping_layout());
@@ -208,7 +224,7 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         });
     }
     // The stream was set up with them, but the picture's adjustments change at once.
-    onMove = [this, path = top, waits = stream && owner == "video"] {
+    onMove = [this, path = top, waits = stream && owner == "video", web = group == "web"] {
         static const std::vector<std::string> live{"dithering", "dithering_strength", "upscaling", "rcas",
                                                    "rcas_strength"};
         if (waits)
@@ -217,8 +233,10 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
                       : path;
         if (preview)
             preview->setAlpha(Settings::instance().show_metrics() && selected().rfind("metric", 0) == 0 ? 1 : 0);
+        if (qr && web)
+            qr->setAlpha(Settings::instance().web_manager() ? 1 : 0);
 #ifdef EQX_TAILSCALE
-        if (qr)
+        else if (qr)
             qr->setAlpha(selected() == "away_account" ? 1 : 0);
 #endif
         const int layout = Settings::instance().get_current_mapping_layout();
@@ -264,6 +282,8 @@ void SettingsView::build() {
     else if (group == "away")
         away();
 #endif
+    else if (group == "web")
+        webManager();
     else
         system();
 }
@@ -757,6 +777,17 @@ void SettingsView::system() {
            });
     toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
            [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
+    toggle("stream_pause", "settings/warn_stream_pause"_i18n, s.warn_stream_pause(),
+           [](bool on) { Settings::instance().set_warn_stream_pause(on); }, "settings/warn_stream_pause_note"_i18n);
+    if (!stream)
+        add("web", "settings/groups/web/title"_i18n, s.web_manager() ? "hints/on"_i18n : "hints/off"_i18n,
+            "settings/groups/web/summary"_i18n, [this] { open("web"); }, nullptr);
+    if (!stream) {
+        section = "settings/downloads"_i18n;
+        toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
+               [](bool on) { Settings::instance().set_install_while_downloading(on); },
+               "settings/install_while_note"_i18n);
+    }
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);
@@ -770,6 +801,60 @@ void SettingsView::system() {
         return;
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
+}
+
+// The browser manager: on, a page on the home network, its address as text
+// and as a code, the PIN it asks for and what was done last.
+void SettingsView::webManager() {
+    section = "settings/groups/web/title"_i18n;
+    seen = webmgr::changes();
+    const webmgr::Status st = webmgr::status();
+    figures = !st.on;  // on, the code is there
+    toggle("web_on", "settings/web/title"_i18n, st.on, [](bool on) { webmgr::turn(on); }, "settings/web/info"_i18n);
+    if (qr)
+        qr->show(st.lan.empty() ? st.tailnet : st.lan);
+    if (!st.on)
+        return;
+    if (st.paused) {
+        add("web_state", "settings/web/address"_i18n, "settings/web/paused"_i18n, "settings/web/info"_i18n, nullptr,
+            nullptr);
+    } else if (!st.serving) {
+        add("web_state", "settings/web/address"_i18n, "settings/web/failed"_i18n, "settings/web/failed_info"_i18n,
+            nullptr, nullptr);
+    } else {
+        add("web_url", "settings/web/address"_i18n, st.lan.empty() ? "settings/web/no_network"_i18n : st.lan,
+            "settings/web/address_info"_i18n, nullptr, nullptr);
+        if (!st.tailnet.empty())
+            add("web_tailnet", "settings/web/tailnet"_i18n, st.tailnet, "settings/web/tailnet_info"_i18n, nullptr,
+                nullptr);
+    }
+    const std::string pin = st.pin.size() == 6 ? st.pin.substr(0, 3) + " " + st.pin.substr(3) : st.pin;
+    add("web_pin", "settings/web/pin"_i18n, pin, "settings/web/pin_info"_i18n, [] { webmgr::newPin(); }, nullptr);
+
+    std::string last = "settings/web/none"_i18n;
+    if (!st.last.empty()) {
+        char when[8];
+        const std::time_t at = (std::time_t)st.lastAt;
+        std::strftime(when, sizeof when, "%H:%M", std::localtime(&at));
+        last = brls::getStr("settings/web/last", brls::getStr("settings/web/actions/" + st.last), when);
+    }
+    add("web_clients", "settings/web/clients"_i18n, brls::getStr("settings/web/clients_value", st.browsers), last,
+        nullptr, nullptr);
+    std::shared_ptr<bool> token = alive;
+    add("web_sessions", "settings/web/sessions"_i18n, brls::getStr("settings/web/sessions_value", st.sessions),
+        "settings/web/sessions_info"_i18n,
+        [this, token] {
+            auto* dialog = new Dialog("settings/web/sessions_confirm"_i18n);
+            dialog->addButton("common/cancel"_i18n, [] {});
+            dialog->addButton("settings/web/sessions"_i18n, [this, token] {
+                webmgr::revokeSessions();
+                if (*token)
+                    fill();
+            });
+            dialog->open();
+        },
+        nullptr);
+    figures = true;
 }
 
 #ifdef EQX_TAILSCALE

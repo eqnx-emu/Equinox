@@ -15,6 +15,7 @@
 
 #ifdef __SWITCH__
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/ResumeState.hpp"
 
 #include <curl/curl.h>
@@ -224,11 +225,11 @@ void relaunch(const std::string& target) {
 // Stops every download first: the CA bundle they need lives in the romfs that
 // install unmounts, and a background emulator install must not end after it.
 void installStaged(const std::string& target) {
-    DownloadService::instance().suspend([target] {
+    transfers::suspend([target] {
         std::string error;
         if (!install(target, target + ".new", error)) {
             clearStaged(target);
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
             showError("update/failed"_i18n + "\n" + error);
             return;
         }
@@ -288,7 +289,7 @@ void watchTask() {
             if (event.result == emu::DlResult::Done) {
                 brls::Logger::info("Updater: downloaded {}", job.version);
                 // A game launch is under way; the next start offers it.
-                if (!DownloadService::instance().suspended())
+                if (!transfers::suspended())
                     askRestart(job.version, job.target);
             } else if (!DownloadService::instance().active(TASK_ID)) {
                 // Cancelled while it waited; a running one removes it itself.

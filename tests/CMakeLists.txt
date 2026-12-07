@@ -314,6 +314,95 @@ if(CURL_LIB)
         target_link_libraries(test_http_resumable PRIVATE ws2_32)
     endif()
 
+    # The torrent engine (C, ported from PiPEnx) and the service on top of it.
+    # torrent_fetch is a manual tool: it downloads a real torrent.
+    file(GLOB TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/core/*.c")
+    add_library(torrent_core STATIC ${TORRENT_CORE_SRC})
+    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test")
+    target_link_libraries(torrent_core PUBLIC ${CURL_LIB})
+    if(WIN32)
+        target_link_libraries(torrent_core PUBLIC ws2_32)
+    endif()
+    add_executable(test_torrent_core test_torrent_core.cpp)
+    target_include_directories(test_torrent_core PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_torrent_core PRIVATE torrent_core)
+    # The torrent service starts installs as it downloads: the installer too.
+    find_library(ZSTD_LIB zstd REQUIRED)
+    foreach(target test_torrent_service torrent_fetch)
+        add_executable(${target} ${target}.cpp
+            "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
+            "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
+            "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_LIST_DIR}/stubs"
+            "${MOONLIGHT_ROOT}/app/include"
+            "${MOONLIGHT_ROOT}/app/src"
+            "${MOONLIGHT_ROOT}/app/src/utils"
+            "${MOONLIGHT_ROOT}/extern")
+        target_link_libraries(${target} PRIVATE torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
+    endforeach()
+
+    # The package installer (ported from PiPEnx), against its PC backend.
+    add_executable(test_install test_install.cpp
+        "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
+        "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+    target_include_directories(test_install PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_install PRIVATE
+        torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
+
+    # Whether opening a stream warns about what it pauses.
+    add_executable(test_stream_warning test_stream_warning.cpp)
+    target_include_directories(test_stream_warning PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+
+    # "My library": the catalog, where it comes from, what an entry says.
+    add_executable(test_library test_library.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibrarySources.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+    target_include_directories(test_library PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_library PRIVATE torrent_core ${JANSSON_LIB})
+    target_compile_definitions(test_library PRIVATE MOONLIGHT_ROOT="${MOONLIGHT_ROOT}")
+
+    # library_bench is a manual tool: times and memory of a large made-up catalog.
+    add_executable(library_bench library_bench.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+    get_target_property(LIBRARY_TEST_INCLUDES test_library INCLUDE_DIRECTORIES)
+    target_include_directories(library_bench PRIVATE ${LIBRARY_TEST_INCLUDES})
+    target_link_libraries(library_bench PRIVATE torrent_core ${JANSSON_LIB})
+    if(WIN32)
+        target_link_libraries(library_bench PRIVATE psapi)
+    endif()
+
     find_library(ARCHIVE_LIB archive REQUIRED)
     add_executable(test_ports
         test_ports.cpp
@@ -328,4 +417,25 @@ if(CURL_LIB)
     target_compile_definitions(test_ports PRIVATE APP_VERSION="test")
     target_link_libraries(test_ports PRIVATE
         ${ARCHIVE_LIB} ${CURL_LIB} ${JANSSON_LIB} ${MBEDCRYPTO_LIB} ${Z_LIB})
+
+    # The browser manager: server, PIN and sessions, settings check, zip,
+    # multipart and the routes, over a fake console. libarchive reads the zips.
+    add_executable(test_web test_web.cpp
+        "${MOONLIGHT_ROOT}/app/src/web/HttpServer.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/Multipart.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebApi.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebAuth.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebConfig.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebText.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/ZipStream.cpp"
+        "${MOONLIGHT_ROOT}/extern/picohttpparser/picohttpparser.c")
+    target_include_directories(test_web PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern"
+        "${MOONLIGHT_ROOT}/extern/picohttpparser")
+    target_link_libraries(test_web PRIVATE ${ARCHIVE_LIB} ${JANSSON_LIB} ${Z_LIB})
+    if(WIN32)
+        target_link_libraries(test_web PRIVATE ws2_32)
+    endif()
 endif()

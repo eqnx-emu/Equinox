@@ -22,11 +22,14 @@ if [ ! -f "$SRC/extern/borealis/library/CMakeLists.txt" ]; then
     exit 1
 fi
 
+# The flags of CI (.github/workflows/docker-image.yml), on every run: an
+# existing cache keeps an option until it is passed again.
 configure() {
     cmake -S "$SRC" -B "$BUILD" \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
         -DPLATFORM_SWITCH=ON \
-        -DUSE_DEKO3D=ON
+        -DUSE_DEKO3D=ON \
+        -DEQX_TAILSCALE=ON
 }
 
 # The first configure of a clean tree fails on a generated file and the

@@ -1,0 +1,109 @@
+//
+//  LibrarySources.hpp
+//  Equinox
+//
+//  How many sources each game of the library page on the screen has: its
+//  trackers are asked (a scrape: seeders, leechers, downloads), one request
+//  per tracker for the whole page, off the UI thread. What they say is kept
+//  on the card and shown at once; a game is asked again only once its value
+//  is kSourcesFresh old. Never for a page the user did not open, never while
+//  transfers are suspended (a stream, a game).
+//
+
+#pragma once
+
+#include "LibraryCatalog.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace library {
+
+constexpr std::time_t kSourcesFresh = 30 * 60;  // seconds: not asked again before
+constexpr int kScrapeTimeoutMs = 5000;           // of one tracker
+// Between two requests to the same tracker, whatever the page.
+constexpr std::chrono::milliseconds kTrackerGap{10000};
+
+// The trackers of a magnet link that can be asked: http, https and udp.
+std::vector<std::string> trackersOf(const std::string& magnet);
+
+// The requests a page needs: by tracker, the games to ask it, in the order
+// given. A game whose value is younger than kSourcesFresh is not asked; one
+// without a tracker never is. Each game goes to every tracker of its link.
+struct Asked {
+    std::string id;
+    std::vector<std::string> trackers;
+};
+std::map<std::string, std::vector<std::string>> byTracker(const std::vector<Asked>& page, const SourcesById& kept,
+                                                          std::time_t now);
+
+class SourceFinder {
+  public:
+    // What one tracker said of `ids`, one per id (seeders -1: it did not
+    // know it). False when it did not answer, or has no scrape. `stop` says
+    // the answer is no longer wanted.
+    using Scrape = std::function<bool(const std::string& tracker, const std::vector<std::string>& ids,
+                                      std::vector<Sources>& out, const std::function<bool()>& stop)>;
+
+    // scrape: the network by default (tracker_scrape).
+    explicit SourceFinder(Store store = Store(), Scrape scrape = nullptr,
+                          std::chrono::milliseconds gap = kTrackerGap);
+    ~SourceFinder();
+    SourceFinder(const SourceFinder&) = delete;
+    SourceFinder& operator=(const SourceFinder&) = delete;
+
+    // The app's: its values and its pauses between requests last as long as it.
+    static SourceFinder& instance();
+
+    // The games of the page on the screen, from the catalog in `file`: their
+    // links are read there, off the UI thread. The page before is not asked
+    // any more. An empty one asks nothing.
+    void want(const std::string& file, std::vector<Entry> page);
+    // As kept, whatever its age; at == 0 when there is nothing.
+    Sources get(const std::string& id) const;
+    SourcesById all() const;
+    // Moves each time a value came: what is drawn of them is old.
+    unsigned version() const { return version_.load(); }
+
+    // Nested, as transfers::suspend: what is being asked is let go.
+    void suspend();
+    void resume();
+
+    // Requests sent so far, for the tests.
+    size_t requests() const { return requests_.load(); }
+    // Every page wanted so far was asked or let go, and saved: for the tests.
+    bool idle() const;
+
+  private:
+    using Clock = std::chrono::steady_clock;
+
+    Store store_;
+    Scrape scrape_;
+    std::chrono::milliseconds gap_;
+
+    mutable std::mutex mutex_;
+    std::condition_variable wake_;
+    bool loaded_ = false, stop_ = false;
+    int suspended_ = 0;
+    std::string file_;
+    std::vector<Entry> page_;
+    unsigned ticket_ = 0, done_ = 0;  // of the page wanted, of the last one asked
+    SourcesById kept_;
+    std::map<std::string, Clock::time_point> lastAsked_;  // by tracker
+    std::atomic<unsigned> version_{0};
+    std::atomic<size_t> requests_{0};
+    std::thread worker_;
+
+    void run();
+    // False when the page moved on, or the finder stops or is suspended.
+    bool current(unsigned ticket) const { return !stop_ && !suspended_ && ticket == ticket_; }
+};
+
+}  // namespace library

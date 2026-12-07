@@ -46,6 +46,7 @@ RoomMenu::RoomMenu(bool underHeader) : Box(Axis::COLUMN), lift(underHeader ? kHe
             side(direction);
         return side != nullptr;
     };
+    list->onAside = [this](float by) { return details->scrollBy(by); };
     addView(list);
 }
 
@@ -69,6 +70,12 @@ void RoomMenu::select(const std::string& key) {
     for (size_t i = 0; i < items.size(); i++)
         if (items[i].key == key)
             list->select(i, false);
+}
+
+void RoomMenu::setValue(const std::string& key, const std::string& value) {
+    for (RoomItem& item : items)
+        if (item.key == key)
+            item.row.value = value;
 }
 
 void RoomMenu::refresh() {
