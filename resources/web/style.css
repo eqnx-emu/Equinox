@@ -146,11 +146,10 @@ kbd.key { display: inline-block; min-width: 1.5em; padding: 0 .35em; border: 1px
 @media (max-width: 640px) {
   header { gap: 0; padding-top: 6px; padding-bottom: 0; }
   .brand span { font-size: 26px; }
-  nav { width: calc(100% + 2 * clamp(14px, 4vw, 32px)); margin: 0 calc(-1 * clamp(14px, 4vw, 32px)); padding: 0 clamp(14px, 4vw, 32px);
-    overflow-x: auto; scrollbar-width: none; }
-  nav::-webkit-scrollbar { display: none; }
-  nav button { flex: none; padding: 6px 10px; font-size: 19px; }
-  nav #logout { margin-left: auto; }
+  /* All tabs in sight: they break to a second line rather than run off the edge. */
+  nav { width: 100%; margin: 0; flex-wrap: wrap; column-gap: 0; }
+  nav button { flex: none; padding: 6px 0; margin-right: 18px; font-size: 19px; }
+  nav #logout { margin: 0 0 0 auto; }
   .game { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 12px; }
   .game img { width: 64px; height: 64px; box-shadow: 4px 4px 0 var(--floor); }
   .game .actions button { flex: 1 1 auto; }
