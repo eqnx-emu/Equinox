@@ -2695,6 +2695,8 @@ TEST_CASE("stats: read in order: other fields skipped, escapes, broken or too de
     CHECK(stats.at(403).seeds == 10);
     CHECK(!stats.count(404));
     CHECK(stats.at(405).seeds == 7);
+    REQUIRE(library::parseStats("\xEF\xBB\xBF{\"601\": {\"seeds\": 2}}", stats) == library::Problem::None);
+    CHECK(stats.at(601).seeds == 2);
     CHECK(library::parseStats("{}", stats) == library::Problem::None);
     CHECK(stats.empty());
     CHECK(library::parseStats(R"({"401": {"seeds": 3})", stats) == library::Problem::NotJson);  // cut short

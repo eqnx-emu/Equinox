@@ -248,7 +248,9 @@ uint64_t topicOf(const std::string& digits) {
 
 Problem parseStats(const std::string& text, StatsByTopic& out) {
     out.clear();
-    Reader reader(text.data(), text.data() + text.size());
+    // A file saved by hand often starts with a UTF-8 byte order mark: not JSON, and not a reason to refuse it.
+    const size_t bom = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+    Reader reader(text.data() + bom, text.data() + text.size());
     const Problem problem = reader.read(out);
     if (problem != Problem::None) out.clear();
     return problem;
