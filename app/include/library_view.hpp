@@ -13,6 +13,7 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryFetch.hpp"
 #include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
@@ -207,6 +208,13 @@ class LibraryView : public brls::Box {
     // The trackers of the page shown, when it is another page.
     void wantSources();
     std::string sourcesText(const library::Entry& entry, bool brief) const;
+    // Where the details of a game stand: its sources, and (with the torrent's
+    // prefetch) what else is fetched for it. The mark on its cover and row.
+    library::FetchState fetchOf(const library::Entry& entry) const;
+    // A row of the list: its badge, then its sources or the mark.
+    std::string rowValue(size_t index) const;
+    // The marks of the page drawn again: something fetched for it moved.
+    void refreshFetch();
     std::string loadingText(const library::Entry& entry) const;
 
     void act(size_t index);

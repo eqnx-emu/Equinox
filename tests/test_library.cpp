@@ -10,6 +10,7 @@
 #include "LibraryCatalog.hpp"
 #include "LibraryImages.hpp"
 #include "LibrarySources.hpp"
+#include "LibraryFetch.hpp"
 #include "torrent/core/tracker.h"
 
 #include <chrono>
@@ -2232,6 +2233,76 @@ TEST_CASE("sources: leaving ends the thread at once, with a request hanging or a
         CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
         CHECK(trackers.asked().size() == 1);
     }
+}
+
+TEST_CASE("sources: the trackers that know the most games first, udp before http; hosts for the log") {
+    std::map<std::string, std::vector<std::string>> requests;
+    requests["http://a.test/announce"] = {kHashA, kHashB};
+    requests["udp://b.test:80"] = {kHashA};
+    requests["udp://c.test:80"] = {kHashA, kHashB};
+    requests["http://d.test/announce"] = {kHashB};
+    const std::vector<library::Request> order = library::inOrder(requests);
+    REQUIRE(order.size() == 4);
+    CHECK(order[0].first == "udp://c.test:80");
+    CHECK(order[1].first == "http://a.test/announce");
+    CHECK(order[2].first == "udp://b.test:80");
+    CHECK(order[3].first == "http://d.test/announce");
+    CHECK(order[0].second == std::vector<std::string>{kHashA, kHashB});
+    CHECK(library::hostOf("udp://tracker.one.test:6969/announce") == "tracker.one.test");
+    CHECK(library::hostOf("http://tracker.two.test/announce?key=x") == "tracker.two.test");
+    CHECK(library::hostOf("tracker.three.test") == "tracker.three.test");
+}
+
+TEST_CASE("sources: a tracker that did not answer rests; the round says so in the log, hosts only") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-rest");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> one = catalogOf(dir / "one.json", {linkWith(kHashA, {kT1, kT2})});
+    const std::vector<library::Entry> two = catalogOf(dir / "two.json", {linkWith(kHashB, {kT1, kT2})});
+    FakeTrackers trackers;
+    trackers.silent.insert(kT2);
+    trackers.seeders[kT1][kHashA] = 3;
+    trackers.seeders[kT1][kHashB] = 5;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    std::mutex linesLock;
+    std::vector<std::string> lines;
+    finder.setLog([&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(linesLock);
+        lines.push_back(line);
+    });
+
+    finder.want((dir / "one.json").generic_string(), one);
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashA).seeders == 3);
+    finder.want((dir / "two.json").generic_string(), two);
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashB).seeders == 5);
+    // The silent one was asked once, then rested: only the one that answers, the second time.
+    size_t toSilent = 0;
+    for (const auto& call : trackers.asked()) toSilent += call.tracker == kT2 ? 1 : 0;
+    CHECK(toSilent == 1);
+    CHECK(trackers.asked().size() == 3);
+
+    std::lock_guard<std::mutex> lock(linesLock);
+    std::string all;
+    for (const std::string& line : lines) all += line + "|";
+    CHECK(all.find("tracker.two.test no answer") != std::string::npos);
+    CHECK(all.find("tracker.one.test answered") != std::string::npos);
+    CHECK(all.find("1 resting") != std::string::npos);
+    CHECK(all.find("round over") != std::string::npos);
+    // Hosts only: no scheme, port or path of any tracker.
+    CHECK(all.find("udp://") == std::string::npos);
+    CHECK(all.find("http://") == std::string::npos);
+    CHECK(all.find("/announce") == std::string::npos);
+}
+
+TEST_CASE("details: one state for the sources and the torrent's prefetch") {
+    using F = library::FetchState;
+    CHECK(library::combined(F::Busy, F::Ready) == F::Busy);
+    CHECK(library::combined(F::Failed, F::Busy) == F::Busy);
+    CHECK(library::combined(F::Ready, F::Failed) == F::Ready);
+    CHECK(library::combined(F::Unknown, F::Failed) == F::Failed);
+    CHECK(library::combined(F::Unknown, F::Unknown) == F::Unknown);
+    CHECK(library::combined(F::Ready, F::Unknown) == F::Ready);
 }
 
 TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes out") {

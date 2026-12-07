@@ -331,6 +331,11 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
 
 LibraryView::LibraryView() {
     prefs = store.prefs();
+    // What the trackers do, for the tests on the console. Hosts only.
+    library::SourceFinder::instance().setLog([](const std::string& line) {
+        emu::liblog::write(line);
+        emu::liblog::flushSoon();
+    });
 
     const auto whole = [this](View* view) {
         view->setPositionType(PositionType::ABSOLUTE);
@@ -471,7 +476,7 @@ void LibraryView::load(bool refresh) {
     brls::async([this, token, ticket, refresh, stop = stopLoad] {
         const library::Store disk;
         // Straight to the file: the catalog is never whole in memory.
-        const library::Fetch fetch = [stop](const std::string& url, const std::string& path) {
+        const library::FetchState fetch = [stop](const std::string& url, const std::string& path) {
             std::string error;
             bool tooLarge = false;
             const Progress cap = [&tooLarge, &stop](uint64_t done, uint64_t total) {
@@ -595,7 +600,7 @@ void LibraryView::remark(bool force) {
         // A step of a download: its percent on its row, when the row is on the page.
         for (const TorrentStatus& torrent : torrents)
             if (const size_t index = indexOf(torrent.id); index != std::string::npos)
-                menu->setValue(torrent.id, badgeText(index, true));
+                menu->setValue(torrent.id, rowValue(index));
         menu->refresh();
     }
 }
@@ -886,15 +891,56 @@ std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) co
     library::Sources sources = library::SourceFinder::instance().get(entry.id);
     if (entry.seeders >= 0)
         sources = {entry.seeders, entry.leechers, -1, 0};
+    if (brief) {
+        // On a cover and a row: the number when it is known, "…" while the
+        // details are fetched, "?" when they were asked and nothing came.
+        const library::FetchState state = fetchOf(entry);
+        const std::string busy = state == library::FetchState::Busy ? "…" : "";
+        if (sources.seeders < 0)
+            return state == library::FetchState::Failed ? "?" : busy;
+        const std::string count = sources.seeders == 1 ? "catalog/sources/one"_i18n
+                                                       : brls::getStr("catalog/sources/many", sources.seeders);
+        return busy.empty() ? count : count + " " + busy;
+    }
     if (sources.seeders < 0)
-        return brief                                                    ? ""
-               : library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n
-                                                                    : "—";
-    if (!brief)
-        return sources.leechers < 0 ? std::to_string(sources.seeders)
-                                    : std::to_string(sources.seeders) + kBetween +
-                                          brls::getStr("catalog/sources/leechers", sources.leechers);
-    return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
+        return library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n : "—";
+    return sources.leechers < 0 ? std::to_string(sources.seeders)
+                                : std::to_string(sources.seeders) + kBetween +
+                                      brls::getStr("catalog/sources/leechers", sources.leechers);
+}
+
+library::FetchState LibraryView::fetchOf(const library::Entry& entry) const {
+    const library::SourceFinder& finder = library::SourceFinder::instance();
+    if (entry.seeders >= 0)
+        return library::FetchState::Ready;
+    const library::Sources kept = finder.get(entry.id);
+    if (kept.seeders >= 0)
+        return library::FetchState::Ready;
+    if (finder.asking(entry.id))
+        return library::FetchState::Busy;
+    // Its trackers answered and none knew it, or none of them answered this round.
+    if (kept.at > 0 || (finder.idle() && std::find(sourcesOf.begin(), sourcesOf.end(), entry.id) != sourcesOf.end()))
+        return library::FetchState::Failed;
+    return library::FetchState::Unknown;
+}
+
+std::string LibraryView::rowValue(size_t index) const {
+    const library::Entry* entry = entryAt(index);
+    if (!entry)
+        return "";
+    const std::string badge = badgeText(index, true), sources = sourcesText(*entry, true);
+    return badge.empty() ? sources : sources.empty() ? badge : badge + kBetween + sources;
+}
+
+void LibraryView::refreshFetch() {
+    if (gridShown) {
+        grid->refresh();
+        return;
+    }
+    for (size_t at = 0; !arranged.order.empty() && at < shown.count; at++)
+        if (const library::Entry* entry = entryAt(onPage(at)))
+            menu->setValue(entry->id, rowValue(onPage(at)));
+    menu->refresh();
 }
 
 // "Loading details…" while its cover, a screenshot or its sources are still
@@ -1241,7 +1287,7 @@ void LibraryView::fill(bool reset) {
         for (size_t at = 0; at < shown.count; at++) {
             const size_t index = onPage(at);
             rows.push_back({entries[index].id,
-                            {entries[index].title, "", badgeText(index, true), false, true},
+                            {entries[index].title, "", rowValue(index), false, true},
                             actionHint(index),
                             [this, index] { act(index); },
                             nullptr,
@@ -1575,7 +1621,7 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     // A tracker answered: the cards and the details say it.
     if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
         sourcesSeen = version;
-        gridShown ? grid->refresh() : menu->refresh();
+        refreshFetch();
     }
     Box::draw(vg, x, y, width, height, style, ctx);
 

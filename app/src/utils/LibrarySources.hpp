@@ -30,6 +30,10 @@ constexpr std::time_t kSourcesFresh = 30 * 60;  // seconds: not asked again befo
 constexpr int kScrapeTimeoutMs = 5000;           // of one tracker
 // Between two requests to the same tracker, whatever the page.
 constexpr std::chrono::milliseconds kTrackerGap{10000};
+// A tracker that did not answer while another one did is not asked again for
+// this long: the next pages are not kept waiting behind it. When none answered
+// (no network), none rests.
+constexpr std::chrono::minutes kTrackerRest{10};
 
 // The trackers of a magnet link that can be asked: http, https and udp.
 std::vector<std::string> trackersOf(const std::string& magnet);
@@ -43,6 +47,14 @@ struct Asked {
 };
 std::map<std::string, std::vector<std::string>> byTracker(const std::vector<Asked>& page, const SourcesById& kept,
                                                           std::time_t now);
+// The order they are asked in: the trackers that know the most games of the
+// page first, so values come early; at equal counts udp (one round trip)
+// before http, then by name.
+using Request = std::pair<std::string, std::vector<std::string>>;
+std::vector<Request> inOrder(std::map<std::string, std::vector<std::string>> requests);
+// "tracker.example.org" of "udp://tracker.example.org:1337/announce": for the
+// log, never the whole address.
+std::string hostOf(const std::string& tracker);
 
 class SourceFinder {
   public:
@@ -83,6 +95,11 @@ class SourceFinder {
     // Moves each time a value came: what is drawn of them is old.
     unsigned version() const { return version_.load(); }
 
+    // A line for library.log per round and per tracker: hosts only, no
+    // address. Called on the finder's thread; it must not throw.
+    using Log = std::function<void(const std::string&)>;
+    void setLog(Log log);
+
     // Nested, as transfers::suspend: what is being asked is let go.
     void suspend();
     void resume();
@@ -108,11 +125,14 @@ class SourceFinder {
     unsigned ticket_ = 0, done_ = 0;  // of the page wanted, of the last one asked
     SourcesById kept_;
     std::map<std::string, Clock::time_point> lastAsked_;  // by tracker
+    std::map<std::string, Clock::time_point> restUntil_;  // by tracker that did not answer
+    Log log_;
     std::atomic<unsigned> version_{0};
     std::atomic<size_t> requests_{0};
     std::thread worker_;
 
     void run();
+    void note(const std::string& line);  // without the lock
     // False when the page moved on, or the finder stops or is suspended.
     bool current(unsigned ticket) const { return !stop_ && !suspended_ && ticket == ticket_; }
 };
