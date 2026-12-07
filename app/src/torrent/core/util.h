@@ -24,6 +24,34 @@ typedef void (*log_sink_fn)(const char *line);
 void log_set_sink(log_sink_fn sink);
 void log_msg(const char *fmt, ...);
 
+/* Equinox: the counters of the performance log (app/src/perf_log.cpp). Off,
+   a measured place costs the test of perf_on; on, a few atomic adds. `us` is
+   a time, or for PERF_HASH_QUEUE the length of the queue a piece joins. */
+enum {
+    PERF_TORRENT_TICK,
+    PERF_STORAGE_WRITE,
+    PERF_STORAGE_FLUSH,
+    PERF_HASH_QUEUE,
+    PERF_HASH_WAIT,
+    PERF_INSTALL_READ,
+    PERF_INSTALL_DECODE,
+    PERF_INSTALL_WRITE,
+    PERF_LIBRARY_REMARK,
+    PERF_LIBRARY_ARRANGE,
+    PERF_LIBRARY_FILL,
+    PERF_LIBRARY_COVERS,
+    PERF_LIBRARY_DRAW,
+    PERF_COUNTERS
+};
+typedef struct {
+    uint64_t count, total_us, max_us, bytes;
+} perf_counter_t;
+/* Set once at start, before any other thread. */
+extern int perf_on;
+void perf_add(int counter, uint64_t us, uint64_t bytes);
+/* What was added since the last take. */
+perf_counter_t perf_take(int counter);
+
 /* Throughput telemetry of the original client: compiled, never enabled. */
 static inline int telemetry_enabled(void) { return 0; }
 static inline uint32_t telemetry_generation(void) { return 1; }

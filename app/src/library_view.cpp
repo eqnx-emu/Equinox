@@ -9,6 +9,7 @@
 
 #include "HttpDownload.hpp"
 #include "download_sheet.hpp"
+#include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "emu/PathUtf8.hpp"
@@ -599,6 +600,7 @@ void LibraryView::readConsole() {
 }
 
 void LibraryView::remark(bool force) {
+    const perflog::Scope timed(PERF_LIBRARY_REMARK);
     stale = false;
     lastRead = Clock::now();
     torrents = TorrentService::instance().snapshot();
@@ -646,6 +648,7 @@ void LibraryView::remark(bool force) {
 }
 
 void LibraryView::arrange() {
+    const perflog::Scope timed(PERF_LIBRARY_ARRANGE);
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
     for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++)
         marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
@@ -1025,6 +1028,8 @@ void LibraryView::waitForCovers() {
             failed += imageFile(url).empty() ? 1 : 0;
         brls::Logger::info("Library: the {} covers of the page in {} ms, {} missing", wanted.size(),
                            static_cast<long long>(took), failed);
+        if (perf_on)
+            perf_add(PERF_LIBRARY_COVERS, static_cast<uint64_t>(took) * 1000, wanted.size());
         return;
     }
     // Not while another activity comes or goes (the sheet fading out): a
@@ -1086,6 +1091,7 @@ bool LibraryView::turnPage(int direction, bool back) {
 }
 
 void LibraryView::fill(bool reset) {
+    const perflog::Scope timed(PERF_LIBRARY_FILL);
     const std::vector<library::Entry>& entries = loaded.catalog.entries;
     const bool any = !arranged.order.empty() && marker.marked().badges.size() == entries.size();
     const library::Place place = library::placeAfter(loaded.catalog, arranged, selectedId, perPage(), page, reset);
@@ -1441,6 +1447,7 @@ void LibraryView::savePrefs() {
 
 void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                        FrameContext* ctx) {
+    const perflog::Scope timed(PERF_LIBRARY_DRAW);
     const Clock::time_point now = Clock::now();
     if (consoleStale && now - lastConsole >= kConsoleEvery)
         readConsole();

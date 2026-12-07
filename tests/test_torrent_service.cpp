@@ -1001,3 +1001,32 @@ TEST_CASE("magnet: a file list with pieces too large fails with the reason and t
     CHECK(statusOf(id).pieceLength == piece);
     CHECK_FALSE(fs::exists(dir / "huge.bin"));
 }
+
+// Not a test: what writing to the disk costs, with pieces of 4 and 16 MiB, for
+// the performance log's item on fwrite. Run with --no-skip -tc="bench*".
+TEST_CASE("bench: writing pieces of 4 and 16 MiB" * doctest::skip()) {
+    perf_on = 1;
+    for (const size_t piece : {4 * kMiB, 16 * kMiB}) {
+        const fs::path dir = fx::freshDir("equinox-torrent-bench");
+        const std::vector<uint8_t> data = fx::payload(256 * kMiB);
+        fx::Swarm swarm(data, piece);
+        const std::string torrent = writeTorrent(dir, fx::torrent(data, "bench.bin", piece, swarm.announceUrl()));
+        Started started(dir);
+        for (int c = 0; c < PERF_COUNTERS; c++)
+            perf_take(c);
+        const auto at = std::chrono::steady_clock::now();
+        REQUIRE(started.service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([] { return state("bench.bin") == TorrentState::Done; }, 120));
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - at).count();
+        const perf_counter_t written = perf_take(PERF_STORAGE_WRITE), flushed = perf_take(PERF_STORAGE_FLUSH),
+                             tick = perf_take(PERF_TORRENT_TICK), wait = perf_take(PERF_HASH_WAIT);
+        const double mb = static_cast<double>(written.bytes) / kMiB;
+        MESSAGE("piece " << piece / kMiB << " MiB: " << mb << " MB in " << seconds << " s | fwrite "
+                         << written.total_us / 1000.0 << " ms (" << written.total_us / 1000.0 / mb
+                         << " ms/MB, " << written.count << " calls, max " << written.max_us / 1000.0
+                         << " ms) | fflush " << flushed.total_us / 1000.0 << " ms x" << flushed.count
+                         << " | tick " << tick.total_us / 1000.0 << " ms | hash wait " << wait.total_us / 1000.0
+                         << " ms");
+    }
+    perf_on = 0;
+}

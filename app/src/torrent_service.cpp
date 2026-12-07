@@ -1173,7 +1173,10 @@ void TorrentService::worker() {
                 }
                 task->nextDirect = now + kDirectPeersEvery;
             }
+            const uint64_t tickAt = perf_on ? now_us() : 0;
             const int result = torrent_tick(task->engine);
+            if (tickAt)
+                perf_add(PERF_TORRENT_TICK, now_us() - tickAt, 0);
             torrent_stat(task->engine, &stat);
             if (result < 0) {
                 error = torrent_last_error(task->engine);
