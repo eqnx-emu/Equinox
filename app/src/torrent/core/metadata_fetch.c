@@ -14,10 +14,11 @@
 #include <string.h>
 
 /* A peer gets CONNECT_MS to connect, then HELLO_MS for the BitTorrent and
-   extension handshakes, then BLOCK_MS for each block of the dictionary; all
-   of it within PEER_BUDGET_MS. Up to `slots` peers at once (MAX_SLOTS), and
-   at most MAX_FETCHING of them download the dictionary: the others wait their
-   turn with their handshake done. */
+   extension handshakes, then BLOCK_MS for each block of the dictionary;
+   PEER_BUDGET_MS to get there, and again for the dictionary from its turn.
+   Up to `slots` peers at once (MAX_SLOTS), and at most MAX_FETCHING of them
+   download the dictionary: the others wait their turn, until the fetch's own
+   deadline, with their handshake done. */
 #define CONNECT_MS         3000
 #define HELLO_MS           3000
 #define BLOCK_MS           5000
@@ -189,7 +190,7 @@ static peer_result_t on_extended(run_t *r, slot_t *s, uint8_t id, const uint8_t 
         s->ext = ext;
         s->size = size;
         s->state = SLOT_EXT;
-        s->until = s->budget; /* its turn may take a while */
+        s->until = r->f.deadline; /* its turn may take a while: its 20 s start with it */
         if (r->tried[s->peer] == 1) r->stats->peers_ut_metadata++;
         return start_pieces(r, s) ? PEER_GOING : PEER_FAILED;
     }
