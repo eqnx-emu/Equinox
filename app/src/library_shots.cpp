@@ -135,7 +135,7 @@ void LibraryShots::keep() {
         const int minW = static_cast<int>(look::kWidth * Application::windowScale);
         const int minH = static_cast<int>(look::kHeight * Application::windowScale);
         std::shared_ptr<bool> token = alive;
-        async([this, token, index, ticket = picture.ticket, path = now.path, minW, minH] {
+        reader.async([this, token, index, ticket = picture.ticket, path = now.path, minW, minH] {
             const DecodedImage image = decodeIfWanted(ticket, 0, path, minW, minH);
             sync([this, token, index, ticket, image] {
                 if (!*token)

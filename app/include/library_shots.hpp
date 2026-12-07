@@ -12,6 +12,7 @@
 #include "image_decode.hpp"
 
 #include <borealis.hpp>
+#include <borealis/core/thread_pool.hpp>
 
 #include <functional>
 #include <map>
@@ -55,6 +56,7 @@ class LibraryShots : public brls::Box {
     // and a touch shows or hides them. The count stays.
     brls::Time hintsUntil = 0;
     bool closing = false;
+    brls::ThreadPool reader{1};  // one picture decoded at a time
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void step(int direction);

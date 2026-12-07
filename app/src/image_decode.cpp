@@ -70,9 +70,13 @@ DecodedImage fitted(std::shared_ptr<unsigned char> pixels, DecodedImage image, i
     if (minW <= 0 || minH <= 0)
         return image;
 
-    // The smallest size that still covers minW x minH.
-    const float scale = std::max(static_cast<float>(minW) / image.width,
-                                 static_cast<float>(minH) / image.height);
+    // The smallest size that still covers minW x minH; a very long or very
+    // tall picture would stay almost whole that way, so its longer side is
+    // no more than twice the larger of the two.
+    const float longest = 2.0f * std::max(minW, minH);
+    const float scale = std::min(std::max(static_cast<float>(minW) / image.width,
+                                          static_cast<float>(minH) / image.height),
+                                 longest / std::max(image.width, image.height));
     if (scale >= 1.0f)
         return image;
     const int w = std::max(1, static_cast<int>(image.width * scale + 0.5f));

@@ -1288,6 +1288,9 @@ TEST_CASE("screenshots: a step stops at the ends; the one shown and its neighbou
     while (shotStep(at, 5, 1) != at) at = shotStep(at, 5, 1), steps++;
     CHECK(at == 4);
     CHECK(steps == 4);
+    while (shotStep(at, 5, -1) != at) at = shotStep(at, 5, -1), steps++;
+    CHECK(at == 0);
+    CHECK(steps == 8);
 }
 
 TEST_CASE("install: where a game goes is asked, told, kept, and never swapped unasked") {

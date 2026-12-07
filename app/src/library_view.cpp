@@ -325,8 +325,17 @@ void LibraryLoading::close() {
     if (closing)
         return;
     closing = true;
-    // Not in the middle of a frame.
-    brls::sync([then = closed] { Application::popActivity(TransitionAnimation::NONE, then); });
+    // Not in the middle of a frame, and only when it is the one on top: a
+    // pop takes whatever is there.
+    brls::sync([self = this, then = closed] {
+        if (openLoading != self)
+            return;
+        const std::vector<Activity*> stack = Application::getActivitiesStack();
+        if (stack.empty() || stack.back()->getContentView() != self || Application::isInputBlocks())
+            self->closing = false;  // asked again by the next frame
+        else
+            Application::popActivity(TransitionAnimation::NONE, then);
+    });
 }
 
 void LibraryLoading::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
@@ -914,12 +923,18 @@ void LibraryView::wantCovers() {
         found->second.stop->store(true);
         images.erase(found);
     }
+    // Another page: its covers are waited for, the ones on the card too, until the grid decoded them.
+    // Only then: a page the user stopped waiting for is not waited for again when a badge changes.
+    const bool another = next != wanted;
+    // A cover that failed is asked for again when its page is entered again.
+    for (const std::string& url : next)
+        if (const auto found = images.find(url);
+            another && found != images.end() && found->second.state == Image::Failed)
+            images.erase(found);
     for (const std::string& url : next)
         want(url, kCoverTimeout);
-    // Another page: its covers are waited for, the ones on the card too, until the grid decoded them.
-    const bool another = next != wanted;
     wanted = std::move(next);
-    if (!waiting && (another || coversProgress().done < wanted.size())) {
+    if (!waiting && another) {
         waiting = true;
         waitSince = Clock::now();
     }
@@ -953,7 +968,10 @@ void LibraryView::waitForCovers() {
                            static_cast<long long>(took), failed);
         return;
     }
-    if (waitShown || Clock::now() - waitSince < kWaitQuietly || !isInside(Application::getCurrentFocus(), this))
+    // Not while another activity comes or goes (the sheet fading out): a
+    // dialog pushed and popped over it would leave the buttons blocked.
+    if (waitShown || Clock::now() - waitSince < kWaitQuietly || Application::isInputBlocks() ||
+        !isInside(Application::getCurrentFocus(), this))
         return;
     waitShown = true;
     std::shared_ptr<bool> token = alive;
@@ -961,7 +979,7 @@ void LibraryView::waitForCovers() {
     brls::sync([this, token] {
         if (!*token)
             return;
-        if (!waiting || !isInside(Application::getCurrentFocus(), this)) {
+        if (!waiting || Application::isInputBlocks() || !isInside(Application::getCurrentFocus(), this)) {
             waitShown = false;
             return;
         }
@@ -1248,6 +1266,10 @@ void LibraryView::openShots() {
     if (!entry)
         return;
     const std::vector<std::string> urls = detailsOf(*entry).screenshots;
+    // One that failed before is tried again each time they are opened.
+    for (const std::string& url : urls)
+        if (const auto found = images.find(url); found != images.end() && found->second.state == Image::Failed)
+            images.erase(found);
     std::shared_ptr<bool> token = alive;
     LibraryShots::open(urls.size(), [this, token, urls](size_t index) {
         LibraryShots::Shot shot;
