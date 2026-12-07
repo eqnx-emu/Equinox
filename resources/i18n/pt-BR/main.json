@@ -857,6 +857,11 @@
         "title": "Biblioteca",
         "loading": "Lendo a biblioteca…",
         "covers_loading": "Carregando capas {} de {}",
+        "shots": {
+            "see": "Ver imagens",
+            "loading": "Carregando imagem…",
+            "failed": "Não foi possível carregar esta imagem"
+        },
         "options": "Opções",
         "details": "Detalhes",
         "download": "Baixar",

@@ -428,6 +428,11 @@
         "title": "Bibliothek",
         "loading": "Bibliothek wird gelesen…",
         "covers_loading": "Cover werden geladen: {} von {}",
+        "shots": {
+            "see": "Bilder ansehen",
+            "loading": "Bild wird geladen…",
+            "failed": "Dieses Bild konnte nicht geladen werden"
+        },
         "options": "Optionen",
         "details": "Details",
         "download": "Herunterladen",

@@ -428,6 +428,11 @@
         "title": "Bibliothèque",
         "loading": "Lecture de la bibliothèque…",
         "covers_loading": "Chargement des jaquettes {} sur {}",
+        "shots": {
+            "see": "Voir les images",
+            "loading": "Chargement de l’image…",
+            "failed": "Impossible de charger cette image"
+        },
         "options": "Options",
         "details": "Détails",
         "download": "Télécharger",

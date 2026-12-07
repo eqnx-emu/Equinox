@@ -122,4 +122,19 @@ Place placeAfter(const Catalog& catalog, const Arranged& arranged, const std::st
     return {there.page, there.first};
 }
 
+size_t shotStep(size_t at, size_t count, int direction) {
+    if (count == 0) return 0;
+    at = std::min(at, count - 1);
+    if (direction < 0) return at > 0 ? at - 1 : at;
+    if (direction > 0) return at + 1 < count ? at + 1 : at;
+    return at;
+}
+
+ShotWindow shotWindow(size_t at, size_t count) {
+    if (count == 0) return {};
+    at = std::min(at, count - 1);
+    const size_t first = at > 0 ? at - 1 : 0, last = std::min(at + 1, count - 1);
+    return {first, last - first + 1};
+}
+
 }  // namespace library

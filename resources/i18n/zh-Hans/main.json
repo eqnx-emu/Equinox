@@ -427,6 +427,11 @@
         "title": "资料库",
         "loading": "正在读取资料库…",
         "covers_loading": "正在加载封面 {} / {}",
+        "shots": {
+            "see": "查看图片",
+            "loading": "正在加载图片…",
+            "failed": "无法加载此图片"
+        },
         "options": "选项",
         "details": "详情",
         "download": "下载",

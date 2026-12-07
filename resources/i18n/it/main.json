@@ -428,6 +428,11 @@
         "title": "Libreria",
         "loading": "Lettura della libreria…",
         "covers_loading": "Caricamento copertine {} di {}",
+        "shots": {
+            "see": "Vedi immagini",
+            "loading": "Caricamento immagine…",
+            "failed": "Impossibile caricare questa immagine"
+        },
         "options": "Opzioni",
         "details": "Dettagli",
         "download": "Scarica",

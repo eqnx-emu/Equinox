@@ -133,4 +133,16 @@ struct Place {
 Place placeAfter(const Catalog& catalog, const Arranged& arranged, const std::string& selectedId,
                  size_t perPage, size_t page, bool reset);
 
+// The screenshots of a game full screen, one at a time. A step (-1 or 1)
+// from `at` among `count` stops at the first and at the last: it does not go
+// round, so "8 of 8" is the end.
+size_t shotStep(size_t at, size_t count, int direction);
+
+// The pictures kept decoded: the one shown and the one on each side of it.
+struct ShotWindow {
+    size_t first = 0, count = 0;
+    bool has(size_t index) const { return index >= first && index - first < count; }
+};
+ShotWindow shotWindow(size_t at, size_t count);
+
 }  // namespace library

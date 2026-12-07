@@ -34,6 +34,8 @@ std::string buttonName(int button) {
         return "+";
     case BUTTON_BACK:
         return "−";
+    case BUTTON_LSB:
+        return "L3";
     case BUTTON_NAV_LEFT:
     case BUTTON_NAV_RIGHT:
         return "< >";
@@ -116,7 +118,7 @@ void RoomHints::readKeyboard() {
     static const std::pair<BrlsKeyboardScancode, ControllerButton> keys[] = {
         {BRLS_KBD_KEY_X, BUTTON_X},         {BRLS_KBD_KEY_Y, BUTTON_Y},       {BRLS_KBD_KEY_Q, BUTTON_LB},
         {BRLS_KBD_KEY_E, BUTTON_RB},        {BRLS_KBD_KEY_Z, BUTTON_LT},      {BRLS_KBD_KEY_C, BUTTON_RT},
-        {BRLS_KBD_KEY_MINUS, BUTTON_BACK}, {BRLS_KBD_KEY_EQUAL, BUTTON_START}};
+        {BRLS_KBD_KEY_MINUS, BUTTON_BACK}, {BRLS_KBD_KEY_EQUAL, BUTTON_START}, {BRLS_KBD_KEY_V, BUTTON_LSB}};
     static std::set<int> held;
     View* focus = focusHere();
     if (!focus)

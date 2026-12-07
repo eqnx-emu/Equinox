@@ -427,6 +427,11 @@
         "title": "라이브러리",
         "loading": "라이브러리를 읽는 중…",
         "covers_loading": "커버 불러오는 중 {} / {}",
+        "shots": {
+            "see": "이미지 보기",
+            "loading": "이미지 불러오는 중…",
+            "failed": "이 이미지를 불러올 수 없습니다"
+        },
         "options": "옵션",
         "details": "상세 정보",
         "download": "다운로드",

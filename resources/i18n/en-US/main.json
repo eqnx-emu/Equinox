@@ -857,6 +857,11 @@
         "title": "Library",
         "loading": "Reading the library…",
         "covers_loading": "Loading covers {} of {}",
+        "shots": {
+            "see": "See pictures",
+            "loading": "Loading picture…",
+            "failed": "This picture could not be loaded"
+        },
         "options": "Options",
         "details": "Details",
         "download": "Download",

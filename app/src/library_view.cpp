@@ -156,9 +156,11 @@ bool isInside(View* view, View* ancestor) {
 
 // MARK: - LibrarySheet
 
-void LibrarySheet::open(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step) {
-    Application::pushActivity(new Activity(new LibrarySheet(std::move(content), std::move(act), std::move(step))),
-                              TransitionAnimation::FADE);
+void LibrarySheet::open(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step,
+                        std::function<void()> shots) {
+    Application::pushActivity(
+        new Activity(new LibrarySheet(std::move(content), std::move(act), std::move(step), std::move(shots))),
+        TransitionAnimation::FADE);
 }
 
 void LibrarySheet::close(std::function<void()> then) {
@@ -172,7 +174,8 @@ void LibrarySheet::close(std::function<void()> then) {
     }
 }
 
-LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()> act, std::function<void(int)> step)
+LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()> act, std::function<void(int)> step,
+                           std::function<void()> shots)
     : Box(Axis::ROW), content(std::move(source)) {
     openSheet = this;
     sheetClosing = false;
@@ -208,6 +211,11 @@ LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()
     go("catalog/next"_i18n, BUTTON_RB, 1);
     go("", BUTTON_NAV_LEFT, -1);
     go("", BUTTON_NAV_RIGHT, 1);
+    registerAction("catalog/shots/see"_i18n, BUTTON_LSB, [shots](View*) {
+        shots();
+        return true;
+    });
+    setActionAvailable(BUTTON_LSB, false);
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
         if (status.state == GestureState::END && status.position.x < getX() + kPanelLeft &&
             status.position.y < getY() + look::kFloor)
@@ -226,13 +234,14 @@ LibrarySheet::~LibrarySheet() {
 void LibrarySheet::read() {
     readAt = getCPUTimeUsec();
     Content next = content();
-    const bool fresh = next.key != shown.key, hint = next.action != shown.action;
+    const bool fresh = next.key != shown.key, hint = next.action != shown.action || next.shots != shown.shots;
     shown = std::move(next);
     details->show(shown.info, fresh);
     if (!hint && !fresh)
         return;
     updateActionHint(BUTTON_A, shown.action.empty() ? "hints/ok"_i18n : shown.action);
     setActionAvailable(BUTTON_A, !shown.action.empty());
+    setActionAvailable(BUTTON_LSB, shown.shots);
     Application::getGlobalHintsUpdateEvent()->fire();
 }
 
@@ -397,6 +406,10 @@ LibraryView::LibraryView() {
     });
     registerAction("catalog/update"_i18n, BUTTON_START, [this](View*) {
         load(true);
+        return true;
+    });
+    registerAction("catalog/shots/see"_i18n, BUTTON_LSB, [this](View*) {
+        openShots();
         return true;
     });
     registerAction("", BUTTON_LT, [this](View*) {
@@ -814,6 +827,7 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     content.state = badgeText(index, false);
     content.info = infoOf(index, true);
     content.action = actionHint(index);
+    content.shots = !detailsOf(*entry).screenshots.empty();
     return content;
 }
 
@@ -879,6 +893,9 @@ void LibraryView::wantPictures(const library::Entry& entry) {
     want(entry.cover, kCoverTimeout);
     for (const std::string& shot : detailsOf(entry).screenshots)
         want(shot, kImageTimeout);
+    // In the list this is where the details of the game are first read: now it is known whether it has screenshots.
+    if (!gridShown)
+        applyActions();
 }
 
 // The covers of the page on the screen, of the grid or of the list, and of no
@@ -1094,6 +1111,8 @@ void LibraryView::applyActions() {
     setActionAvailable(BUTTON_START, !updating);
     setActionAvailable(BUTTON_LT, any && shown.page > 0);
     setActionAvailable(BUTTON_RT, any && shown.page + 1 < shown.pages);
+    // Over the grid it is the sheet that opens them.
+    setActionAvailable(BUTTON_LSB, !gridShown && detailsId == selectedId && !details.screenshots.empty());
     Application::getGlobalHintsUpdateEvent()->fire();
 }
 
@@ -1214,7 +1233,37 @@ void LibraryView::openDetails() {
                 return;
             if (const library::Entry* next = selectedEntry())
                 wantPictures(*next);
+        },
+        [this, token] {
+            if (*token)
+                openShots();
         });
+}
+
+// Every screenshot the catalog names, in its order: the ones not on the card
+// yet are downloaded as the room downloads any picture, and one that fails
+// is said on the screen, with the next still a step away.
+void LibraryView::openShots() {
+    const library::Entry* entry = selectedEntry();
+    if (!entry)
+        return;
+    const std::vector<std::string> urls = detailsOf(*entry).screenshots;
+    std::shared_ptr<bool> token = alive;
+    LibraryShots::open(urls.size(), [this, token, urls](size_t index) {
+        LibraryShots::Shot shot;
+        shot.state = LibraryShots::State::Failed;
+        if (!*token || index >= urls.size())
+            return shot;
+        want(urls[index], kImageTimeout);
+        const auto found = images.find(urls[index]);
+        if (found == images.end())
+            return shot;
+        shot.state = found->second.state == Image::Here     ? LibraryShots::State::Here
+                     : found->second.state == Image::Asked ? LibraryShots::State::Coming
+                                                           : LibraryShots::State::Failed;
+        shot.path = found->second.path;
+        return shot;
+    });
 }
 
 void LibraryView::openOptions() {

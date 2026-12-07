@@ -1249,6 +1249,47 @@ TEST_CASE("title: the tags in square brackets are not shown, and the search stil
     CHECK(find("dlc") == V{"[DLC]"});
 }
 
+TEST_CASE("screenshots: a step stops at the ends; the one shown and its neighbours are kept") {
+    using library::shotStep;
+    using library::shotWindow;
+    // Forward and back, one at a time.
+    CHECK(shotStep(0, 8, 1) == 1);
+    CHECK(shotStep(3, 8, 1) == 4);
+    CHECK(shotStep(3, 8, -1) == 2);
+    // The ends do not go round.
+    CHECK(shotStep(7, 8, 1) == 7);
+    CHECK(shotStep(0, 8, -1) == 0);
+    // One picture, none, a place past the end, no direction.
+    CHECK(shotStep(0, 1, 1) == 0);
+    CHECK(shotStep(0, 1, -1) == 0);
+    CHECK(shotStep(0, 0, 1) == 0);
+    CHECK(shotStep(12, 8, 1) == 7);
+    CHECK(shotStep(12, 8, -1) == 6);
+    CHECK(shotStep(3, 8, 0) == 3);
+
+    const auto window = [](size_t at, size_t count) {
+        const library::ShotWindow w = shotWindow(at, count);
+        std::vector<size_t> kept;
+        for (size_t i = 0; i < count + 2; i++)
+            if (w.has(i)) kept.push_back(i);
+        return kept;
+    };
+    CHECK(window(3, 8) == std::vector<size_t>{2, 3, 4});
+    CHECK(window(0, 8) == std::vector<size_t>{0, 1});
+    CHECK(window(7, 8) == std::vector<size_t>{6, 7});
+    CHECK(window(0, 1) == std::vector<size_t>{0});
+    CHECK(window(1, 2) == std::vector<size_t>{0, 1});
+    CHECK(window(9, 3) == std::vector<size_t>{1, 2});
+    CHECK(window(0, 0).empty());
+    // Never more than three, wherever it stands.
+    for (size_t at = 0; at < 20; at++) CHECK(shotWindow(at, 20).count <= 3);
+    // Walking to the end and back visits every picture once each way.
+    size_t at = 0, steps = 0;
+    while (shotStep(at, 5, 1) != at) at = shotStep(at, 5, 1), steps++;
+    CHECK(at == 4);
+    CHECK(steps == 4);
+}
+
 TEST_CASE("install: where a game goes is asked, told, kept, and never swapped unasked") {
     using library::InstallStep;
     using library::Where;

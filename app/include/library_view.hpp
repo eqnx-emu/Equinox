@@ -15,6 +15,7 @@
 #include "LibraryCatalog.hpp"
 #include "LibraryQuery.hpp"
 #include "library_grid.hpp"
+#include "library_shots.hpp"
 #include "room_menu.hpp"
 
 #include <borealis.hpp>
@@ -31,7 +32,8 @@
 
 // The details of one game over the grid: a panel that comes in from the
 // right, with the room's own details drawn in it. B or a touch outside
-// closes it; L and R go to the game before and after.
+// closes it; L and R go to the game before and after; the left stick,
+// pressed, shows its screenshots full screen.
 class LibrarySheet : public brls::Box {
   public:
     struct Content {
@@ -40,11 +42,14 @@ class LibrarySheet : public brls::Box {
         std::string state;   // "Downloading 43%", or empty
         RoomInfo info;
         std::string action;  // what A does, or empty for nothing
+        bool shots = false;  // it has screenshots to see
     };
 
     // content: asked again a few times a second, so what it shows follows
-    // the download. act: A. step: the game before (-1) or after (1).
-    static void open(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step);
+    // the download. act: A. step: the game before (-1) or after (1). shots:
+    // its screenshots, full screen.
+    static void open(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step,
+                     std::function<void()> shots);
     // Closes the one that is open, then runs `then`.
     static void close(std::function<void()> then = nullptr);
 
@@ -55,7 +60,8 @@ class LibrarySheet : public brls::Box {
     brls::View* getDefaultFocus() override { return this; }
 
   private:
-    LibrarySheet(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step);
+    LibrarySheet(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step,
+                 std::function<void()> shots);
 
     std::function<Content()> content;
     Content shown;
@@ -200,6 +206,8 @@ class LibraryView : public brls::Box {
     void act(size_t index);
     void confirmDownload(size_t index);
     void openDetails();
+    // The screenshots of the selected game, full screen.
+    void openShots();
     void openOptions();
     void openSort();
     void openSearch();
