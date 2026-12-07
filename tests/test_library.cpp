@@ -2677,3 +2677,73 @@ TEST_CASE("stats: where they come from, how often, and an older copy when the do
         CHECK(store.statsUrl().empty());
     }
 }
+
+TEST_CASE("stats: read in order: other fields skipped, escapes, broken or too deep files refused") {
+    library::StatsByTopic stats;
+    const std::string text = R"({
+        "401": {"seeds": 3, "extra": {"a": [1, {"b": "x\"y"}], "c": null}, "leeches": 2, "ok": true},
+        "40\u0032": {"seeds": 9},
+        "403": {"seeds": 1e1},
+        "404": {"seeds": [5]},
+        "note": "made up \ data",
+        "405": {"seeds": 6, "seeds": 7}
+    })";
+    REQUIRE(library::parseStats(text, stats) == library::Problem::None);
+    CHECK(stats.at(401).seeds == 3);
+    CHECK(stats.at(401).leeches == 2);
+    CHECK(!stats.count(402));  // an escaped key is not taken as digits
+    CHECK(stats.at(403).seeds == 10);
+    CHECK(!stats.count(404));
+    CHECK(stats.at(405).seeds == 7);
+    CHECK(library::parseStats("{}", stats) == library::Problem::None);
+    CHECK(stats.empty());
+    CHECK(library::parseStats(R"({"401": {"seeds": 3})", stats) == library::Problem::NotJson);  // cut short
+    CHECK(stats.empty());
+    CHECK(library::parseStats(R"({"401": {"seeds": 3}} trailing)", stats) == library::Problem::NotJson);
+    CHECK(library::parseStats("", stats) == library::Problem::NotJson);
+    CHECK(library::parseStats(R"("text")", stats) == library::Problem::NotList);
+    std::string deep = "{\"1\": ";
+    for (int i = 0; i < 40; i++) deep += "[";
+    for (int i = 0; i < 40; i++) deep += "]";
+    CHECK(library::parseStats(deep + "}", stats) == library::Problem::NotJson);
+}
+
+TEST_CASE("stats: an older copy stands in a week at most; a copy dated later than now is not fresh; a cut swap and parts") {
+    const fs::path dir = fx::freshDir("equinox-library-stats-age");
+    library::Store store(dir.generic_string());
+    const std::time_t now = std::time(nullptr);
+    int fetches = 0;
+    library::Problem answer = library::Problem::None;
+    const library::Fetch fetch = [&](const std::string&, const std::string& path) {
+        fetches++;
+        if (answer != library::Problem::None) return answer;
+        write(fs::u8path(path), R"({"501": {"seeds": 4}})");
+        return library::Problem::None;
+    };
+    REQUIRE(store.setStatsUrl("https://stats.example.test/a.json"));
+    REQUIRE(library::loadStats(store, false, fetch, now).stats.size() == 1);
+    REQUIRE(fetches == 1);
+
+    // The clock was behind when the copy was written: not taken as fresh.
+    library::loadStats(store, false, fetch, now - 2 * 24 * 60 * 60);
+    CHECK(fetches == 2);
+
+    answer = library::Problem::Network;
+    library::LoadedStats got = library::loadStats(store, true, fetch, now + 6 * 24 * 60 * 60);
+    CHECK(got.stale);
+    CHECK(got.stats.size() == 1);
+    got = library::loadStats(store, true, fetch, now + 8 * 24 * 60 * 60);
+    CHECK(!got.stale);
+    CHECK(got.stats.empty());
+
+    // Cut between the two renames: the copy is under .old, and comes back.
+    const fs::path cache = fs::u8path(store.statsCacheFile());
+    fs::rename(cache, fs::u8path(store.statsCacheFile() + ".old"));
+    write(fs::u8path(store.statsCacheFile() + ".7.part"), "left by a cut download");
+    got = library::loadStats(store, false, fetch, now + 60);
+    CHECK(fs::exists(cache));
+    CHECK(got.stats.size() == 1);
+    // What a cut download left goes before the next one.
+    got = library::loadStats(store, true, fetch, now + 60);
+    CHECK(!fs::exists(fs::u8path(store.statsCacheFile() + ".7.part")));
+}

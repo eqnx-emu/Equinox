@@ -27,6 +27,8 @@ namespace library {
 constexpr size_t kMaxStatsBytes = 16 * 1024 * 1024;  // of the file: ~60 bytes a game, room for 200,000
 // Downloaded again when the catalog is updated, or when the copy kept is this old.
 constexpr std::time_t kStatsEvery = 24 * 60 * 60;
+// A copy kept is used when a download fails, but not when it is this old.
+constexpr std::time_t kStatsStale = 7 * 24 * 60 * 60;
 
 struct Swarm {
     int32_t seeds = -1;    // 0 to 2147483647
@@ -37,7 +39,8 @@ using StatsByTopic = std::unordered_map<uint64_t, Swarm>;
 // "123456": a topic id of 1 to 19 digits; 0 when it is not one.
 uint64_t topicOf(const std::string& digits);
 
-// The file's text: None, NotJson, or NotList (JSON, but not an object). An
+// The file's text, read in order with no JSON tree in memory: None,
+// NotJson, or NotList (JSON, but not an object). An
 // entry whose key is not a topic id, or whose seeds are missing, negative,
 // not whole or past 2147483647, is left out; leeches like that are -1.
 Problem parseStats(const std::string& text, StatsByTopic& out);
