@@ -5,6 +5,7 @@
 
 #include "room_details.hpp"
 
+#include "DecodedCache.hpp"
 #include "Settings.hpp"
 #include "image_viewer.hpp"
 #include "launch_intro.hpp"
@@ -171,15 +172,30 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
         return;
     }
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
+    // Seen a moment ago: in this frame, from memory, with no read and no decode.
+    const std::string key = read ? "" : decodedKey(path, minW);
+    if (!key.empty()) {
+        if (const CachedPixels kept = DecodedCache::shared().get(key); kept.pixels) {
+            release(picture.texture);
+            picture.texture = nvgCreateImageRGBA(Application::getNVGContext(), kept.width, kept.height, flags,
+                                                 kept.pixels.get());
+            picture.width = kept.width;
+            picture.height = kept.height;
+            return;
+        }
+    }
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read] {
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read, key] {
         DecodedImage image;
         if (!read)
             image = decodeIfWanted(ticket, wanted, path, minW, 1);
         else if (ticket->load() == wanted)
             image = decodeImageData(read(), minW, 1);
-        sync([token, target, ticket, wanted, image, flags] {
+        sync([token, target, ticket, wanted, image, flags, key] {
+            // Kept even when no longer wanted here: the next look at it is instant.
+            if (!key.empty() && image.pixels)
+                DecodedCache::shared().put(key, {image.pixels, image.width, image.height});
             if (!*token || ticket->load() != wanted)
                 return;
             // The old picture stays until the new one is ready.
