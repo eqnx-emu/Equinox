@@ -57,6 +57,10 @@ std::string clockText() {
 }
 } // namespace
 
+// The games of the console are played from the library, which marks the ones
+// that are installed. The room of the Switch stays in the code, out of the menu.
+constexpr bool kSwitchRoom = false;
+
 HomeView::HomeView() {
     instance = this;
     setFocusable(true);
@@ -67,7 +71,10 @@ HomeView::HomeView() {
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
-    main.rooms.push_back({"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
+    if (kSwitchRoom)
+        main.rooms.push_back(
+            {"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
+    main.rooms.push_back({"library", [this] { return library = new LibraryView(); }, [this] { library->lookAgain(); }});
     main.rooms.push_back({"emulators", [this] { return makeEmulators(); }, [this] { fillEmulators(); }});
     for (const emu::Console& console : emu::consoles()) {
         const emu::Console* target = &console;
@@ -78,7 +85,6 @@ HomeView::HomeView() {
     main.rooms.push_back({"ports", [] { return new PortsView(); }, nullptr});
 #endif
 #if defined(EQX_EMU_UI)
-    main.rooms.push_back({"library", [this] { return library = new LibraryView(); }, [this] { library->lookAgain(); }});
     main.rooms.push_back({"downloads", [] { return new DownloadsView(); }, nullptr});
     downloads = std::make_unique<DownloadsRefresh>([this] {
         const emu::DlOverview overview = DownloadService::instance().overview();
