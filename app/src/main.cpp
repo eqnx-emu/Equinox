@@ -21,6 +21,7 @@
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
+#include "web_manager.hpp"
 #include "perf_log.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
@@ -98,6 +99,10 @@ void preferSwitchCore(int ordinal) {
 #endif
 
 int main(int argc, char* argv[]) {
+#if defined(__SWITCH__) && defined(EQX_NXLINK)
+    // Sockets are up (userAppInit). Nothing when not sent by nxlink.
+    nxlinkStdio();
+#endif
     // Enable recording for Twitter memes
 #ifdef __SWITCH__
     appletInitializeGamePlayRecording();
@@ -212,6 +217,7 @@ int main(int argc, char* argv[]) {
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
 #endif
+    webmgr::init();
 #if defined(EQX_EMU_UI)
     watchInstalls();
     watchMagnets();
@@ -228,6 +234,7 @@ int main(int argc, char* argv[]) {
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Equinox</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>Equinox</span><small id="version"></small></div>
+  <nav id="tabs" hidden>
+    <button data-tab="games" class="on" data-t="tab_games"></button>
+    <button data-tab="install" data-t="tab_install"></button>
+    <button data-tab="saves" data-t="tab_saves"></button>
+    <button data-tab="settings" data-t="tab_settings"></button>
+    <button id="logout" data-t="logout"></button>
+  </nav>
+</header>
+
+<main>
+  <section id="login" hidden>
+    <h1 data-t="login_title"></h1>
+    <p data-t="login_text"></p>
+    <form id="login-form" autocomplete="off">
+      <label for="pin" data-t="pin_label"></label>
+      <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" required>
+      <button type="submit" class="primary" data-t="login_button"></button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="games" class="tab" hidden>
+    <div class="bar"><h1 data-t="tab_games"></h1><button id="games-refresh" data-t="refresh"></button></div>
+    <p id="games-state" class="muted"></p>
+    <ul id="game-list" class="cards"></ul>
+  </section>
+
+  <section id="install" class="tab" hidden>
+    <h1 data-t="install_title"></h1>
+    <label id="drop" class="drop" tabindex="0">
+      <input id="files" type="file" multiple accept=".nsp,.nsz" hidden>
+      <span data-t="drop"></span>
+    </label>
+    <p class="muted" data-t="order_note"></p>
+    <p id="left-out" class="error"></p>
+    <ul id="chosen" class="files"></ul>
+    <div class="row">
+      <label for="target" data-t="target"></label>
+      <select id="target"><option value="sd"></option><option value="nand"></option></select>
+      <span id="space" class="muted"></span>
+    </div>
+    <div class="row">
+      <button id="send" class="primary" data-t="send" disabled></button>
+      <button id="clear" data-t="clear" disabled></button>
+    </div>
+    <p id="install-error" class="error" role="alert"></p>
+    <p class="muted" data-t="temp_note"></p>
+    <h2 data-t="queue_title"></h2>
+    <ul id="queue" class="files"></ul>
+  </section>
+
+  <section id="saves" class="tab" hidden>
+    <h1 data-t="saves_title"></h1>
+    <p data-t="saves_text"></p>
+    <a id="saves-all" class="button primary" href="/api/saves.zip" download data-t="saves_all"></a>
+    <p class="muted" data-t="saves_restore"></p>
+  </section>
+
+  <section id="settings" class="tab" hidden>
+    <div class="bar"><h1 data-t="settings_title"></h1><button id="settings-save" class="primary" data-t="save" disabled></button></div>
+    <p id="settings-state" class="muted"></p>
+    <form id="settings-form"></form>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <p id="confirm-text"></p>
+    <ul id="confirm-list"></ul>
+    <div class="row end">
+      <button value="cancel" data-t="cancel_button"></button>
+      <button value="ok" class="danger" id="confirm-ok" data-t="confirm"></button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+<footer data-t="http_note"></footer>
+</body>
+</html>
