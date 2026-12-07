@@ -352,6 +352,14 @@
         "virtual_display_default": "PC default",
         "volume_amplification": "Allow volume amplification",
         "groups": {
+            "area_streaming": {
+                "title": "Streaming",
+                "summary": "Video, codec, bitrate and decoder"
+            },
+            "area_general": {
+                "title": "General",
+                "summary": "Controls, audio, keyboard, accounts, game screen and system"
+            },
             "video": {
                 "title": "Video",
                 "summary": "Resolution, frame rate and bitrate"
