@@ -963,6 +963,9 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
         try {
             std::error_code ec;
             here = fs::is_regular_file(emu::fromUtf8(path), ec);
+            // Used again: the newest for trimImages, which takes the oldest first.
+            if (here)
+                fs::last_write_time(emu::fromUtf8(path), fs::file_time_type::clock::now(), ec);
             if (!here) {
                 how = "failed";
                 // One per job: a job that was stopped never touches the file of the next.
