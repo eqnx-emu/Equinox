@@ -1702,8 +1702,13 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         urlPending = -1;
         std::shared_ptr<bool> token = alive;
         brls::sync([this, token, catalog] {
-            if (*token)
+            if (!*token)
+                return;
+            // A sheet opened in the frame between: pending again.
+            if (isInside(Application::getCurrentFocus(), this))
                 applyUrl(catalog);
+            else
+                urlPending = std::max(urlPending, catalog ? 1 : 0);
         });
     }
     if (consoleStale && now - lastConsole >= kConsoleEvery)
