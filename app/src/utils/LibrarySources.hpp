@@ -31,7 +31,7 @@ constexpr int kScrapeTimeoutMs = 5000;           // of one tracker
 // Between two requests to the same tracker, whatever the page.
 constexpr std::chrono::milliseconds kTrackerGap{10000};
 // Its counts were asked of the trackers lately: not asked again. Peers alone
-// (from an announce) do not count: the counts are still asked.
+// (from an announce) leave `at` as it was: they never make a game fresh.
 bool fresh(const Sources& kept, std::time_t now);
 
 // A tracker that did not answer while another one did is not asked again for
