@@ -29,7 +29,7 @@ std::vector<std::string> trackersOf(const std::string& magnet) {
 }
 
 bool fresh(const Sources& kept, std::time_t now) {
-    return kept.at > 0 && now - kept.at < kSourcesFresh && (kept.seeders >= 0 || kept.peers < 0);
+    return kept.at > 0 && now - kept.at < kSourcesFresh;
 }
 
 std::map<std::string, std::vector<std::string>> byTracker(const std::vector<Asked>& page, const SourcesById& kept,
@@ -185,9 +185,9 @@ void SourceFinder::heard(const std::string& id, const Sources& sources) noexcept
             kept.peers = peers;
             kept.at = std::time(nullptr);
         } else {
+            // Only the peers: `at` stays when the counts were asked (0 if never),
+            // so the counts are still asked, and no sooner than kSourcesFresh after a scrape.
             kept.peers = sources.peers;
-            // Only the peers: when the counts were asked stays as it was.
-            if (kept.at == 0) kept.at = std::time(nullptr);
         }
     } catch (...) {
         return;
@@ -282,8 +282,7 @@ void SourceFinder::run() {
         // heard() wrote counts for it during this round: newer than what the round copied.
         const auto heardMeanwhile = [&](const std::string& id) {
             const auto found = kept_.find(id);
-            return found != kept_.end() && found->second.seeders >= 0 && found->second.at >= roundAt &&
-                   !round.count(id);
+            return found != kept_.end() && found->second.seeders >= 0 && found->second.at >= roundAt;
         };
         std::set<std::string> heard;  // games one of whose trackers answered
         bool whole = true;

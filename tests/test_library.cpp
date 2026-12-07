@@ -2339,6 +2339,7 @@ TEST_CASE("sources: peers alone from an announce; kept with the counts, saved, a
     CHECK(!finder.asking(kHashA));
     // Peers are not counts: the trackers are still asked, and their counts keep the peers.
     CHECK(!library::fresh(finder.get(kHashA), std::time(nullptr)));
+    CHECK(finder.get(kHashA).at == 0);
     trackers.seeders[kT1][kHashA] = 6;
     finder.want((dir / "library.json").generic_string(), page);
     REQUIRE(settle(finder));
@@ -2348,10 +2349,58 @@ TEST_CASE("sources: peers alone from an announce; kept with the counts, saved, a
     // Saved with the five values, and read back.
     CHECK(store.sources().at(kHashA).peers == 20);
     CHECK(store.sources().at(kHashA).seeders == 6);
+    // Counted now: fresh for kSourcesFresh, peers or not; the next visit asks nothing.
+    finder.want((dir / "library.json").generic_string(), {});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
     // "0 peers" is a value too: a torrent that looks dead.
     onlyPeers.peers = 0;
     finder.heard(kHashB, onlyPeers);
     CHECK(finder.get(kHashB).peers == 0);
+}
+
+TEST_CASE("sources: peers heard and trackers that know nothing: asked once in kSourcesFresh") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-peers-fresh");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    FakeTrackers trackers;  // answers, knows nothing
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    library::Sources onlyPeers;
+    onlyPeers.peers = 7;
+    finder.heard(kHashA, onlyPeers);
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+    CHECK(finder.get(kHashA).seeders == -1);
+    CHECK(finder.get(kHashA).peers == 7);
+    finder.want((dir / "library.json").generic_string(), {});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+}
+
+TEST_CASE("sources: counts heard after one tracker answered and before the next are kept") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-between");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1, kT2})});
+    library::SourceFinder* self = nullptr;
+    int calls = 0;
+    const library::SourceFinder::Scrape scrape = [&](const std::string&, const std::vector<std::string>& ids,
+                                                      std::vector<library::Sources>& out,
+                                                      const std::function<bool()>&) {
+        out.assign(ids.size(), library::Sources{});
+        out[0].seeders = 3;
+        // After the first answer is kept, the announce says more.
+        if (++calls == 2 && self) self->heard(kHashA, {50, 1, -1, 0});
+        return true;
+    };
+    library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    self = &finder;
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(calls == 2);
+    CHECK(finder.get(kHashA).seeders == 50);
 }
 
 TEST_CASE("sources: a file of four values (before the peers) is still read") {
@@ -2382,7 +2431,21 @@ TEST_CASE("sources: counts heard while a round runs are not lost when its tracke
         out.assign(ids.size(), library::Sources{});  // knew none
         return true;
     };
+    // Whatever happens below, the scrape lets go, so the finder can be destroyed.
+    struct Release {
+        std::mutex& mutex;
+        std::condition_variable& changed;
+        bool& release;
+        ~Release() {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                release = true;
+            }
+            changed.notify_all();
+        }
+    };
     library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    const Release letGo{mutex, changed, release};  // destroyed before the finder
     finder.want((dir / "library.json").generic_string(), page);
     {
         std::unique_lock<std::mutex> lock(mutex);
