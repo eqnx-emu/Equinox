@@ -1270,7 +1270,7 @@ TEST_CASE("prefetch: the sheet opened on a game being asked takes its fetch over
     Notes notes;
     Started started(dir);
     TorrentService& service = started.service;
-    Timeout timeout(service, 4000, 1000);  // the page's 1 s, the sheet's 4 s
+    Timeout timeout(service, 5000, 2000);  // the page's 2 s, the sheet's 5 s
     const auto asks = [&](const std::string& id) {
         std::lock_guard<std::mutex> lock(notes.mutex);
         return std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
@@ -1283,19 +1283,20 @@ TEST_CASE("prefetch: the sheet opened on a game being asked takes its fetch over
     service.prefetch({itemOf(game.link)});
     REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
     service.prefetch({itemOf(game.link, {}, true)});
-    CHECK(notes.has("promoted to the sheet's"));
-    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    REQUIRE(notes.has("promoted to the sheet's"));
+    REQUIRE_FALSE(notes.has("no file list after"));  // promoted in the page's time
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
     brls::runSync();
     CHECK(stateOf(service, game.id) == Fetch::Busy);
     REQUIRE(pump([&] { return stateOf(service, game.id) == Fetch::Failed; }, 10));
-    CHECK(Clock::now() - began >= std::chrono::milliseconds(3500));
+    CHECK(Clock::now() - began >= std::chrono::milliseconds(4500));
     CHECK(asks(game.id) == 1);
     CHECK(noteAt(notes, game.id, "cancelled") < 0);
 
     // The sheet's, closed past the page's time: it ends then, not cancelled, not asked again.
     service.prefetch({itemOf(other.link, {}, true)});
     REQUIRE(pump([&] { return other.swarm.metadataRequests() > 0; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
     service.prefetch({itemOf(other.link)});
     CHECK(noteAt(notes, other.id, "back to the time of the page") >= 0);
     REQUIRE(pump([&] { return stateOf(service, other.id) == Fetch::Failed; }, 2));

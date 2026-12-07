@@ -1372,7 +1372,8 @@ bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
 // time, counted from when it began; the sheet closed: the time of the page.
 // Never cancelled for it: what the peers already said is not lost.
 void TorrentService::retimeFetch() {
-    if (!fetch_ || !fetch_->prefetch || fetch_->cancelling || fetch_->done) return;
+    // Already past its time: it ends as it is, and the sheet asks again with the whole time.
+    if (!fetch_ || !fetch_->prefetch || fetch_->cancelling || fetch_->done || fetch_->expired) return;
     FetchJob& job = *fetch_;
     const bool sheet = std::any_of(prefetchList_.begin(), prefetchList_.end(),
                                    [&](const PrefetchItem& item) { return item.id == job.id && item.sheet; });
