@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Equinox: game streaming for the Nintendo Switch</title>
-  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and keeps your PC games, retro games, ports and favorites side by side.">
+  <meta name="description" content="Equinox is a game streaming client for the Nintendo Switch, built to pair with Solstice. It tests your connection, recommends a bitrate and resolution, and keeps your PC games, Switch games, retro games and ports side by side.">
   <meta property="og:title" content="Equinox: game streaming for the Nintendo Switch">
   <meta property="og:description" content="Test your connection, get the right bitrate, and stream your PC's games to the Switch.">
   <meta property="og:image" content="https://eqnx-emu.github.io/Equinox/assets/share.png">
@@ -19,6 +19,7 @@
     */
     :root { --head: "Big Shoulders", Impact, sans-serif; --w: #d63a22; --l: #e04e36; --f: #b02c17; --i: #fff; }
     #home { --w: #ff9d42; --l: #ffad60; --f: #e58125; --i: #2d1100; }
+    #away { --w: #3fd6a3; --l: #5cdfb3; --f: #22b584; --i: #00261a; }
     #emulators { --w: #7a2e8e; --l: #8a3d9e; --f: #5f206f; --i: #fff; }
     #ports { --w: #b6d94c; --l: #c3e163; --f: #9cc033; --i: #1c2600; }
     #test { --w: #b9a5f3; --l: #c7b7f7; --f: #9d87e2; --i: #1b0e44; }
@@ -63,10 +64,10 @@
     .fine { margin-top: 22px; font-size: 15px; }
     .hero-mark { justify-self: end; width: min(320px, 100%); height: auto; box-shadow: 16px 16px 0 var(--f); }
 
-    .rooms, .ports, .pair, .install, .perf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
+    .rooms, .ports, .away, .pair, .install, .perf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
     ul.points { list-style: none; padding: 0; margin: 0; border-top: 3px solid var(--i); }
     ul.points li { padding: 14px 0; border-bottom: 1px solid var(--f); }
-    .ports .sub { margin-bottom: 32px; }
+    .ports .sub, .away .sub { margin-bottom: 32px; }
     figure { margin: 0; }
     .screen img { display: block; width: 100%; height: auto; box-shadow: 12px 12px 0 var(--f); }
     .screen figcaption { margin-top: 26px; }
@@ -115,7 +116,7 @@
     footer ul a { display: inline-flex; align-items: center; min-height: 44px; }
 
     @media (max-width: 900px) {
-      .hero .wrap, .rooms, .ports, .perf, .pair, .install { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+      .hero .wrap, .rooms, .ports, .away, .perf, .pair, .install { grid-template-columns: minmax(0, 1fr); gap: 40px; }
       .hero-mark { width: 150px; grid-row: 1; justify-self: start; box-shadow: 10px 10px 0 var(--f); }
       header.hero { padding-top: 40px; }
       section { padding: 72px 0; }
@@ -150,6 +151,7 @@
       <ul>
         <li><a href="#emulators">Emulators</a></li>
         <li><a href="#ports">Ports</a></li>
+        <li><a href="#away">Away from home</a></li>
         <li><a href="#test">Connection test</a></li>
         <li><a href="#compare">Compare</a></li>
         <li><a href="#install">Install</a></li>
@@ -163,8 +165,8 @@
       <div>
         <h1>Your PC's games, streamed to the Nintendo&nbsp;Switch.</h1>
         <p class="lead">Equinox is a game streaming client for the Switch, built to pair with Solstice. It tests your connection,
-          picks the bitrate and resolution your network can hold, and keeps your PC games, retro games, ports and
-          favorites side by side.</p>
+          picks the bitrate and resolution your network can hold, and keeps your PC games, Switch games, retro games and
+          ports side by side.</p>
         <div class="cta">
           <a class="btn btn-main" href="https://github.com/eqnx-emu/Equinox/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg>
@@ -183,33 +185,42 @@
         <div class="rooms">
           <div>
             <h2 id="home-title">L and R take you everywhere.</h2>
-            <p class="sub">PC, Emulators, Ports, Favorites, Downloads and Settings share one bar, each in its own color. A plays the
-              game in focus.</p>
+            <p class="sub">Home, PC, Switch, Emulators, Ports, Downloads and Settings share one bar, each in its own color. A plays
+              the game in focus.</p>
           </div>
           <ul class="points">
             <li><b>Each PC shows how it is.</b> <span>Online, asleep or out of reach, and the game it is running, so you can resume
               straight away.</span></li>
-            <li><b>Favorites from every PC and console in one place.</b> <span>One list, filtered by PC or console with left and
-              right.</span></li>
-            <li><b>Settings a step away.</b> <span>The last screen in the bar, with video, audio, controls and shortcuts.</span></li>
+            <li><b>Home opens on your last game.</b> <span>Your favorites from every PC, the Switch and each console, the last one
+              played first, each with a badge that says where it runs. No favorites yet? Home shows the games you played
+              last.</span></li>
+            <li><b>The Switch's own games too.</b> <span>The Switch screen lists the games installed on the console, on a game card
+              or downloaded, and opens them.</span></li>
+            <li><b>Settings in seven groups.</b> <span>Video, Controls, Audio, Keyboard and mouse, Game screen, Accounts and
+              services, and System. The options you rarely touch wait on Advanced screens. In a game, the menu keeps the quick
+              actions, and More settings opens the same groups.</span></li>
           </ul>
         </div>
         <div class="shots">
           <figure class="screen">
-            <img src="assets/home.webp" width="1280" height="720" alt="The PC screen: the list of games on a PC, with the cover, a picture and the description of the one in focus">
+            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: the last game played in a large picture, over a row of favorite games from the PC, the Switch and the emulators">
+            <figcaption><b>Home</b>Your last game first, then your favorites from everywhere.</figcaption>
+          </figure>
+          <figure class="screen">
+            <img src="assets/pc.webp" width="1280" height="720" loading="lazy" alt="The PC screen: the list of games on a PC, with the cover, a picture and the description of the one in focus">
             <figcaption><b>PC</b>Your PC's games, with their covers and descriptions.</figcaption>
+          </figure>
+          <figure class="screen">
+            <img src="assets/switch.webp" width="1280" height="720" loading="lazy" alt="The Switch screen: the games installed on the console, with the one in focus">
+            <figcaption><b>Switch</b>The games installed on the console.</figcaption>
           </figure>
           <figure class="screen">
             <img src="assets/pcs.webp" width="1280" height="720" loading="lazy" alt="The Your PCs screen: a list of PCs, with the game that the one in focus is running">
             <figcaption><b>Your PCs</b>Online, asleep or playing, and New PC to add another.</figcaption>
           </figure>
           <figure class="screen">
-            <img src="assets/favorites.webp" width="1280" height="720" loading="lazy" alt="The Favorites screen: PC and console games in one list">
-            <figcaption><b>Favorites</b>PC and console games in one list.</figcaption>
-          </figure>
-          <figure class="screen">
-            <img src="assets/settings.webp" width="1280" height="720" loading="lazy" alt="The Settings screen: Video in focus, showing 720p, 60 FPS and 20 Mbps">
-            <figcaption><b>Settings</b>The stream quality at a glance, every group below it.</figcaption>
+            <img src="assets/settings.webp" width="1280" height="720" loading="lazy" alt="The Settings screen: the seven groups, with Video in focus">
+            <figcaption><b>Settings</b>Seven groups, in the order you use them.</figcaption>
           </figure>
         </div>
       </div>
@@ -219,7 +230,8 @@
       <div class="wrap">
         <h2 id="emulators-title">Every console in one room.</h2>
         <p class="sub">Super Nintendo, Game Boy Advance, Game Boy Color and PlayStation. Add a console and Equinox
-          downloads its emulator. The games are your own, from the SD card.</p>
+          downloads its emulator. The games are your own, from the SD card. Each console says in the list when its emulator
+          has an update, and Update emulators gets them all at once.</p>
         <div class="shots">
           <figure class="screen">
             <img src="assets/emulators.webp" width="1280" height="720" loading="lazy" alt="The Emulators screen: four consoles in a list, with a photo of the Super Nintendo in focus">
@@ -252,6 +264,26 @@
       </div>
     </section>
 
+    <section id="away" aria-labelledby="away-title">
+      <div class="wrap away">
+        <div>
+          <h2 id="away-title">Play away from home.</h2>
+          <p class="sub">Equinox signs the console in to <a href="https://tailscale.com">Tailscale</a> by itself. Sign in with the same
+            Tailscale account as your PC, and your PC is in reach wherever the Switch has internet.</p>
+          <ul class="points">
+            <li><b>One setting.</b> <span>Settings, System, Network: Play away from home. It is off until you turn it on.</span></li>
+            <li><b>Sign in with your phone.</b> <span>Scan the code on the screen, or open the link on another device.</span></li>
+            <li><b>Home first.</b> <span>At home, Equinox still tries the PC's local address first. It keeps the PC's Tailscale
+              address for when you are out, and shows whether the path to the PC is direct or through a relay.</span></li>
+            <li><b>Already use the tailscale-nx sysmodule?</b> <span>Equinox uses it and does not start its own.</span></li>
+          </ul>
+        </div>
+        <figure class="screen">
+          <img src="assets/tailscale.webp" width="1280" height="720" loading="lazy" alt="The Play away from home screen: Tailscale connected, with the path to the PC">
+        </figure>
+      </div>
+    </section>
+
     <section id="test" aria-labelledby="test-title">
       <div class="wrap perf">
         <div>
@@ -262,6 +294,10 @@
             <div>
               <h3>Recommended settings in one click</h3>
               <p>After the test, Equinox suggests a bitrate, resolution and frame pacing, and applies them.</p>
+            </div>
+            <div>
+              <h3>Quality for each PC</h3>
+              <p>A PC can keep its own resolution, FPS and bitrate. The connection test sets them for the PC it tested.</p>
             </div>
             <div>
               <h3>Uses Solstice's speed test</h3>
@@ -288,8 +324,16 @@
         <ul>
           <li><h3>In-app updates</h3><p>Equinox checks for new releases and installs them itself when it runs as an NRO from the SD
             card.</p></li>
-          <li><h3>Games on the HOME Menu</h3><p>Select a PC favorite and press X to install a forwarder that starts the stream straight
-            away.</p></li>
+          <li><h3>Any game on the HOME Menu</h3><p>Press + on a PC game, a console game or a port and choose Create shortcut, or press X
+            on Home. The shortcut opens the game from the HOME Menu, and a port's shortcut has the port's own icon.</p></li>
+          <li><h3>Auto bitrate with Solstice</h3><p>Turn it on for a PC in Your PCs, and Solstice lowers the bitrate when the network
+            struggles, then raises it back up to your setting.</p></li>
+          <li><h3>Two frame rates in the stats</h3><p>The stats show what the PC sends and what the Switch shows, as
+            60/48&nbsp;FPS, so you see where frames go missing.</p></li>
+          <li><h3>Decoder at full speed</h3><p>An option keeps the Switch's video decoder at its highest clock. It can cut a few
+            milliseconds of delay, and the battery lasts less.</p></li>
+          <li><h3>Debug mode for Solstice</h3><p>It records the stream and the console once a second, to the SD card and to
+            Solstice on the PC, so a bad session can be looked at later.</p></li>
           <li><h3>Settings that say what they cost</h3><p>Video settings tell you when a choice uses more battery,
             and how long each frame pacing option holds a frame.</p></li>
           <li><h3>Your pairings carry over</h3><p>Settings live where Moonlight-Switch keeps them, so your PCs and favorites are
@@ -312,8 +356,11 @@
             <tbody>
               <tr><th scope="row">Connection test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a live preview</td></tr>
               <tr><th scope="row">Recommended stream settings</th><td data-label="Moonlight-Switch">No, set by hand</td><td class="ours" data-label="Equinox"><b>Yes</b>, from the connection test</td></tr>
-              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>One screen each</b> for PC games, emulators, ports, favorites and settings</td></tr>
-              <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>One list</b> from every PC and console, filtered by either</td></tr>
+              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Home</b>, opening on your last game, and one screen each for PC games, Switch games, emulators, ports and settings</td></tr>
+              <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>On Home</b>, from every PC, the Switch and each console</td></tr>
+              <tr><th scope="row">Play away from home</th><td data-label="Moonlight-Switch">A remote address you set up yourself</td><td class="ours" data-label="Equinox"><b>Yes</b>, the console joins Tailscale from Equinox</td></tr>
+              <tr><th scope="row">Quality per PC</th><td data-label="Moonlight-Switch">No, one setting for every PC</td><td class="ours" data-label="Equinox"><b>Yes</b>, resolution, FPS and bitrate</td></tr>
+              <tr><th scope="row">Adaptive bitrate (Solstice)</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, turned on per PC</td></tr>
               <tr><th scope="row">Solstice speed test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a Sunshine fallback</td></tr>
               <tr><th scope="row">In-app updates</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, as an NRO</td></tr>
               <tr><th scope="row">HOME Menu forwarders</th><td data-label="Moonlight-Switch">Yes</td><td class="ours" data-label="Equinox">Yes</td></tr>
@@ -334,7 +381,8 @@
           <h2 id="solstice-title">Made to pair with Solstice.</h2>
           <p class="sub"><a href="https://eqnx-emu.github.io/Solstice/">Solstice</a> is the Windows host I build alongside Equinox.
             With its controller driver, your games see a Switch 2 Pro Controller with gyro and HD rumble, and the connection test runs on
-            its speed test.
+            its speed test. Turn on Auto bitrate for a PC, and Solstice lowers the bitrate when the network struggles and raises it
+            back up to your setting.
             Equinox still works with Sunshine, and Solstice with any Moonlight client.</p>
           <div class="cta">
             <a class="btn" href="https://eqnx-emu.github.io/Solstice/">Get Solstice for Windows</a>
