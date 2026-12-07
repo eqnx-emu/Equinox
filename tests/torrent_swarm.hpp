@@ -3,6 +3,7 @@
 #pragma once
 
 extern "C" {
+#include "torrent/core/bencode.h"
 #include "torrent/core/net.h"
 }
 
@@ -247,9 +248,17 @@ class Swarm {
                     info = metadata_;
                 }
                 metadataRequests_++;
+                // As libtorrent: a body that is not one whole dictionary
+                // ends the connection.
                 const std::string body = in.substr(6, length - 2);
-                const size_t at = body.find("5:piecei");
-                const size_t piece = at == std::string::npos ? 0 : std::stoul(body.substr(at + 8));
+                const char* cursor = body.data();
+                be_node_t dict, index;
+                if (!be_decode(&cursor, body.data() + body.size(), &dict) || dict.type != BE_DICT ||
+                    dict.raw_len != body.size() ||
+                    !be_dict_get(dict.buf, dict.buf + dict.raw_len, "piece", 5, &index) || index.type != BE_INT ||
+                    index.ival < 0)
+                    return false;
+                const size_t piece = static_cast<size_t>(index.ival);
                 if (mode == Metadata::Serve && piece * 16384 < info.size()) {
                     const std::string head = "d8:msg_typei1e5:piecei" + std::to_string(piece) +
                                              "e10:total_sizei" + std::to_string(info.size()) + "ee";

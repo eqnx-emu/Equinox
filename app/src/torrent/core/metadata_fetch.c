@@ -149,7 +149,7 @@ static int dict_int(const be_node_t *dict, const char *key, int64_t *value) {
 static int request_blocks(slot_t *s) {
     char body[64];
     while (s->in_flight < BLOCKS_IN_FLIGHT && s->next < s->blocks) {
-        snprintf(body, sizeof(body), "d8:msg_typei0e5:piecei%ue", s->next);
+        snprintf(body, sizeof(body), "d8:msg_typei0e5:piecei%uee", s->next);
         if (!queue_extended(s, (uint8_t)s->ext, body)) return 0;
         s->next++;
         s->in_flight++;
@@ -166,7 +166,10 @@ static int start_pieces(run_t *r, slot_t *s) {
     if (!s->data || !s->have) return 0;
     s->state = SLOT_PIECES;
     r->fetching++;
-    s->until = sooner(now_ms() + BLOCK_MS, s->budget);
+    /* Its time starts now, not counting the wait for its turn. */
+    const uint64_t now = now_ms();
+    s->budget = now + PEER_BUDGET_MS;
+    s->until = now + BLOCK_MS;
     return request_blocks(s);
 }
 
