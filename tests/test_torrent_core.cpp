@@ -13,6 +13,7 @@
 #include "torrent/core/metainfo.h"
 #include "torrent/core/piece.h"
 #include "torrent/core/storage.h"
+#include "torrent/core/tracker.h"
 #include "torrent/core/util.h"
 
 #include <algorithm>
@@ -483,4 +484,93 @@ TEST_CASE("metadata: peers that cannot give it, and the deadline") {
         CHECK(now_ms() - before < 1500);
     }
     torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("scrape: one request for many torrents, over HTTP and over UDP") {
+    uint8_t hashes[3][20];
+    for (int i = 0; i < 3; i++) memset(hashes[i], 0x20 + i * 0x31, 20);  // '%' among them, and bytes past ASCII
+    tracker_scrape_t out[3];
+
+    SUBCASE("HTTP: /announce made /scrape, every info_hash in it") {
+        fx::Swarm swarm(fx::payload(1024), 1024);
+        REQUIRE(tracker_scrape(swarm.announceUrl().c_str(), hashes, 3, out, 5000, nullptr, nullptr));
+        for (int i = 0; i < 3; i++) {
+            CHECK(out[i].found);
+            CHECK(out[i].seeders == 1);
+            CHECK(out[i].leechers == 2);
+            CHECK(out[i].downloads == 5);
+        }
+        const auto lines = swarm.announces();
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].rfind("GET /scrape?info_hash=", 0) == 0);
+    }
+    SUBCASE("HTTP without a scrape address: nothing is sent") {
+        fx::Swarm swarm(fx::payload(1024), 1024);
+        std::string url = swarm.announceUrl();
+        url.replace(url.find("/announce"), 9, "/a");
+        CHECK(!tracker_scrape(url.c_str(), hashes, 3, out, 5000, nullptr, nullptr));
+        CHECK(swarm.announces().empty());
+    }
+    SUBCASE("UDP: connect, then action 2 with the hashes; rows in their order") {
+        net_init();
+        const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_DGRAM, 0));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        const uint16_t port = net_local_port(fd);
+        size_t askedFor = 0;
+        bool connIdBack = false;
+        std::thread tracker([&] {
+            const auto rd32 = [](const uint8_t* p) {
+                return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+            };
+            const auto wr32 = [](uint8_t* p, uint32_t v) {
+                for (int i = 0; i < 4; i++) p[i] = uint8_t(v >> (24 - 8 * i));
+            };
+            for (int step = 0; step < 2; step++) {
+                uint8_t in[1500], reply[1500];
+                sockaddr_in from{};
+                socklen_t len = sizeof(from);
+                const int n = static_cast<int>(recvfrom(fd, reinterpret_cast<char*>(in), sizeof(in), 0,
+                                                        reinterpret_cast<sockaddr*>(&from), &len));
+                if (n < 16) return;
+                size_t size = 8;
+                wr32(reply, rd32(in + 8));
+                memcpy(reply + 4, in + 12, 4);  // the transaction
+                if (step == 0) {
+                    memset(reply + 8, 0x77, 8);  // the connection id
+                    size = 16;
+                } else {
+                    connIdBack = in[0] == 0x77 && in[7] == 0x77;
+                    askedFor = (n - 16) / 20;
+                    for (size_t i = 0; i < askedFor; i++, size += 12) {
+                        wr32(reply + size, 10 + i);     // seeders
+                        wr32(reply + size + 4, 100);    // completed
+                        wr32(reply + size + 8, 20 + i); // leechers
+                    }
+                }
+                sendto(fd, reinterpret_cast<const char*>(reply), static_cast<int>(size), 0,
+                       reinterpret_cast<sockaddr*>(&from), len);
+            }
+        });
+        const std::string url = "udp://127.0.0.1:" + std::to_string(port) + "/announce";
+        const bool answered = tracker_scrape(url.c_str(), hashes, 3, out, 5000, nullptr, nullptr);
+        tracker.join();
+        net_close(fd);
+        REQUIRE(answered);
+        CHECK(askedFor == 3);
+        CHECK(connIdBack);
+        for (int i = 0; i < 3; i++) {
+            CHECK(out[i].seeders == 10 + i);
+            CHECK(out[i].leechers == 20 + i);
+            CHECK(out[i].downloads == 100);
+        }
+    }
+    SUBCASE("UDP nobody answers: gives up in its time") {
+        const uint64_t before = now_ms();
+        CHECK(!tracker_scrape("udp://127.0.0.1:9/announce", hashes, 3, out, 800, nullptr, nullptr));
+        CHECK(now_ms() - before < 2000);
+        CHECK(!out[0].found);
+    }
 }

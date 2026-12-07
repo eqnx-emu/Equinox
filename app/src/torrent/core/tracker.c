@@ -1,7 +1,8 @@
 /*
  * Ported from PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
  * GPL-3.0). Equinox kept the whole-torrent announce only: the per-URL entry
- * points (magnet resolving) and their status struct were removed.
+ * points (magnet resolving) and their status struct were removed. The scrape
+ * at the end is Equinox's own, on the same HTTP and UDP code.
  */
 #include "client_identity.h"
 #include "tracker.h"
@@ -105,38 +106,22 @@ static size_t curl_write_cb(void *ptr, size_t sz, size_t nmemb, void *ud) {
     return total;
 }
 
-static uint32_t http_announce(const char *url,
-                                   const uint8_t *info_hash,
-                                   const uint8_t *peer_id,
-                                   uint16_t listen_port,
-                                   int64_t downloaded, int64_t left, int64_t uploaded,
-                                   uint8_t *compact_out, uint32_t max_peers,
-                                   int event,
-                                   const tracker_cancel_t *cancel) {
-    if (tracker_cancelled(cancel))
-        return 0;
-    char full_url[1024];
-    if (!http_build_announce_url(full_url, sizeof(full_url), url, info_hash,
-                                 peer_id, listen_port, downloaded, left, uploaded,
-                                 event))
-        return 0;
-
+/* The body of a GET into buf, 1 on a 2xx answer; buf->data is the caller's to
+   free either way. `log_url` names the tracker in the log. */
+static int http_get(const char *full_url, const char *log_url, long timeout_ms,
+                    const tracker_cancel_t *cancel, curl_buf_t *buf) {
     CURL *curl = curl_easy_init();
     if (!curl) return 0;
 
-    curl_buf_t buf = {0};
     curl_easy_setopt(curl, CURLOPT_URL, full_url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, TORRENT_USER_AGENT);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, buf);
     /* Every handle here runs on a background thread; without this
        libcurl installs signal handlers to time out DNS, which is not
        thread-safe (libcurl-thread(3)). */
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    /* Stopped runs from destroy; keep it short so a dead tracker cannot
-       stall pause. Started/none keep the usual 5s. */
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT,
-                     event == TRACKER_EVENT_STOPPED ? 1L : 5L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
@@ -156,16 +141,40 @@ static uint32_t http_announce(const char *url,
 
     if (rc != CURLE_OK || status < 200 || status >= 300) {
         if (rc == CURLE_ABORTED_BY_CALLBACK && tracker_cancelled(cancel))
-            log_msg("[tracker] HTTP %s: cancelled\n", url);
+            log_msg("[tracker] HTTP %s: cancelled\n", log_url);
         else if (rc != CURLE_OK)
-            log_msg("[tracker] HTTP %s: %s\n", url, curl_easy_strerror(rc));
+            log_msg("[tracker] HTTP %s: %s\n", log_url, curl_easy_strerror(rc));
         else
-            log_msg("[tracker] HTTP %s: status %ld\n", url, status);
+            log_msg("[tracker] HTTP %s: status %ld\n", log_url, status);
+        return 0;
+    }
+    return buf->data != NULL;
+}
+
+static uint32_t http_announce(const char *url,
+                                   const uint8_t *info_hash,
+                                   const uint8_t *peer_id,
+                                   uint16_t listen_port,
+                                   int64_t downloaded, int64_t left, int64_t uploaded,
+                                   uint8_t *compact_out, uint32_t max_peers,
+                                   int event,
+                                   const tracker_cancel_t *cancel) {
+    if (tracker_cancelled(cancel))
+        return 0;
+    char full_url[1024];
+    if (!http_build_announce_url(full_url, sizeof(full_url), url, info_hash,
+                                 peer_id, listen_port, downloaded, left, uploaded,
+                                 event))
+        return 0;
+
+    curl_buf_t buf = {0};
+    /* Stopped runs from destroy; keep it short so a dead tracker cannot
+       stall pause. Started/none keep the usual 5s. */
+    if (!http_get(full_url, url, event == TRACKER_EVENT_STOPPED ? 1000L : 5000L,
+                  cancel, &buf)) {
         free(buf.data);
         return 0;
     }
-
-    if (!buf.data) return 0;
 
     /* Parse bencode response */
     const char *p = (const char*)buf.data;
@@ -206,6 +215,7 @@ static uint32_t http_announce(const char *url,
 #define UDP_MAGIC  0x41727101980ULL
 #define UDP_CONNECT  0
 #define UDP_ANNOUNCE 1
+#define UDP_SCRAPE   2
 #ifndef UDP_RETRIES
 #define UDP_RETRIES 3
 #endif
@@ -247,6 +257,16 @@ static void udp_build_announce_packet(uint8_t ann[98], uint64_t conn_id,
     ann[96]=(listen_port>>8)&0xFF; ann[97]=listen_port&0xFF;
 }
 
+static uint32_t rd32be(const uint8_t *p) {
+    return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|(uint32_t)p[3];
+}
+
+static void udp_build_connect_packet(uint8_t req[16], uint32_t txid) {
+    wr64be(req, UDP_MAGIC);
+    wr32be(req + 8, UDP_CONNECT);
+    wr32be(req + 12, txid);
+}
+
 static int udp_poll_read(socket_t fd, int timeout_ms,
                          const tracker_cancel_t *cancel) {
     int waited = 0;
@@ -278,11 +298,7 @@ static int udp_reply_matches(const uint8_t *resp, uint32_t action,
     if (from->sin_addr.s_addr != expect->sin_addr.s_addr ||
         from->sin_port != expect->sin_port)
         return 0;
-    uint32_t got_action = ((uint32_t)resp[0]<<24)|((uint32_t)resp[1]<<16)|
-                          ((uint32_t)resp[2]<< 8)|((uint32_t)resp[3]);
-    uint32_t got_txid   = ((uint32_t)resp[4]<<24)|((uint32_t)resp[5]<<16)|
-                          ((uint32_t)resp[6]<< 8)|((uint32_t)resp[7]);
-    return got_action == action && got_txid == txid;
+    return rd32be(resp) == action && rd32be(resp + 4) == txid;
 }
 
 static uint32_t udp_announce(const char *host, uint16_t tport,
@@ -301,21 +317,12 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
     socket_t fd = net_udp_socket(0);
     if (fd == INVALID_SOCK) return 0;
 
-    /* Connect phase */
+    /* Connect phase. The transaction_id: BEP-15 uses it to match responses
+       to requests, so a predictable one (it was the clock) is a spoofing aid. */
     uint8_t con_req[16];
-    uint64_t magic = UDP_MAGIC;
-    con_req[0]=(magic>>56)&0xFF; con_req[1]=(magic>>48)&0xFF;
-    con_req[2]=(magic>>40)&0xFF; con_req[3]=(magic>>32)&0xFF;
-    con_req[4]=(magic>>24)&0xFF; con_req[5]=(magic>>16)&0xFF;
-    con_req[6]=(magic>> 8)&0xFF; con_req[7]=(magic    )&0xFF;
-    /* action=connect */
-    con_req[8]=con_req[9]=con_req[10]=0; con_req[11]=UDP_CONNECT;
-    /* transaction_id. BEP-15 uses it to match responses to requests, so a
-       predictable one (it was the clock) is a spoofing aid. */
     uint32_t txid = 0;
     rand_bytes((uint8_t*)&txid, sizeof(txid));
-    con_req[12]=(txid>>24)&0xFF; con_req[13]=(txid>>16)&0xFF;
-    con_req[14]=(txid>> 8)&0xFF; con_req[15]=(txid    )&0xFF;
+    udp_build_connect_packet(con_req, txid);
 
     uint8_t con_resp[16];
     struct sockaddr_in from;
@@ -483,4 +490,172 @@ uint32_t tracker_announce_stats(const metainfo_t *mi,
         total += can;
     }
     return total;
+}
+
+/* ---- scrape: seeds, peers and downloads of many torrents at once ----
+ * Equinox's own (BEP 48 over HTTP, BEP 15 action 2 over UDP). */
+
+/* A UDP request sent again every this much while the time lasts. */
+#define UDP_SCRAPE_RESEND_MS 1500
+
+static void scrape_put(tracker_scrape_t *one, uint64_t seeders, uint64_t leechers,
+                       uint64_t downloads) {
+    one->seeders = seeders > INT32_MAX ? INT32_MAX : (int32_t)seeders;
+    one->leechers = leechers > INT32_MAX ? INT32_MAX : (int32_t)leechers;
+    one->downloads = downloads > INT32_MAX ? INT32_MAX : (int32_t)downloads;
+    one->found = 1;
+}
+
+int tracker_scrape_url(const char *announce, char *out, size_t outsz) {
+    size_t scheme;
+    if (strncmp(announce, "http://", 7) == 0) scheme = 7;
+    else if (strncmp(announce, "https://", 8) == 0) scheme = 8;
+    else return 0;
+    const char *query = strchr(announce, '?');
+    const char *path_end = query ? query : announce + strlen(announce);
+    const char *slash = NULL;
+    for (const char *p = announce + scheme; p < path_end; p++)
+        if (*p == '/') slash = p;
+    if (!slash || (size_t)(path_end - slash - 1) < 8 || strncmp(slash + 1, "announce", 8) != 0)
+        return 0;
+    int n = snprintf(out, outsz, "%.*sscrape%s", (int)(slash + 1 - announce), announce, slash + 9);
+    return n > 0 && (size_t)n < outsz;
+}
+
+int tracker_parse_http_scrape(const char *body, size_t len, const uint8_t (*hashes)[20],
+                              size_t count, tracker_scrape_t *out) {
+    memset(out, 0, count * sizeof(*out));
+    const char *p = body;
+    be_node_t root, files;
+    if (!be_decode(&p, body + len, &root) || root.type != BE_DICT) return 0;
+    const char *root_end = root.buf + root.raw_len;
+    if (!be_dict_get(root.buf, root_end, "files", 5, &files) || files.type != BE_DICT) return 0;
+    const char *files_end = files.buf + files.raw_len;
+    for (size_t i = 0; i < count; i++) {
+        be_node_t one, v;
+        if (!be_dict_get(files.buf, files_end, (const char *)hashes[i], 20, &one) || one.type != BE_DICT)
+            continue;
+        const char *one_end = one.buf + one.raw_len;
+        uint64_t got[3] = {0, 0, 0};
+        static const char *const keys[3] = {"complete", "incomplete", "downloaded"};
+        for (int k = 0; k < 3; k++)
+            if (be_dict_get(one.buf, one_end, keys[k], strlen(keys[k]), &v) && v.type == BE_INT && v.ival > 0)
+                got[k] = (uint64_t)v.ival;
+        scrape_put(&out[i], got[0], got[1], got[2]);
+    }
+    return 1;
+}
+
+int tracker_parse_udp_scrape(const uint8_t *resp, size_t len, uint32_t txid, size_t count,
+                             tracker_scrape_t *out) {
+    memset(out, 0, count * sizeof(*out));
+    if (len < 8 || rd32be(resp) != UDP_SCRAPE || rd32be(resp + 4) != txid) return 0;
+    size_t n = (len - 8) / 12;
+    if (n > count) n = count;
+    /* seeders, completed, leechers: in the order asked */
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *one = resp + 8 + i * 12;
+        scrape_put(&out[i], rd32be(one), rd32be(one + 8), rd32be(one + 4));
+    }
+    return 1;
+}
+
+static int http_scrape(const char *url, const uint8_t (*hashes)[20], size_t count,
+                       tracker_scrape_t *out, int timeout_ms, const tracker_cancel_t *cancel) {
+    char base[1024];
+    if (!tracker_scrape_url(url, base, sizeof(base))) return 0;
+    /* "&info_hash=" and up to 60 characters for each */
+    size_t cap = strlen(base) + count * 72 + 1, off;
+    char *full = (char *)malloc(cap);
+    if (!full) return 0;
+    off = (size_t)snprintf(full, cap, "%s", base);
+    char sep = strchr(base, '?') ? '&' : '?';
+    for (size_t i = 0; i < count; i++) {
+        char enc[64];
+        url_encode_hash(enc, sizeof(enc), hashes[i], 20);
+        off += (size_t)snprintf(full + off, cap - off, "%cinfo_hash=%s", sep, enc);
+        sep = '&';
+    }
+    curl_buf_t buf = {0};
+    int ok = http_get(full, url, timeout_ms, cancel, &buf) &&
+             tracker_parse_http_scrape((const char *)buf.data, buf.len, hashes, count, out);
+    free(full);
+    free(buf.data);
+    return ok;
+}
+
+/* Sends req and waits for the tracker's reply to it (from addr, with
+   `action` and `txid`), sending it again every UDP_SCRAPE_RESEND_MS, until
+   deadline. Its length, or 0; 0 at once for an error reply (action 3). */
+static size_t udp_ask(socket_t fd, const struct sockaddr_in *addr, const uint8_t *req,
+                      size_t req_len, uint8_t *resp, size_t cap, uint32_t action,
+                      uint32_t txid, uint64_t deadline, const tracker_cancel_t *cancel) {
+    for (;;) {
+        uint64_t now = now_ms();
+        if (now >= deadline || tracker_cancelled(cancel)) return 0;
+        sendto(fd, (const void *)req, req_len, 0, (const struct sockaddr *)addr, sizeof(*addr));
+        uint64_t until = now + UDP_SCRAPE_RESEND_MS < deadline ? now + UDP_SCRAPE_RESEND_MS : deadline;
+        for (now = now_ms(); now < until; now = now_ms()) {
+            int rc = udp_poll_read(fd, (int)(until - now), cancel);
+            if (rc < 0) return 0;
+            if (rc == 0) break;
+            struct sockaddr_in from;
+            socklen_t alen = sizeof(from);
+            ssize_t n = recvfrom(fd, (void *)resp, cap, 0, (struct sockaddr *)&from, &alen);
+            /* Another sender, or a late reply to a request before (a connect sent
+               twice): still waiting. */
+            if (n < 8 || from.sin_addr.s_addr != addr->sin_addr.s_addr ||
+                from.sin_port != addr->sin_port || rd32be(resp + 4) != txid)
+                continue;
+            if (rd32be(resp) == action) return (size_t)n;
+            if (rd32be(resp) == 3) return 0;
+        }
+    }
+}
+
+static int udp_scrape(const char *host, uint16_t port, const uint8_t (*hashes)[20], size_t count,
+                      tracker_scrape_t *out, int timeout_ms, const tracker_cancel_t *cancel) {
+    const uint64_t deadline = now_ms() + (uint64_t)timeout_ms;
+    struct sockaddr_in addr;
+    if (!net_resolve(host, port, &addr)) return 0;
+    socket_t fd = net_udp_socket(0);
+    if (fd == INVALID_SOCK) return 0;
+
+    uint8_t req[16 + 20 * TRACKER_SCRAPE_MAX], resp[8 + 12 * TRACKER_SCRAPE_MAX];
+    uint32_t txid = 0;
+    rand_bytes((uint8_t *)&txid, sizeof(txid));
+    udp_build_connect_packet(req, txid);
+    size_t n = udp_ask(fd, &addr, req, 16, resp, sizeof(resp), UDP_CONNECT, txid, deadline, cancel);
+    if (n < 16) {
+        log_msg("[tracker] UDP scrape %s:%u: no connect\n", host, port);
+        net_close(fd);
+        return 0;
+    }
+    memcpy(req, resp + 8, 8); /* the connection id */
+    wr32be(req + 8, UDP_SCRAPE);
+    wr32be(req + 12, ++txid);
+    for (size_t i = 0; i < count; i++) memcpy(req + 16 + 20 * i, hashes[i], 20);
+    n = udp_ask(fd, &addr, req, 16 + 20 * count, resp, sizeof(resp), UDP_SCRAPE, txid, deadline, cancel);
+    net_close(fd);
+    int ok = n > 0 && tracker_parse_udp_scrape(resp, n, txid, count, out);
+    if (!ok) log_msg("[tracker] UDP scrape %s:%u: no answer\n", host, port);
+    return ok;
+}
+
+int tracker_scrape(const char *url, const uint8_t (*hashes)[20], size_t count,
+                   tracker_scrape_t *out, int timeout_ms,
+                   tracker_cancel_cb cancel, void *cancel_user) {
+    memset(out, 0, count * sizeof(*out));
+    if (count == 0 || count > TRACKER_SCRAPE_MAX) return 0;
+    tracker_cancel_t cancel_ctx = { cancel, cancel_user };
+    if (strncmp(url, "http", 4) == 0)
+        return http_scrape(url, hashes, count, out, timeout_ms, &cancel_ctx);
+    if (strncmp(url, "udp://", 6) == 0) {
+        char host[128] = "";
+        unsigned port = 80;
+        if (sscanf(url + 6, "%127[^:/]:%u", host, &port) < 1 || port == 0 || port > 65535)
+            return 0;
+        return udp_scrape(host, (uint16_t)port, hashes, count, out, timeout_ms, &cancel_ctx);
+    }
+    return 0;
 }

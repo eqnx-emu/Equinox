@@ -503,8 +503,8 @@ Store::Store(std::string folder) : folder_(std::move(folder)) {}
 
 namespace {
 
-const char* const kSorts[] = {"title", "title-desc", "year-new", "year-old", "size-big",
-                              "size-small", "installed-last", "installed-first", "fits-first"};
+const char* const kSorts[] = {"title",          "title-desc",      "year-new",   "year-old",    "size-big",
+                              "size-small",     "installed-last",  "installed-first", "fits-first", "sources-most"};
 
 json_t* readSettings(const std::string& path) {
     std::string body;
@@ -687,6 +687,51 @@ uint64_t Store::trimImages(uint64_t most) const {
     for (size_t i = 0; i < files.size() && total > most; i++)
         if (fs::remove(files[i].path, ec)) total -= files[i].size;
     return total;
+}
+
+SourcesById Store::sources() const {
+    SourcesById out;
+    std::string body;
+    bool tooLarge = false;
+    if (!readFile(folder_ + "/cache/sources.json", body, 4 * 1024 * 1024, tooLarge)) return out;
+    json_t* root = json_loadb(body.data(), body.size(), 0, nullptr);
+    const char* id;
+    json_t* value;
+    json_object_foreach(root, id, value) {
+        // [seeders, leechers, downloads, asked at]
+        if (!json_is_array(value) || json_array_size(value) != 4 || strlen(id) != 40) continue;
+        long long n[4];
+        bool good = true;
+        for (size_t i = 0; i < 4; i++) {
+            const json_t* item = json_array_get(value, i);
+            good = good && json_is_integer(item);
+            n[i] = good ? json_integer_value(item) : 0;
+        }
+        if (!good || n[3] <= 0) continue;
+        const auto count = [](long long v) { return static_cast<int>(std::clamp<long long>(v, -1, INT32_MAX)); };
+        out[id] = {count(n[0]), count(n[1]), count(n[2]), static_cast<std::time_t>(n[3])};
+    }
+    json_decref(root);
+    return out;
+}
+
+bool Store::setSources(const SourcesById& all) const {
+    std::vector<std::pair<std::string, Sources>> kept(all.begin(), all.end());
+    if (kept.size() > kMaxSources) {
+        std::nth_element(kept.begin(), kept.begin() + kMaxSources, kept.end(),
+                         [](const auto& a, const auto& b) { return a.second.at > b.second.at; });
+        kept.resize(kMaxSources);
+    }
+    json_t* root = json_object();
+    for (const auto& [id, one] : kept)
+        json_object_set_new(root, id.c_str(),
+                            json_pack("[iiiI]", one.seeders, one.leechers, one.downloads,
+                                      static_cast<json_int_t>(one.at)));
+    char* dumped = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    const bool saved = dumped && writeFile(folder_ + "/cache/sources.json", dumped);
+    free(dumped);
+    return saved;
 }
 
 }  // namespace library

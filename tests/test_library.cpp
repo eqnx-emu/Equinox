@@ -8,9 +8,17 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibrarySources.hpp"
+#include "torrent/core/tracker.h"
 
+#include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace fx = torrent_fixtures;
@@ -791,6 +799,12 @@ TEST_CASE("order: each way, with the ones that lack the value last") {
     marks = {{true, library::Fit::NotNeeded}, {false, library::Fit::Unknown}, {false, library::Fit::CardOnly},
              {false, library::Fit::No}};
     CHECK(by(library::Sort::FitsFirst, marks) == V{"Éden", "zulu", "Beta", "alfa"});
+    // Sources as kept: zulu 0, Beta 7, alfa 3, Éden none.
+    marks = std::vector<library::Mark>(4);
+    marks[0].seeders = 3;
+    marks[1].seeders = 7;
+    marks[3].seeders = 0;
+    CHECK(by(library::Sort::SourcesMost, marks) == V{"Beta", "alfa", "zulu", "Éden"});
 }
 
 TEST_CASE("search: title, developer, publisher and genre; no case, no accents") {
@@ -1131,7 +1145,7 @@ TEST_CASE("how the room is shown is kept, next to the URL; the search is not a s
     CHECK(again.url() == "http://192.168.1.10:8000/library.json");
     REQUIRE(again.setUrl(""));
     CHECK(again.prefs().sort == library::Sort::SizeBig);
-    for (int i = 0; i <= static_cast<int>(library::Sort::FitsFirst); i++) {
+    for (int i = 0; i <= static_cast<int>(library::Sort::SourcesMost); i++) {
         REQUIRE(again.setPrefs({false, static_cast<library::Sort>(i), false}));
         CHECK(static_cast<int>(again.prefs().sort) == i);
     }
@@ -1619,4 +1633,261 @@ TEST_CASE("install: where a game goes is asked, told, kept, and never swapped un
     CHECK(plan(0, 4 * gb + margin - 1, &internal).step == InstallStep::NoSpace);
     // The console does not say what the card has: tried.
     CHECK(library::installPlan(4 * gb, false, library::Space{0, false, 0}, nullptr).step == InstallStep::Install);
+}
+
+// MARK: - Sources (tracker scrape)
+
+namespace {
+
+// A tracker's answer, made up: what each game has on it.
+struct FakeTrackers {
+    std::mutex mutex;
+    std::map<std::string, std::map<std::string, int>> seeders;  // tracker: id: seeders
+    std::set<std::string> silent;                               // trackers that do not answer
+    struct Call {
+        std::string tracker;
+        std::vector<std::string> ids;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<Call> calls;
+
+    library::SourceFinder::Scrape scrape() {
+        return [this](const std::string& tracker, const std::vector<std::string>& ids,
+                      std::vector<library::Sources>& out, const std::function<bool()>&) {
+            std::lock_guard<std::mutex> lock(mutex);
+            calls.push_back({tracker, ids, std::chrono::steady_clock::now()});
+            if (silent.count(tracker)) return false;
+            out.assign(ids.size(), library::Sources{});
+            for (size_t i = 0; i < ids.size(); i++)
+                if (const auto found = seeders[tracker].find(ids[i]); found != seeders[tracker].end())
+                    out[i] = {found->second, found->second * 2, 9, 0};
+            return true;
+        };
+    }
+    std::vector<Call> asked() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return calls;
+    }
+};
+
+bool settle(const library::SourceFinder& finder) {
+    for (int i = 0; i < 400; i++) {
+        if (finder.idle()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+std::string linkWith(const std::string& hash, const std::vector<std::string>& trackers) {
+    std::string link = "magnet:?xt=urn:btih:" + hash;
+    for (const std::string& tracker : trackers) link += "&tr=" + tracker;
+    return link;
+}
+
+// A catalog file of `links`, one game each: its entries, and where it is.
+std::vector<library::Entry> catalogOf(const fs::path& file, const std::vector<std::string>& links) {
+    std::string text = "[";
+    for (size_t i = 0; i < links.size(); i++)
+        text += (i ? "," : "") + std::string("{\"title\": \"Jogo ") + std::to_string(i) + "\", \"magnet\": \"" +
+                links[i] + "\"}";
+    write(file, text + "]");
+    library::Catalog catalog;
+    REQUIRE(library::parseFile(file.generic_string(), catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == links.size());
+    return catalog.entries;
+}
+
+const std::string kT1 = "udp://tracker.one.test:6969", kT2 = "http://tracker.two.test/announce";
+
+}  // namespace
+
+TEST_CASE("sources: the trackers of a link; one request per tracker for the page, fresh ones left out") {
+    CHECK(library::trackersOf(linkWith(kHashA, {kT1, kT2, kT1, "wss://x.test"})) == std::vector<std::string>{kT1, kT2});
+    CHECK(library::trackersOf(linkWith(kHashA, {})).empty());
+    CHECK(library::trackersOf("not a link").empty());
+
+    const std::time_t now = 1'800'000'000;
+    library::SourcesById kept;
+    kept[hashOf(3)] = {5, 1, 0, now - 60};                         // fresh: not asked
+    kept[hashOf(4)] = {5, 1, 0, now - library::kSourcesFresh - 1};  // old: asked
+    const std::vector<library::Asked> page = {
+        {hashOf(1), {kT1, kT2}}, {hashOf(2), {kT1}}, {hashOf(3), {kT1}}, {hashOf(4), {kT2}}, {hashOf(5), {}}};
+    const auto requests = library::byTracker(page, kept, now);
+    REQUIRE(requests.size() == 2);
+    CHECK(requests.at(kT1) == std::vector<std::string>{hashOf(1), hashOf(2)});
+    CHECK(requests.at(kT2) == std::vector<std::string>{hashOf(1), hashOf(4)});
+}
+
+TEST_CASE("sources: the scrape answers, HTTP and UDP, read by hash and in order") {
+    uint8_t hashes[2][20];
+    memset(hashes[0], 0xA1, 20);
+    memset(hashes[1], 0xB2, 20);
+    tracker_scrape_t out[2];
+
+    SUBCASE("HTTP: the files dictionary by raw hash; one it does not know is not found") {
+        const std::string body = "d5:filesd20:" + std::string(20, '\xA1') +
+                                 "d8:completei12e10:downloadedi340e10:incompletei7eeee";
+        REQUIRE(tracker_parse_http_scrape(body.data(), body.size(), hashes, 2, out));
+        CHECK(out[0].found);
+        CHECK(out[0].seeders == 12);
+        CHECK(out[0].leechers == 7);
+        CHECK(out[0].downloads == 340);
+        CHECK(!out[1].found);
+        const std::string failure = "d14:failure reason6:no wayee";
+        CHECK(!tracker_parse_http_scrape(failure.data(), failure.size(), hashes, 2, out));
+        CHECK(!tracker_parse_http_scrape("garbage", 7, hashes, 2, out));
+    }
+    SUBCASE("UDP: seeders, completed, leechers per hash, after the action and the transaction") {
+        const uint8_t reply[] = {0, 0, 0, 2, 0xCA, 0xFE, 0xBA, 0xBE,  // scrape, txid
+                                 0, 0, 0, 4, 0, 0, 0, 50, 0, 0, 0, 3,   // 4 seed, 50 done, 3 fetch
+                                 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+        REQUIRE(tracker_parse_udp_scrape(reply, sizeof(reply), 0xCAFEBABE, 2, out));
+        CHECK(out[0].found);
+        CHECK(out[0].seeders == 4);
+        CHECK(out[0].downloads == 50);
+        CHECK(out[0].leechers == 3);
+        CHECK(out[1].found);
+        CHECK(out[1].seeders == 0);
+        // Another transaction, an error (action 3), a short one: nothing.
+        CHECK(!tracker_parse_udp_scrape(reply, sizeof(reply), 0xCAFEBABF, 2, out));
+        uint8_t error[sizeof(reply)];
+        memcpy(error, reply, sizeof(reply));
+        error[3] = 3;
+        CHECK(!tracker_parse_udp_scrape(error, sizeof(error), 0xCAFEBABE, 2, out));
+        CHECK(!tracker_parse_udp_scrape(reply, 7, 0xCAFEBABE, 2, out));
+        // Only the rows that came: a reply cut after the first.
+        REQUIRE(tracker_parse_udp_scrape(reply, 20, 0xCAFEBABE, 2, out));
+        CHECK(out[0].found);
+        CHECK(!out[1].found);
+    }
+    SUBCASE("the scrape address of an HTTP announce (BEP 48)") {
+        char url[256];
+        REQUIRE(tracker_scrape_url("http://t.test:6969/announce", url, sizeof(url)));
+        CHECK(std::string(url) == "http://t.test:6969/scrape");
+        REQUIRE(tracker_scrape_url("https://t.test/x/announce.php?passkey=1", url, sizeof(url)));
+        CHECK(std::string(url) == "https://t.test/x/scrape.php?passkey=1");
+        CHECK(!tracker_scrape_url("http://t.test/a", url, sizeof(url)));
+        CHECK(!tracker_scrape_url("http://t.test/announce/other", url, sizeof(url)));
+        CHECK(!tracker_scrape_url("udp://t.test:80/announce", url, sizeof(url)));
+    }
+}
+
+TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker, none") {
+    const fs::path dir = fx::freshDir("equinox-library-sources");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(
+        dir / "library.json", {linkWith(kHashA, {kT1, kT2}), linkWith(kHashB, {kT1}), linkWith(hashOf(7), {})});
+    FakeTrackers trackers;
+    trackers.seeders[kT1] = {{kHashA, 3}, {kHashB, 8}};
+    trackers.seeders[kT2] = {{kHashA, 5}};
+
+    SUBCASE("nothing kept: one request per tracker; the most any said; kept on the card") {
+        {
+            library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+            finder.want((dir / "library.json").generic_string(), page);
+            REQUIRE(settle(finder));
+            const auto asked = trackers.asked();
+            REQUIRE(asked.size() == 2);
+            for (const auto& call : asked)
+                CHECK(call.ids == (call.tracker == kT1 ? std::vector<std::string>{kHashA, kHashB}
+                                                       : std::vector<std::string>{kHashA}));
+            CHECK(finder.get(kHashA).seeders == 5);
+            CHECK(finder.get(kHashA).leechers == 10);
+            CHECK(finder.get(kHashB).seeders == 8);
+            // No tracker: never asked, nothing kept, "—".
+            CHECK(finder.get(hashOf(7)).at == 0);
+        }
+        const library::SourcesById saved = store.sources();
+        CHECK(saved.size() == 2);
+        CHECK(saved.at(kHashA).seeders == 5);
+        CHECK(saved.at(kHashB).seeders == 8);
+    }
+    SUBCASE("kept and fresh: shown, and no request") {
+        const std::time_t now = std::time(nullptr);
+        REQUIRE(store.setSources({{kHashA, {4, 0, 0, now - 60}}, {kHashB, {2, 0, 0, now - 60}}}));
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(settle(finder));
+        CHECK(trackers.asked().empty());
+        CHECK(finder.requests() == 0);
+        CHECK(finder.get(kHashA).seeders == 4);
+    }
+    SUBCASE("kept but old: asked again, and the new value replaces it") {
+        const std::time_t old = std::time(nullptr) - library::kSourcesFresh - 5;
+        REQUIRE(store.setSources({{kHashA, {40, 0, 0, old}}, {kHashB, {20, 0, 0, std::time(nullptr)}}}));
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 2);  // kHashA of both its trackers; kHashB is fresh
+        for (const auto& call : trackers.asked()) CHECK(call.ids == std::vector<std::string>{kHashA});
+        CHECK(finder.get(kHashA).seeders == 5);
+        CHECK(finder.get(kHashB).seeders == 20);
+    }
+    SUBCASE("a page of links without trackers: nothing sent") {
+        const std::vector<library::Entry> bare =
+            catalogOf(dir / "bare.json", {linkWith(hashOf(8), {}), linkWith(hashOf(9), {})});
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "bare.json").generic_string(), bare);
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 0);
+    }
+    SUBCASE("a tracker answers and does not know it: \"—\", not asked again for a while") {
+        trackers.seeders[kT1] = {};
+        trackers.silent = {kT2};
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 2);
+        CHECK(finder.get(kHashA).seeders == -1);
+        CHECK(finder.get(kHashA).at > 0);
+        finder.want((dir / "library.json").generic_string(), {page[1], page[0]});
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 2);
+    }
+    SUBCASE("no tracker answers (no network): what was kept stays, and the next page asks again") {
+        const std::time_t old = std::time(nullptr) - library::kSourcesFresh - 5;
+        REQUIRE(store.setSources({{kHashA, {7, 1, 0, old}}}));
+        trackers.silent = {kT1, kT2};
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 2);
+        CHECK(finder.get(kHashA).seeders == 7);
+        CHECK(finder.get(kHashB).at == 0);
+        CHECK(store.sources().at(kHashA).seeders == 7);
+        trackers.silent.clear();
+        finder.want((dir / "library.json").generic_string(), {page[1], page[0]});
+        REQUIRE(settle(finder));
+        CHECK(finder.requests() == 4);
+        CHECK(finder.get(kHashA).seeders == 5);
+    }
+}
+
+TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes out") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-gap");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> one = catalogOf(dir / "one.json", {linkWith(kHashA, {kT1})});
+    const std::vector<library::Entry> two = catalogOf(dir / "two.json", {linkWith(kHashB, {kT1})});
+    FakeTrackers trackers;
+    const auto gap = std::chrono::milliseconds(300);
+    library::SourceFinder finder(store, trackers.scrape(), gap);
+
+    finder.want((dir / "one.json").generic_string(), one);
+    REQUIRE(settle(finder));
+    finder.want((dir / "two.json").generic_string(), two);
+    REQUIRE(settle(finder));
+    auto asked = trackers.asked();
+    REQUIRE(asked.size() == 2);
+    CHECK(asked[1].at - asked[0].at >= gap);
+
+    // A stream or a game: the page waits, and goes once they are over.
+    finder.suspend();
+    const std::vector<library::Entry> three = catalogOf(dir / "three.json", {linkWith(hashOf(3), {kT2})});
+    finder.want((dir / "three.json").generic_string(), three);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(finder.requests() == 2);
+    CHECK(!finder.idle());
+    finder.resume();
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 3);
 }

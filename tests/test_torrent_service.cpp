@@ -790,6 +790,82 @@ TEST_CASE("magnet: asked by the download sheet, one file waits too; cancelling l
     CHECK(statusOf(id).install == TorrentInstall::Internal);
 }
 
+TEST_CASE("magnet: the torrent is kept once it came; the sheet opens again from it without any peer") {
+    const fs::path dir = fx::freshDir("equinox-magnet-kept");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "kept.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    const fs::path kept = dir / "state" / "meta" / (id + ".torrent");
+    Started started(dir);
+    TorrentService& service = started.service;
+    REQUIRE(service.submitMagnet(link, dir.generic_string(), "Kept", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+    // The sheet cancelled: out of the queue, but what came is kept.
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    CHECK(fs::exists(kept));
+    const int asked = swarm.metadataRequests();
+    // Again, with a link whose only peer answers nobody: at once, from the card.
+    const std::string dead = magnetOf(info, "&x.pe=127.0.0.1:9");
+    const auto at = std::chrono::steady_clock::now();
+    REQUIRE(service.submitMagnet(dead, dir.generic_string(), "Kept", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - at).count();
+    MESSAGE("the kept torrent opened in " << took << " s");
+    CHECK(took < 1.0);
+    CHECK(swarm.metadataRequests() == asked);
+    TorrentInfo pending;
+    REQUIRE(service.pendingFiles(id, pending));
+    REQUIRE(pending.files.size() == 1);
+    CHECK(pending.files[0].size == kSize);
+    // Queued from it: the download needs the seed, not the list.
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    REQUIRE(service.submitMagnet(link, dir.generic_string(), "Kept") == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
+    CHECK(swarm.metadataRequests() == asked);
+    CHECK(fx::readFile(dir / "kept.bin") == data);
+}
+
+TEST_CASE("magnet: cancelled while it asks, nothing is kept; a kept torrent of another hash goes") {
+    const fs::path dir = fx::freshDir("equinox-magnet-kept-bad");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "bad.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Mute, info);  // offers the list, never sends it
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    const fs::path kept = dir / "state" / "meta" / (id + ".torrent");
+    Started started(dir);
+    TorrentService& service = started.service;
+    REQUIRE(service.submitMagnet(link, dir.generic_string(), "Bad", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    CHECK_FALSE(fs::exists(kept));
+
+    // Under its name, the torrent of something else, then a damaged one: not
+    // used, asked for again and replaced.
+    const std::string other = "d4:info" + fx::infoDict(fx::payload(kSize + 1), "other.bin", kPiece) + "e";
+    for (const std::string& wrong : {other, other.substr(0, other.size() / 2)}) {
+        fs::create_directories(kept.parent_path());
+        fx::writeFile(kept, wrong.data(), wrong.size());
+        swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+        const int asked = swarm.metadataRequests();
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Bad", true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }));
+        CHECK(statusOf(id).name == "bad.bin");
+        CHECK(swarm.metadataRequests() > asked);
+        const std::vector<uint8_t> now = fx::readFile(kept);
+        CHECK(std::string(now.begin(), now.end()) != wrong);
+        service.cancel(id);
+        REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    }
+}
+
 TEST_CASE("magnet: several files wait for a choice; a direct peer is enough, without a tracker") {
     const fs::path dir = fx::freshDir("equinox-magnet-files");
     const std::vector<uint8_t> data = fx::payload(4 * kPiece + 5000);

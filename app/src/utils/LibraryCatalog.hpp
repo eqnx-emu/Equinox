@@ -14,6 +14,7 @@
 #include <ctime>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace library {
@@ -112,6 +113,7 @@ enum class Sort {
     InstalledLast,
     InstalledFirst,
     FitsFirst,
+    SourcesMost,  // by the sources kept (LibrarySources.hpp); the ones without come last
 };
 
 // How the room is shown: kept between runs. The search is not.
@@ -122,6 +124,16 @@ struct Prefs {
 };
 
 enum class Source { None, Url, Card };
+
+// What the trackers of a game said of it, kept by info hash.
+struct Sources {
+    int seeders = -1;  // complete; -1: no tracker of it answered
+    int leechers = -1;
+    int downloads = -1;
+    std::time_t at = 0;  // when they were asked; 0: never
+};
+using SourcesById = std::unordered_map<std::string, Sources>;
+constexpr size_t kMaxSources = 5000;  // kept: the ones asked last
 
 // Where things are, under the app's data folder.
 std::string folder();        // <data>/library
@@ -174,6 +186,11 @@ class Store {
     // What they take after.
     uint64_t trimImages(uint64_t most = kMaxImageCache) const;
     void clearImages() const { trimImages(0); }
+
+    // <folder>/cache/sources.json. Empty when there is none or it is damaged.
+    SourcesById sources() const;
+    // The kMaxSources asked last.
+    bool setSources(const SourcesById& all) const;
 
     std::string userFile() const { return folder_ + "/library.json"; }
 

@@ -42,9 +42,10 @@ namespace fs = std::filesystem;
 constexpr long kCatalogTimeout = 300, kImageTimeout = 20;
 // A cover of the page that is waited for: one that takes longer is a plain card.
 constexpr long kCoverTimeout = 10;
-// The covers already on the card are read and decoded in less than this: no dialog for them.
+// The covers already on the card are read and decoded in less than this: nothing is said for them.
 constexpr auto kWaitQuietly = std::chrono::milliseconds(300);
-constexpr Time kPageUsec = 30 * 1000000ll;  // the dialog waits no longer for a page
+// "Loading covers" says no more after this; the covers still come.
+constexpr auto kNoteFor = std::chrono::seconds(6);
 constexpr auto kRefreshEvery = std::chrono::milliseconds(250);
 constexpr auto kConsoleEvery = std::chrono::seconds(2);
 const std::string kBetween = "  ·  ";
@@ -134,6 +135,8 @@ const char* sortKey(library::Sort sort) {
         return "catalog/sort/installed_first";
     case library::Sort::FitsFirst:
         return "catalog/sort/fits_first";
+    case library::Sort::SourcesMost:
+        return "catalog/sort/sources_most";
     }
     return "catalog/sort/title_az";
 }
@@ -295,87 +298,6 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
-// MARK: - LibraryLoading
-
-namespace {
-LibraryLoading* openLoading = nullptr;
-}
-
-void LibraryLoading::open(std::function<Progress()> progress, std::function<void()> closed) {
-    if (openLoading)
-        return;
-    Application::pushActivity(new Activity(new LibraryLoading(std::move(progress), std::move(closed))),
-                              TransitionAnimation::NONE);
-}
-
-LibraryLoading::LibraryLoading(std::function<Progress()> source, std::function<void()> then)
-    : Box(Axis::ROW), progress(std::move(source)), closed(std::move(then)) {
-    openLoading = this;
-    setWidth(Application::contentWidth);
-    setHeight(Application::contentHeight);
-    setFocusable(true);
-    setHideHighlight(true);
-    setHideClickAnimation(true);
-    addView(new RoomHints());
-    registerAction("common/cancel"_i18n, BUTTON_B, [this](View*) {
-        close();
-        return true;
-    }, false, false, SOUND_BACK);
-    // Every other button stops here.
-    for (const ControllerButton button :
-         {BUTTON_A, BUTTON_X, BUTTON_Y, BUTTON_LB, BUTTON_RB, BUTTON_LT, BUTTON_RT, BUTTON_START, BUTTON_BACK,
-          BUTTON_NAV_UP, BUTTON_NAV_DOWN, BUTTON_NAV_LEFT, BUTTON_NAV_RIGHT})
-        registerAction("", button, [](View*) { return true; }, true, false, SOUND_NONE);
-    openedAt = getCPUTimeUsec();
-}
-
-LibraryLoading::~LibraryLoading() {
-    if (openLoading == this)
-        openLoading = nullptr;
-}
-
-void LibraryLoading::close() {
-    if (closing)
-        return;
-    closing = true;
-    // Not in the middle of a frame, and only when it is the one on top: a
-    // pop takes whatever is there.
-    brls::sync([self = this, then = closed] {
-        if (openLoading != self)
-            return;
-        const std::vector<Activity*> stack = Application::getActivitiesStack();
-        if (stack.empty() || stack.back()->getContentView() != self || Application::isInputBlocks())
-            self->closing = false;  // asked again by the next frame
-        else
-            Application::popActivity(TransitionAnimation::NONE, then);
-    });
-}
-
-void LibraryLoading::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
-                          FrameContext* ctx) {
-    const Progress now = progress ? progress() : Progress{0, 0, true};
-    if (now.finished || getCPUTimeUsec() - openedAt > kPageUsec)
-        close();
-    const look::Colors colors = look::colorsOf(look::current());
-    look::rect(vg, x, y, width, look::kFloor, a(nvgRGBAf(0, 0, 0, 0.55f)));
-    nvgSave(vg);
-    nvgIntersectScissor(vg, x, y + look::kFloor, width, height - look::kFloor);
-    nvgGlobalAlpha(vg, getAlpha());
-    look::drawRoom(vg, look::current(), x, y);
-    nvgRestore(vg);
-
-    const float boxW = 560, boxH = 132, left = x + (look::kWidth - boxW) / 2, top = y + (look::kFloor - boxH) / 2;
-    look::rect(vg, left + 8, top + 8, boxW, boxH, a(nvgRGBAf(0, 0, 0, 0.25f)));
-    look::rect(vg, left, top, boxW, boxH, a(colors.wall));
-    const std::string text = brls::getStr("catalog/covers_loading", now.done, now.total);
-    look::text(vg, look::elided(vg, text, 24, look::boldFont(), boxW - 64), left + 32, top + 58, 24, look::boldFont(),
-               a(colors.ink));
-    const float barW = boxW - 64, part = now.total ? std::min(1.0f, static_cast<float>(now.done) / now.total) : 0;
-    look::rect(vg, left + 32, top + 86, barW, 8, a(look::fade(colors.ink, 0.25f)));
-    look::rect(vg, left + 32, top + 86, barW * part, 8, a(colors.ink));
-    Box::draw(vg, x, y, width, height, style, ctx);
-}
-
 // MARK: - LibraryView
 
 LibraryView::LibraryView() {
@@ -483,6 +405,7 @@ LibraryView::LibraryView() {
 
 LibraryView::~LibraryView() {
     *alive = false;
+    library::SourceFinder::instance().want("", {});
     if (stopLoad)
         stopLoad->store(true);
     for (auto& [url, image] : images)
@@ -650,8 +573,15 @@ void LibraryView::remark(bool force) {
 void LibraryView::arrange() {
     const perflog::Scope timed(PERF_LIBRARY_ARRANGE);
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
-    for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++)
+    // Only what is kept: the order does not wait for any tracker, nor move when one answers.
+    const library::SourcesById sources = prefs.sort == library::Sort::SourcesMost
+                                              ? library::SourceFinder::instance().all()
+                                              : library::SourcesById{};
+    for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++) {
         marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
+        if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end())
+            marks[i].seeders = found->second.seeders;
+    }
     arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly});
 }
 
@@ -861,6 +791,7 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
         line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
         line("catalog/about/performance"_i18n, more.performance);
+        line("catalog/about/sources"_i18n, sourcesText(*entry, false));
     };
     info.text = fitText(index);
     // In the sheet the facts come first; in the list, the description.
@@ -884,6 +815,7 @@ GridCard LibraryView::cardOf(size_t index) const {
     card.title = entry->title;
     card.cover = imageFile(entry->cover);
     card.badge = badgeText(index, true);
+    card.sources = sourcesText(*entry, true);
     // Only what does not fit is marked: the ones that do stay clean.
     const library::Fit fit = marker.marked().fits[index].fit;
     const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
@@ -910,6 +842,32 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     content.action = actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
     return content;
+}
+
+// "3 sources" on a card, nothing there without a value; "Sources: 3 · 5
+// downloading" in the details, "—" without.
+std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
+    const library::Sources sources = library::SourceFinder::instance().get(entry.id);
+    if (sources.seeders < 0)
+        return brief ? "" : "—";
+    if (!brief)
+        return std::to_string(sources.seeders) + kBetween +
+               brls::getStr("catalog/sources/leechers", std::max(0, sources.leechers));
+    return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
+}
+
+void LibraryView::wantSources() {
+    std::vector<std::string> ids;
+    std::vector<library::Entry> page;
+    for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
+        if (const library::Entry* entry = entryAt(onPage(i))) {
+            ids.push_back(entry->id);
+            page.push_back(*entry);
+        }
+    if (ids == sourcesOf)
+        return;
+    sourcesOf = std::move(ids);
+    library::SourceFinder::instance().want(loaded.file, std::move(page));
 }
 
 // MARK: Pictures
@@ -987,14 +945,16 @@ void LibraryView::wantCovers() {
     for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
         if (const library::Entry* entry = entryAt(onPage(i)); entry && !entry->cover.empty())
             next.push_back(entry->cover);
-    for (const std::string& url : wanted) {
-        const auto found = images.find(url);
-        if (found == images.end() || found->second.state != Image::Asked ||
-            std::find(next.begin(), next.end(), url) != next.end())
-            continue;
-        found->second.stop->store(true);
-        images.erase(found);
-    }
+    for (const std::vector<std::string>* before : {&wanted, &ahead})
+        for (const std::string& url : *before) {
+            const auto found = images.find(url);
+            if (found == images.end() || found->second.state != Image::Asked ||
+                std::find(next.begin(), next.end(), url) != next.end())
+                continue;
+            found->second.stop->store(true);
+            images.erase(found);
+        }
+    ahead.clear();
     // Another page: its covers are waited for, the ones on the card too, until the grid decoded them.
     // Only then: a page the user stopped waiting for is not waited for again when a badge changes.
     const bool another = next != wanted;
@@ -1014,8 +974,8 @@ void LibraryView::wantCovers() {
 
 // How many covers of the page are on the card or gave up; finished when the
 // grid has decoded them too.
-LibraryLoading::Progress LibraryView::coversProgress() const {
-    LibraryLoading::Progress progress;
+LibraryView::Covers LibraryView::coversProgress() const {
+    Covers progress;
     progress.total = wanted.size();
     for (const std::string& url : wanted) {
         const auto found = images.find(url);
@@ -1025,11 +985,10 @@ LibraryLoading::Progress LibraryView::coversProgress() const {
     return progress;
 }
 
-// Called every frame while a page waits for its covers. The ones on the card
-// are there before kWaitQuietly; else the dialog takes the buttons until the
-// page is whole.
+// Called every frame while the covers of a page come. Nothing waits for them:
+// a card is plain until its cover is decoded.
 void LibraryView::waitForCovers() {
-    const LibraryLoading::Progress progress = coversProgress();
+    const Covers progress = coversProgress();
     if (progress.finished) {
         waiting = false;
         const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - waitSince).count();
@@ -1040,31 +999,37 @@ void LibraryView::waitForCovers() {
                            static_cast<long long>(took), failed);
         if (perf_on)
             perf_add(PERF_LIBRARY_COVERS, static_cast<uint64_t>(took) * 1000, wanted.size());
-        return;
+        wantAhead();
     }
-    // Not while another activity comes or goes (the sheet fading out): a
-    // dialog pushed and popped over it would leave the buttons blocked.
-    if (waitShown || Clock::now() - waitSince < kWaitQuietly || Application::isInputBlocks() ||
-        !isInside(Application::getCurrentFocus(), this))
-        return;
-    waitShown = true;
-    std::shared_ptr<bool> token = alive;
-    // Not in the middle of a frame.
-    brls::sync([this, token] {
-        if (!*token)
-            return;
-        if (!waiting || Application::isInputBlocks() || !isInside(Application::getCurrentFocus(), this)) {
-            waitShown = false;
-            return;
+}
+
+// To the card, not decoded: the next page opens from the card. Memory: the
+// downloads' own buffers only; the card: up to a page of kMaxImageBytes,
+// under the ceiling of the pictures kept.
+void LibraryView::wantAhead() {
+    const size_t from = shown.first + shown.count, to = std::min(arranged.order.size(), from + perPage());
+    for (size_t i = from; i < to; i++)
+        if (const library::Entry* entry = entryAt(arranged.order[i]); entry && !entry->cover.empty()) {
+            want(entry->cover, kCoverTimeout);
+            ahead.push_back(entry->cover);
         }
-        LibraryLoading::open(
-            [this, token] { return *token ? coversProgress() : LibraryLoading::Progress{0, 0, true}; },
-            [this, token] {
-                // Left with B or after kPageUsec: the page is not waited for again.
-                if (*token)
-                    waitShown = waiting = false;
-            });
-    });
+}
+
+// "Loading covers 12 of 48" in the corner over the floor, while the covers of a
+// page come, from kWaitQuietly on and for kNoteFor at most.
+void LibraryView::drawCoversNote(NVGcontext* vg, float x, float y) {
+    const Clock::duration since = Clock::now() - waitSince;
+    if (!waiting || since < kWaitQuietly || since > kNoteFor || !isInside(Application::getCurrentFocus(), this))
+        return;
+    const Covers now = coversProgress();
+    const look::Colors colors = look::colorsOf(look::current());
+    const std::string text = brls::getStr("catalog/covers_loading", now.done, now.total);
+    const float size = 18, padX = 18, h = 40;
+    const float w = look::measure(vg, text, size, look::textFont()) + 2 * padX;
+    const float left = x + look::kWidth - kLeft - w, top = y + look::kFloor - h - 16;
+    look::rect(vg, left + 4, top + 4, w, h, a(nvgRGBAf(0, 0, 0, 0.2f)));
+    look::rect(vg, left, top, w, h, a(colors.ink));
+    look::text(vg, text, left + padX, top + 26, size, look::textFont(), a(colors.wall));
 }
 
 void LibraryView::forgetImages() {
@@ -1072,6 +1037,7 @@ void LibraryView::forgetImages() {
         image.stop->store(true);
     images.clear();
     wanted.clear();
+    ahead.clear();
     waiting = false;
     grid->refresh();
 }
@@ -1111,6 +1077,7 @@ void LibraryView::fill(bool reset) {
     grid->refresh();
     if (any)
         selectedId = entries[arranged.order[place.position]].id;
+    wantSources();
 
     if (any && prefs.grid) {
         showGrid(true);
@@ -1387,7 +1354,7 @@ void LibraryView::openOptions() {
 
 void LibraryView::openSort() {
     std::vector<OptionsSheet::Item> items;
-    for (int i = 0; i <= static_cast<int>(library::Sort::FitsFirst); i++) {
+    for (int i = 0; i <= static_cast<int>(library::Sort::SourcesMost); i++) {
         const library::Sort sort = static_cast<library::Sort>(i);
         items.push_back({brls::getStr(sortKey(sort)), [this, sort] {
                              prefs.sort = sort;
@@ -1465,6 +1432,11 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         remark(false);
     if (waiting)
         waitForCovers();
+    // A tracker answered: the cards and the details say it.
+    if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
+        sourcesSeen = version;
+        gridShown ? grid->refresh() : menu->refresh();
+    }
     Box::draw(vg, x, y, width, height, style, ctx);
 
     if (linesStale || now - linesAt >= std::chrono::seconds(1)) {
@@ -1485,6 +1457,7 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         look::text(vg, topDrawn, x + kLeft, y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
     if (!footDrawn.empty())
         look::text(vg, footDrawn, x + kLeft, y + kFootLine, 16, look::textFont(), a(look::fade(ink, 0.8f)));
+    drawCoversNote(vg, x, y);
 }
 
 #endif // EQX_EMU_UI

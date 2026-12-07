@@ -496,6 +496,11 @@
         "title": "Bibliothèque",
         "loading": "Lecture de la bibliothèque…",
         "covers_loading": "Chargement des jaquettes {} sur {}",
+        "sources": {
+            "one": "1 source",
+            "many": "{} sources",
+            "leechers": "{} en téléchargement"
+        },
         "shots": {
             "see": "Voir les images",
             "loading": "Chargement de l’image…",
@@ -593,7 +598,8 @@
             "size": "Taille",
             "interface": "Interface",
             "voice": "Voix",
-            "performance": "Performances"
+            "performance": "Performances",
+            "sources": "Sources"
         },
         "size_unknown": "inconnue",
         "queued": "{} est dans la file. Suivez-le dans Téléchargements.",
@@ -607,7 +613,8 @@
             "size_small": "Les plus petits d'abord",
             "installed_last": "Installés en dernier",
             "installed_first": "Installés d'abord",
-            "fits_first": "Ce qui tient d'abord"
+            "fits_first": "Ce qui tient d'abord",
+            "sources_most": "Plus de sources"
         }
     },
     "web": {

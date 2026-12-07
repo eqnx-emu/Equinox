@@ -495,6 +495,11 @@
         "title": "资料库",
         "loading": "正在读取资料库…",
         "covers_loading": "正在加载封面 {} / {}",
+        "sources": {
+            "one": "1 个来源",
+            "many": "{} 个来源",
+            "leechers": "{} 个正在下载"
+        },
         "shots": {
             "see": "查看图片",
             "loading": "正在加载图片…",
@@ -592,7 +597,8 @@
             "size": "大小",
             "interface": "界面语言",
             "voice": "语音",
-            "performance": "性能"
+            "performance": "性能",
+            "sources": "来源"
         },
         "size_unknown": "未知",
         "queued": "{} 已加入队列。可在下载中查看进度。",
@@ -606,7 +612,8 @@
             "size_small": "最小的在前",
             "installed_last": "已安装的在后",
             "installed_first": "已安装的在前",
-            "fits_first": "放得下的在前"
+            "fits_first": "放得下的在前",
+            "sources_most": "来源最多"
         }
     },
     "web": {

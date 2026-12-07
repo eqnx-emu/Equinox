@@ -496,6 +496,11 @@
         "title": "Bibliothek",
         "loading": "Bibliothek wird gelesen…",
         "covers_loading": "Cover werden geladen: {} von {}",
+        "sources": {
+            "one": "1 Quelle",
+            "many": "{} Quellen",
+            "leechers": "{} laden herunter"
+        },
         "shots": {
             "see": "Bilder ansehen",
             "loading": "Bild wird geladen…",
@@ -593,7 +598,8 @@
             "size": "Größe",
             "interface": "Oberfläche",
             "voice": "Sprachausgabe",
-            "performance": "Leistung"
+            "performance": "Leistung",
+            "sources": "Quellen"
         },
         "size_unknown": "unbekannt",
         "queued": "{} ist in der Warteschlange. Verfolge es in Downloads.",
@@ -607,7 +613,8 @@
             "size_small": "Kleinste zuerst",
             "installed_last": "Installierte zuletzt",
             "installed_first": "Installierte zuerst",
-            "fits_first": "Was passt zuerst"
+            "fits_first": "Was passt zuerst",
+            "sources_most": "Meiste Quellen"
         }
     },
     "web": {

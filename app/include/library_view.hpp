@@ -14,6 +14,7 @@
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryQuery.hpp"
+#include "LibrarySources.hpp"
 #include "library_grid.hpp"
 #include "library_shots.hpp"
 #include "room_menu.hpp"
@@ -69,36 +70,6 @@ class LibrarySheet : public brls::Box {
     brls::Time openedAt = 0, readAt = 0;
 
     void read();
-};
-
-// Over the room while the covers of a page come: "Loading covers 12 of 48".
-// Nothing under it takes a button. It leaves when they are all there, when
-// kPageSeconds passed, or with B; what is missing keeps coming behind it.
-class LibraryLoading : public brls::Box {
-  public:
-    struct Progress {
-        size_t done = 0, total = 0;
-        bool finished = false;
-    };
-
-    // progress: asked every frame. closed: it left, for whatever reason.
-    static void open(std::function<Progress()> progress, std::function<void()> closed);
-
-    ~LibraryLoading() override;
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
-    bool isTranslucent() override { return true; }
-    brls::View* getDefaultFocus() override { return this; }
-
-  private:
-    LibraryLoading(std::function<Progress()> progress, std::function<void()> closed);
-
-    std::function<Progress()> progress;
-    std::function<void()> closed;
-    brls::Time openedAt = 0;
-    bool closing = false;
-
-    void close();
 };
 
 class LibraryView : public brls::Box {
@@ -163,10 +134,14 @@ class LibraryView : public brls::Box {
     std::unordered_map<std::string, size_t> byId;   // into the catalog's entries
     std::unordered_map<std::string, Asked> images;  // by URL
     std::vector<std::string> wanted;                // the covers of the page on the screen
-    // The covers of a page are waited for: since when, and whether LibraryLoading is over the room.
-    bool waiting = false, waitShown = false;
+    std::vector<std::string> ahead;                 // of the page after it, to the card only
+    // The covers of a page come behind it: since when. "Loading covers 12 of 48"
+    // says so in a corner a while, never over a page whose covers were here.
+    bool waiting = false;
     Clock::time_point waitSince{};
     brls::ThreadPool fetcher{4};  // pictures downloaded at once
+    std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
+    unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(bool refresh);
@@ -208,8 +183,18 @@ class LibraryView : public brls::Box {
     void want(const std::string& url, long timeout);
     void wantPictures(const library::Entry& entry);
     void wantCovers();
-    LibraryLoading::Progress coversProgress() const;
+    // Of the page after the one on the screen, once that one is whole.
+    void wantAhead();
+    struct Covers {
+        size_t done = 0, total = 0;
+        bool finished = false;
+    };
+    Covers coversProgress() const;
     void waitForCovers();
+    void drawCoversNote(NVGcontext* vg, float x, float y);
+    // The trackers of the page shown, when it is another page.
+    void wantSources();
+    std::string sourcesText(const library::Entry& entry, bool brief) const;
 
     void act(size_t index);
     library::Act actAt(size_t index) const;

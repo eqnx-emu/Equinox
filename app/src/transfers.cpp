@@ -7,6 +7,7 @@
 
 #include "Settings.hpp"
 #include "StreamWarning.hpp"
+#include "LibrarySources.hpp"
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
@@ -28,6 +29,8 @@ void suspend(std::function<void()> stopped) {
     TorrentService::instance().suspend(one);
     InstallService::instance().suspend(one);
     webmgr::suspend(one);
+    // The trackers of the library page are not asked meanwhile: nothing to wait for.
+    library::SourceFinder::instance().suspend();
 }
 
 void resumeAll() {
@@ -35,6 +38,7 @@ void resumeAll() {
     TorrentService::instance().resumeAll();
     InstallService::instance().resumeAll();
     webmgr::resumeAll();
+    library::SourceFinder::instance().resume();
 }
 
 bool suspended() {

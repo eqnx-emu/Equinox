@@ -495,6 +495,11 @@
         "title": "資料庫",
         "loading": "正在讀取資料庫…",
         "covers_loading": "正在載入封面 {} / {}",
+        "sources": {
+            "one": "1 個來源",
+            "many": "{} 個來源",
+            "leechers": "{} 個正在下載"
+        },
         "shots": {
             "see": "查看圖片",
             "loading": "正在載入圖片…",
@@ -592,7 +597,8 @@
             "size": "大小",
             "interface": "介面語言",
             "voice": "語音",
-            "performance": "效能"
+            "performance": "效能",
+            "sources": "來源"
         },
         "size_unknown": "未知",
         "queued": "{} 已加入佇列。可在下載中查看進度。",
@@ -606,7 +612,8 @@
             "size_small": "最小的在前",
             "installed_last": "已安裝的在後",
             "installed_first": "已安裝的在前",
-            "fits_first": "放得下的在前"
+            "fits_first": "放得下的在前",
+            "sources_most": "來源最多"
         }
     },
     "web": {

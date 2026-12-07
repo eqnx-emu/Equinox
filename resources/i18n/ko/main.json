@@ -495,6 +495,11 @@
         "title": "라이브러리",
         "loading": "라이브러리를 읽는 중…",
         "covers_loading": "커버 불러오는 중 {} / {}",
+        "sources": {
+            "one": "소스 1개",
+            "many": "소스 {}개",
+            "leechers": "{}명 다운로드 중"
+        },
         "shots": {
             "see": "이미지 보기",
             "loading": "이미지 불러오는 중…",
@@ -592,7 +597,8 @@
             "size": "크기",
             "interface": "인터페이스",
             "voice": "음성",
-            "performance": "성능"
+            "performance": "성능",
+            "sources": "소스"
         },
         "size_unknown": "알 수 없음",
         "queued": "{}이(가) 대기열에 추가되었습니다. 다운로드에서 확인하세요.",
@@ -606,7 +612,8 @@
             "size_small": "작은 순",
             "installed_last": "설치된 항목을 마지막에",
             "installed_first": "설치된 항목을 먼저",
-            "fits_first": "들어가는 것 먼저"
+            "fits_first": "들어가는 것 먼저",
+            "sources_most": "소스 많은 순"
         }
     },
     "web": {

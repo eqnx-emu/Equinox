@@ -89,6 +89,71 @@ bool writeFile(const std::string& path, const void* data, size_t size) {
 
 uint32_t bitfieldSize(const metainfo_t& mi) { return (mi.num_pieces + 7) / 8; }
 
+// MARK: - The torrents of magnet links, kept
+//
+// <state>/meta/<info hash>.torrent: what a magnet link was turned into, kept
+// as soon as a peer sent it, also when the sheet that asked was cancelled. The
+// sheet opens from it at once and the queue does not ask the peers again. Its
+// own folder, never a file of the user's. The oldest used go past these.
+
+std::string metaPath(const std::string& stateDir, const std::string& id) {
+    return stateDir + "/meta/" + id + ".torrent";
+}
+
+// A torrent whose info dictionary is the one of `id`.
+bool torrentOf(const std::vector<uint8_t>& data, const std::string& id) {
+    metainfo_t mi{};
+    if (data.empty() || !metainfo_parse(data.data(), data.size(), &mi)) return false;
+    char hex[41];
+    hex20(hex, mi.info_hash);
+    metainfo_free(&mi);
+    return id == hex;
+}
+
+// Empty when there is none; one that is damaged or not of `id` goes.
+std::vector<uint8_t> loadMeta(const std::string& stateDir, const std::string& id) {
+    const std::string path = metaPath(stateDir, id);
+    std::error_code ec;
+    if (!fs::exists(emu::fromUtf8(path), ec)) return {};
+    std::vector<uint8_t> data = readFile(path, TorrentService::kMaxTorrentFileSize);
+    if (!torrentOf(data, id)) {
+        brls::Logger::warning("TorrentService: kept torrent of {} is not it; asked again", id);
+        fs::remove(emu::fromUtf8(path), ec);
+        return {};
+    }
+    fs::last_write_time(emu::fromUtf8(path), fs::file_time_type::clock::now(), ec);  // used: kept longer
+    return data;
+}
+
+void saveMeta(const std::string& stateDir, const std::string& id, const std::vector<uint8_t>& data) {
+    if (!torrentOf(data, id)) return;
+    const fs::path folder = emu::fromUtf8(stateDir + "/meta");
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (!writeFile(metaPath(stateDir, id), data.data(), data.size())) {
+        brls::Logger::warning("TorrentService: could not keep the torrent of {}", id);
+        return;
+    }
+    // The most recently used first; the rest past the limits go.
+    struct Kept {
+        fs::path path;
+        fs::file_time_type at;
+        uintmax_t size;
+    };
+    std::vector<Kept> kept;
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder, ec)) {
+        if (entry.path().extension() != ".torrent") continue;
+        std::error_code one;
+        kept.push_back({entry.path(), fs::last_write_time(entry.path(), one), fs::file_size(entry.path(), one)});
+    }
+    std::sort(kept.begin(), kept.end(), [](const Kept& a, const Kept& b) { return a.at > b.at; });
+    uintmax_t bytes = 0;
+    for (size_t i = 0; i < kept.size(); i++) {
+        bytes += kept[i].size;
+        if (i >= TorrentService::kKeptTorrents || bytes > TorrentService::kKeptTorrentBytes) fs::remove(kept[i].path, ec);
+    }
+}
+
 // magic, info hash, piece count (little endian), then the have-bitfield.
 std::vector<uint8_t> loadCheckpoint(const std::string& path, const metainfo_t& mi) {
     const size_t header = sizeof(kCheckpointMagic) + sizeof(mi.info_hash) + 4;
@@ -212,6 +277,7 @@ struct TorrentService::Task {
     std::string magnet;
     std::vector<std::array<uint8_t, 6>> peers;  // compact, dialed without a tracker
     bool ask = false;  // its files are chosen by the user even when it has one
+    bool metaTried = false;  // its torrent was looked for among the kept ones
 
     // Worker thread only.
     torrent_t* engine = nullptr;
@@ -1026,8 +1092,10 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
         if (fetch_->done) {
             const std::shared_ptr<FetchJob> job = std::move(fetch_);
             fetch_.reset();
+            const std::string stateDir = stateDir_;
             lock.unlock();
             job->thread.join();
+            if (job->result == METADATA_OK) saveMeta(stateDir, job->id, job->torrent);
             lock.lock();
             if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED) fetched(lock, *job);
             return true;
@@ -1050,6 +1118,21 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     if (!allowed) return false;
     for (const std::shared_ptr<Task>& task : tasks_) {
         if (!wants(task)) continue;
+        if (!task->metaTried) {
+            // Kept from an earlier fetch: no peer is asked.
+            task->metaTried = true;
+            const std::string id = task->status.id, stateDir = stateDir_;
+            lock.unlock();
+            FetchJob kept;
+            kept.id = id;
+            kept.torrent = loadMeta(stateDir, id);
+            lock.lock();
+            if (!kept.torrent.empty()) {
+                kept.result = METADATA_OK;
+                fetched(lock, kept);
+            }
+            return true;
+        }
         auto job = std::make_shared<FetchJob>();
         job->id = task->status.id;
         job->timeoutMs = metadataTimeoutMs_;
@@ -1109,8 +1192,8 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
     }
     if (made) {
         for (const std::shared_ptr<Task>& other : tasks_)
-            if (other != old && !other->finalPath.empty() && other->finalPath == made->finalPath &&
-                other->status.state != TorrentState::Done)
+            if (other != old && !other->cancelled && !other->finalPath.empty() &&
+                other->finalPath == made->finalPath && other->status.state != TorrentState::Done)
                 why = TorrentRefusal::NameTaken;
         const std::string copy = stateDir_ + "/" + job.id + ".torrent", stateDir = stateDir_;
         lock.unlock();
@@ -1281,6 +1364,16 @@ void TorrentService::worker() {
                 tasks_.erase(gone);
                 dirty_ = true;
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
+                // Added again before it went (the sheet opened again from the kept
+                // torrent): its copy is the new one's now. Its part folder goes
+                // unless a torrent of the same name already downloads into it; the
+                // new one starts from nothing, with only the files it chose.
+                const bool again = std::any_of(tasks_.begin(), tasks_.end(), [&cancelled](const auto& other) {
+                    return other->status.id == cancelled->status.id;
+                });
+                const bool inUse = std::any_of(tasks_.begin(), tasks_.end(), [&cancelled](const auto& other) {
+                    return other->engine && other->partDir == cancelled->partDir;
+                });
                 lock.unlock();
                 // What it installed of the package it was in is undone too; a
                 // Done one only leaves the list.
@@ -1290,8 +1383,8 @@ void TorrentService::worker() {
                     InstallService::instance().remove(cancelled->status.id);
                 std::error_code ec;
                 // A magnet link without its file list has downloaded nothing.
-                if (!cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
-                fs::remove(emu::fromUtf8(copy), ec);
+                if (!inUse && !cancelled->partDir.empty()) fs::remove_all(emu::fromUtf8(cancelled->partDir), ec);
+                if (!again) fs::remove(emu::fromUtf8(copy), ec);
                 lock.lock();
                 post(TorrentEvent{cancelled->status, true});
                 continue;

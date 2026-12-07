@@ -27,6 +27,7 @@ struct GridCard {
     std::string title;
     std::string cover;  // a file, or empty: a plain card with the title
     std::string badge;  // over the cover, or empty
+    std::string sources;  // "3 sources", in a corner under the cover, or empty
     bool dim = false;   // faded: it does not fit
 };
 
@@ -75,8 +76,8 @@ class LibraryGrid : public brls::Box {
     struct Shown {
         GridCard card;
         bool measured = false;
-        std::string title, titleOn, badge;
-        float badgeWidth = 0;
+        std::string title, titleOn, badge, sources;
+        float badgeWidth = 0, sourcesWidth = 0;
         std::vector<std::string> lines;  // of the title, over a card without a cover
     };
     std::map<size_t, Shown> cards;  // by index, until refresh()
