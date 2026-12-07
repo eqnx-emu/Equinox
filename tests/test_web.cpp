@@ -629,7 +629,11 @@ class FakeBackend : public Backend {
     std::string failSettings;  // "busy", or what settings() throws
 
     std::string asset(const std::string& name) override {
-        return name == "index.html" ? "<!doctype html><title>Equinox</title>" : "";
+        if (name == "index.html")
+            return "<!doctype html><title>Equinox</title>";
+        if (name == "fonts/big_shoulders_900.ttf" || name == "fonts/other.ttf")
+            return "ttf";
+        return "";
     }
     std::string strings() override { return R"({"title":"Equinox"})"; }
     std::string about() override { return R"({"version":"test"})"; }
@@ -741,6 +745,22 @@ TEST_CASE("routes: the page needs no session, the API does") {
     // Everything went over one connection.
     CHECK(run.server.connections() == 1);
     CHECK(run.backend.actions == std::vector<std::string>{"login"});
+}
+
+TEST_CASE("routes: the page's fonts, and no other file") {
+    Running run;
+    Client c(run.server.port());
+    Response font = c.ask("GET", "/fonts/big_shoulders_900.ttf");
+    CHECK(font.status == 200);
+    CHECK(font.headers["content-type"] == "font/ttf");
+    CHECK(font.headers["cache-control"] == "max-age=604800");
+    CHECK(font.body == "ttf");
+    // Listed, but the console does not have it.
+    CHECK(c.ask("GET", "/fonts/hanken_grotesk_600.ttf").status == 404);
+    // The backend has it, but the page does not list it.
+    CHECK(c.ask("GET", "/fonts/other.ttf").status == 404);
+    CHECK(c.ask("GET", "/fonts/../index.html").status == 404);
+    CHECK(c.ask("GET", "/style.css").headers["cache-control"] == "no-store");
 }
 
 TEST_CASE("routes: a wrong PIN, then the lock") {
