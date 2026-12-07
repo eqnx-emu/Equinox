@@ -301,8 +301,9 @@ TEST_CASE("dht: peers of a hash come from a node, and the port is announced") {
         int good = 0, dubious = 0;
         dht_shared_nodes(&good, &dubious);
         CHECK(good == 1);
-        // jech announces once the node gave its token.
-        CHECK(waitFor([&] { return !node.announcedPorts().empty(); }, 5000));
+        // jech announces once the node gave its token, at the search's next
+        // step: up to DHT_SEARCH_RETRANSMIT / 2 + 1 = 6 s after the answer.
+        CHECK(waitFor([&] { return !node.announcedPorts().empty(); }, 20000));
         const std::vector<int> ports = node.announcedPorts();
         CHECK((!ports.empty() && ports.front() == 6881));
 
