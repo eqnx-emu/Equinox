@@ -1069,7 +1069,9 @@ struct Game {
 // The prefetch's test hook on the time, put back however the test ends.
 struct Timeout {
     TorrentService& service;
-    explicit Timeout(TorrentService& service, uint32_t ms) : service(service) { service.debugMetadataTimeout(ms); }
+    Timeout(TorrentService& service, uint32_t ms, uint32_t pageMs = 0) : service(service) {
+        service.debugMetadataTimeout(ms, pageMs);
+    }
     ~Timeout() { service.debugMetadataTimeout(0); }
 };
 
@@ -1242,24 +1244,63 @@ TEST_CASE("prefetch: another page forgets the games that wait; the fetch running
     CHECK(stateOf(service, slow.id) == Fetch::Failed);
     CHECK(slow.swarm.metadataRequests() == again);
 
-    // The sheet's game: again, with the whole time, which ends when the sheet
-    // closes; asked again in the time of the page, it fails.
+    // The sheet's game: again, with the whole time; the sheet closed, the same
+    // fetch goes on in the time of the page, and fails.
     service.prefetch({itemOf(slow.link, {}, true), itemOf(next.link)});
     CHECK(stateOf(service, slow.id) == Fetch::Busy);
     REQUIRE(pump([&] { return noteAt(notes, slow.id, "asking the peers (the sheet's)") >= 0; }));
     service.prefetch({itemOf(slow.link), itemOf(next.link)});
-    REQUIRE(pump([&] { return noteAt(notes, slow.id, "cancelled") >= 0; }));
-    CHECK(stateOf(service, slow.id) != Fetch::Failed);
+    CHECK(noteAt(notes, slow.id, "back to the time of the page") >= 0);
     REQUIRE(pump([&] { return stateOf(service, slow.id) == Fetch::Failed; }));
+    CHECK(noteAt(notes, slow.id, "cancelled") < 0);
     {
-        // Asked in the time of the page three times: first, back on the page, after the sheet.
+        // Asked in the time of the page twice: first, and back on the page; the sheet's once.
         std::lock_guard<std::mutex> lock(notes.mutex);
         CHECK(std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
                   return line.find(slow.id.substr(0, 8)) != std::string::npos &&
-                         line.find("asking the peers") != std::string::npos &&
-                         line.find("(the sheet's)") == std::string::npos;
+                         line.find("asking the peers") != std::string::npos;
               }) == 3);
     }
+}
+
+TEST_CASE("prefetch: the sheet opened on a game being asked takes its fetch over, with the whole time") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-promote");
+    Game game(kSize, "promoted.bin", fx::Swarm::Metadata::Mute);
+    Game other(kSize + 1, "demoted.bin", fx::Swarm::Metadata::Mute);
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    Timeout timeout(service, 4000, 1000);  // the page's 1 s, the sheet's 4 s
+    const auto asks = [&](const std::string& id) {
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        return std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
+            return line.find(id.substr(0, 8)) != std::string::npos && line.find("asking the peers") != std::string::npos;
+        });
+    };
+
+    // Asked for the page, then its sheet opens: the same fetch, past the page's time.
+    const auto began = Clock::now();
+    service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
+    service.prefetch({itemOf(game.link, {}, true)});
+    CHECK(notes.has("promoted to the sheet's"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    brls::runSync();
+    CHECK(stateOf(service, game.id) == Fetch::Busy);
+    REQUIRE(pump([&] { return stateOf(service, game.id) == Fetch::Failed; }, 10));
+    CHECK(Clock::now() - began >= std::chrono::milliseconds(3500));
+    CHECK(asks(game.id) == 1);
+    CHECK(noteAt(notes, game.id, "cancelled") < 0);
+
+    // The sheet's, closed past the page's time: it ends then, not cancelled, not asked again.
+    service.prefetch({itemOf(other.link, {}, true)});
+    REQUIRE(pump([&] { return other.swarm.metadataRequests() > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    service.prefetch({itemOf(other.link)});
+    CHECK(noteAt(notes, other.id, "back to the time of the page") >= 0);
+    REQUIRE(pump([&] { return stateOf(service, other.id) == Fetch::Failed; }, 2));
+    CHECK(asks(other.id) == 1);
+    CHECK(noteAt(notes, other.id, "cancelled") < 0);
 }
 
 TEST_CASE("prefetch: the games of the page on the card are never the ones trimmed") {
@@ -1410,6 +1451,7 @@ TEST_CASE("prefetch: a Download that took the fetch over gets its own time when 
     service.prefetch({itemOf(game.link)});
     REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
     REQUIRE(service.submitMagnet(game.link, dir.generic_string(), "Taken", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return notes.has("taken over by the download"); }, 2));
     // The prefetch's question was dropped and is not asked again in its time.
     game.swarm.setMetadata(fx::Swarm::Metadata::Serve, game.info);
     REQUIRE(pump([&] { return notes.has("no file list after"); }, 5));

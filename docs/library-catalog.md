@@ -42,7 +42,7 @@ A torrent's file list and size come from its info dictionary. The library asks f
 
 - from the card, where every list fetched before is kept (`torrents/state/meta`, the last 1,024 used, 64 MiB at most; the page on the screen is never trimmed);
 - else from the entry's `info_dict`, when it is the magnet's;
-- else from the peers the magnet names (its trackers, HTTP or UDP, and `x.pe`), one game at a time, up to 20 seconds a game, or 1 minute for the game whose details are open. No DHT, no peer exchange.
+- else from the peers the magnet names (its trackers, HTTP or UDP, and `x.pe`), one game at a time, up to 20 seconds a game, or 1 minute for the game whose details are open: opening the details of the game being asked gives that same fetch the minute, and closing them gives it back the 20 seconds, counted from when it began. No DHT, no peer exchange.
 
 Until a list comes, the details show the catalog's `size`. Another page forgets the games that still wait; the one being asked finishes and is kept. A game that failed is asked again when its page is entered again, or with the whole minute when its details are opened. Leaving the library, a stream or a game stops it, and a download that waits for its own file list goes first. `library.log` says where each list came from and how long the peers took.
 

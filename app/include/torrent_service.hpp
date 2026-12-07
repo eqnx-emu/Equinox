@@ -257,7 +257,8 @@ class TorrentService {
     // The info hash of a magnet link, in hex, or empty.
     static std::string magnetId(const std::string& magnet);
     // Test hook: 0 puts kMetadataTimeoutMs back.
-    void debugMetadataTimeout(uint32_t ms);
+    // `pageMs`: the time of a game of the page; 0 puts kPrefetchTimeoutMs back.
+    void debugMetadataTimeout(uint32_t ms, uint32_t pageMs = 0);
 
     // Where it installs: said with the download, or changed when that place filled up.
     void setInstall(const std::string& id, TorrentInstall install);
@@ -343,6 +344,9 @@ class TorrentService {
     std::shared_ptr<FetchJob> fetch_;                 // the magnet link being asked about
     std::vector<std::shared_ptr<FetchJob>> zombies_;  // told to stop, still in the resolver
     uint32_t metadataTimeoutMs_ = kMetadataTimeoutMs;
+    uint32_t prefetchTimeoutMs_ = kPrefetchTimeoutMs;
+    // Lock held: the prefetch running gets the time of what its game is now.
+    void retimeFetch();
 
     int nextToken_ = 1;
     std::map<int, std::function<void(const TorrentEvent&)>> listeners_;

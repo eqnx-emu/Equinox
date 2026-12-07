@@ -571,9 +571,14 @@ struct TorrentService::FetchJob {
     bool cancelling = false;
     Clock::time_point giveUpAt{};
     bool prefetch = false;  // asked by prefetch(), not by the queue
-    bool whole = false;     // with the whole time: the sheet's game
+    bool whole = false;     // with the whole time: the sheet's game, or a Download's
     Clock::time_point began{};
     metadata_stats_t stats{};  // the thread's until `done`
+    // A prefetch's time, from `began`, changed while it runs (retimeFetch);
+    // past it, the fetch stops as if it had run out.
+    std::atomic<Clock::rep> deadline{0};
+    std::atomic<bool> expired{false};
+    void setTime(uint32_t ms) { deadline = (began + std::chrono::milliseconds(ms)).time_since_epoch().count(); }
 };
 
 std::string TorrentService::magnetId(const std::string& magnet) {
@@ -617,6 +622,7 @@ void TorrentService::prefetch(std::vector<PrefetchItem> items) {
     }
     prefetchList_ = std::move(items);
     prefetchStopped_ = false;
+    retimeFetch();
     wake_.notify_all();
 }
 
@@ -657,9 +663,10 @@ void TorrentService::note(const std::string& line) const {
     if (notes_) notes_(line);
 }
 
-void TorrentService::debugMetadataTimeout(uint32_t ms) {
+void TorrentService::debugMetadataTimeout(uint32_t ms, uint32_t pageMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     metadataTimeoutMs_ = ms ? ms : kMetadataTimeoutMs;
+    prefetchTimeoutMs_ = pageMs ? pageMs : kPrefetchTimeoutMs;
 }
 
 TorrentRefusal TorrentService::submitMagnet(const std::string& magnet, const std::string& destDir,
@@ -1180,12 +1187,6 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     // the queue waits for another file list.
     const auto prefetchGoesOn = [&](const FetchJob& job) {
         if (!job.prefetch || job.cancelling || prefetchStopped_) return false;
-        // The sheet's whole minute is for the sheet: once its game is not the
-        // sheet's, it ends, and the game is asked again in the time of the page.
-        if (job.whole && std::none_of(prefetchList_.begin(), prefetchList_.end(), [&](const PrefetchItem& item) {
-                return item.id == job.id && item.sheet;
-            }))
-            return false;
         return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
             return wants(task) && task->status.id != job.id;
         });
@@ -1198,6 +1199,9 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             const auto swarms = swarms_;
             lock.unlock();
             job->thread.join();
+            // Past its time (retimeFetch): it ran out, it was not cancelled.
+            if (job->result == METADATA_CANCELLED && job->expired && !job->cancel)
+                job->result = job->stats.peers_found ? METADATA_NO_ANSWER : METADATA_NO_PEERS;
             const bool saved = job->result == METADATA_OK && saveMeta(stateDir, job->id, job->torrent);
             const tracker_scrape_t& swarm = job->stats.swarm;
             if (swarm.answered && swarms) {
@@ -1241,6 +1245,7 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
                 fetched(lock, *job);
             return true;
         }
+        retimeFetch();
         if (allowed && (wants(find(fetch_->id)) || prefetchGoesOn(*fetch_))) return false;
         const Clock::time_point now = Clock::now();
         if (!fetch_->cancelling) {
@@ -1349,9 +1354,10 @@ bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
     auto job = std::make_shared<FetchJob>();
     job->id = item.id;
     job->whole = item.sheet;
-    job->timeoutMs = item.sheet ? metadataTimeoutMs_ : std::min(kPrefetchTimeoutMs, metadataTimeoutMs_);
+    job->timeoutMs = metadataTimeoutMs_;  // the most it may get; its own time is its deadline
     job->prefetch = true;
     job->began = Clock::now();
+    job->setTime(item.sheet ? metadataTimeoutMs_ : std::min(prefetchTimeoutMs_, metadataTimeoutMs_));
     Prefetched& one = prefetched_[item.id];
     if (!magnet_parse(one.magnet.c_str(), job->link.get())) {
         setPrefetched(item.id, PrefetchState::Failed);
@@ -1360,6 +1366,29 @@ bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
     note("prefetch " + item.id.substr(0, 8) + ": asking the peers" + (item.sheet ? " (the sheet's)" : ""));
     startFetch(job);
     return true;
+}
+
+// The sheet opened on the game being asked, or a Download of it: the whole
+// time, counted from when it began; the sheet closed: the time of the page.
+// Never cancelled for it: what the peers already said is not lost.
+void TorrentService::retimeFetch() {
+    if (!fetch_ || !fetch_->prefetch || fetch_->cancelling || fetch_->done) return;
+    FetchJob& job = *fetch_;
+    const bool sheet = std::any_of(prefetchList_.begin(), prefetchList_.end(),
+                                   [&](const PrefetchItem& item) { return item.id == job.id && item.sheet; });
+    const std::shared_ptr<Task> task = find(job.id);
+    const bool download = task && !task->cancelled && !task->parsed && task->status.state == TorrentState::FetchingInfo;
+    if (sheet || download) {
+        if (job.whole) return;
+        job.whole = true;
+        job.setTime(metadataTimeoutMs_);
+        note("prefetch " + job.id.substr(0, 8) + ": " +
+             (download ? "taken over by the download, with the whole time" : "promoted to the sheet's, with the whole time"));
+    } else if (job.whole) {
+        job.whole = false;
+        job.setTime(std::min(prefetchTimeoutMs_, metadataTimeoutMs_));
+        note("prefetch " + job.id.substr(0, 8) + ": back to the time of the page");
+    }
 }
 
 std::vector<std::string> TorrentService::prefetchIds() const {
@@ -1378,7 +1407,15 @@ void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
         size_t size = 0;
         const metadata_result_t result = metadata_fetch(
             job->link.get(), peerId, job->timeoutMs,
-            [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
+            [](void* user) -> int {
+                FetchJob& fetching = *static_cast<FetchJob*>(user);
+                if (fetching.cancel.load()) return 1;
+                const Clock::rep deadline = fetching.deadline.load();
+                if (deadline == 0 || Clock::now().time_since_epoch().count() < deadline) return 0;
+                fetching.expired = true;
+                return 1;
+            },
+            job.get(),
             &out, &size, &job->stats);
         if (out) job->torrent.assign(out, out + size);
         free(out);
