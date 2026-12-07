@@ -689,10 +689,11 @@ void LibraryView::arrange(bool spare) {
             marks[i].peers = found->second.peers;
         }
     }
-    // The page on the screen and the game selected do not change under the user.
+    // The page on the screen and the game selected do not change under the user:
+    // nor do the pages before it, whose games would pull this page's up.
     if (spare && !arranged.order.empty()) {
-        for (size_t at = 0; at < shown.count && shown.first + at < arranged.order.size(); at++)
-            if (const size_t index = arranged.order[shown.first + at]; index < marks.size())
+        for (size_t at = 0; at < shown.first + shown.count && at < arranged.order.size(); at++)
+            if (const size_t index = arranged.order[at]; index < marks.size())
                 marks[index].spared = true;
         if (const size_t index = indexOf(selectedId); index < marks.size())
             marks[index].spared = true;
@@ -1425,7 +1426,8 @@ void LibraryView::fill(bool reset) {
     } else {
         // The search or the filter left nothing.
         const std::string none = !search.empty() ? brls::getStr("library/list/none", search)
-                                                 : "catalog/nothing_fits"_i18n;
+                                 : prefs.fitsOnly ? "catalog/nothing_fits"_i18n
+                                                  : brls::getStr("catalog/nothing_few", prefs.hideFew);
         rows.push_back({"nothing", {"catalog/nothing"_i18n, "", "", true}, "", nullptr, nullptr, words(none)});
         if (!search.empty())
             rows.push_back({"clear", {"catalog/clear_search"_i18n, search}, "", [this] {

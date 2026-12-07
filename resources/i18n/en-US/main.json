@@ -993,6 +993,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
             "network": "The address of the library did not answer.",
