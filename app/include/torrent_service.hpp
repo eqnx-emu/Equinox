@@ -161,6 +161,10 @@ class TorrentService {
     static constexpr size_t kMaxTorrentFileSize = 4 * 1024 * 1024;
     // Above this the engine stores files flat, outside the torrent's folder.
     static constexpr uint32_t kMaxFiles = 1024;
+    // The torrents of magnet links kept on the card (see stepFetch): a few KB
+    // each, tens for a game of thousands of pieces.
+    static constexpr size_t kKeptTorrents = 256;
+    static constexpr uintmax_t kKeptTorrentBytes = 32 * 1024 * 1024;
     // How long a magnet link asks for its file list before it fails.
     static constexpr uint32_t kMetadataTimeoutMs = 60 * 1000;
 
