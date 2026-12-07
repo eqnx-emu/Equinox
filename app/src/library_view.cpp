@@ -12,6 +12,7 @@
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
+#include "emu/LibraryLog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "install_service.hpp"
@@ -74,6 +75,15 @@ bool sheetClosing = false;
 constexpr uint64_t kTrimEvery = 32ull * 1024 * 1024;
 std::atomic<uint64_t> fetchedSinceTrim{0};
 std::atomic<unsigned> partNumber{0};
+// The screenshots downloaded in the background for the page on the screen and
+// the one after it, together: past this, the rest waits for its game to be
+// focused, so they never push the page's own covers out of the pictures kept.
+constexpr uint64_t kShotsOnCard = library::kMaxImageCache / 2;
+std::atomic<uint64_t> shotsFetched{0};
+
+bool background(library::ImagePriority priority) {
+    return priority == library::ImagePriority::PageDetails || priority == library::ImagePriority::AheadDetails;
+}
 
 std::string join(const std::vector<std::string>& parts, const std::string& between) {
     std::string out;
@@ -948,16 +958,27 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
     asked.path = store.imagePath(url);
     images[url] = asked;
     std::shared_ptr<bool> token = alive;
-    fetcher.push(url, priority, [this, token, url, timeout, stop = asked.stop, path = asked.path] {
+    const int64_t queuedUs = emu::liblog::nowUs();
+    fetcher.push(url, priority, [this, token, url, timeout, queuedUs, stop = asked.stop, path = asked.path](
+                                    library::ImagePriority at) {
         if (stop->load())
             return;
         // Whatever goes wrong here, the picture is said to have failed: never
         // left "asked" for ever.
         bool here = false;
+        const int64_t startUs = emu::liblog::nowUs();
+        const char* how = "card";
+        uint64_t got = 0;
         try {
             std::error_code ec;
             here = fs::is_regular_file(emu::fromUtf8(path), ec);
-            if (!here) {
+            // Used again: the newest for trimImages, which takes the oldest first.
+            if (here)
+                fs::last_write_time(emu::fromUtf8(path), fs::file_time_type::clock::now(), ec);
+            if (!here && background(at) && shotsFetched.load() >= kShotsOnCard) {
+                how = "left for later";
+            } else if (!here) {
+                how = "failed";
                 // One per job: a job that was stopped never touches the file of the next.
                 const std::string part = path + "." + std::to_string(partNumber++) + ".part";
                 fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
@@ -969,6 +990,12 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
                     const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
                     fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
                     here = !ec;
+                    if (here) {
+                        how = "fetched";
+                        got = size;
+                        if (background(at))
+                            shotsFetched += size;
+                    }
                     // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
                     if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
                         fetchedSinceTrim = 0;
@@ -980,6 +1007,16 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             }
         } catch (...) {
             here = false;
+            how = "failed";
+        }
+        // Its file's name, not its address: short, and no catalog URL in the log.
+        try {
+            const std::string name = fs::path(emu::fromUtf8(path)).filename().string().substr(0, 8);
+            emu::liblog::note("Library: picture {} {} {}, {} KB, waited {} ms, took {} ms", library::nameOf(at),
+                              name, how, got / 1024, (startUs - queuedUs) / 1000,
+                              (emu::liblog::nowUs() - startUs) / 1000);
+            emu::liblog::flushSoon();
+        } catch (...) {
         }
         brls::sync([this, token, url, stop, here] {
             if (!*token)
@@ -1005,8 +1042,13 @@ void LibraryView::focus(const library::Entry& entry) {
     for (const std::string& url : focused) {
         if (contains(urls, url))
             continue;
-        if (contains(wanted, url) || contains(ahead, url)) {
-            fetcher.prioritize(url, contains(wanted, url) ? library::ImagePriority::Page : library::ImagePriority::Ahead);
+        const library::ImagePriority back = contains(wanted, url)       ? library::ImagePriority::Page
+                                            : contains(pageShots, url)  ? library::ImagePriority::PageDetails
+                                            : contains(ahead, url)      ? library::ImagePriority::Ahead
+                                            : contains(aheadShots, url) ? library::ImagePriority::AheadDetails
+                                                                        : library::ImagePriority::Now;
+        if (back != library::ImagePriority::Now) {
+            fetcher.prioritize(url, back);
             continue;
         }
         const auto found = images.find(url);
@@ -1017,6 +1059,10 @@ void LibraryView::focus(const library::Entry& entry) {
     }
     focused = urls;
     focusedId = entry.id;
+    // A screenshot that failed in the background is tried again for the game the user looks at.
+    for (const std::string& shot : detailsOf(entry).screenshots)
+        if (const auto found = images.find(shot); found != images.end() && found->second.state == Image::Failed)
+            images.erase(found);
     want(entry.cover, kCoverTimeout, library::ImagePriority::Now);
     for (const std::string& shot : detailsOf(entry).screenshots)
         want(shot, kImageTimeout, library::ImagePriority::Now);
@@ -1058,6 +1104,12 @@ void LibraryView::wantCovers() {
     // Another page: its covers are waited for, the ones on the card too, until the grid decoded them.
     // Only then: a page the user stopped waiting for is not waited for again when a badge changes.
     const bool another = next != wanted;
+    if (another) {
+        dropWaiting(pageShots);
+        dropWaiting(aheadShots);
+        ++shotsTicket;
+        shotsFetched = 0;
+    }
     // A cover that failed is asked for again when its page is entered again.
     for (const std::string& url : next)
         if (const auto found = images.find(url);
@@ -1070,6 +1122,68 @@ void LibraryView::wantCovers() {
         waiting = true;
         waitSince = Clock::now();
     }
+    if (another && !arranged.order.empty())
+        wantShots(shown.first, shown.first + shown.count, false);
+}
+
+void LibraryView::dropWaiting(std::vector<std::string>& urls) {
+    for (const std::string& url : urls) {
+        const auto found = images.find(url);
+        if (found == images.end() || found->second.state != Image::Asked || contains(focused, url) ||
+            contains(wanted, url))
+            continue;
+        // One already downloading finishes, to the card.
+        if (fetcher.drop(url)) {
+            found->second.stop->store(true);
+            images.erase(found);
+        }
+    }
+    urls.clear();
+}
+
+void LibraryView::wantShots(size_t from, size_t to, bool next) {
+    std::vector<library::Entry> games;
+    for (size_t i = from; i < std::min(to, arranged.order.size()); i++)
+        if (const library::Entry* entry = entryAt(arranged.order[i]))
+            games.push_back(*entry);
+    if (games.empty())
+        return;
+    const unsigned ticket = shotsTicket;
+    std::shared_ptr<bool> token = alive;
+    brls::async([this, token, ticket, next, file = loaded.file, games = std::move(games)] {
+        std::vector<std::string> urls;
+        try {
+            for (const library::Entry& game : games) {
+                library::Details more;
+                if (library::readDetails(file, game, more))
+                    urls.insert(urls.end(), more.screenshots.begin(), more.screenshots.end());
+            }
+        } catch (...) {
+            urls.clear();
+        }
+        brls::sync([this, token, ticket, next, urls = std::move(urls), count = games.size()] {
+            if (!*token || ticket != shotsTicket)
+                return;
+            // Nothing thrown out of here: what could not be asked simply is not.
+            try {
+                const library::ImagePriority priority =
+                    next ? library::ImagePriority::AheadDetails : library::ImagePriority::PageDetails;
+                std::vector<std::string>& kept = next ? aheadShots : pageShots;
+                size_t asked = 0;
+                for (const std::string& url : urls) {
+                    if (contains(kept, url))
+                        continue;
+                    asked += images.count(url) ? 0 : 1;
+                    want(url, kImageTimeout, priority);
+                    kept.push_back(url);
+                }
+                emu::liblog::note("Library: {} screenshots of {} games queued as {}, {} already asked or here", asked,
+                                  count, library::nameOf(priority), urls.size() - asked);
+                emu::liblog::flushSoon();
+            } catch (...) {
+            }
+        });
+    });
 }
 
 // How many covers of the page are on the card or gave up; finished when the
@@ -1113,6 +1227,8 @@ void LibraryView::wantAhead() {
             want(entry->cover, kCoverTimeout, library::ImagePriority::Ahead);
             ahead.push_back(entry->cover);
         }
+    if (aheadShots.empty())
+        wantShots(from, to, true);
 }
 
 // "Loading covers 12 of 48" in the corner over the floor, while the covers of a
@@ -1139,6 +1255,9 @@ void LibraryView::forgetImages() {
     images.clear();
     wanted.clear();
     ahead.clear();
+    pageShots.clear();
+    aheadShots.clear();
+    ++shotsTicket;
     focused.clear();
     focusedId.clear();
     waiting = false;

@@ -1929,7 +1929,7 @@ struct Ran {
     int started = 0;
 
     library::ImageQueue::Job job(const std::string& name) {
-        return [this, name] {
+        return [this, name](library::ImagePriority) {
             std::unique_lock<std::mutex> lock(mutex);
             started++;
             changed.notify_all();
@@ -1939,7 +1939,7 @@ struct Ran {
         };
     }
     library::ImageQueue::Job quick(const std::string& name) {
-        return [this, name] {
+        return [this, name](library::ImagePriority) {
             std::lock_guard<std::mutex> lock(mutex);
             order.push_back(name);
             changed.notify_all();
@@ -2037,6 +2037,79 @@ TEST_CASE("pictures: the game focused first, then the page, then the page after 
     }
 }
 
+TEST_CASE("pictures: the screenshots of the page after its covers, the page after last; a job knows its priority") {
+    using P = library::ImagePriority;
+    Ran ran;
+    std::mutex seenLock;
+    std::vector<std::pair<std::string, P>> seen;
+    const auto noted = [&](const std::string& name) -> library::ImageQueue::Job {
+        return [&, name](P at) {
+            std::lock_guard<std::mutex> lock(seenLock);
+            seen.push_back({name, at});
+            ran.quick(name)(at);
+        };
+    };
+    library::ImageQueue queue(1);
+    REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
+    REQUIRE(ran.waitStarted(1));
+    CHECK(queue.push("aheadShot", P::AheadDetails, noted("aheadShot")));
+    CHECK(queue.push("aheadCover", P::Ahead, noted("aheadCover")));
+    CHECK(queue.push("pageShot1", P::PageDetails, noted("pageShot1")));
+    CHECK(queue.push("pageShot2", P::PageDetails, noted("pageShot2")));
+    CHECK(queue.push("pageCover", P::Page, noted("pageCover")));
+    CHECK(queue.waiting() == 5);
+
+    SUBCASE("in order, each told the priority it ran at") {
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "pageCover", "pageShot1", "pageShot2", "aheadCover",
+                                                    "aheadShot"});
+        std::lock_guard<std::mutex> lock(seenLock);
+        REQUIRE(seen.size() == 5);
+        CHECK(seen[0].second == P::Page);
+        CHECK(seen[1].second == P::PageDetails);
+        CHECK(seen[3].second == P::Ahead);
+        CHECK(seen[4].second == P::AheadDetails);
+    }
+    SUBCASE("a screenshot of the game focused goes first, and knows it") {
+        CHECK(queue.raise("pageShot2", P::Now));
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran()[1] == "pageShot2");
+        std::lock_guard<std::mutex> lock(seenLock);
+        CHECK(seen[0] == std::make_pair(std::string("pageShot2"), P::Now));
+    }
+    SUBCASE("a sheet open holds the covers and the screenshots of the page after") {
+        queue.holdAhead(true);
+        ran.release();
+        REQUIRE(ran.waitRan(4));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran().size() == 4);
+        CHECK(queue.waiting(P::Ahead) == 1);
+        CHECK(queue.waiting(P::AheadDetails) == 1);
+        queue.holdAhead(false);
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran().back() == "aheadShot");
+    }
+    SUBCASE("another page: its screenshots out before they run") {
+        CHECK(queue.drop("pageShot1"));
+        CHECK(queue.drop("aheadShot"));
+        ran.release();
+        REQUIRE(ran.waitRan(4));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "pageCover", "pageShot2", "aheadCover"});
+    }
+}
+
+TEST_CASE("pictures: the names in the log") {
+    using P = library::ImagePriority;
+    CHECK(std::string(library::nameOf(P::Now)) == "now");
+    CHECK(std::string(library::nameOf(P::Page)) == "page");
+    CHECK(std::string(library::nameOf(P::PageDetails)) == "page-details");
+    CHECK(std::string(library::nameOf(P::Ahead)) == "ahead");
+    CHECK(std::string(library::nameOf(P::AheadDetails)) == "ahead-details");
+}
+
 TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
     using P = library::ImagePriority;
     Ran slow, fast;
@@ -2062,7 +2135,7 @@ TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops wh
     Ran ran;
     {
         library::ImageQueue queue(2);
-        CHECK(queue.push("bad", P::Now, [] { throw std::runtime_error("made up"); }));
+        CHECK(queue.push("bad", P::Now, [](P) { throw std::runtime_error("made up"); }));
         CHECK(queue.push("good", P::Now, ran.quick("good")));
         REQUIRE(ran.waitRan(1));
         CHECK(ran.ran() == std::vector<std::string>{"good"});
@@ -2076,7 +2149,7 @@ TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops wh
         Ran gate;
         queue.push("busy", P::Now, gate.job("busy"));
         REQUIRE(gate.waitStarted(1));
-        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs] { runs++; });
+        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs](P) { runs++; });
         std::thread opener([&gate] {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             gate.release();

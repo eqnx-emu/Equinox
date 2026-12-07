@@ -4,7 +4,8 @@
 //
 //  The order in which the library's pictures are downloaded. The game that is
 //  open or focused goes first, then the covers of the page on the screen, then
-//  the covers of the page after it, which wait while a game's sheet is open.
+//  the screenshots of its games, then the covers of the page after it and
+//  their screenshots, which wait while a game's sheet is open.
 //  One job per picture, by its address; a job asked for again with a higher
 //  priority moves ahead, one no longer wanted is taken out before it runs.
 //
@@ -22,14 +23,21 @@
 namespace library {
 
 enum class ImagePriority {
-    Ahead = 0,  // the covers of the page after the one on the screen
-    Page = 1,   // the covers of the page on the screen
-    Now = 2,    // the game open or focused: its cover and screenshots
+    AheadDetails = 0,  // the screenshots of the games of the page after it
+    Ahead = 1,         // the covers of the page after the one on the screen
+    PageDetails = 2,   // the screenshots of the games of the page on the screen
+    Page = 3,          // the covers of the page on the screen
+    Now = 4,           // the game open or focused: its cover and screenshots
 };
+constexpr size_t kImagePriorities = 5;
+
+// "now", "page", "page-details", "ahead", "ahead-details": for the log.
+const char* nameOf(ImagePriority priority);
 
 class ImageQueue {
   public:
-    using Job = std::function<void()>;
+    // Told the priority it was taken at: the last one asked, not the first.
+    using Job = std::function<void(ImagePriority)>;
 
     // `forNow` of the workers take only Now jobs: the game focused never
     // waits behind covers that are slow to come.
@@ -53,7 +61,7 @@ class ImageQueue {
     bool drop(const std::string& key);
     // Every waiting job, out.
     void clear();
-    // The Ahead jobs wait while held; the others go on. Not nested.
+    // The Ahead and AheadDetails jobs wait while held; the others go on. Not nested.
     void holdAhead(bool held);
 
     // For the tests.
@@ -69,14 +77,14 @@ class ImageQueue {
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
-    std::deque<Item> queues_[3];  // by ImagePriority
+    std::deque<Item> queues_[kImagePriorities];  // by ImagePriority
     bool stop_ = false, aheadHeld_ = false;
     std::vector<std::thread> workers_;
 
     void run(bool nowOnly);
     // The queue and place of a waiting key, under the lock. False when absent.
     bool find(const std::string& key, size_t& queue, size_t& place) const;
-    bool next(Item& item, bool nowOnly);  // under the lock
+    bool next(Item& item, ImagePriority& priority, bool nowOnly);  // under the lock
 };
 
 }  // namespace library
