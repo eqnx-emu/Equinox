@@ -138,7 +138,7 @@ CapacityTestView::CapacityTestView(const Host& host) : host(host) {
         else
             cancel();
         return true;
-    });
+    }, false, false, SOUND_BACK);
 
     // HOME menu / sleep would stall the stream and fail the stage for the
     // wrong reason: abort instead.
