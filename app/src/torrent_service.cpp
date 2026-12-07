@@ -447,6 +447,9 @@ void TorrentService::shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     started_ = false;
     tasks_.clear();
+    prefetchMagnet_.clear();
+    prefetchId_.clear();
+    prefetchInfo_.clear();
 }
 
 void TorrentService::suspend(std::function<void()> stopped) {
@@ -559,6 +562,8 @@ struct TorrentService::FetchJob {
     bool done = false;
     bool cancelling = false;
     Clock::time_point giveUpAt{};
+    bool prefetch = false;  // asked by prefetch(), not by the queue
+    Clock::time_point began{};
 };
 
 std::string TorrentService::magnetId(const std::string& magnet) {
@@ -567,6 +572,35 @@ std::string TorrentService::magnetId(const std::string& magnet) {
     char id[41];
     hex20(id, link->info_hash);
     return id;
+}
+
+void TorrentService::prefetch(const std::string& magnet, const std::vector<uint8_t>& infoDict) {
+    const std::string id = magnetId(magnet);
+    if (id.empty()) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (id == prefetchId_) return;
+    prefetchMagnet_ = magnet;
+    prefetchId_ = id;
+    prefetchInfo_ = infoDict;
+    prefetchLooked_ = prefetchOver_ = false;
+    wake_.notify_all();
+}
+
+void TorrentService::stopPrefetch() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    prefetchMagnet_.clear();
+    prefetchId_.clear();
+    prefetchInfo_.clear();
+    wake_.notify_all();
+}
+
+void TorrentService::setNotes(std::function<void(const std::string&)> note) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    notes_ = std::move(note);
+}
+
+void TorrentService::note(const std::string& line) const {
+    if (notes_) notes_(line);
 }
 
 void TorrentService::debugMetadataTimeout(uint32_t ms) {
@@ -1088,6 +1122,14 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
         return task && !task->cancelled && !task->parsed &&
                task->status.state == TorrentState::FetchingInfo;
     };
+    // A prefetch goes on while it is still asked for and no link of the
+    // queue waits for another file list.
+    const auto prefetchGoesOn = [&](const FetchJob& job) {
+        if (!job.prefetch || job.id != prefetchId_) return false;
+        return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
+            return wants(task) && task->status.id != job.id;
+        });
+    };
     if (fetch_) {
         if (fetch_->done) {
             const std::shared_ptr<FetchJob> job = std::move(fetch_);
@@ -1097,12 +1139,24 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             job->thread.join();
             if (job->result == METADATA_OK) saveMeta(stateDir, job->id, job->torrent);
             lock.lock();
+            if (job->prefetch) {
+                const long long ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - job->began).count();
+                const std::string head = "prefetch " + job->id.substr(0, 8) + ": ";
+                if (job->result == METADATA_OK)
+                    note(head + "file list from peers in " + std::to_string(ms) + " ms");
+                else if (job->result != METADATA_CANCELLED)
+                    note(head + "no file list after " + std::to_string(ms) + " ms (" +
+                         (job->result == METADATA_NO_PEERS ? "no peers" : "no answer") + ")");
+                if (job->id == prefetchId_ && job->result != METADATA_CANCELLED) prefetchOver_ = true;
+            }
             if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED) fetched(lock, *job);
             return true;
         }
-        if (allowed && wants(find(fetch_->id))) return false;
+        if (allowed && (wants(find(fetch_->id)) || prefetchGoesOn(*fetch_))) return false;
         const Clock::time_point now = Clock::now();
         if (!fetch_->cancelling) {
+            if (fetch_->prefetch) note("prefetch " + fetch_->id.substr(0, 8) + ": cancelled");
             fetch_->cancel = true;
             fetch_->cancelling = true;
             fetch_->giveUpAt = now + kFetchStopWait;
@@ -1137,27 +1191,72 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
         job->id = task->status.id;
         job->timeoutMs = metadataTimeoutMs_;
         if (!magnet_parse(task->magnet.c_str(), job->link.get())) continue;
-        fetch_ = job;
-        job->thread = std::thread([this, job] {
-            uint8_t peerId[20];
-            memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
-            for (int i = 8; i < 20; i++) peerId[i] = static_cast<uint8_t>('a' + rand() % 26);
-            uint8_t* out = nullptr;
-            size_t size = 0;
-            const metadata_result_t result = metadata_fetch(
-                job->link.get(), peerId, job->timeoutMs,
-                [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
-                &out, &size, nullptr);
-            if (out) job->torrent.assign(out, out + size);
-            free(out);
-            std::lock_guard<std::mutex> guard(mutex_);
-            job->result = result;
-            job->done = true;
-            wake_.notify_all();
-        });
+        startFetch(job);
         return true;
     }
-    return false;
+    return stepPrefetch(lock);
+}
+
+// The prefetch: the catalog's info dictionary, then the card, then the peers.
+bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
+    if (prefetchId_.empty() || prefetchOver_) return false;
+    const std::string id = prefetchId_, head = "prefetch " + id.substr(0, 8) + ": ";
+    if (!prefetchLooked_) {
+        prefetchLooked_ = true;
+        const std::string stateDir = stateDir_;
+        const std::vector<uint8_t> info = prefetchInfo_;
+        lock.unlock();
+        bool kept = false, fromCatalog = false;
+        if (!info.empty()) {
+            static const char kHead[] = "d4:info", kTail[] = "e";
+            std::vector<uint8_t> torrent(kHead, kHead + sizeof kHead - 1);
+            torrent.insert(torrent.end(), info.begin(), info.end());
+            torrent.insert(torrent.end(), kTail, kTail + sizeof kTail - 1);
+            fromCatalog = torrentOf(torrent, id);
+            if (fromCatalog) saveMeta(stateDir, id, torrent);
+        }
+        if (!fromCatalog) kept = !loadMeta(stateDir, id).empty();
+        lock.lock();
+        if (fromCatalog)
+            note(head + "file list from the catalog's info_dict");
+        else if (kept)
+            note(head + "file list already on the card");
+        if ((fromCatalog || kept) && id == prefetchId_) prefetchOver_ = true;
+        return true;
+    }
+    auto job = std::make_shared<FetchJob>();
+    job->id = id;
+    job->timeoutMs = metadataTimeoutMs_;
+    job->prefetch = true;
+    job->began = Clock::now();
+    if (!magnet_parse(prefetchMagnet_.c_str(), job->link.get())) {
+        prefetchOver_ = true;
+        return false;
+    }
+    note(head + "asking the peers");
+    startFetch(job);
+    return true;
+}
+
+void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
+    fetch_ = job;
+    job->thread = std::thread([this, job] {
+        uint8_t peerId[20];
+        memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
+        for (int i = 8; i < 20; i++) peerId[i] = static_cast<uint8_t>('a' + rand() % 26);
+        uint8_t* out = nullptr;
+        size_t size = 0;
+        const metadata_result_t result = metadata_fetch(
+            job->link.get(), peerId, job->timeoutMs,
+            [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
+            &out, &size, nullptr);
+        if (out) job->torrent.assign(out, out + size);
+        free(out);
+        std::lock_guard<std::mutex> guard(mutex_);
+        job->result = result;
+        job->done = true;
+        wake_.notify_all();
+    });
 }
 
 // The file list came, or did not. The entry becomes a torrent like the ones

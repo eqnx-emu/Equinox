@@ -260,6 +260,51 @@ std::string cleanTitle(const std::string& title) {
 }
 
 namespace {
+// Standard base64 with its padding; empty for anything else.
+std::vector<uint8_t> fromBase64(const char* text, size_t length) {
+    const auto value = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    if (length == 0 || length % 4 != 0) return {};
+    std::vector<uint8_t> out;
+    out.reserve(length / 4 * 3);
+    for (size_t i = 0; i < length; i += 4) {
+        const bool last = i + 4 == length;
+        const int pad = last ? (text[i + 3] == '=') + (text[i + 2] == '=') : 0;
+        if (pad == 1 && text[i + 2] == '=') return {};
+        uint32_t group = 0;
+        for (size_t j = 0; j < 4; j++) {
+            const int v = j >= 4 - static_cast<size_t>(pad) ? 0 : value(text[i + j]);
+            if (v < 0) return {};
+            group = group << 6 | static_cast<uint32_t>(v);
+        }
+        out.push_back(static_cast<uint8_t>(group >> 16));
+        if (pad < 2) out.push_back(static_cast<uint8_t>(group >> 8));
+        if (pad < 1) out.push_back(static_cast<uint8_t>(group));
+    }
+    return out;
+}
+
+// The entry's info_dict when it is the magnet's.
+void readInfoDict(const json_t* item, const magnet_t* link, Details& details) {
+    const json_t* value = json_object_get(item, "info_dict");
+    if (!value) return;
+    details.infoDictRefused = true;
+    if (!json_is_string(value) || json_string_length(value) > (kMaxInfoDict + 2) / 3 * 4) return;
+    std::vector<uint8_t> info = fromBase64(json_string_value(value), json_string_length(value));
+    if (info.empty() || info.size() > kMaxInfoDict) return;
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    if (memcmp(hash, link->info_hash, sizeof hash) != 0) return;
+    details.infoDict = std::move(info);
+    details.infoDictRefused = false;
+}
+
 // What one element of the list says. False when it is not an entry: no title
 // or no usable magnet.
 bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* details) {
@@ -301,6 +346,7 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     details->performance = text(item, "performance", kMaxField);
     details->description = text(item, "description", kMaxDescription, true);
     details->screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
+    readInfoDict(item, link, *details);
     return true;
 }
 

@@ -2228,3 +2228,78 @@ TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes 
     REQUIRE(settle(finder));
     CHECK(finder.requests() == 3);
 }
+
+// MARK: info_dict
+
+namespace {
+
+std::string toBase64(const std::string& data) {
+    static const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const size_t left = data.size() - i;
+        uint32_t group = static_cast<uint8_t>(data[i]) << 16;
+        if (left > 1) group |= static_cast<uint8_t>(data[i + 1]) << 8;
+        if (left > 2) group |= static_cast<uint8_t>(data[i + 2]);
+        out += kDigits[group >> 18 & 63];
+        out += kDigits[group >> 12 & 63];
+        out += left > 1 ? kDigits[group >> 6 & 63] : '=';
+        out += left > 2 ? kDigits[group & 63] : '=';
+    }
+    return out;
+}
+
+std::string hashHex(const std::string& data) {
+    uint8_t hash[20];
+    sha1(data.data(), data.size(), hash);
+    char hex[41];
+    for (int i = 0; i < 20; i++) snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    return hex;
+}
+
+}  // namespace
+
+TEST_CASE("catalog: an info_dict is kept when it is the magnet's; anything else is refused, the entry stays") {
+    const std::string info = fx::infoDict(fx::payload(70000), "listed.bin", 32 * 1024);
+    const std::string other = fx::infoDict(fx::payload(70001), "other.bin", 32 * 1024);
+    const std::string id = hashHex(info);
+    const auto details = [&](const std::string& field) {
+        library::Catalog catalog;
+        const std::string text = "[" + entry("Listed", id, field) + "]";
+        REQUIRE(library::parse(text, catalog) == library::Problem::None);
+        REQUIRE(catalog.entries.size() == 1);
+        return more(text, catalog.entries[0]);
+    };
+
+    const library::Details right = details(", \"info_dict\": \"" + toBase64(info) + "\"");
+    CHECK(std::string(right.infoDict.begin(), right.infoDict.end()) == info);
+    CHECK_FALSE(right.infoDictRefused);
+
+    const library::Details none = details("");
+    CHECK(none.infoDict.empty());
+    CHECK_FALSE(none.infoDictRefused);
+
+    for (const std::string& wrong : {
+             ", \"info_dict\": \"" + toBase64(other) + "\"",                  // another torrent's
+             ", \"info_dict\": \"" + toBase64(info).substr(1) + "\"",         // not base64
+             ", \"info_dict\": \"" + toBase64(info) + "!!!!\"",               // not base64
+             ", \"info_dict\": \"" + toBase64(info).insert(8, "=") + "===\"", // padding inside
+             std::string(", \"info_dict\": 5"),                                 // not text
+             std::string(", \"info_dict\": \"\"")}) {
+        const library::Details refused = details(wrong);
+        CHECK(refused.infoDict.empty());
+        CHECK(refused.infoDictRefused);
+    }
+}
+
+TEST_CASE("catalog: an info_dict over the cap is refused; the entry stays") {
+    // Past kMaxInfoDict once decoded: never decoded, never hashed.
+    const std::string big(library::kMaxInfoDict + 3, 'x');
+    library::Catalog catalog;
+    const std::string text = "[" + entry("Big", kHashA, ", \"info_dict\": \"" + toBase64(big) + "\"") + "]";
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 1);
+    const library::Details d = more(text, catalog.entries[0]);
+    CHECK(d.infoDict.empty());
+    CHECK(d.infoDictRefused);
+}

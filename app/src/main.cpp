@@ -21,6 +21,7 @@
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
+#include "emu/LibraryLog.hpp"
 #include "LibrarySources.hpp"
 #include "web_manager.hpp"
 #include "perf_log.hpp"
@@ -212,6 +213,7 @@ int main(int argc, char* argv[]) {
 
     perflog::start();
     DownloadService::instance().start();
+    TorrentService::instance().setNotes(emu::liblog::write);
     TorrentService::instance().start();
     InstallService::instance().start();
 #ifdef EQX_TAILSCALE

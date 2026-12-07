@@ -22,6 +22,7 @@
 #include "torrent_rows.hpp"
 #include "transfers.hpp"
 #include "torrent_service.hpp"
+#include "emu/LibraryLog.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1338,12 +1339,25 @@ void LibraryView::download(size_t index) {
 }
 
 
+// Ready when Download is pressed: from the catalog's info_dict, the card, or
+// the peers. One in the queue asks for its own.
+void LibraryView::prefetchTorrent(const library::Entry& entry) {
+    if (torrentOf(entry))
+        return;
+    const library::Details& found = detailsOf(entry);
+    if (found.infoDictRefused)
+        emu::liblog::note("prefetch {}: the catalog's info_dict is not this torrent's, or not usable",
+                          entry.id.substr(0, 8));
+    TorrentService::instance().prefetch(found.magnet, found.infoDict);
+}
+
 void LibraryView::openDetails() {
     const library::Entry* entry = selectedEntry();
     if (!entry)
         return;
     // Its pictures first; the next page's covers wait while the sheet is open.
     focus(*entry);
+    prefetchTorrent(*entry);
     aheadHeld = true;
     fetcher.holdAhead(true);
     std::shared_ptr<bool> token = alive;
@@ -1362,8 +1376,10 @@ void LibraryView::openDetails() {
                 grid->select(at + direction);
             else if (!turnPage(direction, direction < 0))
                 return;
-            if (const library::Entry* next = selectedEntry())
+            if (const library::Entry* next = selectedEntry()) {
                 focus(*next);
+                prefetchTorrent(*next);
+            }
         },
         [this, token] {
             if (*token)
@@ -1545,6 +1561,8 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     if (const bool held = LibrarySheet::isOpen(); held != aheadHeld) {
         aheadHeld = held;
         fetcher.holdAhead(held);
+        if (!held)
+            TorrentService::instance().stopPrefetch();
     }
     // A tracker answered: the cards and the details say it.
     if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {

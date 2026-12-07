@@ -212,6 +212,17 @@ class TorrentService {
     // A Choosing one becomes Queued with these files; empty for all.
     // `stream`: as in submitTorrentFile, on the place setInstall said.
     TorrentRefusal chooseFiles(const std::string& id, const std::vector<uint32_t>& files, bool stream = false);
+    // The game the library's sheet shows: its file list is fetched before it
+    // is downloaded and kept on the card, where submitMagnet finds it at once.
+    // Nothing is queued. `infoDict`: the catalog's bencoded info dictionary,
+    // kept as is when it is the link's; no peer is asked then. One at a time:
+    // another replaces it. It shares the one fetch of file lists: a magnet
+    // link in the queue that waits for its own goes first, and one of the
+    // same link takes this fetch over. Suspended with the rest.
+    void prefetch(const std::string& magnet, const std::vector<uint8_t>& infoDict = {});
+    void stopPrefetch();
+    // Where the prefetch says what it did (library.log). Any thread.
+    void setNotes(std::function<void(const std::string&)> note);
     // The info hash of a magnet link, in hex, or empty.
     static std::string magnetId(const std::string& magnet);
     // Test hook: 0 puts kMetadataTimeoutMs back.
@@ -255,6 +266,8 @@ class TorrentService {
     // Lock held; unlock while they touch the card. True when something changed.
     bool stepFetch(std::unique_lock<std::mutex>& lock);
     void fetched(std::unique_lock<std::mutex>& lock, FetchJob& job);
+    // Lock held: makes it fetch_ and starts its thread.
+    void startFetch(const std::shared_ptr<FetchJob>& job);
     // Lock held.
     std::shared_ptr<Task> find(const std::string& id) const;
     TorrentRefusal refusalFor(const Task& task) const;
@@ -275,6 +288,16 @@ class TorrentService {
     std::vector<std::shared_ptr<Task>> tasks_;
     bool dirty_ = false;
     Clock::time_point nextSave_{};
+
+    // The prefetch (see prefetch()): what was asked, whether the card was
+    // looked at, and whether it is over.
+    std::string prefetchMagnet_, prefetchId_;
+    std::vector<uint8_t> prefetchInfo_;
+    bool prefetchLooked_ = false, prefetchOver_ = false;
+    std::function<void(const std::string&)> notes_;
+    void note(const std::string& line) const;
+    // Lock held; unlocks while it touches the card. True when it did something.
+    bool stepPrefetch(std::unique_lock<std::mutex>& lock);
 
     std::shared_ptr<FetchJob> fetch_;                 // the magnet link being asked about
     std::vector<std::shared_ptr<FetchJob>> zombies_;  // told to stop, still in the resolver

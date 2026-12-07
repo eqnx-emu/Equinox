@@ -215,6 +215,8 @@ class LibraryView : public brls::Box {
     void download(size_t index);
     void play(const library::Entry& entry);
     void openDetails();
+    // The file list of the game in the sheet, asked before Download.
+    void prefetchTorrent(const library::Entry& entry);
     // The screenshots of the selected game, full screen.
     void openShots();
     void openOptions();
