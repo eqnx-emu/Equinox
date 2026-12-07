@@ -936,10 +936,12 @@
         "title": "Biblioteca",
         "loading": "Lendo a biblioteca…",
         "covers_loading": "Carregando capas {} de {}",
+        "details_loading": "Carregando detalhes…",
         "sources": {
             "one": "1 fonte",
             "many": "{} fontes",
-            "leechers": "{} baixando"
+            "leechers": "{} baixando",
+            "loading": "Procurando…"
         },
         "shots": {
             "see": "Ver imagens",

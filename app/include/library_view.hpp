@@ -195,6 +195,7 @@ class LibraryView : public brls::Box {
     // The trackers of the page shown, when it is another page.
     void wantSources();
     std::string sourcesText(const library::Entry& entry, bool brief) const;
+    std::string loadingText(const library::Entry& entry) const;
 
     void act(size_t index);
     library::Act actAt(size_t index) const;
