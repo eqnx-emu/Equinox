@@ -52,6 +52,10 @@ GameListPanel::GameListPanel() {
         if (onPlay)
             onPlay(shown[place]);
     };
+    list->onTapAside = [this](Point point) {
+        if (onTapAside)
+            onTapAside(point);
+    };
     list->updateActionHint(BUTTON_A, "emu/play"_i18n);
     addView(list);
 

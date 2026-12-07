@@ -15,11 +15,15 @@ using namespace brls::literals;
 namespace {
 constexpr float kMargin = 48;
 constexpr int kDimAlpha = 220;
+} // namespace
 
-void close() {
+void ImageViewer::close() {
+    // A second touch during the fade would pop the room below too.
+    if (closing)
+        return;
+    closing = true;
     Application::popActivity(TransitionAnimation::FADE);
 }
-} // namespace
 
 ImageViewer* ImageViewer::shown = nullptr;
 
@@ -49,12 +53,12 @@ ImageViewer::ImageViewer(int texture, int width, int height)
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
 
-    addGestureRecognizer(new TapGestureRecognizer([](TapGestureStatus status, Sound*) {
+    addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
         if (status.state == GestureState::END)
             close();
     }));
 
-    registerAction("hints/back"_i18n, BUTTON_B, [](View*) {
+    registerAction("hints/back"_i18n, BUTTON_B, [this](View*) {
         close();
         return true;
     }, false, false, SOUND_BACK);

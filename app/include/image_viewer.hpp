@@ -3,10 +3,10 @@
 //  Equinox
 //
 //  A cover or a screenshot shown as large as the screen allows, over the
-//  room. A touch or B closes it. The texture belongs to the room behind it,
-//  which keeps drawing under the veil and may let it go meanwhile (the next
-//  screenshot, another row): it hands it over with adopt() instead, and the
-//  viewer frees it when it closes.
+//  room. A touch or B closes it. The texture is the room's, which keeps
+//  drawing under the veil and may let it go meanwhile (the next screenshot,
+//  another row): then it hands it over with adopt(), and from there it is the
+//  viewer's, freed when the viewer closes.
 //
 
 #pragma once
@@ -27,8 +27,9 @@ class ImageViewer : public brls::Box {
 
   private:
     ImageViewer(int texture, int width, int height);
+    void close();
 
     int texture, pixelWidth, pixelHeight;
-    bool owned = false;
+    bool owned = false, closing = false;
     static ImageViewer* shown;
 };

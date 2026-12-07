@@ -182,8 +182,11 @@ float RoomList::rowY(float d, bool value) const {
 void RoomList::tap(float x, float y) {
     Application::giveFocus(this);
     coast = 0;
-    if (x - getX() > kLeft + textWidth + kBeside)
+    if (x - getX() > kLeft + textWidth + kBeside) {
+        if (onTapAside)
+            onTapAside({x, y});
         return;
+    }
     const float local = y - getY();
     for (size_t i = at > 12 ? at - 12 : 0; i < std::min(total, at + 13); i++) {
         const float base = rowY((float)i - at, false);
