@@ -303,6 +303,12 @@ endif ()
 
 # Emulator screens: the Switch ships them; the desktop build can show them
 # with a fake console whose games open nothing, to try the screens out.
+# Test builds: stdout and the log go to `nxlink -s` on the PC that sent the NRO.
+option(EQX_NXLINK "Switch: send the log to nxlink" OFF)
+if (PLATFORM_SWITCH AND EQX_NXLINK)
+    add_definitions(-DEQX_NXLINK)
+endif ()
+
 option(EQX_FAKE_EMU "Desktop: show the emulator screens with a fake console" ON)
 if (PLATFORM_SWITCH)
     add_definitions(-DEQX_EMU_UI)

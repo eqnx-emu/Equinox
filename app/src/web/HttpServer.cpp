@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstring>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -92,6 +93,18 @@ const char* reason(int status) {
     case 507: return "Insufficient Storage";
     default: return "Status";
     }
+}
+
+// A handler that throws answers 500 with the reason; the app goes on.
+HttpReply failure(const std::string& why) {
+    std::string text;
+    for (char c : why) {
+        if (c == '"' || c == '\\')
+            text += '\\';
+        if ((unsigned char)c >= 0x20)
+            text += c;
+    }
+    return HttpReply::json(500, "{\"error\":\"internal\",\"detail\":\"" + text + "\"}");
 }
 
 }  // namespace
@@ -292,6 +305,43 @@ void HttpServer::loop() {
         c.state = Connection::State::Reply;
     };
 
+    const auto note = [this](std::string line) {
+        if (!log)
+            return;
+        for (char& c : line)  // a decoded path must not forge log lines
+            if ((unsigned char)c < 0x20)
+                c = '?';
+        log(line);
+    };
+    // Runs `f` (the handler); what it throws is a 500 or a 503, not a crash.
+    const auto guarded = [&](const HttpRequest& r, const std::function<HttpReply()>& f) -> HttpReply {
+        HttpReply reply;
+        try {
+            reply = f();
+        } catch (const Busy& e) {
+            note("web: " + r.method + " " + r.path + " busy: " + e.what());
+            reply = HttpReply::error(503, "busy");
+        } catch (const std::exception& e) {
+            note("web: " + r.method + " " + r.path + " failed: " + e.what());
+            reply = failure(e.what());
+        } catch (...) {
+            note("web: " + r.method + " " + r.path + " failed");
+            reply = failure("unknown");
+        }
+        note("web: " + r.method + " " + r.path + " -> " + std::to_string(reply.status));
+        return reply;
+    };
+    const auto guardedWrite = [&](Connection& c, size_t take) -> bool {
+        try {
+            return c.sink->write(c.in.get(), take);
+        } catch (const std::exception& e) {
+            note("web: " + c.request.path + " write failed: " + e.what());
+        } catch (...) {
+            note("web: " + c.request.path + " write failed");
+        }
+        return false;
+    };
+
     // What arrived: headers, then a body. False: the connection is gone.
     const std::function<bool(Connection&)> advance = [&](Connection& c) -> bool {
         for (;;) {
@@ -360,8 +410,9 @@ void HttpServer::loop() {
                     respond(c, HttpReply::error(411, "length_required"), true);
                     return true;
                 }
+                note("web: " + r.method + " " + r.path);
                 if (r.length == 0) {
-                    respond(c, handler_->handle(r), false);
+                    respond(c, guarded(r, [&] { return handler_->handle(r); }), false);
                     return true;
                 }
                 if (lower(r.header("expect")) == "100-continue") {
@@ -370,7 +421,17 @@ void HttpServer::loop() {
                 }
                 HttpReply refused;
                 refused.status = 0;
-                c.sink = handler_->sink(r, refused);
+                try {
+                    c.sink = handler_->sink(r, refused);
+                } catch (const std::exception& e) {
+                    note("web: " + r.path + " sink failed: " + e.what());
+                    c.sink.reset();
+                    refused = failure(e.what());
+                } catch (...) {
+                    note("web: " + r.path + " sink failed");
+                    c.sink.reset();
+                    refused = failure("unknown");
+                }
                 c.bodyLeft = r.length;
                 if (!c.sink && refused.status != 0) {
                     respond(c, refused, true);
@@ -389,7 +450,7 @@ void HttpServer::loop() {
                     return true;
                 if (c.collecting) {
                     c.request.body.append(c.in.get(), take);
-                } else if (!c.sink->write(c.in.get(), take)) {
+                } else if (!guardedWrite(c, take)) {
                     c.sink->abort();
                     HttpReply refusal = c.sink->refusal();
                     c.sink.reset();
@@ -402,9 +463,9 @@ void HttpServer::loop() {
                 if (c.bodyLeft > 0)
                     return true;
                 if (c.collecting) {
-                    respond(c, handler_->handle(c.request), false);
+                    respond(c, guarded(c.request, [&] { return handler_->handle(c.request); }), false);
                 } else {
-                    HttpReply reply = c.sink->finish();
+                    HttpReply reply = guarded(c.request, [&] { return c.sink->finish(); });
                     c.sink.reset();
                     respond(c, std::move(reply), false);
                 }
@@ -468,7 +529,16 @@ void HttpServer::loop() {
                 for (int round = 0; round < 8 && !gone; round++) {
                     if (c.outPos == c.outLen) {
                         c.outPos = c.outLen = 0;
-                        const long n = c.source ? c.source(c.out.get(), kOutBuffer) : 0;
+                        long n = 0;
+                        try {
+                            n = c.source ? c.source(c.out.get(), kOutBuffer) : 0;
+                        } catch (const std::exception& e) {
+                            note(std::string("web: reply failed: ") + e.what());
+                            n = -1;
+                        } catch (...) {
+                            note("web: reply failed");
+                            n = -1;
+                        }
                         if (n < 0) {
                             gone = true;
                             break;

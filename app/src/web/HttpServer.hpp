@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
 #include <memory>
 #include <string>
 #include <thread>
@@ -63,6 +64,11 @@ class BodySink {
     virtual HttpReply refusal() { return HttpReply::error(400, "upload_refused"); }
 };
 
+// Thrown by a handler when the app cannot answer now: 503 "busy".
+struct Busy : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class HttpHandler {
   public:
     virtual ~HttpHandler() = default;
@@ -101,6 +107,8 @@ class HttpServer {
 
     // Who may connect, by address (host order). Called on the server thread.
     std::function<bool(uint32_t)> allow;
+    // Each request and its answer, and what failed. Server thread.
+    std::function<void(const std::string&)> log;
 
   private:
     struct Connection;

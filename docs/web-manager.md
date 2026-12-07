@@ -67,6 +67,14 @@ has none for that user (`fsCreateSaveDataFileSystem` with the size from the game
 data), checks that the zip belongs to that game and fits the save's size and journal, and
 refusing while the game runs.
 
+## When something fails
+
+A route that fails answers 500 with the reason (`{"error":"internal","detail":...}`), shown on
+the page; the app goes on. Failures, changes and answers other than 2xx/3xx go to
+`sdmc:/equinox/library.log` (written in the background: a crash right after may lose the last
+line). A build with `-DEQX_NXLINK=ON` sends every request and the app's log to `nxlink -s` on
+the PC that sent the NRO, as it happens.
+
 ## Cost
 
 The server is one thread with at most 4 connections and fixed buffers (64 KB in and 32 KB out

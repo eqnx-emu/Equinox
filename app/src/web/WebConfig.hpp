@@ -43,7 +43,9 @@ struct Limits {
     int maxKbps = 150000;
 };
 
-const std::vector<Field>& fields(const Limits& limits);
+// A new list each call (the number of layouts changes). Not thread_local:
+// on Switch it crashes (see libgamestream/client.cpp).
+std::vector<Field> fields(const Limits& limits);
 const Field* find(const std::vector<Field>& fields, const std::string& key);
 
 // `json`: {"key": value, ...}, any subset. All or nothing: on false `out`

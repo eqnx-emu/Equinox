@@ -59,6 +59,7 @@ function problem(e) {
   if (e.status === 503) return t('error_console');
   if (e.body && e.body.error === 'installing') return t('installing_block');
   if (e.body && e.body.error === 'running') return t('game_running');
+  if (e.body && e.body.detail) return t('error_generic', { e: e.body.detail });
   return t('error_generic', { e: (e.body && (e.body.field || e.body.error)) || e.status });
 }
 

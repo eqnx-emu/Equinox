@@ -98,6 +98,10 @@ void preferSwitchCore(int ordinal) {
 #endif
 
 int main(int argc, char* argv[]) {
+#if defined(__SWITCH__) && defined(EQX_NXLINK)
+    // Sockets are up (userAppInit). Nothing when not sent by nxlink.
+    nxlinkStdio();
+#endif
     // Enable recording for Twitter memes
 #ifdef __SWITCH__
     appletInitializeGamePlayRecording();

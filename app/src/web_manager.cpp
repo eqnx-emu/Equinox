@@ -10,6 +10,7 @@
 #include "SwitchGames.hpp"
 #include "download_service.hpp"
 #include "emu/DataRoot.hpp"
+#include "emu/LibraryLog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "install_service.hpp"
@@ -41,6 +42,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <thread>
 
 #if defined(PLATFORM_SWITCH)
@@ -102,7 +104,13 @@ template <class F> auto onUi(F f) -> std::optional<decltype(f())> {
         if (call->given)
             return;
         call->started = true;
-        call->promise.set_value(f());
+        // What `f` throws goes back to the server thread (a 500), not
+        // through the UI loop, where it would end the app.
+        try {
+            call->promise.set_value(f());
+        } catch (...) {
+            call->promise.set_exception(std::current_exception());
+        }
     });
     for (int waited = 0; waited < 5000 && !gStopping; waited += 50)
         if (result.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready)
@@ -390,7 +398,28 @@ void apply(const std::string& key, const web::config::Value& v) {
 
 class Manager : public web::Backend {
   public:
-    Manager() : auth_(random64, steadyMs), api_(*this, auth_) { server_.allow = web::allowedPeer; }
+    Manager() : auth_(random64, steadyMs), api_(*this, auth_) {
+        server_.allow = web::allowedPeer;
+        // Every request goes to nxlink (EQX_NXLINK builds); the card's
+        // library.log only keeps failures, changes and answers other than
+        // 2xx/3xx, so a page full of icons does not flood it.
+        server_.log = [](const std::string& line) {
+            const size_t arrow = line.rfind(" -> ");
+            const bool read = line.rfind("web: GET ", 0) == 0 || line.rfind("web: HEAD ", 0) == 0;
+            const bool fine = arrow != std::string::npos && arrow + 4 < line.size() &&
+                              (line[arrow + 4] == '2' || line[arrow + 4] == '3');
+            const bool failed = line.find(" failed") != std::string::npos ||
+                                line.find(" busy: ") != std::string::npos;
+            if (failed || (arrow != std::string::npos ? !fine || !read : !read)) {
+                emu::liblog::write(line);
+                emu::liblog::flushSoon();
+            } else {
+#if defined(EQX_NXLINK)
+                brls::Logger::info("{}", line);
+#endif
+            }
+        };
+    }
 
     web::WebAuth& auth() { return auth_; }
     web::HttpServer& server() { return server_; }
@@ -439,6 +468,14 @@ class Manager : public web::Backend {
     }
 
     std::string settings() override {
+        std::string out = settingsJson();
+        if (out.empty())
+            throw web::Busy("settings: the console did not answer");
+        return out;
+    }
+
+    // The settings as the page shows them. Empty: the UI did not answer.
+    static std::string settingsJson() {
         return onUi([] {
                    json_t* out = json_object();
                    json_t* groups = json_array();
@@ -462,7 +499,14 @@ class Manager : public web::Backend {
                        if (!w.info.empty())
                            json_object_set_new(j, "info", json_string(w.info.c_str()));
                        json_object_set_new(j, "now", json_boolean(f.takes == web::config::Takes::Now));
-                       const web::config::Value& v = now.at(f.key);
+                       const auto found = now.find(f.key);
+                       if (found == now.end()) {
+                           json_decref(j);
+                           json_decref(fields);
+                           json_decref(out);
+                           throw std::runtime_error("settings: no value for " + f.key);
+                       }
+                       const web::config::Value& v = found->second;
                        switch (f.kind) {
                        case Kind::Bool:
                            json_object_set_new(j, "kind", json_string("bool"));
@@ -508,7 +552,7 @@ class Manager : public web::Backend {
                    json_object_set_new(out, "fields", fields);
                    return dump(out);
                })
-            .value_or("{\"groups\":[],\"fields\":[]}");
+            .value_or("");
     }
 
     bool applySettings(const std::string& json, std::string& result, std::string& error) override {
@@ -522,14 +566,19 @@ class Manager : public web::Backend {
             if (!web::config::validate(json, current(), limits(), next, o.error))
                 return o;
             Settings& s = Settings::instance();
-            json_t* applied = json_array();
+            Json applied(json_array(), json_decref);
             bool later = false;
-            const auto& all = web::config::fields(limits());
-            for (const auto& [key, value] : next) {
-                apply(key, value);
-                json_array_append_new(applied, json_string(key.c_str()));
-                const web::config::Field* f = web::config::find(all, key);
-                later |= f && f->takes == web::config::Takes::NextStream;
+            const auto all = web::config::fields(limits());
+            try {
+                for (const auto& [key, value] : next) {
+                    apply(key, value);
+                    json_array_append_new(applied.get(), json_string(key.c_str()));
+                    const web::config::Field* f = web::config::find(all, key);
+                    later |= f && f->takes == web::config::Takes::NextStream;
+                }
+            } catch (...) {
+                s.save();  // what went in stays, as on the console
+                throw;
             }
             s.save();
             // What the console's own rows do at once.
@@ -542,7 +591,7 @@ class Manager : public web::Backend {
             if (next.count("ss_user") || next.count("ss_password") || next.count("sgdb"))
                 DownloadService::instance().credentialsChanged();
             json_t* out = json_object();
-            json_object_set_new(out, "applied", applied);
+            json_object_set_new(out, "applied", applied.release());
             json_object_set_new(out, "next_stream", json_boolean(later));
             o.result = dump(out);
             o.ok = true;

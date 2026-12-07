@@ -54,10 +54,8 @@ std::vector<int> upTo(int count) {
 
 }  // namespace
 
-const std::vector<Field>& fields(const Limits& limits) {
-    // Built each time: the number of layouts changes.
-    static thread_local std::vector<Field> all;
-    all.clear();
+std::vector<Field> fields(const Limits& limits) {
+    std::vector<Field> all;
     // Video
     all.push_back(choice("fps", "video", {30, 40, 60, 120}));
     all.push_back(choice("resolution", "video", {-1, 360, 480, 540, 720, 1080, 1440}));
@@ -131,7 +129,7 @@ bool validate(const std::string& json, const Values& current, const Limits& limi
         error = "json";
         return false;
     }
-    const std::vector<Field>& all = fields(limits);
+    const std::vector<Field> all = fields(limits);
     Values next;
     const char* key;
     json_t* value;

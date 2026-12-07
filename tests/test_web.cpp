@@ -14,12 +14,15 @@
 #include <archive_entry.h>
 #include <zlib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 #ifdef _WIN32
@@ -622,13 +625,20 @@ class FakeBackend : public Backend {
     std::string installedTarget;
     uint64_t removedGame = 0, removedContent = 0;
     uint64_t freeTemp = 100ull << 30;
+    std::string failSettings;  // "busy", or what settings() throws
 
     std::string asset(const std::string& name) override {
         return name == "index.html" ? "<!doctype html><title>Equinox</title>" : "";
     }
     std::string strings() override { return R"({"title":"Equinox"})"; }
     std::string about() override { return R"({"version":"test"})"; }
-    std::string settings() override { return R"({"fields":[]})"; }
+    std::string settings() override {
+        if (failSettings == "busy")
+            throw Busy("no answer");
+        if (!failSettings.empty())
+            throw std::runtime_error(failSettings);
+        return R"({"fields":[]})";
+    }
     bool applySettings(const std::string& json, std::string& result, std::string& error) override {
         config::Values out;
         if (!config::validate(json, {}, {}, out, error))
@@ -764,7 +774,8 @@ TEST_CASE("routes: an address outside the home network is refused at once") {
     Running run;
     run.refuse = true;
     Client c(run.server.port());
-    c.sendAll("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    // Answered on accept, before any request: a request sent first could be
+    // left unread at the close, and Windows then drops the 403 (reset).
     Response r = c.read();
     CHECK(r.status == 403);
 }
@@ -781,6 +792,68 @@ TEST_CASE("routes: settings need a confirmation and valid values") {
     CHECK(c.ask("PUT", "/api/settings", R"({"values":{"fps":60},"confirm":true})", session).status == 200);
     CHECK(run.backend.applied == R"({"fps":60})");
     CHECK(c.ask("POST", "/api/settings", "{}", session).status == 405);
+}
+
+TEST_CASE("routes: a route that fails answers 500 with the reason, the server goes on") {
+    Running run;
+    std::mutex lock;
+    std::vector<std::string> lines;
+    run.server.stop();
+    run.server.log = [&](const std::string& line) {
+        std::lock_guard<std::mutex> guard(lock);
+        lines.push_back(line);
+    };
+    std::string error;
+    REQUIRE(run.server.start(&run.api, {0}, 0x7F000001, error));
+    Client c(run.server.port());
+    const std::string session = run.login(c);
+    run.backend.failSettings = "settings: no value for \"guide_system\"";
+    Response r = c.ask("GET", "/api/settings", "", session);
+    CHECK(r.status == 500);
+    CHECK(r.body == R"({"error":"internal","detail":"settings: no value for \"guide_system\""})");
+    // Same connection, still served.
+    CHECK(c.ask("GET", "/api/games", "", session).status == 200);
+    run.backend.failSettings = "busy";
+    r = c.ask("GET", "/api/settings", "", session);
+    CHECK(r.status == 503);
+    CHECK(r.body == R"({"error":"busy"})");
+    run.backend.failSettings.clear();
+    CHECK(c.ask("GET", "/api/settings", "", session).status == 200);
+    CHECK(run.server.connections() == 1);
+    std::lock_guard<std::mutex> guard(lock);
+    const auto has = [&](const std::string& text) {
+        return std::find(lines.begin(), lines.end(), text) != lines.end();
+    };
+    CHECK(has("web: GET /api/settings"));
+    CHECK(has("web: GET /api/settings failed: settings: no value for \"guide_system\""));
+    CHECK(has("web: GET /api/settings -> 500"));
+    CHECK(has("web: GET /api/settings -> 503"));
+    CHECK(has("web: GET /api/games -> 200"));
+}
+
+TEST_CASE("settings: the console's list, built on other threads at once") {
+    config::Limits limits;
+    limits.console = true;
+    const std::vector<config::Field> mine = config::fields(limits);
+    std::atomic<int> same{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; i++)
+        threads.emplace_back([&] {
+            for (int n = 0; n < 50; n++) {
+                const std::vector<config::Field> list = config::fields(limits);
+                config::Values out;
+                std::string error;
+                if (list.size() == mine.size() &&
+                    config::validate(R"({"guide_system":1,"decoder_clock":true})", {}, limits, out, error))
+                    same++;
+            }
+        });
+    for (auto& t : threads)
+        t.join();
+    CHECK(same == 200);
+    CHECK(config::find(mine, "guide_system"));
+    CHECK(config::find(mine, "overlay_system"));
+    CHECK(config::find(mine, "decoder_clock"));
 }
 
 TEST_CASE("routes: removing needs a confirmation") {
