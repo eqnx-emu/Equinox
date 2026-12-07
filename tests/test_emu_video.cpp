@@ -40,7 +40,7 @@ void checkDefaults(const VideoDefaults& v) {
 TEST_CASE("videoDefaultsPath") {
     const Console* snes = findConsole("snes");
     REQUIRE(snes != nullptr);
-    CHECK(videoDefaultsPath(pathsFor(*snes)) == "sdmc:/equinox/emulators/snes/video.json");
+    CHECK(videoDefaultsPath(pathsFor(*snes, "sdmc:/equinox")) == "sdmc:/equinox/emulators/snes/video.json");
 }
 
 TEST_CASE("write then read round trip") {

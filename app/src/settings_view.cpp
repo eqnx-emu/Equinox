@@ -144,6 +144,23 @@ const std::vector<std::string>& SettingsView::groups() {
     return ids;
 }
 
+const std::vector<std::string>& SettingsView::areas() {
+    static const std::vector<std::string> ids{"area_streaming", "area_general"};
+    return ids;
+}
+
+// Streaming: how the picture and the link are set. Everything else is general.
+const std::vector<std::string>& SettingsView::groupsIn(const std::string& area) {
+#ifdef EQX_TAILSCALE
+    // Tailscale is what carries the stream away from home.
+    static const std::vector<std::string> streaming{"video", "away"};
+#else
+    static const std::vector<std::string> streaming{"video"};
+#endif
+    static const std::vector<std::string> general{"controls", "audio", "input", "screen", "accounts", "system"};
+    return area == "area_streaming" ? streaming : general;
+}
+
 SettingsView::SettingsView(const std::string& group, StreamingView* stream) : group(group), stream(stream) {
     // Where it is, as "Settings / Video / Advanced".
     const size_t cut = group.rfind("_advanced");
@@ -170,7 +187,7 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         addView(preview);
     }
 #ifdef EQX_TAILSCALE
-    if (group == "accounts" && !stream) {
+    if (group == "away" && !stream) {
         qr = new QrView();
         qr->setPositionType(PositionType::ABSOLUTE);
         qr->setPositionTop(20);
@@ -243,6 +260,8 @@ void SettingsView::build() {
         playing();
     else if (group == "more")
         more();
+    else if (group == "area_streaming" || group == "area_general")
+        area(group);
     else if (group == "video")
         video();
     else if (group == "video_advanced")
@@ -259,6 +278,10 @@ void SettingsView::build() {
         screen();
     else if (group == "accounts")
         accounts();
+#ifdef EQX_TAILSCALE
+    else if (group == "away")
+        away();
+#endif
     else if (group == "web")
         webManager();
     else
@@ -666,9 +689,21 @@ void SettingsView::playing() {
 }
 
 void SettingsView::more() {
-    for (const std::string& id : groups()) {
+    for (const std::string& id : areas()) {
         const std::string key = "settings/groups/" + id;
         add(id, brls::getStr(key + "/title"), "", brls::getStr(key + "/summary"), [this, id] { open(id); }, nullptr);
+    }
+}
+
+// One area: its groups, each one a screen of its own.
+void SettingsView::area(const std::string& id) {
+    for (const std::string& child : groupsIn(id)) {
+        // Off, Tailscale would cut a game played away from home.
+        if (stream && child == "away")
+            continue;
+        const std::string key = "settings/groups/" + child;
+        add(child, brls::getStr(key + "/title"), "", brls::getStr(key + "/summary"), [this, child] { open(child); },
+            nullptr);
     }
 }
 
@@ -729,12 +764,6 @@ void SettingsView::accounts() {
              Settings::instance().set_steamgriddb_key(clean);
          },
          "settings/steamgriddb_note"_i18n);
-
-#ifdef EQX_TAILSCALE
-    // Off, it would cut a game played away from home.
-    if (!stream)
-        away();
-#endif
 }
 
 void SettingsView::system() {

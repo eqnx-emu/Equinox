@@ -69,6 +69,9 @@ class SourceFinder {
     // As kept, whatever its age; at == 0 when there is nothing.
     Sources get(const std::string& id) const;
     SourcesById all() const;
+    // Still being asked: on the page wanted, with no value yet, and its round
+    // not over (nor let go for a suspend). "Loading" rather than "—".
+    bool asking(const std::string& id) const;
     // Moves each time a value came: what is drawn of them is old.
     unsigned version() const { return version_.load(); }
 

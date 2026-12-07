@@ -22,6 +22,11 @@ struct RoomRow {
     bool fixed = false;   // the value changes only by picking it
 };
 
+// The listener of a page action (D-pad left or right): it always takes the
+// button, so the focus does not leave the list at its ends; there it sounds
+// the error once per press.
+bool pageTurned(bool moved);
+
 class RoomList : public brls::Box {
   public:
     RoomList();
@@ -37,6 +42,8 @@ class RoomList : public brls::Box {
     // A finger that moves beside the rows, by so many pixels: over the
     // details of a room. False: there is nothing to move there, the rows go.
     std::function<bool(float)> onAside;
+    // A tap beside the rows, where the room's details are (its cover opens large).
+    std::function<void(brls::Point)> onTapAside;
 
     // Keeps the place, or the last row when there are fewer now. Never calls
     // onMove.
@@ -50,7 +57,7 @@ class RoomList : public brls::Box {
     // Names only, more of them.
     void setCompact(bool on) { compact = on; }
     size_t pageSize() const { return compact ? 12 : 7; }
-    void turnPage(int direction);
+    bool turnPage(int direction);
     // The selected title's baseline, from the top of the list.
     void setAnchor(float y) { anchor = middle = y; }
     // The rows start higher, and more of them fit below.

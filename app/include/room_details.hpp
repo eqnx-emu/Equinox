@@ -48,6 +48,11 @@ class RoomDetails : public brls::View {
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
+    // Only the pictures take a touch: elsewhere it goes to the room below.
+    brls::View* hitTest(brls::Point point) override;
+    // Opens the picture under point (ImageViewer), in the space of the last draw(): a view that draws the
+    // details itself, smaller, brings the touch back to that space. False: no picture there.
+    bool openPictureAt(brls::Point point);
 
   private:
     struct Picture {
@@ -56,8 +61,16 @@ class RoomDetails : public brls::View {
         int texture = 0, width = 0, height = 0;
     };
 
+    // Where the last frame drew each picture, in the view's space: a touch
+    // there opens it large (ImageViewer).
+    struct Shown {
+        float x, y, w, h;
+        const Picture* picture;
+    };
+
     RoomInfo info;
     Picture cover, shot;
+    std::vector<Shown> shown;
     size_t shotAt = 0;
     brls::Time shownAt = 0, shotSince = 0, lastFrame = 0;
     float scroll = 0, hidden = 0; // of the text: above its top, and what does not fit
@@ -73,5 +86,6 @@ class RoomDetails : public brls::View {
     void load(Picture& picture, const std::string& path, int flags, float width = 0,
               const std::function<std::string()>& read = nullptr);
     void drop(Picture& picture);
+    static void release(int texture);
     void nextShot();
 };

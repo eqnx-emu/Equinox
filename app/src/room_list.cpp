@@ -8,6 +8,7 @@
 #include "look.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 using namespace brls;
@@ -125,7 +126,24 @@ void RoomList::setCount(size_t count) {
     }
 }
 
-void RoomList::turnPage(int direction) { select(direction > 0 ? at + pageSize() : at - std::min(at, pageSize())); }
+bool pageTurned(bool moved) {
+    // A held button repeats every 100 ms: only a new press sounds the error.
+    static std::chrono::steady_clock::time_point lastEdge;
+    const auto now = std::chrono::steady_clock::now();
+    if (moved)
+        brls::Application::getAudioPlayer()->play(brls::SOUND_FOCUS_CHANGE);
+    else if (now - lastEdge > std::chrono::milliseconds(250))
+        brls::Application::getAudioPlayer()->play(brls::SOUND_CLICK_ERROR);
+    if (!moved)
+        lastEdge = now;
+    return true;
+}
+
+bool RoomList::turnPage(int direction) {
+    const size_t from = at;
+    select(direction > 0 ? at + pageSize() : at - std::min(at, pageSize()));
+    return at != from;
+}
 
 void RoomList::select(size_t index, bool animate) {
     panned = coast = 0;
@@ -164,8 +182,11 @@ float RoomList::rowY(float d, bool value) const {
 void RoomList::tap(float x, float y) {
     Application::giveFocus(this);
     coast = 0;
-    if (x - getX() > kLeft + textWidth + kBeside)
+    if (x - getX() > kLeft + textWidth + kBeside) {
+        if (onTapAside)
+            onTapAside({x, y});
         return;
+    }
     const float local = y - getY();
     for (size_t i = at > 12 ? at - 12 : 0; i < std::min(total, at + 13); i++) {
         const float base = rowY((float)i - at, false);

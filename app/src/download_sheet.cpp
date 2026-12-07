@@ -33,6 +33,9 @@ constexpr float kPanelWidth = 720, kPanelLeft = look::kWidth - kPanelWidth, kPad
 constexpr float kInner = kPanelWidth - 2 * kPad;
 constexpr float kRow = 40, kListTop = 124, kGoHeight = 52, kGoTop = look::kFloor - 18 - kGoHeight;
 constexpr float kDiskLabel = 30, kNote = 56, kWarn = 28;
+// Everything above the button scrolls as one: the title, the files, how and
+// where it installs. Only the button stays.
+constexpr float kAreaBottom = kGoTop - 12;
 constexpr float kBox = 22;
 constexpr Time kPollUsec = 250000, kListedUsec = 600000;
 constexpr float kSeconds = 0.25f;
@@ -190,7 +193,7 @@ DownloadSheet::DownloadSheet(const std::string& title, const std::string& id, bo
         if (status.state == GestureState::END)
             tap(status.position.x - getX(), status.position.y - getY());
     }));
-    // The list goes with the finger, and keeps going a little after it.
+    // The sheet goes with the finger, and keeps going a little after it.
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
             const Layout at = layout();
@@ -198,8 +201,7 @@ DownloadSheet::DownloadSheet(const std::string& title, const std::string& id, bo
             const Time now = getCPUTimeUsec();
             if (status.state == GestureState::START) {
                 panning = phase == Phase::Ready && status.startPosition.x - getX() >= kPanelLeft &&
-                          status.startPosition.y - getY() >= at.listTop &&
-                          status.startPosition.y - getY() < at.listBottom;
+                          status.startPosition.y - getY() < kAreaBottom && at.end > kAreaBottom;
                 velocity = 0;
             } else if (panning) {
                 const float moved = y - lastY, seconds = std::max(0.004f, (now - lastPan) / 1e6f);
@@ -308,6 +310,7 @@ void DownloadSheet::hints() {
 
 // MARK: - Where things are
 
+// From the top of the sheet, before it scrolls: the parts one under the other.
 DownloadSheet::Layout DownloadSheet::layout() const {
     Layout at;
     at.goTop = kGoTop;
@@ -317,9 +320,10 @@ DownloadSheet::Layout DownloadSheet::layout() const {
     at.diskRows = disks.asked ? 1 + (space.hasInternal ? 1 : 0) : 0;
     const bool note = !disks.asked && (!disks.download || (picked.files > 0 && picked.packages == 0));
     const float under = at.diskRows ? kDiskLabel + at.diskRows * kRow : note ? kNote : 0;
-    at.diskTop = kGoTop - 12 - under;
-    at.modeTop = at.diskTop - (at.modeRows ? at.modeRows * kRow + (streaming() ? kWarn : 0) + 8 : 0);
-    at.listBottom = at.modeTop - 8;
+    at.listBottom = at.listTop + at.listRows * kRow;
+    at.modeTop = at.listBottom + 8;
+    at.diskTop = at.modeTop + (at.modeRows ? at.modeRows * kRow + (streaming() ? kWarn : 0) + 8 : 0);
+    at.end = at.diskTop + under + 12;
     return at;
 }
 
@@ -352,14 +356,29 @@ DownloadSheet::Place DownloadSheet::placeOf(size_t slot) const {
     return {Slot::Go, 0};
 }
 
-// The row of the list under the cursor stays on the screen.
+// The row under the cursor stays on the screen; the button is always there.
 void DownloadSheet::show(size_t slot) {
     const Layout at = layout();
-    if (slot >= at.listRows)
+    float top = 0, bottom = 0;
+    if (slot < at.listRows) {
+        // The first row brings the title and the summary back with it.
+        top = slot == 0 ? 0 : at.listTop + slot * kRow;
+        bottom = at.listTop + (slot + 1) * kRow;
+    } else if (slot < at.listRows + at.modeRows) {
+        const size_t i = slot - at.listRows;
+        top = at.modeTop + i * kRow;
+        bottom = top + kRow + (i + 1 == at.modeRows && streaming() ? kWarn : 0);
+    } else if (slot < at.listRows + at.modeRows + at.diskRows) {
+        const size_t i = slot - at.listRows - at.modeRows;
+        // The first one with its label.
+        top = at.diskTop + (i == 0 ? 0 : kDiskLabel + i * kRow);
+        bottom = at.diskTop + kDiskLabel + (i + 1) * kRow;
+    } else {
         return;
-    const float top = slot * kRow, room = at.listBottom - at.listTop;
+    }
     velocity = 0;
-    scroll = std::clamp(scroll, top + kRow - room, top);
+    scroll = std::clamp(scroll, bottom - kAreaBottom, top);
+    scroll = std::clamp(scroll, 0.0f, std::max(0.0f, at.end - kAreaBottom));
 }
 
 void DownloadSheet::move(int by) {
@@ -517,16 +536,17 @@ void DownloadSheet::tap(float x, float y) {
         return;
     velocity = 0;
     size_t slot = slots();
-    if (y >= at.listTop && y < at.listBottom) {
-        const size_t row = static_cast<size_t>((y - at.listTop + scroll) / kRow);
-        if (row < at.listRows)
-            slot = row;
-    } else if (at.modeRows && y >= at.modeTop && y < at.modeTop + at.modeRows * kRow) {
-        slot = at.listRows + static_cast<size_t>((y - at.modeTop) / kRow);
-    } else if (at.diskRows && y >= at.diskTop + kDiskLabel && y < at.diskTop + kDiskLabel + at.diskRows * kRow) {
-        slot = at.listRows + at.modeRows + static_cast<size_t>((y - at.diskTop - kDiskLabel) / kRow);
-    } else if (y >= at.goTop && y < at.goTop + kGoHeight) {
+    // Above the button the rows are where the sheet scrolled them.
+    const float in = y + scroll;
+    if (y >= at.goTop && y < at.goTop + kGoHeight) {
         slot = slots() - 1;
+    } else if (y >= kAreaBottom) {
+    } else if (in >= at.listTop && in < at.listBottom) {
+        slot = static_cast<size_t>((in - at.listTop) / kRow);
+    } else if (at.modeRows && in >= at.modeTop && in < at.modeTop + at.modeRows * kRow) {
+        slot = at.listRows + static_cast<size_t>((in - at.modeTop) / kRow);
+    } else if (at.diskRows && in >= at.diskTop + kDiskLabel && in < at.diskTop + kDiskLabel + at.diskRows * kRow) {
+        slot = at.listRows + at.modeRows + static_cast<size_t>((in - at.diskTop - kDiskLabel) / kRow);
     }
     if (slot >= slots())
         return;
@@ -556,7 +576,7 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
         if (std::fabs(velocity) < 8)
             velocity = 0;
     }
-    const float most = std::max(0.0f, at.listRows * kRow - (at.listBottom - at.listTop));
+    const float most = phase == Phase::Ready ? std::max(0.0f, at.end - kAreaBottom) : 0.0f;
     if (scroll < 0 || scroll > most)
         velocity = 0;
     scroll = std::clamp(scroll, 0.0f, most);
@@ -576,9 +596,13 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
     const float panel = x + kPanelLeft + (1 - in) * kPanelWidth, left = panel + kPad;
     look::rect(vg, panel - 8, y, 8, look::kFloor, a(nvgRGBAf(0, 0, 0, 0.25f)));
     look::rect(vg, panel, y, kPanelWidth * 2, look::kFloor, a(colors.wall));
-    look::text(vg, look::elided(vg, title, 34, look::titleFont(), kInner), left, y + 64, 34, look::titleFont(), a(ink));
+    // Over the button, the part that scrolls; `sy` is its top as scrolled.
+    const float sy = y - scroll;
+    nvgSave(vg);
+    nvgIntersectScissor(vg, panel, y, kPanelWidth, kAreaBottom);
+    look::text(vg, look::elided(vg, title, 34, look::titleFont(), kInner), left, sy + 64, 34, look::titleFont(), a(ink));
 
-    // A button: the label on the ink, and a frame around it under the cursor.
+    // A button: the label on the ink, and a frame around it under the cursor. It does not scroll.
     const auto button = [&](const std::string& label, float top, bool enabled, bool here) {
         if (here) {
             look::rect(vg, left - 6, y + top - 6, kInner + 12, kGoHeight + 12, a(ink));
@@ -591,7 +615,7 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
     // A row with its box: filled when it is on.
     const auto box = [&](float top, bool filled, bool enabled) {
         const NVGcolor c = look::fade(ink, enabled ? 1.0f : 0.4f);
-        const float by = y + top + (kRow - kBox) / 2;
+        const float by = sy + top + (kRow - kBox) / 2;
         look::rect(vg, left + 8, by, kBox, kBox, a(c));
         look::rect(vg, left + 10, by + 2, kBox - 4, kBox - 4, a(colors.wall));
         if (filled)
@@ -599,13 +623,13 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
     };
     const auto line = [&](float top, const std::string& name, const std::string& value, bool enabled, bool here) {
         if (here)
-            look::rect(vg, left, y + top, kInner, kRow, a(look::fade(ink, 0.18f)));
+            look::rect(vg, left, sy + top, kInner, kRow, a(look::fade(ink, 0.18f)));
         const NVGcolor c = look::fade(ink, enabled ? 1.0f : 0.45f);
         const float valueWidth = value.empty() ? 0 : look::measure(vg, value, 20, look::textFont()) + 16;
         look::text(vg, look::elided(vg, name, 22, look::textFont(), kInner - 48 - valueWidth - 8), left + 44,
-                   y + top + 28, 22, look::textFont(), a(c));
+                   sy + top + 28, 22, look::textFont(), a(c));
         if (!value.empty())
-            look::text(vg, value, left + kInner - 8, y + top + 27, 20, look::textFont(), a(look::fade(c, 0.85f)),
+            look::text(vg, value, left + kInner - 8, sy + top + 27, 20, look::textFont(), a(look::fade(c, 0.85f)),
                        NVG_ALIGN_RIGHT);
     };
 
@@ -619,29 +643,29 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
             std::min(1.0f, (now - fetchSince) / 1000.0f / static_cast<float>(TorrentService::kMetadataTimeoutMs));
         look::rect(vg, left, y + 312, kInner, 8, a(look::fade(ink, 0.25f)));
         look::rect(vg, left, y + 312, kInner * part, 8, a(ink));
+        nvgRestore(vg);
     } else if (phase == Phase::Failed) {
         float lineY = y + 230;
         for (const std::string& text : look::wrapped(vg, error, 24, look::textFont(), kInner, 6)) {
             look::text(vg, text, left, lineY, 24, look::textFont(), a(ink));
             lineY += 34;
         }
+        nvgRestore(vg);
         if (placeOf(0).slot == Slot::Retry)
             button("download/retry"_i18n, at.goTop, true, true);
     } else {
         const std::string summary = (files.size() > 1 ? brls::getStr("download/summary", picked.files, files.size())
                                                       : brls::getStr("download/one"))
                                     + kBetween + torrentSizeText(picked.bytes);
-        look::text(vg, look::elided(vg, summary, 20, look::boldFont(), kInner), left, y + 98, 20, look::boldFont(),
+        look::text(vg, look::elided(vg, summary, 20, look::boldFont(), kInner), left, sy + 98, 20, look::boldFont(),
                    a(look::fade(ink, 0.9f)));
 
         // Only the rows on the screen are drawn: a torrent may have a thousand files.
         const size_t head = files.size() > 1 ? 1 : 0;
-        nvgSave(vg);
-        nvgIntersectScissor(vg, panel, y + at.listTop, kPanelWidth, at.listBottom - at.listTop);
-        const size_t first = static_cast<size_t>(scroll / kRow);
+        const size_t first = static_cast<size_t>(std::max(0.0f, scroll - at.listTop) / kRow);
         for (size_t row = first; row < at.listRows; row++) {
-            const float top = at.listTop + row * kRow - scroll;
-            if (top >= at.listBottom)
+            const float top = at.listTop + row * kRow;
+            if (top - scroll >= kAreaBottom)
                 break;
             if (row < head) {
                 const bool all = picked.files == files.size();
@@ -652,12 +676,6 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
                 box(top, on[file], true);
                 line(top, info.files[file].path, torrentSizeText(info.files[file].size), on[file], cursor == row);
             }
-        }
-        nvgRestore(vg);
-        if (most > 0) {
-            const float room = at.listBottom - at.listTop, bar = std::max(24.0f, room * room / (room + most));
-            look::rect(vg, panel + kPanelWidth - 12, y + at.listTop + (room - bar) * scroll / most, 4, bar,
-                       a(look::fade(ink, 0.5f)));
         }
 
         library::Where place = wanted;
@@ -672,10 +690,10 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
             }
             if (streaming())
                 look::text(vg, look::elided(vg, "download/stream_note"_i18n, 19, look::textFont(), kInner), left,
-                           y + at.modeTop + at.modeRows * kRow + 20, 19, look::textFont(), a(look::fade(ink, 0.9f)));
+                           sy + at.modeTop + at.modeRows * kRow + 20, 19, look::textFont(), a(look::fade(ink, 0.9f)));
         }
         if (at.diskRows) {
-            look::text(vg, "download/install_on"_i18n, left, y + at.diskTop + 20, 20, look::boldFont(),
+            look::text(vg, "download/install_on"_i18n, left, sy + at.diskTop + 20, 20, look::boldFont(),
                        a(look::fade(ink, 0.9f)));
             for (size_t i = 0; i < at.diskRows; i++) {
                 const bool card = i == 0, enabled = card ? disks.card : disks.internal;
@@ -692,11 +710,18 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
             const std::string note = !disks.download
                                          ? brls::getStr("download/card_short", torrentSizeText(disks.downloadMissing))
                                          : "download/no_packages"_i18n;
-            float lineY = y + at.diskTop + 20;
+            float lineY = sy + at.diskTop + 20;
             for (const std::string& text : look::wrapped(vg, note, 19, look::textFont(), kInner, 2)) {
                 look::text(vg, text, left, lineY, 19, look::textFont(), a(look::fade(ink, 0.9f)));
                 lineY += 26;
             }
+        }
+        nvgRestore(vg);
+        // Where the sheet is, along the part that scrolls.
+        if (most > 0) {
+            const float room = kAreaBottom, bar = std::max(24.0f, room * room / (room + most));
+            look::rect(vg, panel + kPanelWidth - 12, y + (room - bar) * scroll / most, 4, bar,
+                       a(look::fade(ink, 0.5f)));
         }
         button("catalog/download"_i18n, at.goTop, picked.files > 0 && (!streaming() || !spaceKnown || placed),
                cursor == slots() - 1);

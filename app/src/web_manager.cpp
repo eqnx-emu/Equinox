@@ -428,7 +428,10 @@ class Manager : public web::Backend {
     // MARK: Backend
 
     std::string asset(const std::string& name) override {
-        std::ifstream in(std::string(BRLS_RESOURCES) + "web/" + name, std::ios::binary);
+        // The page's fonts are the ones the console draws with.
+        static const std::string fonts = "fonts/";
+        const std::string path = name.rfind(fonts, 0) == 0 ? "ui_font/" + name.substr(fonts.size()) : "web/" + name;
+        std::ifstream in(std::string(BRLS_RESOURCES) + path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(in), {});
     }
 

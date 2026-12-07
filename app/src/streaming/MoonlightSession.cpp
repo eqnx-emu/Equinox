@@ -117,6 +117,11 @@ void MoonlightSession::log_stream(const std::string& end) {
     });
 }
 
+// Sessions alive. The UI sounds hold audren, which a stream renders its
+// audio through: they come back when the last session is deleted, and a
+// released session lives until its start is out of LiStartConnection.
+static int s_sessions = 0;
+
 MoonlightSession* MoonlightSession::activeSession() {
     return m_active_session;
 }
@@ -134,6 +139,9 @@ MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
     if (s_connecting == 0)
         m_active_session = this;
     m_generation = ++m_session_generation;
+
+    s_sessions++;
+    brls::Application::getAudioPlayer()->suspend();
 
     m_video_decoder = m_provider->video_decoder();
     m_video_renderer = m_provider->video_renderer();
@@ -156,6 +164,9 @@ MoonlightSession::~MoonlightSession() {
     if (m_audio_renderer) {
         delete m_audio_renderer;
     }
+
+    if (--s_sessions == 0)
+        brls::Application::getAudioPlayer()->resume();
 
     if (m_active_session == this)
         m_active_session = nullptr;

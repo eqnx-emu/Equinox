@@ -85,7 +85,7 @@ TEST_CASE("cover url and path") {
           "https://thumbnails.libretro.com/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/"
           "Named_Boxarts/Super%20Metroid%20%28Japan%2C%20USA%29%20%28En%2CJa%29.png");
     CHECK(emu::coverUrl(*snes, "Pok\xC3\xA9").find("Pok%C3%A9.png") != std::string::npos);
-    CHECK(emu::coverPath(emu::pathsFor(*snes), "Zelda") == "sdmc:/equinox/covers/snes/Zelda.png");
+    CHECK(emu::coverPath(emu::pathsFor(*snes, "sdmc:/equinox"), "Zelda") == "sdmc:/equinox/covers/snes/Zelda.png");
 }
 
 TEST_CASE("thumb urls, paths and name candidates") {
