@@ -175,6 +175,21 @@ class TorrentService {
     // 1 MiB block, the 4 MiB NCZ output and the zstd window (8 MiB at the
     // levels nsz uses without --long).
     static constexpr int64_t kInstallerMemory = 16 * 1024 * 1024;
+    // RAM a stream keeps for the pieces it uploads once the installer took
+    // them: what is spare beside its own memory and a 64 MiB reserve, in whole
+    // pieces, at most kSeedCacheMax (kAppletSeedCacheMax in applet mode) and
+    // `limit` when set. Uploads go at 1 MiB/s: more would not pay.
+    static constexpr uint64_t kSeedCacheMax = 128ull * 1024 * 1024;
+    static constexpr uint64_t kAppletSeedCacheMax = 32ull * 1024 * 1024;
+    static constexpr uint64_t seedCacheBytes(bool applet, uint64_t freeBytes, uint64_t pieceLength,
+                                             uint64_t limit) {
+        const uint64_t taken = kPieceMemory + kInstallerMemory + 64ull * 1024 * 1024;
+        uint64_t bytes = freeBytes > taken ? freeBytes - taken : 0;
+        const uint64_t most = applet ? kAppletSeedCacheMax : kSeedCacheMax;
+        if (bytes > most) bytes = most;
+        if (limit > 0 && bytes > limit) bytes = limit;
+        return pieceLength > 0 ? bytes / pieceLength * pieceLength : 0;
+    }
     // Block requests in flight per peer (16 KiB each).
     static constexpr uint32_t kRequestPipeline = 16;
     static constexpr size_t kMaxTorrentFileSize = 4 * 1024 * 1024;
@@ -321,9 +336,11 @@ class TorrentService {
     // Worker thread, unlocked.
     bool openEngine(Task& task, std::string& error);
     void closeEngine(Task& task, bool checkpoint);
-    // Worker thread, unlocked. The engine that seeds a Done one from its
-    // files on the card; null when it has none there.
-    struct torrent* openSeeder(const Task& task);
+    // Lock held; unlocks while it opens seed_'s engine, from its files on
+    // the card. False when it has none there.
+    bool openSeeder(std::unique_lock<std::mutex>& lock);
+    // A stream's seed cache, while live seeding is on.
+    void applySeedCache(Task& task);
     // Lock held; unlocks while it closes seed_'s engine.
     void closeSeeder(std::unique_lock<std::mutex>& lock);
     bool finish(Task& task, std::string& error);

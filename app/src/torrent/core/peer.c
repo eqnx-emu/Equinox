@@ -485,8 +485,12 @@ static int peer_requested(peer_t *p, const peer_ctx_t *ctx, uint8_t id,
         if (p->supports_fast && !reject_upload(p, index, offset, length))
             return -1;
     } else if (!ctx->our_bf || !bf_has(ctx->our_bf, index)) {
-        /* Asking for what we never said we have, again and again. */
-        if (++p->missing_uploads > 16 || !reject_upload(p, index, offset, length))
+        /* Asking for what we never had, again and again. A piece that left
+           the seed cache was announced: only refused. */
+        if ((!ctx->have_bf || !bf_has(ctx->have_bf, index)) &&
+            ++p->missing_uploads > 16)
+            return -1;
+        if (!reject_upload(p, index, offset, length))
             return -1;
     } else if (p->upload_count == PEER_UPLOAD_QUEUE) {
         if (!peer_set_choked(p, 1)) return -1;

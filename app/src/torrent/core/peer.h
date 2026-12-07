@@ -180,6 +180,7 @@ typedef struct {
     uint32_t       num_pieces;
     uint32_t       bf_bytes;   /* (num_pieces+7)/8 */
     const uint8_t *our_bf;    /* the pieces we can upload */
+    const uint8_t *have_bf;   /* the pieces we verified, uploadable or not */
     uint16_t       listen_port;
     uint32_t       piece_length;
     uint64_t       total_length;

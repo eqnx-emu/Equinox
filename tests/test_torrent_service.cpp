@@ -1575,6 +1575,17 @@ TEST_CASE("peers: 48 at most in applet mode when memory is short, 96 otherwise")
     CHECK(TorrentService::kMaxPeers == MAX_PEERS);
 }
 
+TEST_CASE("seed cache: what is spare beside the stream, whole pieces, capped") {
+    constexpr uint64_t MiB = 1024 * 1024;
+    constexpr uint64_t taken = 144 * MiB;  // piece buffers, installer, reserve
+    CHECK(TorrentService::seedCacheBytes(false, 100 * MiB, 4 * MiB, 0) == 0);
+    CHECK(TorrentService::seedCacheBytes(false, taken + 10 * MiB, 4 * MiB, 0) == 8 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 4 * MiB, 0) == 128 * MiB);
+    CHECK(TorrentService::seedCacheBytes(true, 4096 * MiB, 4 * MiB, 0) == 32 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 4 * MiB, 20 * MiB) == 20 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 3 * MiB, 0) == 126 * MiB);
+}
+
 TEST_CASE("seeding: a Done torrent uploads; suspend closes it, resume opens it, clear and off wait for it") {
     const fs::path dir = fx::freshDir("equinox-torrent-seeding");
     Started started(dir);

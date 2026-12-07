@@ -780,6 +780,7 @@ static void fill_ctx(torrent_t *t, peer_ctx_t *ctx) {
     ctx->num_pieces  = t->mi.num_pieces;
     ctx->bf_bytes    = (t->mi.num_pieces + 7) / 8;
     ctx->our_bf      = t->pm->available_bf;
+    ctx->have_bf     = t->pm->have_bf;
     ctx->listen_port = t->listen_port;
     ctx->piece_length = (uint32_t)t->mi.piece_length;
     ctx->total_length = (uint64_t)t->mi.total_length;

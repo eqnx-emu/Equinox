@@ -994,3 +994,37 @@ TEST_CASE("accept: peers that dial in count against the cap") {
     ticking.finish();
     torrent_debug_loopback_peers(0);
 }
+
+TEST_CASE("upload: asking for a piece that left the seed cache is refused, not punished") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    const fs::path dir = fx::freshDir("equinox-torrent-evicted");
+    storage_file_config_t sink{};
+    sink.mode = STORAGE_FILE_SINK;
+    sink.sink = [](void*, uint32_t, int64_t, const uint8_t*, size_t) { return 1; };
+    torrent_options_t options{};
+    options.files = &sink;
+    Engine engine(fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()), dir, options);
+    torrent_set_upload_enabled(engine.t, 1);
+    torrent_set_seed_cache_limit(engine.t, kPiece);  // one piece: the others were evicted
+    REQUIRE(engine.run(10000) == 0);
+    torrent_enter_upload_only(engine.t);
+    CHECK(engine.stat().available_pieces == 1);
+    Ticking ticking(engine);
+    fx::Wire wire(fx::Wire::dial(engine.port()));
+    REQUIRE(wire.open());
+    REQUIRE(wire.send(fx::Wire::handshake(engine.hash(), false)));
+    std::string message;
+    REQUIRE(wire.read(68, message));
+    REQUIRE(wire.next(5, message));
+    REQUIRE(wire.sendMessage("\x02"));
+    REQUIRE(wire.next(1, message));
+    // Five times each piece, twenty times past the cache; then the one kept.
+    for (int round = 0; round < 5; round++)
+        for (uint32_t piece = 0; piece < 4; piece++) REQUIRE(wire.request(piece, 0, 4096));
+    REQUIRE(wire.next(7, message));
+    CHECK(memcmp(message.data() + 9, data.data() + fx::Wire::rd32(message, 1) * kPiece, 4096) == 0);
+    ticking.finish();
+    torrent_debug_loopback_peers(0);
+}

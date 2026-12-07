@@ -885,8 +885,9 @@ void TorrentService::clear(const std::string& id) {
         post(TorrentEvent{task->status, true});
         wake_.notify_all();
         // Its seed has its files open: the worker closes it at once.
-        seedClosed_.wait_for(lock, std::chrono::seconds(3),
-                             [&task] { return !task->seeder && !task->seedOpening; });
+        if (!seedClosed_.wait_for(lock, std::chrono::seconds(3),
+                                  [&task] { return !task->seeder && !task->seedOpening; }))
+            brls::Logger::warning("TorrentService: the seed of {} did not close in 3 s", id);
     }
     std::error_code ec;
     fs::remove(emu::fromUtf8(copy), ec);
@@ -1238,17 +1239,7 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
     }
     task.uploading = liveSeeding_;
     torrent_set_upload_enabled(task.engine, task.uploading);
-    // Its packages never reach the card: what it uploads of them is kept in
-    // RAM, beside the stream's own memory (the piece buffers and the
-    // installer) and a reserve.
-    if (task.stream && task.uploading) {
-        const uint64_t piece = static_cast<uint64_t>(task.mi.piece_length);
-        const uint64_t taken = kPieceMemory + kInstallerMemory + 64ull * 1024 * 1024;
-        const uint64_t spare = freeMemory();
-        uint64_t bytes = spare > taken ? (spare - taken) / piece * piece : 0;
-        if (seedCacheLimit_ > 0) bytes = std::min<uint64_t>(bytes, seedCacheLimit_);
-        torrent_set_seed_cache_limit(task.engine, bytes);
-    }
+    applySeedCache(task);
     task.checkpointPieces = 0;
     task.nextCheckpoint = Clock::now() + kCheckpointEvery;
     task.nextDirect = Clock::time_point{};
@@ -1606,7 +1597,12 @@ void TorrentService::closeEngine(Task& task, bool checkpoint) {
     task.engine = nullptr;
 }
 
-torrent_t* TorrentService::openSeeder(const Task& task) {
+bool TorrentService::openSeeder(std::unique_lock<std::mutex>& lock) {
+    const std::shared_ptr<Task> seed = seed_;
+    seed->seedOpening = true;
+    lock.unlock();
+    const Task& task = *seed;
+    torrent_t* engine = nullptr;
     // The chosen files on the card: not the packages of a stream, which
     // went to the installer.
     std::vector<storage_file_config_t> configs(task.mi.num_files);
@@ -1620,20 +1616,34 @@ torrent_t* TorrentService::openSeeder(const Task& task) {
         any = any || disk;
     }
     std::error_code ec;
-    if (!any || !fs::exists(emu::fromUtf8(task.finalPath), ec)) return nullptr;
-    // Every piece of those files was verified: none is hashed again.
-    const std::vector<uint8_t> all(bitfieldSize(task.mi), 0xff);
-    torrent_options_t options{};
-    options.files = configs.data();
-    options.have_bitfield = all.data();
-    options.have_bitfield_len = static_cast<uint32_t>(all.size());
-    options.max_inflight_pieces = 1;
-    options.max_peers = peerCapNow();
-    torrent_t* engine = torrent_create_ex(&task.mi, listenPort_, task.destDir.c_str(), &options);
-    if (!engine) return nullptr;
-    torrent_enter_upload_only(engine);
-    brls::Logger::info("TorrentService: {} seeds", task.status.name);
-    return engine;
+    if (any && fs::exists(emu::fromUtf8(task.finalPath), ec)) {
+        // Every piece of those files was verified: none is hashed again.
+        const std::vector<uint8_t> all(bitfieldSize(task.mi), 0xff);
+        torrent_options_t options{};
+        options.files = configs.data();
+        options.have_bitfield = all.data();
+        options.have_bitfield_len = static_cast<uint32_t>(all.size());
+        options.max_inflight_pieces = 1;
+        options.max_peers = peerCapNow();
+        engine = torrent_create_ex(&task.mi, listenPort_, task.destDir.c_str(), &options);
+        if (engine) {
+            torrent_enter_upload_only(engine);
+            brls::Logger::info("TorrentService: {} seeds", task.status.name);
+        }
+    }
+    lock.lock();
+    seed->seedOpening = false;
+    seed->seeder = engine;
+    if (!engine) seedClosed_.notify_all();
+    return engine != nullptr;
+}
+
+// Its packages never reach the card: what it uploads of them is kept in RAM.
+void TorrentService::applySeedCache(Task& task) {
+    if (!task.stream || !task.uploading) return;
+    torrent_set_seed_cache_limit(task.engine, seedCacheBytes(appletMode(), freeMemory(),
+                                                             static_cast<uint64_t>(task.mi.piece_length),
+                                                             seedCacheLimit_));
 }
 
 void TorrentService::closeSeeder(std::unique_lock<std::mutex>& lock) {
@@ -1846,15 +1856,8 @@ void TorrentService::worker() {
             if (seed_ && allowed) {
                 const std::shared_ptr<Task> seed = seed_;
                 if (!seed->seeder) {
-                    seed->seedOpening = true;
-                    lock.unlock();
-                    torrent_t* engine = openSeeder(*seed);
-                    lock.lock();
-                    seed->seedOpening = false;
-                    seed->seeder = engine;
-                    if (!engine) {
+                    if (!openSeeder(lock)) {
                         seed_.reset();
-                        seedClosed_.notify_all();
                         continue;
                     }
                     // Cleared while it opened: closed on the next round.
@@ -1957,6 +1960,7 @@ void TorrentService::worker() {
             if (task->uploading != upload) {
                 task->uploading = upload;
                 torrent_set_upload_enabled(task->engine, upload);
+                applySeedCache(*task);
             }
             const uint64_t tickAt = perf_on ? now_us() : 0;
             const int result = torrent_tick(task->engine);
