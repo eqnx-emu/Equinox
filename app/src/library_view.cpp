@@ -226,7 +226,10 @@ LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()
     }));
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
-            if (status.startPosition.x >= getX() + kPanelLeft)
+            // Only while it is a pan: the other states come with an old delta.
+            const bool moving = status.state == GestureState::START || status.state == GestureState::STAY ||
+                                status.state == GestureState::END;
+            if (moving && status.startPosition.x >= getX() + kPanelLeft)
                 details->scrollBy(status.delta.y / kSheetScale);
         },
         PanAxis::VERTICAL));
@@ -607,6 +610,13 @@ void LibraryView::remark(bool force) {
     for (size_t i = 0; !changed && i < next.fits.size(); i++)
         changed = next.fits[i].fit != marked.fits[i].fit;
     marked = std::move(next);
+    // What A does is written on the rows: the console's games come a while
+    // after the badge of an install that ended, and change it alone.
+    std::vector<library::Act> now(marked.badges.size());
+    for (size_t i = 0; i < now.size(); i++)
+        now[i] = actAt(i);
+    changed = changed || now != acts;
+    acts = std::move(now);
     if (changed) {
         arrange();
         fill();
@@ -1282,7 +1292,9 @@ void LibraryView::openOptions() {
     const size_t index = indexOf(selectedId);
     if (const library::Entry* entry = entryAt(index); entry && actAt(index) == library::Act::Play) {
         const SwitchFavorite favorite{entry->titleId, entry->title};
-        items.push_back({"catalog/download_again"_i18n, [this, index] { download(index); }, entry->title});
+        // Still in the queue, downloaded: it is there that it is taken out or installed again.
+        items.push_back({torrentOf(*entry) ? "catalog/see_downloads"_i18n : "catalog/download_again"_i18n,
+                         [this, index] { download(index); }, entry->title});
         items.push_back({Settings::instance().is_switch_favorite(favorite.id) ? "app_list/unstar"_i18n
                                                                               : "app_list/star"_i18n,
                          [favorite] { Settings::instance().toggle_switch_favorite(favorite); }, entry->title});

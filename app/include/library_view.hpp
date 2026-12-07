@@ -133,6 +133,7 @@ class LibraryView : public brls::Box {
     std::string search;  // not kept between runs
     library::Arranged arranged;
     library::Marked marked;
+    std::vector<library::Act> acts;  // what A does on each entry, as the rows say it
     size_t page = 0;       // of the arranged games; fill() settles it
     library::Page shown;   // the page on the screen
     bool loading = false, updating = false;  // updating: the user asked for the catalog again

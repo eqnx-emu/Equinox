@@ -515,8 +515,8 @@ TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vec
 
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = std::find_if(tasks_.begin(), tasks_.end(),
-                                 [&id](const auto& task) { return task->status.id == id; });
-    if (it == tasks_.end() || (*it)->cancelled || (*it)->status.state != TorrentState::Choosing)
+                                 [&id](const auto& task) { return task->status.id == id && !task->cancelled; });
+    if (it == tasks_.end() || (*it)->status.state != TorrentState::Choosing)
         return TorrentRefusal::NotTorrent;
     chosen->magnet = (*it)->magnet;
     chosen->peers = (*it)->peers;

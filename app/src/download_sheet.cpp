@@ -420,8 +420,10 @@ void DownloadSheet::close() {
         return;
     closing = true;
     // Asked for here and not wanted after all: out of the queue.
-    if (mine && !decided)
+    if (mine && !decided) {
         TorrentService::instance().cancel(id);
+        mine = false;  // once: the same link may be asked for again while this one leaves
+    }
     // Not in the middle of a frame, and not whatever came on top meanwhile:
     // then the next frame asks again.
     brls::sync([self = this] {

@@ -72,6 +72,7 @@ class RoomList : public brls::Box {
     brls::Time lastFrame = 0;
 
     bool step(int direction);
+    void moveTo(size_t index, bool animate);
     void pan(float by);
     void tap(float x, float y);
     float rowY(float distance, bool value) const;
