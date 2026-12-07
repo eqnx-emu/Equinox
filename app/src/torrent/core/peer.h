@@ -1,29 +1,32 @@
 /*
- * Peer wire protocol (BEP 3 + the fast extension messages), ported from PiPEnx
- * (https://github.com/i3sey/pipensx, commit 5f1bcae, GPL-3.0). Equinox removed
- * the uTP transport, MSE/RC4, the BEP 10 extension protocol (ut_pex,
- * ut_holepunch) and uploading: a peer is always choked by us.
+ * Peer wire protocol (BEP 3, the fast extension, BEP 10 with ut_pex and MSE),
+ * ported from PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
+ * GPL-3.0). Equinox removed the uTP transport and ut_holepunch, and answers
+ * MSE on accepted connections too.
  */
 #pragma once
 #include "net.h"
+#include "mse.h"
 #include <stdint.h>
 #include <stddef.h>
 
 /*
- * Memory caps. The Switch has little RAM to spare next to the stream, so
- * these are far below PiPEnx (96 peers, 256 requests, 256 KiB + 64 KiB of
- * buffers per peer). One peer costs about PEER_RECV_BUFFER_SIZE +
- * sizeof(peer_t), ~100 KiB; MAX_PEERS of them ~1.6 MiB.
+ * Memory caps. The Switch has little RAM to spare next to the stream, so the
+ * buffers stay far below PiPEnx (256 requests, 256 KiB + 64 KiB per peer).
+ * A peer costs sizeof(peer_t), ~36 KiB, plus PEER_RECV_BUFFER_SIZE once it
+ * answers: ~100 KiB, ~9.6 MiB for MAX_PEERS.
  */
-#define MAX_PEERS      16
+#define MAX_PEERS      96
 /* Requests in flight per peer: 32 x 16 KiB = 512 KiB. */
 #define MAX_PIPELINE   32
 /* Largest message a peer may send: a PIECE is 16 KiB + 13, a BITFIELD
    num_pieces / 8 + 5 (so up to ~500k pieces fit). */
 #define PEER_MAX_MESSAGE (64 * 1024)
 #define PEER_RECV_BUFFER_SIZE (PEER_MAX_MESSAGE + 4) /* max payload + length */
-/* Our own queued messages: requests, HAVEs and the BITFIELD. */
+/* Our own queued messages: requests, HAVEs, the BITFIELD and one PIECE. */
 #define PEER_SEND_BUFFER_SIZE (32 * 1024)
+/* Requests a peer may queue with us while it is unchoked. */
+#define PEER_UPLOAD_QUEUE 64
 
 /* Disconnect after this many unsolicited / wrong-length PIECE frames. */
 #define MAX_UNSOLICITED_PIECES 8
@@ -46,10 +49,17 @@
 #define MSG_REQUEST      6
 #define MSG_PIECE        7
 #define MSG_CANCEL       8
+#define MSG_PORT         9
 #define MSG_REJECT_REQUEST 16
+#define MSG_EXTENDED    20
+
+/* BEP 10 extension IDs (our mapping) */
+#define EXT_HANDSHAKE_ID  0
+#define EXT_PEX_ID        1
 
 typedef enum {
     PS_CONNECTING = 0,
+    PS_MSE,        /* MSE handshake in progress */
     PS_HANDSHAKE,
     PS_ACTIVE,
     PS_DEAD
@@ -81,10 +91,26 @@ typedef struct peer {
     uint8_t  sbuf[PEER_SEND_BUFFER_SIZE];
     uint32_t sbuf_len;
     int supports_fast;
+    /* The PIECE payload queued in sbuf is sbuf[upload_start .. upload_end):
+       counted as uploaded as it leaves. */
+    uint32_t upload_start, upload_end;
+    block_req_t uploads[PEER_UPLOAD_QUEUE];
+    uint32_t upload_count;
+    uint32_t missing_uploads;
+    uint64_t uploaded;
+    uint64_t upload_requests, upload_rejected;
+    uint64_t *uploaded_total;
+
+    int private_torrent;
+    int upload_only;
+    int remote_upload_only;
 
     /* BT state */
     int      am_choked;
     int      am_interested;
+    int      peer_choked;
+    int      peer_interested;
+    int      handshake_sent;
 
     uint8_t *bitfield;
     uint32_t bf_bytes;
@@ -105,8 +131,15 @@ typedef struct peer {
     uint64_t last_piece_ms;
     uint64_t downloaded;
 
+    /* BEP 10 */
+    int      supports_ext;
+    uint8_t  peer_ext_pex;    /* the peer's id for ut_pex, 0 = none */
+    uint16_t listen_port;     /* "p" of its extension handshake, host order */
+
     /* Accepted from the listener rather than dialed. */
     int      incoming;
+    /* Where its address came from (PEER_FROM_* in torrent.c), for the log. */
+    uint8_t  origin;
 
     /* Request scheduler health (single-owner torrent thread). */
     uint64_t request_cooldown_until_ms;
@@ -133,6 +166,12 @@ typedef struct peer {
     uint32_t telemetry_hedged_requests;
     uint32_t telemetry_cancelled_requests;
     uint32_t telemetry_released_requests;
+
+    /* MSE. mse_enabled: a dialed peer starts with the encrypted handshake.
+       mse_active: done, every byte both ways goes through RC4. */
+    int          mse_enabled;
+    int          mse_active;
+    mse_client_t mse;
 } peer_t;
 
 typedef struct {
@@ -140,10 +179,18 @@ typedef struct {
     const uint8_t *peer_id;
     uint32_t       num_pieces;
     uint32_t       bf_bytes;   /* (num_pieces+7)/8 */
-    const uint8_t *our_bf;    /* our have-bitfield */
+    const uint8_t *our_bf;    /* the pieces we can upload */
     uint16_t       listen_port;
     uint32_t       piece_length;
     uint64_t       total_length;
+    int            use_mse;   /* dial with the MSE handshake */
+    int            private_torrent;
+    int            upload_only;
+    uint64_t      *uploaded_total;
+    /* ut_pex "added": compact IPv4 + port, `count` of them. */
+    void (*on_pex)(void *user, peer_t *source, const uint8_t *compact,
+                   uint32_t count);
+    void *pex_user;
 } peer_ctx_t;
 
 /* Allocate/free a peer slot around an already connecting (or accepted)
@@ -152,8 +199,9 @@ peer_t *peer_create(socket_t fd, struct sockaddr_in addr,
                     const peer_ctx_t *ctx);
 void    peer_destroy(peer_t *p);
 
-/* Transport connect completed: advance PS_CONNECTING -> PS_HANDSHAKE and send
-   our handshake. Returns 0 on send failure (peer is dead). */
+/* Transport connect completed: send pubA (MSE) or our handshake. An accepted
+   peer instead waits for the first bytes: a BT handshake is answered in the
+   clear, anything else as MSE. Returns 0 on send failure (peer is dead). */
 int peer_connected(peer_t *p, const peer_ctx_t *ctx);
 
 typedef void (*peer_on_block_fn)(void *ud, uint32_t idx, uint32_t off,
@@ -202,3 +250,16 @@ int peer_send_have(peer_t *p, uint32_t index);
 
 /* BT keepalive (length-prefixed empty message) */
 int peer_send_keepalive(peer_t *p);
+
+int peer_set_interested(peer_t *p, int interested);
+int peer_set_choked(peer_t *p, int choked);
+/* Send the first queued request of an unchoked peer when sbuf is empty and
+   it fits `budget` (bytes, lowered by what is sent). read_block fills `out`
+   and returns 1, or 0 to reject the request. Returns 0 when the peer died. */
+int peer_upload(peer_t *p, const peer_ctx_t *ctx,
+                int (*read_block)(void *, uint32_t, uint32_t, uint8_t *, uint32_t),
+                void *user, uint32_t *budget);
+
+int peer_send_ext_handshake(peer_t *p, uint16_t listen_port);
+/* ut_pex with `cnt` compact peers as "added". */
+int peer_send_pex(peer_t *p, const uint8_t *compact6, uint32_t cnt);

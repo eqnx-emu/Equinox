@@ -4,8 +4,10 @@
 //
 //  The torrent queue: any number of torrents, one downloading at a time, the
 //  others waiting in the order they came. The engine is the one in
-//  app/src/torrent/core: TCP peers and trackers only, never uploading. One
-//  worker thread owns it. The queue is saved and comes back after a restart.
+//  app/src/torrent/core: TCP peers (MSE or plain), trackers, peer exchange
+//  and incoming connections. It uploads while it downloads, and a finished
+//  torrent seeds until the next download or the exit. One worker thread owns
+//  it. The queue is saved and comes back after a restart.
 //  All methods are thread-safe; listeners and `stopped` callbacks run on the
 //  UI thread.
 //
@@ -77,6 +79,12 @@ struct TorrentStatus {
     // Installs as it downloads: its packages go from the verified pieces to
     // the installer and never reach the card. The other chosen files do.
     bool stream = false;
+    // Done, and uploading what it has on the card: until the next download,
+    // a suspend or the exit. False while suspended.
+    bool seeding = false;
+    int64_t uploadBps = 0;      // 0 while suspended
+    int64_t uploadedBytes = 0;  // this session, downloading and seeding
+    int64_t seedCacheBytes = 0; // RAM kept to upload pieces that are not on the card
 };
 
 struct TorrentEvent {
@@ -120,8 +128,18 @@ class TorrentSpeedHistory {
 
 class TorrentService {
   public:
-    // What bounds the engine's memory next to a stream. The peer cap is
-    // MAX_PEERS in torrent/core/peer.h (16).
+    // What bounds the engine's memory next to a stream. Peers connected at
+    // once: kMaxPeers (MAX_PEERS in torrent/core/peer.h), ~100 KiB each;
+    // kAppletPeers in applet mode when less than kPeerMemoryFloor is free
+    // as the engine opens: that floor is what installing as it downloads
+    // asks for (see download_sheet.cpp) plus the 96 peers.
+    static constexpr uint32_t kMaxPeers = 96;
+    static constexpr uint32_t kAppletPeers = 48;
+    static constexpr uint64_t kPeerMemoryFloor = 160ull * 1024 * 1024;
+    static constexpr uint32_t peerCap(bool applet, uint64_t freeBytes) {
+        return applet && freeBytes < kPeerMemoryFloor ? kAppletPeers : kMaxPeers;
+    }
+    static constexpr uint16_t kDefaultListenPort = 51413;
     // Piece buffers alive at once, downloading or being hashed: no more than
     // this, and fewer when kPieceMemory does not hold as many.
     static constexpr uint32_t kMaxInflightPieces = 2;
@@ -195,6 +213,16 @@ class TorrentService {
     void resumeAll();
     bool suspended() const;
 
+    // Uploading while it downloads, and seeding once it is done. On by
+    // default; off stops a seed at once.
+    void setLiveSeeding(bool on);
+    // Where the next engine listens for peers; 0: a port the system picks.
+    void setListenPort(uint16_t port);
+    // RAM for pieces that never reach the card (installed as they come), so
+    // they can be uploaded. 0: what is free beside the stream's own memory and
+    // a 64 MiB reserve, in whole pieces; above 0, no more than that.
+    void setSeedCacheLimit(uint64_t bytes);
+
     static TorrentRefusal inspect(const std::string& torrentPath, TorrentInfo& info);
     // Queues the torrent. `files`: indices into TorrentInfo::files, empty for
     // all; files left out take no space. It downloads into
@@ -265,7 +293,9 @@ class TorrentService {
     void pause(const std::string& id);
     void resume(const std::string& id);  // a Paused or Failed one
     void cancel(const std::string& id);  // out of the queue; deletes what it downloaded
-    void clear(const std::string& id);   // a Done one out of the queue; its files stay
+    // A Done one out of the queue; its files stay. Its seed is closed before
+    // this returns, so the files can go.
+    void clear(const std::string& id);
     void pauseAll();
     void resumePaused();
 
@@ -291,6 +321,11 @@ class TorrentService {
     // Worker thread, unlocked.
     bool openEngine(Task& task, std::string& error);
     void closeEngine(Task& task, bool checkpoint);
+    // Worker thread, unlocked. The engine that seeds a Done one from its
+    // files on the card; null when it has none there.
+    struct torrent* openSeeder(const Task& task);
+    // Lock held; unlocks while it closes seed_'s engine.
+    void closeSeeder(std::unique_lock<std::mutex>& lock);
     bool finish(Task& task, std::string& error);
     // Lock held. What a streamed one does next: wait for its installer, open
     // its engine, finish, or fail with `error`.
@@ -315,6 +350,13 @@ class TorrentService {
     bool quitting_ = false;
     int suspended_ = 0;
     std::vector<std::function<void()>> stoppedWaiters_;
+    // Read by the worker unlocked, as it opens an engine.
+    std::atomic<bool> liveSeeding_{true};
+    std::atomic<uint16_t> listenPort_{kDefaultListenPort};
+    std::atomic<uint64_t> seedCacheLimit_{0};
+    // The Done one that seeds, its engine open or not (suspended). Worker only.
+    std::shared_ptr<Task> seed_;
+    std::condition_variable seedClosed_;
 
     std::string stateDir_;
     std::vector<std::shared_ptr<Task>> tasks_;

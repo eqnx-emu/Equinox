@@ -24,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,13 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#endif
+
+#if defined(PLATFORM_SWITCH)
+#include <malloc.h>
+#include <switch.h>
+extern "C" char* fake_heap_start;
+extern "C" char* fake_heap_end;
 #endif
 
 namespace fs = std::filesystem;
@@ -230,6 +238,36 @@ const char* stateName(TorrentState state) {
     }
 }
 
+// What malloc can still give: the heap is taken whole at start. On a PC,
+// EQX_FREE_RAM (in MB) makes it up, as for the download sheet; 0 without it.
+uint64_t freeMemory() {
+#if defined(PLATFORM_SWITCH)
+    return static_cast<uint64_t>(fake_heap_end - fake_heap_start) - mallinfo().uordblks;
+#else
+    const char* made = std::getenv("EQX_FREE_RAM");
+    return made ? std::strtoull(made, nullptr, 10) * 1000 * 1000 : 0;
+#endif
+}
+
+bool appletMode() {
+#if defined(PLATFORM_SWITCH)
+    const AppletType at = appletGetAppletType();
+    return at != AppletType_Application && at != AppletType_SystemApplication;
+#else
+    return false;
+#endif
+}
+
+// The engine's peer cap, said in the log.
+uint32_t peerCapNow() {
+    const bool applet = appletMode();
+    const uint64_t spare = freeMemory();
+    const uint32_t cap = TorrentService::peerCap(applet, spare);
+    brls::Logger::info("TorrentService: {} peers at most ({}, {} MiB free)", cap,
+                       applet ? "applet" : "application", spare >> 20);
+    return cap;
+}
+
 bool isId(const std::string& id) {
     return id.size() == 40 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
@@ -294,6 +332,13 @@ struct TorrentService::Task {
 
     // Worker thread only.
     torrent_t* engine = nullptr;
+    bool uploading = false;  // what the engine was told of live seeding
+    uint64_t uploaded = 0;   // by its engines closed this session
+    // Its seed's engine (TorrentService::seed_): set and cleared with the
+    // service lock held, so clear() can wait for it to close. `seedOpening`:
+    // the worker opens it, without the lock.
+    torrent_t* seeder = nullptr;
+    bool seedOpening = false;
     // A stream's: shared with its install. `opened`: the buffer's starts() the
     // engine opened at. `complete`: every piece came; the install goes on.
     std::shared_ptr<pkg::StreamBuffer> buffer;
@@ -488,6 +533,16 @@ bool TorrentService::suspended() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return suspended_ > 0;
 }
+
+void TorrentService::setLiveSeeding(bool on) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    liveSeeding_ = on;
+    wake_.notify_all();
+}
+
+void TorrentService::setListenPort(uint16_t port) { listenPort_ = port; }
+
+void TorrentService::setSeedCacheLimit(uint64_t bytes) { seedCacheLimit_ = bytes; }
 
 TorrentRefusal TorrentService::inspect(const std::string& torrentPath, TorrentInfo& info) {
     const std::vector<uint8_t> data = readFile(torrentPath, kMaxTorrentFileSize);
@@ -770,6 +825,8 @@ void TorrentService::pause(const std::string& id) {
     task->status.state = TorrentState::Paused;
     task->status.pause = TorrentPause::User;
     task->status.downBps = 0;
+    task->status.uploadBps = 0;
+    task->status.seedCacheBytes = 0;
     task->status.peers = 0;
     dirty_ = true;
     post(TorrentEvent{task->status});
@@ -815,7 +872,7 @@ void TorrentService::clear(const std::string& id) {
     std::string copy;
     bool stream = false;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         const auto it = std::find_if(tasks_.begin(), tasks_.end(), [&id](const auto& task) {
             return task->status.id == id && task->status.state == TorrentState::Done;
         });
@@ -827,6 +884,9 @@ void TorrentService::clear(const std::string& id) {
         copy = stateDir_ + "/" + id + ".torrent";
         post(TorrentEvent{task->status, true});
         wake_.notify_all();
+        // Its seed has its files open: the worker closes it at once.
+        seedClosed_.wait_for(lock, std::chrono::seconds(3),
+                             [&task] { return !task->seeder && !task->seedOpening; });
     }
     std::error_code ec;
     fs::remove(emu::fromUtf8(copy), ec);
@@ -843,6 +903,8 @@ void TorrentService::pauseAll() {
         task->status.state = TorrentState::Paused;
         task->status.pause = TorrentPause::User;
         task->status.downBps = 0;
+        task->status.uploadBps = 0;
+        task->status.seedCacheBytes = 0;
         task->status.peers = 0;
         dirty_ = true;
         post(TorrentEvent{task->status});
@@ -1167,11 +1229,25 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
     options.request_pipeline_limit = kRequestPipeline;
     options.have_bitfield = bitfield.empty() ? nullptr : bitfield.data();
     options.have_bitfield_len = static_cast<uint32_t>(bitfield.size());
-    task.engine = torrent_create_ex(&task.mi, 0, task.partDir.c_str(), &options);
+    options.max_peers = peerCapNow();
+    task.engine = torrent_create_ex(&task.mi, listenPort_, task.partDir.c_str(), &options);
     if (!task.engine) {
         error = storage_open_error();
         if (error.empty()) error = "out of memory";
         return false;
+    }
+    task.uploading = liveSeeding_;
+    torrent_set_upload_enabled(task.engine, task.uploading);
+    // Its packages never reach the card: what it uploads of them is kept in
+    // RAM, beside the stream's own memory (the piece buffers and the
+    // installer) and a reserve.
+    if (task.stream && task.uploading) {
+        const uint64_t piece = static_cast<uint64_t>(task.mi.piece_length);
+        const uint64_t taken = kPieceMemory + kInstallerMemory + 64ull * 1024 * 1024;
+        const uint64_t spare = freeMemory();
+        uint64_t bytes = spare > taken ? (spare - taken) / piece * piece : 0;
+        if (seedCacheLimit_ > 0) bytes = std::min<uint64_t>(bytes, seedCacheLimit_);
+        torrent_set_seed_cache_limit(task.engine, bytes);
     }
     task.checkpointPieces = 0;
     task.nextCheckpoint = Clock::now() + kCheckpointEvery;
@@ -1515,6 +1591,9 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
 // announce still waiting for its tracker (see torrent_destroy).
 void TorrentService::closeEngine(Task& task, bool checkpoint) {
     if (!task.engine) return;
+    torrent_stat_t stat{};
+    torrent_stat(task.engine, &stat);
+    task.uploaded += stat.uploaded;
     if (checkpoint) {
         std::vector<uint8_t> bitfield(bitfieldSize(task.mi));
         // 0 while the engine still hashes what is on the card: nothing to save.
@@ -1525,6 +1604,55 @@ void TorrentService::closeEngine(Task& task, bool checkpoint) {
     }
     torrent_destroy(task.engine);
     task.engine = nullptr;
+}
+
+torrent_t* TorrentService::openSeeder(const Task& task) {
+    // The chosen files on the card: not the packages of a stream, which
+    // went to the installer.
+    std::vector<storage_file_config_t> configs(task.mi.num_files);
+    bool any = false;
+    for (uint32_t i = 0; i < task.mi.num_files; i++) {
+        const bool chosen = task.files.empty() || std::binary_search(task.files.begin(), task.files.end(), i);
+        const bool package = std::find(task.packages.begin(), task.packages.end(), i) != task.packages.end();
+        const bool disk = chosen && !package && task.mi.files[i].length > 0;
+        configs[i].mode = disk ? STORAGE_FILE_DISK : STORAGE_FILE_SKIP;
+        configs[i].read_only = disk;
+        any = any || disk;
+    }
+    std::error_code ec;
+    if (!any || !fs::exists(emu::fromUtf8(task.finalPath), ec)) return nullptr;
+    // Every piece of those files was verified: none is hashed again.
+    const std::vector<uint8_t> all(bitfieldSize(task.mi), 0xff);
+    torrent_options_t options{};
+    options.files = configs.data();
+    options.have_bitfield = all.data();
+    options.have_bitfield_len = static_cast<uint32_t>(all.size());
+    options.max_inflight_pieces = 1;
+    options.max_peers = peerCapNow();
+    torrent_t* engine = torrent_create_ex(&task.mi, listenPort_, task.destDir.c_str(), &options);
+    if (!engine) return nullptr;
+    torrent_enter_upload_only(engine);
+    brls::Logger::info("TorrentService: {} seeds", task.status.name);
+    return engine;
+}
+
+void TorrentService::closeSeeder(std::unique_lock<std::mutex>& lock) {
+    const std::shared_ptr<Task> seed = seed_;
+    torrent_t* engine = seed->seeder;
+    lock.unlock();
+    torrent_stat_t stat{};
+    torrent_stat(engine, &stat);
+    torrent_destroy(engine);
+    lock.lock();
+    seed->seeder = nullptr;
+    seed->uploaded += stat.uploaded;
+    TorrentStatus& status = seed->status;
+    status.seeding = false;
+    status.uploadBps = 0;
+    status.peers = 0;
+    status.uploadedBytes = static_cast<int64_t>(seed->uploaded);
+    if (std::find(tasks_.begin(), tasks_.end(), seed) != tasks_.end()) post(TorrentEvent{status});
+    seedClosed_.notify_all();
 }
 
 // Every piece is verified: the file, or the torrent's folder, leaves the
@@ -1626,6 +1754,8 @@ void TorrentService::worker() {
             if (!task->cancelled && running(task->status.state)) {
                 task->status.state = TorrentState::Queued;
                 task->status.downBps = 0;
+                task->status.uploadBps = 0;
+                task->status.seedCacheBytes = 0;
                 task->status.peers = 0;
                 post(TorrentEvent{task->status});
             }
@@ -1633,6 +1763,20 @@ void TorrentService::worker() {
             task->live = false;
             task.reset();
             continue;
+        }
+        // A seed ends when a download is to run, when seeding was turned
+        // off, or when it left the queue; a suspend only closes its engine.
+        if (seed_) {
+            const bool wanted =
+                liveSeeding_ && !quitting_ && !seed_->cancelled && seed_->status.state == TorrentState::Done &&
+                std::find(tasks_.begin(), tasks_.end(), seed_) != tasks_.end() &&
+                std::none_of(tasks_.begin(), tasks_.end(),
+                             [](const std::shared_ptr<Task>& other) { return running(other->status.state); });
+            if (seed_->seeder && !(wanted && allowed)) {
+                closeSeeder(lock);
+                continue;
+            }
+            if (!wanted) seed_.reset();
         }
         if (stepFetch(lock)) continue;
         if (quitting_) break;
@@ -1699,6 +1843,48 @@ void TorrentService::worker() {
                 save(lock);
                 continue;
             }
+            if (seed_ && allowed) {
+                const std::shared_ptr<Task> seed = seed_;
+                if (!seed->seeder) {
+                    seed->seedOpening = true;
+                    lock.unlock();
+                    torrent_t* engine = openSeeder(*seed);
+                    lock.lock();
+                    seed->seedOpening = false;
+                    seed->seeder = engine;
+                    if (!engine) {
+                        seed_.reset();
+                        seedClosed_.notify_all();
+                        continue;
+                    }
+                    // Cleared while it opened: closed on the next round.
+                    if (std::find(tasks_.begin(), tasks_.end(), seed) == tasks_.end()) continue;
+                    seed->status.seeding = true;
+                    post(TorrentEvent{seed->status});
+                }
+                torrent_t* engine = seed->seeder;
+                lock.unlock();
+                const int result = torrent_tick(engine);
+                torrent_stat_t stat{};
+                torrent_stat(engine, &stat);
+                lock.lock();
+                TorrentStatus& status = seed->status;
+                status.uploadBps = static_cast<int64_t>(stat.upload_bps);
+                status.uploadedBytes = static_cast<int64_t>(seed->uploaded + stat.uploaded);
+                status.peers = stat.num_active_peers;
+                // Nothing left to upload: the files went, or none can be read.
+                if (result < 0 || stat.available_pieces == 0) {
+                    closeSeeder(lock);
+                    seed_.reset();
+                    continue;
+                }
+                const Clock::time_point now = Clock::now();
+                if (now >= seed->nextEvent) {
+                    seed->nextEvent = now + kProgressEvery;
+                    post(TorrentEvent{status});
+                }
+                continue;
+            }
             if (fetch_ && fetch_->cancelling)
                 wake_.wait_for(lock, std::chrono::milliseconds(100));
             else
@@ -1727,10 +1913,13 @@ void TorrentService::worker() {
                 status.state = finished ? TorrentState::Done : TorrentState::Failed;
                 status.error = finished ? std::string() : error.empty() ? "failed" : error;
                 status.downBps = 0;
+                status.uploadBps = 0;
+                status.seedCacheBytes = 0;
                 status.peers = 0;
                 if (finished) {
                     status.bytesDone = status.bytesTotal;
                     status.piecesDone = status.piecesTotal;
+                    if (liveSeeding_) seed_ = current;
                 } else {
                     brls::Logger::error("TorrentService: {}: {}", status.name, status.error);
                 }
@@ -1744,6 +1933,7 @@ void TorrentService::worker() {
         std::string error;
         bool failed = false, done = false, diskFull = false, parked = false;
         torrent_stat_t stat{};
+        const bool upload = liveSeeding_;
         lock.unlock();
         if (!task) {
             if (openEngine(*current, error))
@@ -1763,6 +1953,10 @@ void TorrentService::worker() {
                     torrent_add_peer(task->engine, ip, port);
                 }
                 task->nextDirect = now + kDirectPeersEvery;
+            }
+            if (task->uploading != upload) {
+                task->uploading = upload;
+                torrent_set_upload_enabled(task->engine, upload);
             }
             const uint64_t tickAt = perf_on ? now_us() : 0;
             const int result = torrent_tick(task->engine);
@@ -1817,12 +2011,17 @@ void TorrentService::worker() {
                 status.piecesTotal);
             status.downBps = stat.speed_bps;
             status.peers = stat.num_active_peers;
+            status.uploadBps = static_cast<int64_t>(stat.upload_bps);
+            status.uploadedBytes = static_cast<int64_t>(task->uploaded + stat.uploaded);
+            status.seedCacheBytes = static_cast<int64_t>(stat.seed_cache_bytes);
             // A pause that arrived during the tick stays.
             if (running(status.state))
                 status.state = stat.verifying ? TorrentState::Verifying : TorrentState::Running;
         }
         if (parked) {
             status.downBps = 0;
+            status.uploadBps = 0;
+            status.seedCacheBytes = 0;
             status.peers = 0;
             current->live = false;
             task.reset();
@@ -1837,10 +2036,13 @@ void TorrentService::worker() {
             }
             status.error = failed ? (error.empty() ? "failed" : error) : std::string();
             status.downBps = 0;
+            status.uploadBps = 0;
+            status.seedCacheBytes = 0;
             status.peers = 0;
             if (done && !failed) {
                 status.bytesDone = status.bytesTotal;
                 status.piecesDone = status.piecesTotal;
+                if (liveSeeding_) seed_ = current;
             }
             if (failed)
                 brls::Logger::error("TorrentService: {}: {}", status.name, status.error);

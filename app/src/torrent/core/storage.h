@@ -40,6 +40,11 @@ typedef struct {
      * (applies only to files above the FAT32 ceiling). 0 in production.
      */
     int force_split;
+    /*
+     * Equinox: a DISK file that is only read (seeding what was downloaded):
+     * opened "rb", never created or grown. 0 for a download.
+     */
+    int read_only;
 } storage_file_config_t;
 
 /*

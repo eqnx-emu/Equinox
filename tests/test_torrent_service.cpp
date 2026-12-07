@@ -4,6 +4,7 @@
 #include "torrent_fixtures.hpp"
 #include "torrent_swarm.hpp"
 
+#include "torrent/core/peer.h"
 #include "torrent/core/storage.h"
 #include "torrent/core/sha1.h"
 #include "torrent/core/torrent.h"
@@ -70,6 +71,9 @@ struct Started {
     TorrentService& service = TorrentService::instance();
     explicit Started(const fs::path& dir) {
         torrent_debug_loopback_peers(1);  // the Swarm of these tests
+        // No seed after Done and no fixed port, but where a test asks.
+        service.setLiveSeeding(false);
+        service.setListenPort(0);
         service.start((dir / "state").generic_string());
         // TORRENT_TEST_LOG=1 shows what the engine says.
         if (getenv("TORRENT_TEST_LOG"))
@@ -1561,4 +1565,108 @@ TEST_CASE("bench: writing pieces of 4 and 16 MiB" * doctest::skip()) {
                          << " ms");
     }
     perf_on = 0;
+}
+
+TEST_CASE("peers: 48 at most in applet mode when memory is short, 96 otherwise") {
+    constexpr uint64_t floor = TorrentService::kPeerMemoryFloor;
+    CHECK(TorrentService::peerCap(false, 0) == 96);
+    CHECK(TorrentService::peerCap(true, floor) == 96);
+    CHECK(TorrentService::peerCap(true, floor - 1) == 48);
+    CHECK(TorrentService::kMaxPeers == MAX_PEERS);
+}
+
+TEST_CASE("seeding: a Done torrent uploads; suspend closes it, resume opens it, clear and off wait for it") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seeding");
+    Started started(dir);
+    TorrentService& service = started.service;
+    // A port free now: a refused dial means nobody listens on it.
+    uint16_t port = 0;
+    net_close(fx::Swarm::listener(port));
+    service.setListenPort(port);
+    service.setLiveSeeding(true);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::writeFile(dir / "game.iso.part" / "game.iso", data.data(), data.size());
+    const std::string info = fx::infoDict(data, "game.iso", kPiece);
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    const auto seeding = [] {
+        const TorrentStatus s = status("game.iso");
+        return s.state == TorrentState::Done && s.seeding;
+    };
+    REQUIRE(pump(seeding));
+    const std::string id = status("game.iso").id;
+
+    // A leecher gets a block of the file on the card.
+    const auto leech = [&] {
+        fx::Wire wire(fx::Wire::dial(port));
+        std::string theirs, message;
+        return wire.open() && wire.send(fx::Wire::handshake(hash, false)) && wire.read(68, theirs) &&
+               wire.next(5, message) && wire.sendMessage("\x02") && wire.next(1, message) &&
+               wire.request(0, 0, 16384) && wire.next(7, message) && message.size() == 9 + 16384 &&
+               memcmp(message.data() + 9, data.data(), 16384) == 0;
+    };
+    const auto listening = [port] {
+        const socket_t fd = fx::Wire::dial(port);
+        if (fd == INVALID_SOCK) return false;
+        net_close(fd);
+        return true;
+    };
+    CHECK(leech());
+    CHECK(pump([] { return status("game.iso").uploadedBytes >= 16384; }, 5));
+
+    bool stopped = false;
+    service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&stopped] { return stopped; }));
+    CHECK_FALSE(status("game.iso").seeding);
+    CHECK(status("game.iso").uploadBps == 0);
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK_FALSE(listening());
+
+    service.resumeAll();
+    REQUIRE(pump(seeding));
+    CHECK(leech());
+
+    SUBCASE("cleared: back once the seed is closed, the file free to go") {
+        service.clear(id);
+        CHECK_FALSE(listening());
+        std::error_code ec;
+        CHECK(fs::remove(dir / "game.iso", ec));
+        CHECK_FALSE(ec);
+    }
+    SUBCASE("seeding turned off: closed, the torrent stays Done") {
+        service.setLiveSeeding(false);
+        CHECK(pump([] { return !status("game.iso").seeding; }, 5));
+        CHECK_FALSE(listening());
+        CHECK(state("game.iso") == TorrentState::Done);
+    }
+}
+
+TEST_CASE("seeding: a download that ends seeds at once, and a new one closes the seed") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seed-then");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::vector<uint8_t> other = fx::payload(kSize + 1);
+    fx::Swarm swarm(data, kPiece);
+    fx::Swarm second(other, kPiece);
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.setLiveSeeding(true);
+    const std::string first = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()));
+    REQUIRE(service.submitTorrentFile(first, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return status("game.iso").seeding; }));
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK(fx::readFile(dir / "game.iso") == data);
+
+    // Another download: the seed gives way to it.
+    second.setBlockDelay(50);
+    const std::string next =
+        writeTorrent(dir, fx::torrent(other, "other.iso", kPiece, second.announceUrl()), "other.torrent");
+    REQUIRE(service.submitTorrentFile(next, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return !status("game.iso").seeding; }));
+    CHECK(state("other.iso") != TorrentState::Queued);
+    REQUIRE(pump([] { return state("other.iso") == TorrentState::Done; }));
+    // Only the last one seeds.
+    REQUIRE(pump([] { return status("other.iso").seeding; }));
+    CHECK_FALSE(status("game.iso").seeding);
 }

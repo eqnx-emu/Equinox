@@ -1,8 +1,10 @@
 /*
  * Ported from PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
- * GPL-3.0). See peer.h for what Equinox removed.
+ * GPL-3.0). See peer.h for what Equinox changed.
  */
 #include "peer.h"
+#include "bencode.h"
+#include "client_identity.h"
 #include "util.h"
 /* bf_set/bf_has come from util.h */
 #include <stdlib.h>
@@ -13,9 +15,7 @@
  * The socket is nonblocking and may accept fewer bytes than offered (kernel
  * socket buffer full); whatever it does not accept immediately is queued in
  * p->sbuf and drained by peer_flush() on POLLOUT. */
-static int peer_send_raw(peer_t *p, const uint8_t *data, uint32_t len) {
-    if (len > 0)
-        p->last_send_ms = now_ms();
+static int peer_send_plain(peer_t *p, const uint8_t *data, uint32_t len) {
     if (p->sbuf_len == 0 && len > 0) {
         ssize_t n = net_send(p->fd, data, len);
         if (n < 0) return 0;
@@ -32,13 +32,43 @@ static int peer_send_raw(peer_t *p, const uint8_t *data, uint32_t len) {
     return 1;
 }
 
+/* Once the MSE handshake is done every byte we send is RC4-encrypted; the
+   handshake's own bytes go out before mse_active is set. */
+static int peer_send_raw(peer_t *p, const uint8_t *data, uint32_t len) {
+    if (len > 0)
+        p->last_send_ms = now_ms();
+    if (!p->mse_active || len == 0)
+        return peer_send_plain(p, data, len);
+    uint8_t enc[1024];
+    while (len > 0) {
+        uint32_t chunk = len > sizeof(enc) ? (uint32_t)sizeof(enc) : len;
+        rc4_crypt(&p->mse.send_rc4, data, enc, chunk);
+        if (!peer_send_plain(p, enc, chunk))
+            return 0;
+        data += chunk;
+        len  -= chunk;
+    }
+    return 1;
+}
+
 int peer_flush(peer_t *p) {
     if (p->sbuf_len == 0) return 1;
     ssize_t n = net_send(p->fd, p->sbuf, p->sbuf_len);
     if (n < 0) return 0;
     if (n > 0) {
-        memmove(p->sbuf, p->sbuf + (size_t)n, p->sbuf_len - (uint32_t)n);
-        p->sbuf_len -= (uint32_t)n;
+        uint32_t sent = (uint32_t)n;
+        if (p->upload_end) {
+            uint32_t end = sent < p->upload_end ? sent : p->upload_end;
+            if (end > p->upload_start) {
+                uint32_t payload = end - p->upload_start;
+                p->uploaded += payload;
+                if (p->uploaded_total) *p->uploaded_total += payload;
+            }
+            p->upload_start = sent < p->upload_start ? p->upload_start - sent : 0;
+            p->upload_end = sent < p->upload_end ? p->upload_end - sent : 0;
+        }
+        memmove(p->sbuf, p->sbuf + (size_t)n, p->sbuf_len - sent);
+        p->sbuf_len -= sent;
     }
     return 1;
 }
@@ -78,6 +108,7 @@ peer_t *peer_create(socket_t fd, struct sockaddr_in addr, const peer_ctx_t *ctx)
     p->addr     = addr;
     p->state    = PS_CONNECTING;
     p->am_choked    = 1;
+    p->peer_choked  = 1;
     p->bf_bytes = ctx->bf_bytes;
     p->bitfield = (uint8_t*)calloc(1, ctx->bf_bytes);
     if (!p->bitfield) {
@@ -87,6 +118,10 @@ peer_t *peer_create(socket_t fd, struct sockaddr_in addr, const peer_ctx_t *ctx)
     p->connect_time_ms = now_ms();
     p->last_recv_ms    = p->connect_time_ms;
     p->last_send_ms    = p->connect_time_ms;
+    p->mse_enabled     = ctx->use_mse;
+    p->private_torrent = ctx->private_torrent;
+    p->upload_only     = ctx->upload_only;
+    p->uploaded_total  = ctx->uploaded_total;
     return p;
 }
 
@@ -107,19 +142,107 @@ void peer_destroy(peer_t *p) {
 }
 
 /* --- handshake --- */
-int peer_connected(peer_t *p, const peer_ctx_t *ctx) {
-    uint8_t hs[BT_HANDSHAKE_LEN];
+static void build_handshake(uint8_t hs[BT_HANDSHAKE_LEN], const peer_ctx_t *ctx) {
     hs[0] = 19;
     memcpy(hs+1, "BitTorrent protocol", 19);
     memset(hs+20, 0, 8);
-    hs[27] = 0x04;  /* reserved bits: the fast extension (BEP 6) only */
+    hs[25] = 0x10;  /* the extension protocol (BEP 10) */
+    hs[27] = 0x04;  /* the fast extension (BEP 6) */
     memcpy(hs+28, ctx->info_hash, 20);
     memcpy(hs+48, ctx->peer_id,   20);
-    p->state = PS_HANDSHAKE;
+}
+
+static int peer_send_handshake(peer_t *p, const peer_ctx_t *ctx) {
+    uint8_t hs[BT_HANDSHAKE_LEN];
+    build_handshake(hs, ctx);
+    p->handshake_sent = 1;
     return peer_send_raw(p, hs, BT_HANDSHAKE_LEN);
 }
 
-/* --- bitfield / interested --- */
+int peer_connected(peer_t *p, const peer_ctx_t *ctx) {
+    p->state = PS_HANDSHAKE;
+    if (p->incoming)
+        return 1;  /* the first bytes say whether it speaks MSE */
+    if (p->mse_enabled) {
+        /* pubA, with our BT handshake kept to ride inside the encrypted
+           request. */
+        uint8_t priv[MSE_DH_LEN];
+        mse_dh_private(priv);
+        uint8_t ia[BT_HANDSHAKE_LEN];
+        build_handshake(ia, ctx);
+        uint8_t out[MSE_DH_LEN];
+        size_t produced = 0;
+        if (mse_client_start(&p->mse, ctx->info_hash, priv, NULL, 0,
+                             ia, BT_HANDSHAKE_LEN, out, sizeof(out),
+                             &produced) != MSE_CONTINUE)
+            return 0;
+        p->state = PS_MSE;
+        p->handshake_sent = 1;
+        return peer_send_raw(p, out, (uint32_t)produced);
+    }
+    return peer_send_handshake(p, ctx);
+}
+
+/* --- BEP 10 --- */
+int peer_send_ext_handshake(peer_t *p, uint16_t listen_port) {
+    char buf[160];
+    int n = snprintf(buf, sizeof(buf), "%c%cd1:md%se1:pi%ue11:upload_onlyi%de1:v%u:%se",
+                     MSG_EXTENDED, EXT_HANDSHAKE_ID,
+                     p->private_torrent ? "" : "6:ut_pexi1e",
+                     (unsigned)listen_port, p->upload_only,
+                     (unsigned)(sizeof(TORRENT_USER_AGENT) - 1), TORRENT_USER_AGENT);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return 0;
+    return send_msg(p, (const uint8_t*)buf, (uint32_t)n);
+}
+
+static void parse_ext_handshake(peer_t *p, const uint8_t *data, uint32_t len) {
+    const char *d = (const char*)data;
+    const char *end = d + len;
+    if (d >= end || *d != 'd') return;
+    be_node_t node;
+    if (be_dict_get(d, end, "upload_only", 11, &node) && node.type == BE_INT &&
+        (node.ival == 0 || node.ival == 1))
+        p->remote_upload_only = (int)node.ival;
+    if (be_dict_get(d, end, "p", 1, &node) && node.type == BE_INT &&
+        node.ival > 0 && node.ival <= 65535)
+        p->listen_port = (uint16_t)node.ival;
+    be_node_t m;
+    if (be_dict_get(d, end, "m", 1, &m) && m.type == BE_DICT &&
+        be_dict_get(m.buf, m.buf + m.raw_len, "ut_pex", 6, &node) &&
+        node.type == BE_INT && node.ival >= 0 && node.ival <= 255)
+        p->peer_ext_pex = (uint8_t)node.ival;
+}
+
+static void parse_pex(peer_t *p, const peer_ctx_t *ctx, const uint8_t *data,
+                      uint32_t len) {
+    const char *d = (const char*)data;
+    const char *end = d + len;
+    be_node_t added;
+    if (ctx->on_pex && d < end && *d == 'd' &&
+        be_dict_get(d, end, "added", 5, &added) && added.type == BE_STR &&
+        added.slen >= 6)
+        ctx->on_pex(ctx->pex_user, p, (const uint8_t*)added.sval,
+                    (uint32_t)(added.slen / 6));
+}
+
+int peer_send_pex(peer_t *p, const uint8_t *compact6, uint32_t cnt) {
+    if (p->private_torrent || !p->peer_ext_pex || cnt == 0) return 1;
+    uint8_t buf[2 + 64 + 32 * 7];
+    if (cnt > 32) cnt = 32;
+    size_t off = 0;
+    buf[off++] = MSG_EXTENDED;
+    buf[off++] = p->peer_ext_pex;
+    off += (size_t)snprintf((char*)buf + off, sizeof(buf) - off, "d5:added%u:", cnt * 6);
+    memcpy(buf + off, compact6, cnt * 6);
+    off += cnt * 6;
+    off += (size_t)snprintf((char*)buf + off, sizeof(buf) - off, "7:added.f%u:", cnt);
+    memset(buf + off, 0, cnt);
+    off += cnt;
+    buf[off++] = 'e';
+    return send_msg(p, buf, (uint32_t)off);
+}
+
+/* --- bitfield / interested / choke --- */
 static int peer_send_bitfield(peer_t *p, const uint8_t *bf, uint32_t bf_bytes) {
     uint8_t *buf = (uint8_t*)malloc(1 + bf_bytes);
     if (!buf) return 0;
@@ -130,9 +253,12 @@ static int peer_send_bitfield(peer_t *p, const uint8_t *bf, uint32_t bf_bytes) {
     return r;
 }
 
-static int peer_send_interested(peer_t *p) {
-    p->am_interested = 1;
-    return send_byte_msg(p, MSG_INTERESTED);
+int peer_set_interested(peer_t *p, int interested) {
+    interested = !!interested;
+    if (p->am_interested == interested) return 1;
+    if (!send_byte_msg(p, interested ? MSG_INTERESTED : MSG_NOT_INTEREST)) return 0;
+    p->am_interested = interested;
+    return 1;
 }
 
 static uint32_t read_u32(const uint8_t *b) {
@@ -145,14 +271,71 @@ static void write_u32(uint8_t *b, uint32_t value) {
     b[2] = (uint8_t)(value >> 8); b[3] = (uint8_t)value;
 }
 
-/* The peer is always choked by us (no uploading): a fast-extension peer is
-   owed an explicit reject, any other peer just gets no answer. */
-static int reject_request(peer_t *p, uint32_t index, uint32_t offset, uint32_t length) {
+static int send_block_msg(peer_t *p, uint8_t id, uint32_t piece,
+                          uint32_t offset, uint32_t len) {
+    uint8_t buf[13];
+    buf[0] = id;
+    write_u32(buf + 1, piece);
+    write_u32(buf + 5, offset);
+    write_u32(buf + 9, len);
+    return send_msg(p, buf, sizeof(buf));
+}
+
+/* A fast peer gets an explicit reject; any other is choked and unchoked,
+   which drops every request it had queued. */
+static int reject_upload(peer_t *p, uint32_t index, uint32_t offset, uint32_t length) {
+    ++p->upload_rejected;
     if (!p->supports_fast)
+        return peer_set_choked(p, 1) && peer_set_choked(p, 0);
+    return send_block_msg(p, MSG_REJECT_REQUEST, index, offset, length);
+}
+
+int peer_set_choked(peer_t *p, int choked) {
+    choked = !!choked;
+    if (p->peer_choked == choked) return 1;
+    if (!send_byte_msg(p, choked ? MSG_CHOKE : MSG_UNCHOKE)) return 0;
+    p->peer_choked = choked;
+    if (choked) {
+        if (p->supports_fast)
+            for (uint32_t i = 0; i < p->upload_count; ++i) {
+                block_req_t *r = &p->uploads[i];
+                if (!send_block_msg(p, MSG_REJECT_REQUEST, (uint32_t)r->index,
+                                    (uint32_t)r->offset, (uint32_t)r->length))
+                    return 0;
+            }
+        p->upload_count = 0;
+    }
+    return 1;
+}
+
+int peer_upload(peer_t *p, const peer_ctx_t *ctx,
+                int (*read_block)(void *, uint32_t, uint32_t, uint8_t *, uint32_t),
+                void *user, uint32_t *budget) {
+    if (p->peer_choked || !p->upload_count || p->upload_end || p->sbuf_len)
         return 1;
-    uint8_t msg[13] = {MSG_REJECT_REQUEST};
-    write_u32(msg + 1, index); write_u32(msg + 5, offset); write_u32(msg + 9, length);
-    return send_msg(p, msg, sizeof(msg));
+    block_req_t req = p->uploads[0];
+    if ((uint32_t)req.length > *budget) return 1;
+    memmove(p->uploads, p->uploads + 1, (--p->upload_count) * sizeof(req));
+    /* The frame is built in the empty sbuf: the block is read straight into
+       it, and RC4 runs in place. */
+    uint8_t *frame = p->sbuf;
+    if (!ctx->our_bf || !bf_has(ctx->our_bf, (uint32_t)req.index) ||
+        !read_block(user, (uint32_t)req.index, (uint32_t)req.offset,
+                    frame + 13, (uint32_t)req.length))
+        return reject_upload(p, (uint32_t)req.index, (uint32_t)req.offset,
+                             (uint32_t)req.length);
+    write_u32(frame, 9 + (uint32_t)req.length);
+    frame[4] = MSG_PIECE;
+    write_u32(frame + 5, (uint32_t)req.index);
+    write_u32(frame + 9, (uint32_t)req.offset);
+    uint32_t size = 13 + (uint32_t)req.length;
+    if (p->mse_active) rc4_crypt(&p->mse.send_rc4, frame, frame, size);
+    p->sbuf_len = size;
+    p->upload_start = 13;
+    p->upload_end = size;
+    p->last_send_ms = now_ms();
+    *budget -= (uint32_t)req.length;
+    return peer_flush(p);
 }
 
 int peer_send_have(peer_t *p, uint32_t index) {
@@ -167,16 +350,6 @@ int peer_send_keepalive(peer_t *p) {
 }
 
 /* --- request block --- */
-static int send_block_msg(peer_t *p, uint8_t id, uint32_t piece,
-                          uint32_t offset, uint32_t len) {
-    uint8_t buf[13];
-    buf[0] = id;
-    write_u32(buf + 1, piece);
-    write_u32(buf + 5, offset);
-    write_u32(buf + 9, len);
-    return send_msg(p, buf, sizeof(buf));
-}
-
 int peer_request_block(peer_t *p, uint32_t piece, uint32_t offset, uint32_t len) {
     if (p->pipeline_len >= MAX_PIPELINE) return 0;
     if (!send_block_msg(p, MSG_REQUEST, piece, offset, len)) return 0;
@@ -246,12 +419,12 @@ static int process_handshake(peer_t *p, const peer_ctx_t *ctx) {
         log_msg("[peer] info_hash mismatch\n");
         return -1;
     }
+    p->supports_ext = (hs[25] & 0x10) != 0;
     p->supports_fast = (hs[27] & 0x04) != 0;
     /* Consume handshake */
     p->rbuf_head += BT_HANDSHAKE_LEN;
     p->state = PS_ACTIVE;
     p->last_recv_ms = now_ms();
-    log_msg("[peer] handshake ok fast=%d\n", p->supports_fast);
     return 1; /* keep processing */
 }
 
@@ -288,6 +461,43 @@ int peer_cancel_block(peer_t *p, uint32_t piece, uint32_t offset,
         return 1;
     }
     return 0;
+}
+
+/* A REQUEST or CANCEL from the peer, already checked against the torrent. */
+static int peer_requested(peer_t *p, const peer_ctx_t *ctx, uint8_t id,
+                          uint32_t index, uint32_t offset, uint32_t length) {
+    if (id == MSG_CANCEL) {
+        for (uint32_t i = 0; i < p->upload_count; ++i) {
+            block_req_t *r = &p->uploads[i];
+            if ((uint32_t)r->index == index && (uint32_t)r->offset == offset &&
+                (uint32_t)r->length == length) {
+                if (p->supports_fast && !reject_upload(p, index, offset, length))
+                    return -1;
+                memmove(r, r + 1, (--p->upload_count - i) * sizeof(*r));
+                break;
+            }
+        }
+        return 1;
+    }
+    ++p->upload_requests;
+    if (p->peer_choked) {
+        /* Only a fast peer is owed an answer. */
+        if (p->supports_fast && !reject_upload(p, index, offset, length))
+            return -1;
+    } else if (!ctx->our_bf || !bf_has(ctx->our_bf, index)) {
+        /* Asking for what we never said we have, again and again. */
+        if (++p->missing_uploads > 16 || !reject_upload(p, index, offset, length))
+            return -1;
+    } else if (p->upload_count == PEER_UPLOAD_QUEUE) {
+        if (!peer_set_choked(p, 1)) return -1;
+        if (p->supports_fast && !reject_upload(p, index, offset, length))
+            return -1;
+    } else {
+        p->missing_uploads = 0;
+        p->uploads[p->upload_count++] = (block_req_t){
+            (int)index, (int)offset, (int)length, 0};
+    }
+    return 1;
 }
 
 static int process_message(peer_t *p, const peer_ctx_t *ctx,
@@ -334,7 +544,7 @@ static int process_message(peer_t *p, const peer_ctx_t *ctx,
             length > ctx->piece_length - offset ||
             (uint64_t)index * ctx->piece_length + offset + length > ctx->total_length)
             return -1;
-        if (id == MSG_REQUEST && !reject_request(p, index, offset, length))
+        if (peer_requested(p, ctx, id, index, offset, length) < 0)
             return -1;
         break;
     }
@@ -354,6 +564,12 @@ static int process_message(peer_t *p, const peer_ctx_t *ctx,
         if (p->am_choked)
             log_msg("[peer] unchoked\n");
         p->am_choked = 0;
+        break;
+    case MSG_INTERESTED:
+        p->peer_interested = 1;
+        break;
+    case MSG_NOT_INTEREST:
+        p->peer_interested = 0;
         break;
     case MSG_HAVE:
         if (plen >= 4) {
@@ -418,8 +634,16 @@ static int process_message(peer_t *p, const peer_ctx_t *ctx,
             if (on_block) on_block(ud, idx, off, payload+8, blen);
         }
         break;
+    case MSG_EXTENDED:
+        if (plen >= 1) {
+            if (payload[0] == EXT_HANDSHAKE_ID)
+                parse_ext_handshake(p, payload + 1, plen - 1);
+            else if (payload[0] == EXT_PEX_ID && !p->private_torrent)
+                parse_pex(p, ctx, payload + 1, plen - 1);
+        }
+        break;
     default:
-        /* INTERESTED / NOT_INTERESTED, PORT, extension messages: ignored. */
+        /* PORT (DHT) and unknown messages: ignored. */
         break;
     }
 
@@ -428,15 +652,67 @@ static int process_message(peer_t *p, const peer_ctx_t *ctx,
     return 1;
 }
 
+/* Bytes after the MSE handshake are already encrypted traffic. */
+static void mse_finished(peer_t *p) {
+    p->mse_active = 1;
+    uint32_t rem = p->rbuf_len - p->rbuf_head;
+    if (rem)
+        rc4_crypt(&p->mse.recv_rc4, p->rbuf + p->rbuf_head,
+                  p->rbuf + p->rbuf_head, rem);
+    p->state = PS_HANDSHAKE;
+}
+
 int peer_process(peer_t *p, const peer_ctx_t *ctx,
                  peer_on_block_fn on_block, peer_on_have_fn on_have, void *ud) {
+    /* An accepted peer opens with a BT handshake in the clear or with MSE's
+       pubA, 96 random bytes that do not start like one. */
+    if (p->state == PS_HANDSHAKE && p->incoming && !p->handshake_sent &&
+        !p->mse_active) {
+        uint32_t have = p->rbuf_len - p->rbuf_head;
+        const uint8_t *in = p->rbuf + p->rbuf_head;
+        int plain = have >= 1 && in[0] == 19 &&
+                    memcmp(in + 1, "BitTorrent protocol",
+                           have - 1 < 19 ? have - 1 : 19) == 0;
+        if (!plain && have > 0) {
+            uint8_t priv[MSE_DH_LEN];
+            mse_dh_private(priv);
+            mse_server_start(&p->mse, ctx->info_hash, priv);
+            p->state = PS_MSE;
+        }
+    }
+
+    if (p->state == PS_MSE) {
+        uint8_t out[256];
+        size_t consumed = 0, produced = 0;
+        mse_status_t s = p->incoming
+            ? mse_server_feed(&p->mse, p->rbuf + p->rbuf_head,
+                              p->rbuf_len - p->rbuf_head, &consumed, out,
+                              sizeof(out), &produced)
+            : mse_client_feed(&p->mse, p->rbuf + p->rbuf_head,
+                              p->rbuf_len - p->rbuf_head, &consumed, out,
+                              sizeof(out), &produced);
+        p->rbuf_head += (uint32_t)consumed;
+        if (produced && !peer_send_raw(p, out, (uint32_t)produced))
+            return -1;
+        if (s == MSE_FAIL) {
+            log_msg("[peer] mse handshake failed\n");
+            return -1;
+        }
+        if (s == MSE_DONE)
+            mse_finished(p);
+    }
+
     if (p->state == PS_HANDSHAKE) {
         int r = process_handshake(p, ctx);
         if (r < 0) return -1;
         if (r > 0) {
+            if (!p->handshake_sent && !peer_send_handshake(p, ctx))
+                return -1;
             net_set_tcp_receive_buffer(p->fd);
             peer_send_bitfield(p, ctx->our_bf, ctx->bf_bytes);
-            peer_send_interested(p);
+            if (p->supports_ext)
+                peer_send_ext_handshake(p, ctx->listen_port);
+            peer_set_interested(p, !p->upload_only);
         }
     }
 
@@ -473,6 +749,9 @@ int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len) {
         return -1;
     }
     memcpy(p->rbuf + p->rbuf_len, data, len);
+    if (p->mse_active)
+        rc4_crypt(&p->mse.recv_rc4, p->rbuf + p->rbuf_len,
+                  p->rbuf + p->rbuf_len, len);
     p->rbuf_len += len;
     return 0;
 }
@@ -511,6 +790,11 @@ int peer_recv(peer_t *p, const peer_ctx_t *ctx,
         if (n < 0)
             return net_would_block() ? 0 : -1;
         if (n == 0) return -1; /* EOF */
+        /* Decrypt once, in place, before any parsing. Not during PS_MSE: the
+           handshake does its own crypto. */
+        if (p->mse_active)
+            rc4_crypt(&p->mse.recv_rc4, p->rbuf + p->rbuf_len,
+                      p->rbuf + p->rbuf_len, (uint32_t)n);
         p->rbuf_len += (uint32_t)n;
     }
 }
