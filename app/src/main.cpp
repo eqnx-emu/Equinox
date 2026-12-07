@@ -214,6 +214,13 @@ int main(int argc, char* argv[]) {
     perflog::start();
     DownloadService::instance().start();
     TorrentService::instance().setNotes(emu::liblog::write);
+    // The trackers asked for a file list say the swarm too: the game's sources, with no scrape.
+    TorrentService::instance().setSwarms([](const std::string& id, int32_t seeders, int32_t leechers, int32_t) {
+        library::Sources sources;
+        sources.seeders = seeders;
+        sources.leechers = leechers;
+        library::SourceFinder::instance().heard(id, sources);
+    });
     TorrentService::instance().start();
     InstallService::instance().start();
 #ifdef EQX_TAILSCALE

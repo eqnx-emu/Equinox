@@ -240,16 +240,19 @@ class TorrentService {
     void prefetch(std::vector<PrefetchItem> items);
     // The list emptied and the fetch running stopped.
     void stopPrefetch();
-    // Any thread, without waiting for a fetch: a short lock.
-    PrefetchState prefetchState(const std::string& id) const;
+    // The games of the list (and the one being asked) by id; one not in it is
+    // Unknown. Any thread, a short lock: read again when prefetchVersion changes.
+    std::map<std::string, PrefetchState> prefetchStates() const;
     // Goes up with each change of a state.
     unsigned prefetchVersion() const { return prefetchVersion_.load(); }
     // Where the prefetch says what it did (library.log). Any thread.
     void setNotes(std::function<void(const std::string&)> note);
-    // What the trackers' announces of a file list fetch said of a game's
-    // swarm: id, seeding, downloading (this console among them, asking).
-    // Called on the worker thread, unlocked; set before start().
-    void setSwarms(std::function<void(const std::string& id, int32_t seeders, int32_t leechers)> swarms);
+    // What the trackers' announces of a file list fetch said of a game, when
+    // one answered: id, seeding and downloading (-1 when they did not say;
+    // this console among them, asking), and how many peers they gave. Called
+    // on the worker thread, unlocked; set before start().
+    void setSwarms(
+        std::function<void(const std::string& id, int32_t seeders, int32_t leechers, int32_t peers)> swarms);
     // The info hash of a magnet link, in hex, or empty.
     static std::string magnetId(const std::string& magnet);
     // Test hook: 0 puts kMetadataTimeoutMs back.
@@ -316,8 +319,7 @@ class TorrentService {
     bool dirty_ = false;
     Clock::time_point nextSave_{};
 
-    // The prefetch (see prefetch()): the list, and what is known of each game
-    // it ever had that is not forgotten.
+    // The prefetch (see prefetch()): the list, and what is known of its games.
     struct Prefetched {
         PrefetchState state = PrefetchState::Busy;
         bool looked = false;      // the card and the catalog were
@@ -331,7 +333,8 @@ class TorrentService {
     void setPrefetched(const std::string& id, PrefetchState state);
     std::vector<std::string> prefetchIds() const;  // of the list, kept on the card
     std::function<void(const std::string&)> notes_;
-    std::function<void(const std::string&, int32_t, int32_t)> swarms_;
+    std::function<void(const std::string&, int32_t, int32_t, int32_t)> swarms_;
+    bool metaTrimDue_ = false;  // a file list was kept: trimMeta before the next fetch
     void note(const std::string& line) const;
     // Lock held; unlocks while it touches the card. True when it did something.
     bool stepPrefetch(std::unique_lock<std::mutex>& lock);

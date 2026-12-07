@@ -210,6 +210,7 @@ static uint32_t http_announce(const char *url,
 
     /* What it says of the swarm (BEP 3 "complete"/"incomplete"), when it says it. */
     be_node_t complete, incomplete;
+    if (swarm) swarm->answered = 1;
     if (swarm &&
         be_dict_get(root.buf, root.buf+root.raw_len, "complete", 8, &complete) && complete.type == BE_INT &&
         be_dict_get(root.buf, root.buf+root.raw_len, "incomplete", 10, &incomplete) && incomplete.type == BE_INT)
@@ -439,7 +440,10 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
     if (!announced)
         return 0;
     /* action, transaction, interval, leechers, seeders (BEP 15) */
-    if (swarm) swarm_put(swarm, rd32be(resp + 16), rd32be(resp + 12));
+    if (swarm) {
+        swarm->answered = 1;
+        swarm_put(swarm, rd32be(resp + 16), rd32be(resp + 12));
+    }
     uint32_t count = (uint32_t)((rlen - 20) / 6);
     if (count > max_peers) count = max_peers;
     memcpy(compact_out, resp + 20, count * 6);

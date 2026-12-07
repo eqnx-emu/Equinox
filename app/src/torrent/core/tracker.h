@@ -43,12 +43,14 @@ uint32_t tracker_announce_stats(const metainfo_t *mi, const uint8_t *peer_id,
 #define TRACKER_SCRAPE_MAX 70  /* hashes in one request: 1416 bytes over UDP */
 
 /* Also what an announce says of the swarm (tracker_announce_stats' `swarm`,
-   may be NULL): the most any tracker said, found when one said it. */
+   may be NULL): the most any tracker said, found when one said it, answered
+   when one answered at all. */
 typedef struct tracker_scrape_s {
     int32_t seeders;    /* complete */
     int32_t leechers;   /* incomplete */
     int32_t downloads;  /* downloaded */
     int     found;
+    int     answered;  /* announce only */
 } tracker_scrape_t;
 
 int tracker_scrape(const char *url, const uint8_t (*hashes)[20], size_t count,

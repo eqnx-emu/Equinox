@@ -125,18 +125,23 @@ std::vector<uint8_t> loadMeta(const std::string& stateDir, const std::string& id
     return data;
 }
 
-// `keep`: the games of the page on the screen, never the ones that go.
-void saveMeta(const std::string& stateDir, const std::string& id, const std::vector<uint8_t>& data,
-              const std::vector<std::string>& keep) {
-    if (!torrentOf(data, id)) return;
-    const fs::path folder = emu::fromUtf8(stateDir + "/meta");
+// True when kept; trimMeta then keeps the folder within its limits.
+bool saveMeta(const std::string& stateDir, const std::string& id, const std::vector<uint8_t>& data) {
+    if (!torrentOf(data, id)) return false;
     std::error_code ec;
-    fs::create_directories(folder, ec);
+    fs::create_directories(emu::fromUtf8(stateDir + "/meta"), ec);
     if (!writeFile(metaPath(stateDir, id), data.data(), data.size())) {
         brls::Logger::warning("TorrentService: could not keep the torrent of {}", id);
-        return;
+        return false;
     }
-    // The most recently used first; the rest past the limits go.
+    return true;
+}
+
+// The most recently used first; the rest past the limits go, but never one of
+// `keep` (the games of the page on the screen).
+void trimMeta(const std::string& stateDir, const std::vector<std::string>& keep) {
+    const fs::path folder = emu::fromUtf8(stateDir + "/meta");
+    std::error_code ec;
     struct Kept {
         fs::path path;
         fs::file_time_type at;
@@ -584,9 +589,11 @@ void TorrentService::prefetch(std::vector<PrefetchItem> items) {
     const auto listed = [](const std::vector<PrefetchItem>& list, const std::string& id) {
         return std::any_of(list.begin(), list.end(), [&id](const PrefetchItem& item) { return item.id == id; });
     };
+    // Off the list is forgotten, but the fetch running: coming back, a game is
+    // looked for on the card again, and asked again when it had failed.
     const std::string running = fetch_ && fetch_->prefetch && !fetch_->cancelling ? fetch_->id : std::string();
     for (auto it = prefetched_.begin(); it != prefetched_.end();) {
-        if (it->second.state == PrefetchState::Busy && it->first != running && !listed(items, it->first)) {
+        if (it->first != running && !listed(items, it->first)) {
             it = prefetched_.erase(it);
             prefetchVersion_++;
         } else {
@@ -597,11 +604,14 @@ void TorrentService::prefetch(std::vector<PrefetchItem> items) {
         const auto [found, made] = prefetched_.try_emplace(item.id);
         Prefetched& one = found->second;
         if (made) prefetchVersion_++;
-        // Failed: asked again when it comes back, with the whole time when it is the sheet's.
-        if (one.state == PrefetchState::Failed &&
-            (!listed(prefetchList_, item.id) || (item.sheet && !one.triedWhole))) {
+        // Left over from the fetch that ran past its list: looked at again.
+        if (!made && one.state != PrefetchState::Busy && !listed(prefetchList_, item.id)) {
+            one = Prefetched{};
+            prefetchVersion_++;
+        }
+        // The sheet's, failed in the time of the page: again with the whole time.
+        if (one.state == PrefetchState::Failed && item.sheet && !one.triedWhole) {
             one.state = PrefetchState::Busy;
-            one.looked = false;
             prefetchVersion_++;
         }
     }
@@ -613,17 +623,17 @@ void TorrentService::prefetch(std::vector<PrefetchItem> items) {
 void TorrentService::stopPrefetch() {
     std::lock_guard<std::mutex> lock(mutex_);
     prefetchList_.clear();
-    for (auto it = prefetched_.begin(); it != prefetched_.end();)
-        it = it->second.state == PrefetchState::Busy ? prefetched_.erase(it) : std::next(it);
+    prefetched_.clear();
     prefetchStopped_ = true;
     prefetchVersion_++;
     wake_.notify_all();
 }
 
-TorrentService::PrefetchState TorrentService::prefetchState(const std::string& id) const {
+std::map<std::string, TorrentService::PrefetchState> TorrentService::prefetchStates() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = prefetched_.find(id);
-    return found == prefetched_.end() ? PrefetchState::Unknown : found->second.state;
+    std::map<std::string, PrefetchState> states;
+    for (const auto& [id, one] : prefetched_) states.emplace(id, one.state);
+    return states;
 }
 
 void TorrentService::setPrefetched(const std::string& id, PrefetchState state) {
@@ -633,7 +643,7 @@ void TorrentService::setPrefetched(const std::string& id, PrefetchState state) {
     prefetchVersion_++;
 }
 
-void TorrentService::setSwarms(std::function<void(const std::string&, int32_t, int32_t)> swarms) {
+void TorrentService::setSwarms(std::function<void(const std::string&, int32_t, int32_t, int32_t)> swarms) {
     std::lock_guard<std::mutex> lock(mutex_);
     swarms_ = std::move(swarms);
 }
@@ -1170,6 +1180,10 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     // the queue waits for another file list.
     const auto prefetchGoesOn = [&](const FetchJob& job) {
         if (!job.prefetch || job.cancelling || prefetchStopped_) return false;
+        // The sheet's whole minute is for the sheet: off the list, it ends.
+        if (job.whole && std::none_of(prefetchList_.begin(), prefetchList_.end(),
+                                      [&](const PrefetchItem& item) { return item.id == job.id; }))
+            return false;
         return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
             return wants(task) && task->status.id != job.id;
         });
@@ -1179,14 +1193,16 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             const std::shared_ptr<FetchJob> job = std::move(fetch_);
             fetch_.reset();
             const std::string stateDir = stateDir_;
-            const std::vector<std::string> keep = prefetchIds();
             const auto swarms = swarms_;
             lock.unlock();
             job->thread.join();
-            if (job->result == METADATA_OK) saveMeta(stateDir, job->id, job->torrent, keep);
+            const bool saved = job->result == METADATA_OK && saveMeta(stateDir, job->id, job->torrent);
             const tracker_scrape_t& swarm = job->stats.swarm;
-            if (swarm.found && swarms) swarms(job->id, swarm.seeders, swarm.leechers);
+            if (swarm.answered && swarms)
+                swarms(job->id, swarm.found ? swarm.seeders : -1, swarm.found ? swarm.leechers : -1,
+                       static_cast<int32_t>(job->stats.tracker_peers));
             lock.lock();
+            metaTrimDue_ = metaTrimDue_ || saved;
             if (const auto found = prefetched_.find(job->id);
                 found != prefetched_.end() && job->result != METADATA_CANCELLED) {
                 if (job->whole) found->second.triedWhole = true;
@@ -1263,19 +1279,22 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     return stepPrefetch(lock);
 }
 
-// The prefetch, in the order of its list: the card, then the catalog's info
-// dictionary, then the peers.
+// The prefetch, in the order of its list: the card and the catalog's info
+// dictionary of every game first, then the peers, one game at a time.
 bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
-    const auto next = std::find_if(prefetchList_.begin(), prefetchList_.end(), [this](const PrefetchItem& item) {
+    const auto busy = [this](const PrefetchItem& item, bool looked) {
         const auto found = prefetched_.find(item.id);
-        return found != prefetched_.end() && found->second.state == PrefetchState::Busy;
-    });
-    if (next == prefetchList_.end()) return false;
-    const PrefetchItem item = *next;
-    const std::string head = "prefetch " + item.id.substr(0, 8) + ": ";
-    if (!prefetched_[item.id].looked) {
-        const std::string stateDir = stateDir_;
-        const std::vector<std::string> keep = prefetchIds();
+        return found != prefetched_.end() && found->second.state == PrefetchState::Busy &&
+               found->second.looked == looked;
+    };
+    // A download's engine gets its step between two of these.
+    const bool downloading = std::any_of(tasks_.begin(), tasks_.end(),
+                                         [](const std::shared_ptr<Task>& task) { return running(task->status.state); });
+    const std::string stateDir = stateDir_;
+    auto next = std::find_if(prefetchList_.begin(), prefetchList_.end(),
+                             [&](const PrefetchItem& item) { return busy(item, false); });
+    if (next != prefetchList_.end()) {
+        const PrefetchItem item = *next;
         lock.unlock();
         const bool kept = !loadMeta(stateDir, item.id).empty();
         bool read = false, fromCatalog = false;
@@ -1288,14 +1307,15 @@ bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
                 std::vector<uint8_t> torrent(kHead, kHead + sizeof kHead - 1);
                 torrent.insert(torrent.end(), info.begin(), info.end());
                 torrent.insert(torrent.end(), kTail, kTail + sizeof kTail - 1);
-                fromCatalog = torrentOf(torrent, item.id);
-                if (fromCatalog) saveMeta(stateDir, item.id, torrent, keep);
+                fromCatalog = saveMeta(stateDir, item.id, torrent);
             }
         }
         lock.lock();
+        metaTrimDue_ = metaTrimDue_ || fromCatalog;
         const auto found = prefetched_.find(item.id);
-        if (found == prefetched_.end() || found->second.state != PrefetchState::Busy) return true;  // forgotten meanwhile
+        if (found == prefetched_.end() || found->second.state != PrefetchState::Busy) return !downloading;  // forgotten meanwhile
         found->second.looked = true;
+        const std::string head = "prefetch " + item.id.substr(0, 8) + ": ";
         if (kept || fromCatalog) {
             note(head + (kept ? "file list already on the card" : "file list from the catalog's info_dict"));
             setPrefetched(item.id, PrefetchState::Ready);
@@ -1306,19 +1326,32 @@ bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
         } else {
             found->second.magnet = magnet;
         }
-        return true;
+        return !downloading;
     }
+    if (metaTrimDue_) {
+        metaTrimDue_ = false;
+        const std::vector<std::string> keep = prefetchIds();
+        lock.unlock();
+        trimMeta(stateDir, keep);
+        lock.lock();
+        return !downloading;
+    }
+    next = std::find_if(prefetchList_.begin(), prefetchList_.end(),
+                        [&](const PrefetchItem& item) { return busy(item, true); });
+    if (next == prefetchList_.end()) return false;
+    const PrefetchItem& item = *next;
     auto job = std::make_shared<FetchJob>();
     job->id = item.id;
     job->whole = item.sheet;
     job->timeoutMs = item.sheet ? metadataTimeoutMs_ : std::min(kPrefetchTimeoutMs, metadataTimeoutMs_);
     job->prefetch = true;
     job->began = Clock::now();
-    if (!magnet_parse(prefetched_[item.id].magnet.c_str(), job->link.get())) {
+    Prefetched& one = prefetched_[item.id];
+    if (!magnet_parse(one.magnet.c_str(), job->link.get())) {
         setPrefetched(item.id, PrefetchState::Failed);
         return true;
     }
-    note(head + "asking the peers" + (item.sheet ? " (the sheet's)" : ""));
+    note("prefetch " + item.id.substr(0, 8) + ": asking the peers" + (item.sheet ? " (the sheet's)" : ""));
     startFetch(job);
     return true;
 }
