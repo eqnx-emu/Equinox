@@ -72,6 +72,12 @@ void RoomMenu::select(const std::string& key) {
             list->select(i, false);
 }
 
+void RoomMenu::setValue(const std::string& key, const std::string& value) {
+    for (RoomItem& item : items)
+        if (item.key == key)
+            item.row.value = value;
+}
+
 void RoomMenu::refresh() {
     if (!items.empty())
         details->show(items[list->index()].info ? items[list->index()].info() : RoomInfo{}, false);

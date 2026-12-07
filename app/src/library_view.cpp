@@ -633,6 +633,10 @@ void LibraryView::remark(bool force) {
             arrange();
         fill();
     } else if (!gridShown) {
+        // A step of a download: its percent on its row, when the row is on the page.
+        for (const TorrentStatus& torrent : torrents)
+            if (const size_t index = indexOf(torrent.id); index != std::string::npos)
+                menu->setValue(torrent.id, badgeText(index, true));
         menu->refresh();
     }
 }
