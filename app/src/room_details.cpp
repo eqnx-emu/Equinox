@@ -6,6 +6,7 @@
 #include "room_details.hpp"
 
 #include "DecodedCache.hpp"
+#include "emu/LibraryLog.hpp"
 #include "Settings.hpp"
 #include "image_viewer.hpp"
 #include "launch_intro.hpp"
@@ -192,9 +193,23 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
         if (!read) {
             now = fileStamp(path);
             // The same file as the pixels shown: nothing to do.
-            if (hit && !now.empty() && now == stamp)
+            const bool same = hit && !now.empty() && now == stamp;
+            const int64_t start = emu::liblog::nowUs();
+            if (!same)
+                image = decodeIfWanted(ticket, wanted, path, minW, 1);
+            // Its file's name only, short.
+            try {
+                const DecodedCache& cache = DecodedCache::shared();
+                emu::liblog::note("Details: picture {} {}{}, decoded cache {} pictures, {} KB",
+                                  path.substr(path.find_last_of("/\\") + 1, 8),
+                                  same ? "hit" : hit ? "hit, file changed: decoded again" : "miss: decoded",
+                                  same ? std::string() : fmt::format(" in {} ms", (emu::liblog::nowUs() - start) / 1000),
+                                  cache.count(), cache.bytes() / 1024);
+                emu::liblog::flushSoon();
+            } catch (...) {
+            }
+            if (same)
                 return;
-            image = decodeIfWanted(ticket, wanted, path, minW, 1);
         } else if (ticket->load() == wanted) {
             image = decodeImageData(read(), minW, 1);
         }
