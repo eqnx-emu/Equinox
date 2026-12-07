@@ -288,6 +288,21 @@ TEST_CASE("catalog: every text and list has a ceiling") {
     CHECK(catalog.entries[0].title == "After");
     CHECK(more(fat, catalog.entries[0]).magnet == magnet(kHashB));
     CHECK(more(fat, catalog.entries[1]).magnet == magnet(kHashA));
+
+    // Lists inside lists past kMaxDepth are no entry either, and a file of things
+    // that are not entries is counted without end, not interpreted without end.
+    const std::string deep = "[" + entry("Before", kHashA) + "," + std::string(5000, '[') + std::string(5000, ']') +
+                             "," + entry("After", kHashB, ", \"genre\": [\"Puzzle\"]") + "]";
+    REQUIRE(library::parse(deep, catalog) == library::Problem::None);
+    CHECK(catalog.ignored == 1);
+    CHECK(catalog.entries.size() == 2);
+    std::string zeros = "[";
+    for (size_t i = 0; i < 4 * library::kMaxEntries + 10; i++) zeros += "0,";
+    // Past the ceiling of things looked at, not even an entry is read.
+    zeros += entry("Last", kHashA) + "]";
+    REQUIRE(library::parse(zeros, catalog) == library::Problem::None);
+    CHECK(catalog.entries.empty());
+    CHECK(catalog.ignored == 4 * library::kMaxEntries + 11);
 }
 
 TEST_CASE("catalog: pictures only from http and https, never a path of the card") {
@@ -414,10 +429,47 @@ TEST_CASE("source: the URL when there is one, else the file on the card; never b
             CHECK(loaded.catalog.entries[0].title == "From the URL");
             CHECK(read(dir / "cache" / "catalog.json") == fromUrl);
             // Nothing of a download that was refused stays on the card.
-            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.part"));
+            for (const auto& file : fs::directory_iterator(dir / "cache"))
+                CHECK(file.path().extension() != ".part");
             library::Details details;
             CHECK(library::readDetails(loaded.file, loaded.catalog.entries[0], details));
             CHECK(details.magnet == magnet(kHashA));
+        }
+        SUBCASE("a download that was cut left its file: it goes at the next one") {
+            write(dir / "cache" / "catalog.json.7.part", "[{\"title\": \"Half");
+            write(dir / "cache" / "catalog.json.part", "[");
+            loaded = store.load(true, fetch);
+            CHECK(loaded.problem == library::Problem::None);
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.7.part"));
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.part"));
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.old"));
+            CHECK(read(dir / "cache" / "catalog.json") == fromUrl);
+            // And when the address is taken away.
+            write(dir / "cache" / "catalog.json.8.part", "[");
+            REQUIRE(store.setUrl(""));
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.8.part"));
+        }
+        SUBCASE("the swap of the copy was cut between its renames: the copy is found again") {
+            fs::rename(dir / "cache" / "catalog.json", dir / "cache" / "catalog.json.old");
+            online = false;
+            loaded = store.load(false, fetch);
+            CHECK(loaded.problem == library::Problem::None);
+            REQUIRE(loaded.catalog.entries.size() == 1);
+            CHECK(loaded.catalog.entries[0].title == "From the URL");
+            CHECK(read(dir / "cache" / "catalog.json") == fromUrl);
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.old"));
+        }
+        SUBCASE("the address changes while its catalog comes: what came is not kept") {
+            const library::Fetch late = [&](const std::string&, const std::string& path) {
+                write(path, "[" + entry("Late", kHashB) + "]");
+                store.setUrl("http://192.168.1.10:8000/library.json?v=3");
+                return library::Problem::None;
+            };
+            loaded = store.load(true, late);
+            CHECK(loaded.problem != library::Problem::None);
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json"));
+            for (const auto& file : fs::directory_iterator(dir / "cache"))
+                CHECK(file.path().extension() != ".part");
         }
         SUBCASE("another address: the copy of the old one is not its catalog") {
             online = false;

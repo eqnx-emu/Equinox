@@ -356,6 +356,8 @@ LibraryView::LibraryView() {
 
 LibraryView::~LibraryView() {
     *alive = false;
+    if (stopLoad)
+        stopLoad->store(true);
     for (auto& [url, image] : images)
         if (image.stop)
             image.stop->store(true);
@@ -380,16 +382,20 @@ void LibraryView::load(bool refresh) {
     if (loaded.catalog.entries.empty())
         fill();
     const unsigned ticket = ++loadTicket;
+    // The one before is not wanted any more: its download ends at the next piece.
+    if (stopLoad)
+        stopLoad->store(true);
+    stopLoad = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<bool> token = alive;
-    brls::async([this, token, ticket, refresh] {
+    brls::async([this, token, ticket, refresh, stop = stopLoad] {
         const library::Store disk;
         // Straight to the file: the catalog is never whole in memory.
-        const library::Fetch fetch = [](const std::string& url, const std::string& path) {
+        const library::Fetch fetch = [stop](const std::string& url, const std::string& path) {
             std::string error;
             bool tooLarge = false;
-            const Progress cap = [&tooLarge](uint64_t done, uint64_t total) {
+            const Progress cap = [&tooLarge, &stop](uint64_t done, uint64_t total) {
                 tooLarge = done > library::kMaxBytes || total > library::kMaxBytes;
-                return !tooLarge;
+                return !tooLarge && !stop->load();
             };
             const bool ok = httpGetToFile(url, path, kCatalogTimeout, cap, error);
             return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;

@@ -100,6 +100,7 @@ class LibraryView : public brls::Box {
     library::Page shown;   // the page on the screen
     bool loading = false, updating = false;  // updating: the user asked for the catalog again
     unsigned loadTicket = 0, consoleTicket = 0;
+    std::shared_ptr<std::atomic<bool>> stopLoad;  // of the catalog being read: a newer one, or leaving, stops it
 
     // What the console and the queue say, read off the UI thread or from the
     // services' snapshots.

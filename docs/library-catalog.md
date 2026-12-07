@@ -30,7 +30,7 @@ An optional field with the wrong type is dropped. An entry without `title` or wi
 
 ## Limits
 
-- The catalog: 64 MiB and 50,000 entries; one entry, 256 KiB of JSON. Entries past the 50,000th and entries over 256 KiB are skipped and counted.
+- The catalog: 64 MiB and 50,000 entries; one entry, 256 KiB of JSON and 16 levels of lists and objects. Entries past the 50,000th and entries over those are skipped and counted.
 - The file is read a piece at a time and never held whole in memory. Of each game the app keeps the title, the size, the year, the cover address, the title ID and the words the search looks in; the description, the screenshots, the languages and the magnet stay in the file and are read when the game is on the screen.
 - Each picture: 2 MiB. The picture cache on the card: 200 MiB, the oldest go first; the room has an option that clears it.
 - The room opens from the copy saved on the card and goes to the network only when you ask (+, "Update"). When an update fails, the saved copy stays.

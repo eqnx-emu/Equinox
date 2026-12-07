@@ -20,6 +20,7 @@ namespace library {
 
 constexpr size_t kMaxBytes = 64 * 1024 * 1024;  // of the JSON
 constexpr size_t kMaxEntries = 50000;
+constexpr int kMaxDepth = 16;  // of lists and objects inside one entry: a deeper one is left out
 constexpr size_t kMaxEntryBytes = 256 * 1024;  // of the JSON of one entry: a longer one is left out
 constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
 constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept

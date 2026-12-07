@@ -15,6 +15,7 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -301,7 +302,11 @@ class Scanner {
                 } else if (c == '"') {
                     text_ = true;
                 } else if (c == '{' || c == '[') {
-                    depth_++;
+                    // Deeper than any entry: never handed to the JSON parser, which recurses.
+                    if (++depth_ > kMaxDepth) {
+                        over_ = true;
+                        element_.clear();
+                    }
                 } else if (c == '}') {
                     if (depth_-- == 0) return fail(Problem::NotJson);
                 } else if ((c == ']' || c == ',') && depth_ == 0) {
@@ -356,6 +361,7 @@ class Scanner {
     State state_ = State::Start;
     Problem problem_ = Problem::None;
     uint64_t at_ = 0, offset_ = 0;
+    size_t elements_ = 0;
     std::string element_;
     bool expect_ = false, over_ = false, text_ = false, escape_ = false;
     int depth_ = 0;
@@ -378,8 +384,9 @@ class Scanner {
 
     // The element is whole: an entry, or one more to count.
     bool end() {
-        // Too long to be an entry, or past the ceiling: not even interpreted.
-        if (over_ || out_.entries.size() >= kMaxEntries) {
+        // Too long or too deep to be an entry, or past the ceiling: not even interpreted.
+        // A file of millions of things that are not entries is only counted too.
+        if (over_ || out_.entries.size() >= kMaxEntries || elements_++ >= 4 * kMaxEntries) {
             out_.ignored++;
             return true;
         }
@@ -491,6 +498,18 @@ bool writeSettings(const std::string& path, json_t* root) {
     return saved;
 }
 
+// What a download that was cut left beside the copy.
+void removeParts(const std::string& cacheFile) {
+    std::error_code ec;
+    const fs::path file = emu::fromUtf8(cacheFile);
+    const std::string name = file.filename().string() + ".";
+    std::vector<fs::path> parts;
+    for (fs::directory_iterator it(file.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".part" && it->path().filename().string().rfind(name, 0) == 0)
+            parts.push_back(it->path());
+    for (const fs::path& part : parts) fs::remove(part, ec);
+}
+
 }  // namespace
 
 std::string Store::url() const {
@@ -507,6 +526,7 @@ bool Store::setUrl(const std::string& url) {
         std::error_code ec;
         for (const std::string& path : {cacheFile(), cacheFile() + ".old", cacheUrlFile(), cacheUrlFile() + ".old"})
             fs::remove(emu::fromUtf8(path), ec);
+        removeParts(cacheFile());
     }
     json_t* root = readSettings(folder_ + "/settings.json");
     json_object_set_new(root, "url", json_string(url.c_str()));
@@ -550,6 +570,9 @@ Loaded Store::load(bool refresh, const Fetch& fetch) const {
     if (!address.empty()) {
         loaded.source = Source::Url;
         loaded.file = cacheFile();
+        const fs::path cache = emu::fromUtf8(cacheFile()), old = emu::fromUtf8(cacheFile() + ".old");
+        // A swap that was cut between its two renames left the copy under the other name.
+        if (!fs::exists(cache, ec) && fs::exists(old, ec)) fs::rename(old, cache, ec);
         // The copy of another address is not this library; a damaged one is no copy.
         bool tooLarge = false;
         std::string keptOf;
@@ -560,19 +583,31 @@ Loaded Store::load(bool refresh, const Fetch& fetch) const {
             return loaded;
         }
         // Downloaded beside the copy and read from there: the copy stays until the new one is good.
-        const std::string part = cacheFile() + ".part";
-        fs::create_directories(emu::fromUtf8(part).parent_path(), ec);
+        // Each download has a file of its own, so two at once do not write over each other;
+        // what an older one left goes now.
+        static std::atomic<unsigned> downloads{0};
+        const std::string part = cacheFile() + "." + std::to_string(++downloads) + ".part";
+        fs::create_directories(cache.parent_path(), ec);
+        removeParts(cacheFile());
         Catalog fresh;
         loaded.problem = fetch ? fetch(address, part) : Problem::Network;
         if (loaded.problem == Problem::None) loaded.problem = parseFile(part, fresh);
+        // The address was changed meanwhile: this is not the library any more.
+        if (loaded.problem == Problem::None && url() != address) loaded.problem = Problem::Network;
         if (loaded.problem == Problem::None) {
-            // The card renames onto no existing file. A copy of an older version of the app goes too.
-            fs::remove(emu::fromUtf8(cacheFile() + ".old"), ec);
-            fs::remove(emu::fromUtf8(cacheFile()), ec);
-            fs::rename(emu::fromUtf8(part), emu::fromUtf8(cacheFile()), ec);
-            // Shown even when the card refuses the rename: from where it was downloaded.
-            if (ec) loaded.file = part;
-            else writeFile(cacheUrlFile(), address);
+            // The card renames onto no existing file, so the copy steps aside first and
+            // goes only when the new one has its name: cut at any point, one of them is there.
+            fs::remove(old, ec);
+            fs::rename(cache, old, ec);
+            fs::rename(emu::fromUtf8(part), cache, ec);
+            if (ec) {
+                // The card refused: the old copy back, and this one shown from where it was downloaded.
+                loaded.file = part;
+                if (!fs::exists(cache, ec)) fs::rename(old, cache, ec);
+            } else {
+                fs::remove(old, ec);
+                writeFile(cacheUrlFile(), address);
+            }
             loaded.catalog = std::move(fresh);
             loaded.readAt = std::time(nullptr);
             return loaded;
