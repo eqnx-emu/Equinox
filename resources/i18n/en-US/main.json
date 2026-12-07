@@ -815,6 +815,8 @@
             "sd": "SD card",
             "internal": "Internal memory",
             "free": "{} free",
+            "other": "{0} has no room for this installation any more. Install on {1} instead?",
+            "other_confirm": "Install on {}",
             "no_space": "Not enough space on {0}: the installation needs {1} and {2} are free. The download itself keeps using {3} on the SD card until you delete it.",
             "state": {
                 "queued": "Waiting to install",
@@ -949,6 +951,7 @@
         },
         "size_unknown": "unknown",
         "confirm": "Download {}?",
+        "install_choose": "Where should it install after the download?",
         "confirm_warning": "You can download it anyway: the size is an estimate, and a full card pauses the download.",
         "queued": "{} is in the queue. Follow it in Downloads.",
         "sort": {

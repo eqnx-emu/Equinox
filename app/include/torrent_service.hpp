@@ -31,6 +31,10 @@ enum class TorrentState { Queued, Verifying, Running, Paused, Failed, Done, Fetc
 // Why a Paused one is paused. DiskFull: resume tries again.
 enum class TorrentPause { None, User, DiskFull };
 
+// Where its packages install once it is downloaded, when that was said with
+// the download.
+enum class TorrentInstall { Unset, SdCard, Internal };
+
 // Why a torrent was not taken, or why a magnet link failed.
 enum class TorrentRefusal {
     None,
@@ -68,6 +72,7 @@ struct TorrentStatus {
     // Failed for one of these reasons: said in the user's language, not `error`.
     TorrentRefusal why = TorrentRefusal::None;
     uint64_t pieceLength = 0;  // of a link refused as PiecesTooLarge: said with the reason
+    TorrentInstall install = TorrentInstall::Unset;  // kept with the queue
 };
 
 struct TorrentEvent {
@@ -183,6 +188,8 @@ class TorrentService {
     // Test hook: 0 puts kMetadataTimeoutMs back.
     void debugMetadataTimeout(uint32_t ms);
 
+    // Where it installs: said with the download, or changed when that place filled up.
+    void setInstall(const std::string& id, TorrentInstall install);
     void pause(const std::string& id);
     void resume(const std::string& id);  // a Paused or Failed one
     void cancel(const std::string& id);  // out of the queue; deletes what it downloaded

@@ -8,6 +8,7 @@
 #if defined(EQX_EMU_UI)
 
 #include "LibraryCatalog.hpp"
+#include "LibraryQuery.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "options_sheet.hpp"
@@ -386,6 +387,46 @@ void chooseTarget(const TorrentStatus& torrent, const std::vector<std::string>& 
     OptionsSheet::open(brls::getStr("torrents/install/where", torrent.name), std::move(items));
 }
 
+// On the place said with the download. Without one: asked when both have
+// room, else on the one that has. A place that filled up meanwhile is not
+// swapped for the other unasked.
+void installDownloaded(const TorrentStatus& torrent, const std::vector<std::string>& paths) {
+    InstallService& installer = InstallService::instance();
+    library::Space space;
+    const bool cardKnown = installer.freeSpace(InstallTarget::SdCard, space.card);
+    space.hasInternal = installer.freeSpace(InstallTarget::Internal, space.internal);
+    const library::Where said =
+        torrent.install == TorrentInstall::Internal ? library::Where::Internal : library::Where::Card;
+    const library::InstallPlan plan = library::installPlan(
+        bytesOf(paths), cardKnown, space, torrent.install == TorrentInstall::Unset ? nullptr : &said);
+    const InstallTarget target =
+        plan.where == library::Where::Internal ? InstallTarget::Internal : InstallTarget::SdCard;
+    switch (plan.step) {
+    case library::InstallStep::Ask:
+        chooseTarget(torrent, paths);
+        break;
+    case library::InstallStep::OfferOther: {
+        const InstallTarget full = said == library::Where::Internal ? InstallTarget::Internal : InstallTarget::SdCard;
+        auto* offer = new Dialog(brls::getStr("torrents/install/other", targetText(full), targetText(target)));
+        offer->addButton("common/cancel"_i18n, [] {});
+        offer->addButton(brls::getStr("torrents/install/other_confirm", targetText(target)),
+                         [torrent, paths, target] {
+                             TorrentService::instance().setInstall(torrent.id, target == InstallTarget::Internal
+                                                                                   ? TorrentInstall::Internal
+                                                                                   : TorrentInstall::SdCard);
+                             startInstall(torrent, paths, target);
+                         });
+        offer->open();
+        break;
+    }
+    case library::InstallStep::Install:
+    case library::InstallStep::NoSpace:
+        // Without room, startInstall says how much is missing there.
+        startInstall(torrent, paths, target);
+        break;
+    }
+}
+
 } // namespace
 
 void chooseTorrentFiles(const std::string& id) {
@@ -485,7 +526,7 @@ void TorrentRows::openFinished(const TorrentStatus& torrent) const {
         // Only .nsp and .nsz: without one, there is nothing to install here.
         const std::vector<std::string> paths = packagesOf(id);
         if (!paths.empty())
-            items.push_back({"torrents/install/action"_i18n, [torrent, paths] { chooseTarget(torrent, paths); },
+            items.push_back({"torrents/install/action"_i18n, [torrent, paths] { installDownloaded(torrent, paths); },
                              sizeText(bytesOf(paths))});
     }
     if (install && install->state == InstallState::Done) {

@@ -28,6 +28,22 @@ Fitting fitOf(uint64_t size, uint64_t toDownload, uint64_t committed, const Spac
     return result;
 }
 
+InstallPlan installPlan(uint64_t size, bool cardKnown, const Space& space, const Where* chosen) {
+    const bool onCard = !cardKnown || space.card >= size;
+    const bool onInternal = space.hasInternal && space.internal >= kInternalMargin &&
+                            space.internal - kInternalMargin >= size;
+    const auto fitsOn = [&](Where where) { return where == Where::Card ? onCard : onInternal; };
+    if (chosen) {
+        const Where other = *chosen == Where::Card ? Where::Internal : Where::Card;
+        if (fitsOn(*chosen)) return {InstallStep::Install, *chosen};
+        return fitsOn(other) ? InstallPlan{InstallStep::OfferOther, other} : InstallPlan{InstallStep::NoSpace, *chosen};
+    }
+    if (onCard && onInternal) return {InstallStep::Ask, Where::Card};
+    if (onCard) return {InstallStep::Install, Where::Card};
+    if (onInternal) return {InstallStep::Install, Where::Internal};
+    return {InstallStep::NoSpace, Where::Card};
+}
+
 bool matches(const Entry& entry, const std::string& search) {
     return search.empty() || entry.key.find(search) != std::string::npos;
 }

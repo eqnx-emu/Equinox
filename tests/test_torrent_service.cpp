@@ -716,8 +716,11 @@ TEST_CASE("magnet: the file list comes from a peer and the download goes on as a
     REQUIRE(service.submitMagnet(link, dir.generic_string(), "From the library") == TorrentRefusal::None);
     CHECK(statusOf(id).name == "From the library");
 
+    // Where it installs is said with the link, before its file list comes.
+    service.setInstall(id, TorrentInstall::Internal);
     REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Done; }));
     CHECK(statusOf(id).name == "linked.bin");
+    CHECK(statusOf(id).install == TorrentInstall::Internal);
     CHECK(fx::readFile(dir / "linked.bin") == data);
     // The queue keeps the torrent the link was turned into.
     CHECK(fs::exists(dir / "state" / (id + ".torrent")));
@@ -786,10 +789,14 @@ TEST_CASE("magnet: nobody sends the list: failed with the reason, and resume ask
         REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Failed; }));
         CHECK(statusOf(id).why == TorrentRefusal::NoMetadata);
         CHECK(statusOf(id).name == "Late");
+        CHECK(statusOf(id).install == TorrentInstall::Unset);
+        service.setInstall(id, TorrentInstall::SdCard);
+        brls::runSync();
     }
     // Failed stays failed, with its reason, after a restart.
     Started started(dir);
     TorrentService& service = started.service;
+    CHECK(statusOf(id).install == TorrentInstall::SdCard);
     CHECK(statusOf(id).state == TorrentState::Failed);
     CHECK(statusOf(id).why == TorrentRefusal::NoMetadata);
     CHECK(statusOf(id).name == "Late");

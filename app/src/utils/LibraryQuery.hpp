@@ -52,6 +52,38 @@ Fitting fitOf(uint64_t size, uint64_t toDownload, uint64_t committed, const Spac
 
 inline bool fits(Fit fit) { return fit == Fit::Both || fit == Fit::CardOnly || fit == Fit::InternalOnly; }
 
+enum class Where { Card, Internal };
+
+// What the download dialog does about where the game installs.
+enum class Offer {
+    Choose,    // it fits on both: the user says where, the card first
+    Card,      // only there: no question, the dialog says so
+    Internal,
+    None,      // on neither, or nobody knows: nothing is decided now
+};
+inline Offer offerOf(Fit fit) {
+    return fit == Fit::Both ? Offer::Choose
+           : fit == Fit::CardOnly ? Offer::Card
+           : fit == Fit::InternalOnly ? Offer::Internal
+                                      : Offer::None;
+}
+
+// What happens when a downloaded game is installed.
+enum class InstallStep {
+    Install,     // on `where`
+    Ask,         // nothing was chosen and it fits on both
+    OfferOther,  // the place chosen has no room any more and `where`, the other one, has: never moved unasked
+    NoSpace,     // `where` is the place that was chosen, or the card
+};
+struct InstallPlan {
+    InstallStep step = InstallStep::NoSpace;
+    Where where = Where::Card;
+};
+// size: of the packages, which are on the card already. cardKnown false: the
+// console does not say what is free there, and the install is tried.
+// chosen: what was said with the download, or null.
+InstallPlan installPlan(uint64_t size, bool cardKnown, const Space& space, const Where* chosen);
+
 // What the room knows of each entry, in the catalog's order.
 struct Mark {
     bool installed = false;

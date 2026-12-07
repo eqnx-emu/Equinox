@@ -518,6 +518,7 @@ TorrentRefusal TorrentService::chooseFiles(const std::string& id, const std::vec
         return TorrentRefusal::NotTorrent;
     chosen->magnet = (*it)->magnet;
     chosen->peers = (*it)->peers;
+    chosen->status.install = (*it)->status.install;
     *it = chosen;
     dirty_ = true;
     post(TorrentEvent{chosen->status});
@@ -553,6 +554,16 @@ void TorrentService::pause(const std::string& id) {
     task->status.pause = TorrentPause::User;
     task->status.downBps = 0;
     task->status.peers = 0;
+    dirty_ = true;
+    post(TorrentEvent{task->status});
+    wake_.notify_all();
+}
+
+void TorrentService::setInstall(const std::string& id, TorrentInstall install) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::shared_ptr<Task> task = find(id);
+    if (!task || task->status.install == install) return;
+    task->status.install = install;
     dirty_ = true;
     post(TorrentEvent{task->status});
     wake_.notify_all();
@@ -701,7 +712,8 @@ void TorrentService::post(TorrentEvent event) {
 //    failed | done, "pause": user | disk, "error", "done": bytes,
 //    "files": [chosen indices], absent for all,
 //    "magnet": the link it came from, "name": shown before its file list,
-//    "why": a TorrentRefusal for a failed link, "piece": its piece length when that is why}]}
+//    "why": a TorrentRefusal for a failed link, "piece": its piece length when that is why,
+//    "install": a TorrentInstall, when the place was said with the download}]}
 // state is also fetching (a magnet link without its file list: it has no
 // .torrent copy yet) and choosing.
 // An entry that cannot be understood, or whose .torrent copy is gone, is
@@ -762,6 +774,10 @@ void TorrentService::load() {
             continue;
         }
         TorrentStatus& status = task->status;
+        const json_t* install = json_object_get(entry, "install");
+        if (json_is_integer(install) && json_integer_value(install) >= 0 &&
+            json_integer_value(install) <= static_cast<json_int_t>(TorrentInstall::Internal))
+            status.install = static_cast<TorrentInstall>(json_integer_value(install));
         const json_t* why = json_object_get(entry, "why");
         if (state == "failed" && json_is_integer(why) && json_integer_value(why) > 0 &&
             json_integer_value(why) <= static_cast<json_int_t>(TorrentRefusal::NoMetadata))
@@ -814,6 +830,8 @@ void TorrentService::save(std::unique_lock<std::mutex>& lock) {
             json_object_set_new(entry, "magnet", json_string(task->magnet.c_str()));
             if (!task->parsed) json_object_set_new(entry, "name", json_string(status.name.c_str()));
         }
+        if (status.install != TorrentInstall::Unset)
+            json_object_set_new(entry, "install", json_integer(static_cast<json_int_t>(status.install)));
         if (status.state == TorrentState::Failed && status.why != TorrentRefusal::None)
             json_object_set_new(entry, "why", json_integer(static_cast<json_int_t>(status.why)));
         if (status.state == TorrentState::Failed && status.pieceLength > 0)
@@ -1005,6 +1023,7 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
     }
     made->magnet = old->magnet;
     made->peers = old->peers;
+    made->status.install = old->status.install;
     made->status.state = made->mi.num_files > 1 ? TorrentState::Choosing : TorrentState::Queued;
     *it = made;
     post(TorrentEvent{made->status});

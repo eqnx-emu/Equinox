@@ -1248,3 +1248,56 @@ TEST_CASE("title: the tags in square brackets are not shown, and the search stil
     CHECK(find("[nsp] zulu") == V{"Zulu"});
     CHECK(find("dlc") == V{"[DLC]"});
 }
+
+TEST_CASE("install: where a game goes is asked, told, kept, and never swapped unasked") {
+    using library::InstallStep;
+    using library::Where;
+    const uint64_t gb = 1000ull * 1000 * 1000, margin = library::kInternalMargin;
+
+    // With the download: by what fits.
+    CHECK(library::offerOf(library::Fit::Both) == library::Offer::Choose);
+    CHECK(library::offerOf(library::Fit::CardOnly) == library::Offer::Card);
+    CHECK(library::offerOf(library::Fit::InternalOnly) == library::Offer::Internal);
+    for (const library::Fit fit : {library::Fit::DownloadOnly, library::Fit::No, library::Fit::Unknown,
+                                   library::Fit::NotNeeded})
+        CHECK(library::offerOf(fit) == library::Offer::None);
+
+    const auto plan = [&](uint64_t card, uint64_t internal, const Where* chosen, bool hasInternal = true) {
+        return library::installPlan(4 * gb, true, library::Space{card, hasInternal, internal}, chosen);
+    };
+    const Where card = Where::Card, internal = Where::Internal;
+
+    // Nothing was said (a torrent added by hand): both, only one, none.
+    CHECK(plan(10 * gb, 10 * gb, nullptr).step == InstallStep::Ask);
+    CHECK(plan(10 * gb, 1 * gb, nullptr).step == InstallStep::Install);
+    CHECK(plan(10 * gb, 1 * gb, nullptr).where == Where::Card);
+    CHECK(plan(1 * gb, 10 * gb, nullptr).step == InstallStep::Install);
+    CHECK(plan(1 * gb, 10 * gb, nullptr).where == Where::Internal);
+    CHECK(plan(1 * gb, 1 * gb, nullptr).step == InstallStep::NoSpace);
+    // A console without internal memory to install on (a PC): the card, no question.
+    CHECK(plan(10 * gb, 10 * gb, nullptr, false).step == InstallStep::Install);
+    CHECK(plan(10 * gb, 10 * gb, nullptr, false).where == Where::Card);
+
+    // Said with the download, and there is still room there.
+    CHECK(plan(10 * gb, 10 * gb, &card).step == InstallStep::Install);
+    CHECK(plan(10 * gb, 10 * gb, &card).where == Where::Card);
+    CHECK(plan(10 * gb, 10 * gb, &internal).step == InstallStep::Install);
+    CHECK(plan(10 * gb, 10 * gb, &internal).where == Where::Internal);
+    // The room went between the download and the install: the other is offered, not taken.
+    CHECK(plan(1 * gb, 10 * gb, &card).step == InstallStep::OfferOther);
+    CHECK(plan(1 * gb, 10 * gb, &card).where == Where::Internal);
+    CHECK(plan(10 * gb, 1 * gb, &internal).step == InstallStep::OfferOther);
+    CHECK(plan(10 * gb, 1 * gb, &internal).where == Where::Card);
+    // Neither has room: said about the place that was chosen.
+    CHECK(plan(1 * gb, 1 * gb, &internal).step == InstallStep::NoSpace);
+    CHECK(plan(1 * gb, 1 * gb, &internal).where == Where::Internal);
+    CHECK(plan(1 * gb, 1 * gb, &card).where == Where::Card);
+
+    // The internal memory keeps its margin; the card needs only the packages.
+    CHECK(plan(4 * gb, 0, &card).step == InstallStep::Install);
+    CHECK(plan(4 * gb - 1, 0, &card).step == InstallStep::NoSpace);
+    CHECK(plan(0, 4 * gb + margin, &internal).step == InstallStep::Install);
+    CHECK(plan(0, 4 * gb + margin - 1, &internal).step == InstallStep::NoSpace);
+    // The console does not say what the card has: tried.
+    CHECK(library::installPlan(4 * gb, false, library::Space{0, false, 0}, nullptr).step == InstallStep::Install);
+}

@@ -386,6 +386,8 @@
             "sd": "Carte SD",
             "internal": "Mémoire interne",
             "free": "{} libres",
+            "other": "{0} n'a plus assez de place pour cette installation. Installer sur {1} ?",
+            "other_confirm": "Installer sur {}",
             "no_space": "Pas assez de place sur {0} : l'installation demande {1} et {2} sont libres. Le téléchargement occupe encore {3} sur la carte SD tant que vous ne le supprimez pas.",
             "state": {
                 "queued": "En attente d'installation",
@@ -520,6 +522,7 @@
         },
         "size_unknown": "inconnue",
         "confirm": "Télécharger {} ?",
+        "install_choose": "Où l'installer après le téléchargement ?",
         "confirm_warning": "Vous pouvez télécharger quand même : la taille est une estimation, et une carte pleine met le téléchargement en pause.",
         "queued": "{} est dans la file. Suivez-le dans Téléchargements.",
         "sort": {
