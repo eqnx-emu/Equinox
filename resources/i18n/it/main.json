@@ -425,6 +425,7 @@
     "catalog": {
         "title": "Libreria",
         "loading": "Lettura della libreria…",
+        "covers_loading": "Caricamento copertine {} di {}",
         "options": "Opzioni",
         "details": "Dettagli",
         "download": "Scarica",

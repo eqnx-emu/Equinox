@@ -49,8 +49,11 @@ class LibraryGrid : public brls::Box {
     size_t index() const { return at; }
     // animate: false lands there at once. Calls onMove when it moved.
     void select(size_t index, bool animate = true);
-    // The cards on the screen and two rows around them: [first, last).
+    // The cards whose covers are kept decoded: the screen and kRowsAround
+    // rows around it, which is a whole page of the library. [first, last).
     std::pair<size_t, size_t> nearby() const;
+    // Every cover that has a file is decoded, or will not be.
+    bool ready() const;
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;

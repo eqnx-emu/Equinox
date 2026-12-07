@@ -424,6 +424,7 @@
     "catalog": {
         "title": "라이브러리",
         "loading": "라이브러리를 읽는 중…",
+        "covers_loading": "커버 불러오는 중 {} / {}",
         "options": "옵션",
         "details": "상세 정보",
         "download": "다운로드",

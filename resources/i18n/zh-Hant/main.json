@@ -424,6 +424,7 @@
     "catalog": {
         "title": "資料庫",
         "loading": "正在讀取資料庫…",
+        "covers_loading": "正在載入封面 {} / {}",
         "options": "選項",
         "details": "詳細資料",
         "download": "下載",

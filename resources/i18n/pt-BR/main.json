@@ -854,6 +854,7 @@
     "catalog": {
         "title": "Biblioteca",
         "loading": "Lendo a biblioteca…",
+        "covers_loading": "Carregando capas {} de {}",
         "options": "Opções",
         "details": "Detalhes",
         "download": "Baixar",

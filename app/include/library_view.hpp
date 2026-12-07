@@ -65,6 +65,36 @@ class LibrarySheet : public brls::Box {
     void read();
 };
 
+// Over the room while the covers of a page come: "Loading covers 12 of 48".
+// Nothing under it takes a button. It leaves when they are all there, when
+// kPageSeconds passed, or with B; what is missing keeps coming behind it.
+class LibraryLoading : public brls::Box {
+  public:
+    struct Progress {
+        size_t done = 0, total = 0;
+        bool finished = false;
+    };
+
+    // progress: asked every frame. closed: it left, for whatever reason.
+    static void open(std::function<Progress()> progress, std::function<void()> closed);
+
+    ~LibraryLoading() override;
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
+    bool isTranslucent() override { return true; }
+    brls::View* getDefaultFocus() override { return this; }
+
+  private:
+    LibraryLoading(std::function<Progress()> progress, std::function<void()> closed);
+
+    std::function<Progress()> progress;
+    std::function<void()> closed;
+    brls::Time openedAt = 0;
+    bool closing = false;
+
+    void close();
+};
+
 class LibraryView : public brls::Box {
   public:
     LibraryView();
@@ -119,8 +149,11 @@ class LibraryView : public brls::Box {
     mutable library::Details details;
     std::unordered_map<std::string, size_t> byId;   // into the catalog's entries
     std::unordered_map<std::string, Asked> images;  // by URL
-    std::vector<std::string> wanted;                // the covers the grid asked for last
-    brls::ThreadPool fetcher{2};
+    std::vector<std::string> wanted;                // the covers of the page on the screen
+    // The covers of a page are waited for: since when, and whether LibraryLoading is over the room.
+    bool waiting = false, waitShown = false;
+    Clock::time_point waitSince{};
+    brls::ThreadPool fetcher{4};  // pictures downloaded at once
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(bool refresh);
@@ -158,9 +191,11 @@ class LibraryView : public brls::Box {
 
     // The file of a picture once it is on the card, or empty.
     std::string imageFile(const std::string& url) const;
-    void want(const std::string& url);
+    void want(const std::string& url, long timeout);
     void wantPictures(const library::Entry& entry);
     void wantCovers();
+    LibraryLoading::Progress coversProgress() const;
+    void waitForCovers();
 
     void act(size_t index);
     void confirmDownload(size_t index);

@@ -35,13 +35,18 @@ namespace fs = std::filesystem;
 
 // A catalog of kMaxBytes takes its time on a slow line.
 constexpr long kCatalogTimeout = 300, kImageTimeout = 20;
+// A cover of the page that is waited for: one that takes longer is a plain card.
+constexpr long kCoverTimeout = 10;
+// The covers already on the card are read and decoded in less than this: no dialog for them.
+constexpr auto kWaitQuietly = std::chrono::milliseconds(300);
+constexpr Time kPageUsec = 30 * 1000000ll;  // the dialog waits no longer for a page
 constexpr auto kRefreshEvery = std::chrono::milliseconds(250);
 constexpr auto kConsoleEvery = std::chrono::seconds(2);
 const std::string kBetween = "  ·  ";
 constexpr float kLeft = 64, kTopLine = 112, kFootLine = 706;
 constexpr float kListTopWidth = 536;  // up to the details
-// Games to a page: four rows of the grid, fifty of the list.
-constexpr size_t kGridPage = 4 * LibraryGrid::kColumns, kListPage = 50;
+// Games to a page: eight rows of the grid, fifty of the list.
+constexpr size_t kGridPage = 8 * LibraryGrid::kColumns, kListPage = 50;
 
 // The sheet: 45% of the screen, the room's details drawn smaller in it.
 constexpr float kPanelWidth = 576, kPanelLeft = look::kWidth - kPanelWidth, kPanelPad = 32;
@@ -264,6 +269,78 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
     details->draw(vg, 0, 0, look::kWidth, look::kHeight, style, ctx);
     nvgRestore(vg);
 
+    Box::draw(vg, x, y, width, height, style, ctx);
+}
+
+// MARK: - LibraryLoading
+
+namespace {
+LibraryLoading* openLoading = nullptr;
+}
+
+void LibraryLoading::open(std::function<Progress()> progress, std::function<void()> closed) {
+    if (openLoading)
+        return;
+    Application::pushActivity(new Activity(new LibraryLoading(std::move(progress), std::move(closed))),
+                              TransitionAnimation::NONE);
+}
+
+LibraryLoading::LibraryLoading(std::function<Progress()> source, std::function<void()> then)
+    : Box(Axis::ROW), progress(std::move(source)), closed(std::move(then)) {
+    openLoading = this;
+    setWidth(Application::contentWidth);
+    setHeight(Application::contentHeight);
+    setFocusable(true);
+    setHideHighlight(true);
+    setHideClickAnimation(true);
+    addView(new RoomHints());
+    registerAction("common/cancel"_i18n, BUTTON_B, [this](View*) {
+        close();
+        return true;
+    }, false, false, SOUND_BACK);
+    // Every other button stops here.
+    for (const ControllerButton button :
+         {BUTTON_A, BUTTON_X, BUTTON_Y, BUTTON_LB, BUTTON_RB, BUTTON_LT, BUTTON_RT, BUTTON_START, BUTTON_BACK,
+          BUTTON_NAV_UP, BUTTON_NAV_DOWN, BUTTON_NAV_LEFT, BUTTON_NAV_RIGHT})
+        registerAction("", button, [](View*) { return true; }, true, false, SOUND_NONE);
+    openedAt = getCPUTimeUsec();
+}
+
+LibraryLoading::~LibraryLoading() {
+    if (openLoading == this)
+        openLoading = nullptr;
+}
+
+void LibraryLoading::close() {
+    if (closing)
+        return;
+    closing = true;
+    // Not in the middle of a frame.
+    brls::sync([then = closed] { Application::popActivity(TransitionAnimation::NONE, then); });
+}
+
+void LibraryLoading::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
+                          FrameContext* ctx) {
+    const Progress now = progress ? progress() : Progress{0, 0, true};
+    if (now.finished || getCPUTimeUsec() - openedAt > kPageUsec)
+        close();
+    const look::Colors colors = look::colorsOf(look::current());
+    look::rect(vg, x, y, width, look::kFloor, a(nvgRGBAf(0, 0, 0, 0.55f)));
+    nvgSave(vg);
+    nvgIntersectScissor(vg, x, y + look::kFloor, width, height - look::kFloor);
+    nvgGlobalAlpha(vg, getAlpha());
+    look::drawRoom(vg, look::current(), x, y);
+    nvgRestore(vg);
+
+    const float boxW = 560, boxH = 132, left = x + (look::kWidth - boxW) / 2, top = y + (look::kFloor - boxH) / 2;
+    look::rect(vg, left + 8, top + 8, boxW, boxH, a(nvgRGBAf(0, 0, 0, 0.25f)));
+    look::rect(vg, left, top, boxW, boxH, a(colors.wall));
+    const std::string text = brls::getStr("catalog/covers_loading", now.done, now.total);
+    look::text(vg, look::elided(vg, text, 24, look::boldFont(), boxW - 64), left + 32, top + 58, 24, look::boldFont(),
+               a(colors.ink));
+    const float barW = boxW - 64, part = now.total ? std::min(1.0f, static_cast<float>(now.done) / now.total) : 0;
+    look::rect(vg, left + 32, top + 86, barW, 8, a(look::fade(colors.ink, 0.25f)));
+    look::rect(vg, left + 32, top + 86, barW * part, 8, a(colors.ink));
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -744,7 +821,7 @@ std::string LibraryView::imageFile(const std::string& url) const {
 
 // Once per picture: from the card when it is there, else from its address,
 // up to kMaxImageBytes.
-void LibraryView::want(const std::string& url) {
+void LibraryView::want(const std::string& url, long timeout) {
     if (url.empty() || images.count(url))
         return;
     Asked asked;
@@ -752,7 +829,7 @@ void LibraryView::want(const std::string& url) {
     asked.path = store.imagePath(url);
     images[url] = asked;
     std::shared_ptr<bool> token = alive;
-    fetcher.async([this, token, url, stop = asked.stop, path = asked.path] {
+    fetcher.async([this, token, url, timeout, stop = asked.stop, path = asked.path] {
         if (stop->load())
             return;
         std::error_code ec;
@@ -765,7 +842,7 @@ void LibraryView::want(const std::string& url) {
             const Progress cap = [stop](uint64_t done, uint64_t total) {
                 return !stop->load() && done <= library::kMaxImageBytes && total <= library::kMaxImageBytes;
             };
-            if (httpGetToFile(url, part, kImageTimeout, cap, error)) {
+            if (httpGetToFile(url, part, timeout, cap, error)) {
                 const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
                 fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
                 here = !ec;
@@ -792,17 +869,17 @@ void LibraryView::want(const std::string& url) {
 }
 
 void LibraryView::wantPictures(const library::Entry& entry) {
-    want(entry.cover);
+    want(entry.cover, kCoverTimeout);
     for (const std::string& shot : detailsOf(entry).screenshots)
-        want(shot);
+        want(shot, kImageTimeout);
 }
 
-// The covers of the page on the screen, and of no other. The ones of the
-// page before that were still waiting are not downloaded: turning pages past
-// 50,000 games asks for few.
+// The covers of the page on the screen, of the grid or of the list, and of no
+// other. The ones of the page before that were still waiting are not
+// downloaded: turning pages past 50,000 games asks for few.
 void LibraryView::wantCovers() {
     std::vector<std::string> next;
-    for (size_t i = 0; gridShown && i < shown.count; i++)
+    for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
         if (const library::Entry* entry = entryAt(onPage(i)); entry && !entry->cover.empty())
             next.push_back(entry->cover);
     for (const std::string& url : wanted) {
@@ -814,8 +891,64 @@ void LibraryView::wantCovers() {
         images.erase(found);
     }
     for (const std::string& url : next)
-        want(url);
+        want(url, kCoverTimeout);
+    // Another page: its covers are waited for, the ones on the card too, until the grid decoded them.
+    const bool another = next != wanted;
     wanted = std::move(next);
+    if (!waiting && (another || coversProgress().done < wanted.size())) {
+        waiting = true;
+        waitSince = Clock::now();
+    }
+}
+
+// How many covers of the page are on the card or gave up; finished when the
+// grid has decoded them too.
+LibraryLoading::Progress LibraryView::coversProgress() const {
+    LibraryLoading::Progress progress;
+    progress.total = wanted.size();
+    for (const std::string& url : wanted) {
+        const auto found = images.find(url);
+        progress.done += found == images.end() || found->second.state != Image::Asked ? 1 : 0;
+    }
+    progress.finished = progress.done == progress.total && (!gridShown || grid->ready());
+    return progress;
+}
+
+// Called every frame while a page waits for its covers. The ones on the card
+// are there before kWaitQuietly; else the dialog takes the buttons until the
+// page is whole.
+void LibraryView::waitForCovers() {
+    const LibraryLoading::Progress progress = coversProgress();
+    if (progress.finished) {
+        waiting = false;
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - waitSince).count();
+        size_t failed = 0;
+        for (const std::string& url : wanted)
+            failed += imageFile(url).empty() ? 1 : 0;
+        brls::Logger::info("Library: the {} covers of the page in {} ms, {} missing", wanted.size(),
+                           static_cast<long long>(took), failed);
+        return;
+    }
+    if (waitShown || Clock::now() - waitSince < kWaitQuietly || !isInside(Application::getCurrentFocus(), this))
+        return;
+    waitShown = true;
+    std::shared_ptr<bool> token = alive;
+    // Not in the middle of a frame.
+    brls::sync([this, token] {
+        if (!*token)
+            return;
+        if (!waiting || !isInside(Application::getCurrentFocus(), this)) {
+            waitShown = false;
+            return;
+        }
+        LibraryLoading::open(
+            [this, token] { return *token ? coversProgress() : LibraryLoading::Progress{0, 0, true}; },
+            [this, token] {
+                // Left with B or after kPageUsec: the page is not waited for again.
+                if (*token)
+                    waitShown = waiting = false;
+            });
+    });
 }
 
 void LibraryView::forgetImages() {
@@ -823,6 +956,7 @@ void LibraryView::forgetImages() {
         image.stop->store(true);
     images.clear();
     wanted.clear();
+    waiting = false;
 }
 
 // MARK: Rows
@@ -1176,6 +1310,8 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
         remark(false);
+    if (waiting)
+        waitForCovers();
     Box::draw(vg, x, y, width, height, style, ctx);
 
     const NVGcolor ink = look::colorsOf(look::current()).ink;

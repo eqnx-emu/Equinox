@@ -20,7 +20,8 @@ constexpr float kCardWidth = (look::kWidth - 2 * kLeft - (LibraryGrid::kColumns 
 constexpr float kCoverHeight = kCardWidth, kTitleHeight = 30;
 constexpr float kRowHeight = kCoverHeight + kTitleHeight + 12;
 constexpr float kEdge = 8;  // around the selected card, inside the view
-constexpr size_t kRowsAround = 2;
+// A page of the library has eight rows: none of its covers is decoded while the D-pad moves.
+constexpr size_t kRowsAround = 8;
 
 size_t rowsOf(size_t count) { return (count + LibraryGrid::kColumns - 1) / LibraryGrid::kColumns; }
 } // namespace
@@ -131,6 +132,20 @@ std::pair<size_t, size_t> LibraryGrid::nearby() const {
     const size_t lastRow = (size_t)std::ceil((scroll + kBottom - kTop) / kRowHeight);
     const size_t first = (firstRow > kRowsAround ? firstRow - kRowsAround : 0) * kColumns;
     return {std::min(first, total), std::min(total, (lastRow + kRowsAround) * kColumns)};
+}
+
+bool LibraryGrid::ready() const {
+    const auto [first, last] = nearby();
+    for (size_t i = first; i < last && card; i++) {
+        const GridCard shown = card(i);
+        if (shown.cover.empty())
+            continue;
+        const auto found = covers.find(shown.key);
+        if (found == covers.end() || found->second.path != shown.cover ||
+            found->second.state == Cover::State::Unread || found->second.state == Cover::State::Reading)
+            return false;
+    }
+    return true;
 }
 
 void LibraryGrid::tap(float x, float y) {

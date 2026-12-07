@@ -425,6 +425,7 @@
     "catalog": {
         "title": "Bibliothèque",
         "loading": "Lecture de la bibliothèque…",
+        "covers_loading": "Chargement des jaquettes {} sur {}",
         "options": "Options",
         "details": "Détails",
         "download": "Télécharger",

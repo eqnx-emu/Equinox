@@ -424,6 +424,7 @@
     "catalog": {
         "title": "资料库",
         "loading": "正在读取资料库…",
+        "covers_loading": "正在加载封面 {} / {}",
         "options": "选项",
         "details": "详情",
         "download": "下载",

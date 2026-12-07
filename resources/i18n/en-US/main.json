@@ -854,6 +854,7 @@
     "catalog": {
         "title": "Library",
         "loading": "Reading the library…",
+        "covers_loading": "Loading covers {} of {}",
         "options": "Options",
         "details": "Details",
         "download": "Download",

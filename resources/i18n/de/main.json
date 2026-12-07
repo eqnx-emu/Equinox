@@ -425,6 +425,7 @@
     "catalog": {
         "title": "Bibliothek",
         "loading": "Bibliothek wird gelesen…",
+        "covers_loading": "Cover werden geladen: {} von {}",
         "options": "Optionen",
         "details": "Details",
         "download": "Herunterladen",
