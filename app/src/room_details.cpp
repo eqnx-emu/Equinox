@@ -121,7 +121,7 @@ RoomDetails::RoomDetails() {
     setHeight(look::kHeight);
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
         if (status.state == GestureState::END)
-            openAt(status.position);
+            openPictureAt(status.position);
     }));
 }
 
@@ -134,12 +134,13 @@ View* RoomDetails::hitTest(Point point) {
     return nullptr;
 }
 
-void RoomDetails::openAt(Point point) {
+bool RoomDetails::openPictureAt(Point point) {
     for (const Shown& s : shown)
         if (Rect(s.x, s.y, s.w, s.h).pointInside(point) && s.picture->texture > 0) {
             ImageViewer::open(s.picture->texture, s.picture->width, s.picture->height);
-            return;
+            return true;
         }
+    return false;
 }
 
 RoomDetails::~RoomDetails() {

@@ -50,6 +50,9 @@ class RoomDetails : public brls::View {
               brls::FrameContext* ctx) override;
     // Only the pictures take a touch: elsewhere it goes to the room below.
     brls::View* hitTest(brls::Point point) override;
+    // Opens the picture under point (ImageViewer), in the space of the last draw(): a view that draws the
+    // details itself, smaller, brings the touch back to that space. False: no picture there.
+    bool openPictureAt(brls::Point point);
 
   private:
     struct Picture {
@@ -84,5 +87,4 @@ class RoomDetails : public brls::View {
               const std::function<std::string()>& read = nullptr);
     void drop(Picture& picture);
     void nextShot();
-    void openAt(brls::Point point);
 };

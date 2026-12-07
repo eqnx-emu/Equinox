@@ -224,9 +224,16 @@ LibrarySheet::LibrarySheet(std::function<Content()> source, std::function<void()
     });
     setActionAvailable(BUTTON_LSB, false);
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
-        if (status.state == GestureState::END && status.position.x < getX() + kPanelLeft &&
-            status.position.y < getY() + look::kFloor)
+        if (status.state != GestureState::END || status.position.y >= getY() + look::kFloor)
+            return;
+        if (status.position.x < getX() + kPanelLeft) {
             close();
+            return;
+        }
+        // On the panel: back to the details' own space, where a picture opens large.
+        const float left = getX() + kPanelLeft + kPanelPad - kDetailsLeft * kSheetScale;
+        const float top = getY() + kSheetTop - kDetailsTop * kSheetScale;
+        details->openPictureAt({(status.position.x - left) / kSheetScale, (status.position.y - top) / kSheetScale});
     }));
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
