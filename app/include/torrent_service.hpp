@@ -246,6 +246,10 @@ class TorrentService {
     unsigned prefetchVersion() const { return prefetchVersion_.load(); }
     // Where the prefetch says what it did (library.log). Any thread.
     void setNotes(std::function<void(const std::string&)> note);
+    // What the trackers' announces of a file list fetch said of a game's
+    // swarm: id, seeding, downloading (this console among them, asking).
+    // Called on the worker thread, unlocked; set before start().
+    void setSwarms(std::function<void(const std::string& id, int32_t seeders, int32_t leechers)> swarms);
     // The info hash of a magnet link, in hex, or empty.
     static std::string magnetId(const std::string& magnet);
     // Test hook: 0 puts kMetadataTimeoutMs back.
@@ -327,6 +331,7 @@ class TorrentService {
     void setPrefetched(const std::string& id, PrefetchState state);
     std::vector<std::string> prefetchIds() const;  // of the list, kept on the card
     std::function<void(const std::string&)> notes_;
+    std::function<void(const std::string&, int32_t, int32_t)> swarms_;
     void note(const std::string& line) const;
     // Lock held; unlocks while it touches the card. True when it did something.
     bool stepPrefetch(std::unique_lock<std::mutex>& lock);

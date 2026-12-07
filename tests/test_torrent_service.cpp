@@ -1337,6 +1337,38 @@ TEST_CASE("prefetch: cancelled when the library is left, during a stream, and fo
     REQUIRE(pump([&] { return fresh.swarm.metadataRequests() > waited; }));
 }
 
+TEST_CASE("prefetch: a tracker at /ann is announced to, and what it says of the swarm goes to the sources") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-ann");
+    Game game(kSize, "ann.bin", fx::Swarm::Metadata::Serve);
+    std::string tracker = game.swarm.announceUrl();
+    tracker.replace(tracker.rfind("/announce"), 9, "/ann");
+    const std::string link = magnetOf(game.info, "&tr=" + tracker);
+    struct Said {
+        std::mutex mutex;
+        std::vector<std::string> lines;
+        Said() {
+            TorrentService::instance().setSwarms([this](const std::string& id, int32_t seeders, int32_t leechers) {
+                std::lock_guard<std::mutex> lock(mutex);
+                lines.push_back(id + " " + std::to_string(seeders) + " " + std::to_string(leechers));
+            });
+        }
+        ~Said() { TorrentService::instance().setSwarms(nullptr); }
+    } said;
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.prefetch({itemOf(link)});
+    REQUIRE(pump([&] { return service.prefetchState(game.id) == Fetch::Ready; }));
+    {
+        std::lock_guard<std::mutex> lock(said.mutex);
+        CHECK(std::count(said.lines.begin(), said.lines.end(), game.id + " 3 4") == 1);
+    }
+    CHECK(notes.has("the trackers say 3 seeding, 4 downloading"));
+    const std::vector<std::string> lines = game.swarm.announces();
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const std::string& line) { return line.find("GET /ann?info_hash=") == 0; }));
+}
+
 TEST_CASE("prefetch: a Download that took the fetch over gets its own time when the prefetch runs out") {
     const fs::path dir = fx::freshDir("equinox-prefetch-late");
     Game game(kSize, "taken.bin", fx::Swarm::Metadata::Mute);

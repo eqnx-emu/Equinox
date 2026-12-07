@@ -568,6 +568,7 @@ struct TorrentService::FetchJob {
     bool prefetch = false;  // asked by prefetch(), not by the queue
     bool whole = false;     // with the whole time: the sheet's game
     Clock::time_point began{};
+    metadata_stats_t stats{};  // the thread's until `done`
 };
 
 std::string TorrentService::magnetId(const std::string& magnet) {
@@ -630,6 +631,11 @@ void TorrentService::setPrefetched(const std::string& id, PrefetchState state) {
     if (found == prefetched_.end() || found->second.state == state) return;
     found->second.state = state;
     prefetchVersion_++;
+}
+
+void TorrentService::setSwarms(std::function<void(const std::string&, int32_t, int32_t)> swarms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    swarms_ = std::move(swarms);
 }
 
 void TorrentService::setNotes(std::function<void(const std::string&)> note) {
@@ -1174,9 +1180,12 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             fetch_.reset();
             const std::string stateDir = stateDir_;
             const std::vector<std::string> keep = prefetchIds();
+            const auto swarms = swarms_;
             lock.unlock();
             job->thread.join();
             if (job->result == METADATA_OK) saveMeta(stateDir, job->id, job->torrent, keep);
+            const tracker_scrape_t& swarm = job->stats.swarm;
+            if (swarm.found && swarms) swarms(job->id, swarm.seeders, swarm.leechers);
             lock.lock();
             if (const auto found = prefetched_.find(job->id);
                 found != prefetched_.end() && job->result != METADATA_CANCELLED) {
@@ -1194,6 +1203,9 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
                 const long long ms =
                     std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - job->began).count();
                 const std::string head = "prefetch " + job->id.substr(0, 8) + ": ";
+                if (swarm.found)
+                    note(head + "the trackers say " + std::to_string(swarm.seeders) + " seeding, " +
+                         std::to_string(swarm.leechers) + " downloading");
                 if (job->result == METADATA_OK)
                     note(head + "file list from peers in " + std::to_string(ms) + " ms");
                 else if (job->result != METADATA_CANCELLED)
@@ -1328,7 +1340,7 @@ void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
         const metadata_result_t result = metadata_fetch(
             job->link.get(), peerId, job->timeoutMs,
             [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
-            &out, &size, nullptr);
+            &out, &size, &job->stats);
         if (out) job->torrent.assign(out, out + size);
         free(out);
         std::lock_guard<std::mutex> guard(mutex_);

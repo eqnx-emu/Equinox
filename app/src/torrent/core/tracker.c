@@ -151,6 +151,16 @@ static int http_get(const char *full_url, const char *log_url, long timeout_ms,
     return buf->data != NULL;
 }
 
+/* The most any tracker said of the swarm. */
+static void swarm_put(tracker_scrape_t *swarm, int64_t seeders, int64_t leechers) {
+    if (seeders < 0 || leechers < 0) return;
+    const int32_t s = seeders > INT32_MAX ? INT32_MAX : (int32_t)seeders;
+    const int32_t l = leechers > INT32_MAX ? INT32_MAX : (int32_t)leechers;
+    if (!swarm->found || s > swarm->seeders) swarm->seeders = s;
+    if (!swarm->found || l > swarm->leechers) swarm->leechers = l;
+    swarm->found = 1;
+}
+
 static uint32_t http_announce(const char *url,
                                    const uint8_t *info_hash,
                                    const uint8_t *peer_id,
@@ -158,7 +168,8 @@ static uint32_t http_announce(const char *url,
                                    int64_t downloaded, int64_t left, int64_t uploaded,
                                    uint8_t *compact_out, uint32_t max_peers,
                                    int event,
-                                   const tracker_cancel_t *cancel) {
+                                   const tracker_cancel_t *cancel,
+                                   tracker_scrape_t *swarm) {
     if (tracker_cancelled(cancel))
         return 0;
     char full_url[1024];
@@ -196,6 +207,13 @@ static uint32_t http_announce(const char *url,
         free(buf.data);
         return 0;
     }
+
+    /* What it says of the swarm (BEP 3 "complete"/"incomplete"), when it says it. */
+    be_node_t complete, incomplete;
+    if (swarm &&
+        be_dict_get(root.buf, root.buf+root.raw_len, "complete", 8, &complete) && complete.type == BE_INT &&
+        be_dict_get(root.buf, root.buf+root.raw_len, "incomplete", 10, &incomplete) && incomplete.type == BE_INT)
+        swarm_put(swarm, complete.ival, incomplete.ival);
 
     /* Extract compact peers */
     be_node_t peers;
@@ -308,7 +326,8 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
                              int64_t downloaded, int64_t left, int64_t uploaded,
                              uint8_t *compact_out, uint32_t max_peers,
                              int event,
-                             const tracker_cancel_t *cancel) {
+                             const tracker_cancel_t *cancel,
+                             tracker_scrape_t *swarm) {
     if (tracker_cancelled(cancel))
         return 0;
     struct sockaddr_in addr;
@@ -419,6 +438,8 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
 
     if (!announced)
         return 0;
+    /* action, transaction, interval, leechers, seeders (BEP 15) */
+    if (swarm) swarm_put(swarm, rd32be(resp + 16), rd32be(resp + 12));
     uint32_t count = (uint32_t)((rlen - 20) / 6);
     if (count > max_peers) count = max_peers;
     memcpy(compact_out, resp + 20, count * 6);
@@ -436,11 +457,12 @@ static uint32_t announce_url(const char *url, const uint8_t *info_hash,
                              const uint8_t *peer_id, uint16_t listen_port,
                              int64_t downloaded, int64_t left, int64_t uploaded,
                              uint8_t *compact_out, uint32_t max_peers,
-                             int event, const tracker_cancel_t *cancel) {
+                             int event, const tracker_cancel_t *cancel,
+                             tracker_scrape_t *swarm) {
     if (strncmp(url, "http", 4) == 0)
         return http_announce(url, info_hash, peer_id, listen_port, downloaded,
                              left, uploaded, compact_out, max_peers, event,
-                             cancel);
+                             cancel, swarm);
     if (strncmp(url, "udp://", 6) == 0) {
         char host[128] = "";
         unsigned port = 80;
@@ -448,7 +470,7 @@ static uint32_t announce_url(const char *url, const uint8_t *info_hash,
             return 0;
         return udp_announce(host, (uint16_t)port, info_hash, peer_id,
                             listen_port, downloaded, left, uploaded,
-                            compact_out, max_peers, event, cancel);
+                            compact_out, max_peers, event, cancel, swarm);
     }
     return 0;
 }
@@ -459,7 +481,8 @@ uint32_t tracker_announce_stats(const metainfo_t *mi,
                           int64_t downloaded, int64_t left, int64_t uploaded,
                           uint8_t *compact_out, uint32_t max_peers,
                           int event,
-                          tracker_cancel_cb cancel, void *cancel_user) {
+                          tracker_cancel_cb cancel, void *cancel_user,
+                          tracker_scrape_t *swarm) {
     uint32_t total = 0;
     uint8_t tmp[200*6];
     tracker_cancel_t cancel_ctx = { cancel, cancel_user };
@@ -483,7 +506,7 @@ uint32_t tracker_announce_stats(const metainfo_t *mi,
         uint32_t n = 0;
 
         n = announce_url(url, mi->info_hash, peer_id, listen_port, downloaded,
-                         left, uploaded, tmp, 200, event, &cancel_ctx);
+                         left, uploaded, tmp, 200, event, &cancel_ctx, swarm);
 
         uint32_t can = (total + n <= max_peers) ? n : max_peers - total;
         memcpy(compact_out + total*6, tmp, can*6);
