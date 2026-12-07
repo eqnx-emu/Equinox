@@ -996,6 +996,9 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             here = false;
             how = "failed";
         }
+        // No longer wanted while it came: not a failure of the network.
+        if (!here && stop->load())
+            how = "stopped";
         // Its file's name, not its address: short, and no catalog URL in the log.
         try {
             const std::string name = path.substr(path.find_last_of("/\\") + 1, 8);
