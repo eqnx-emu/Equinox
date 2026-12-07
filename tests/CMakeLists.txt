@@ -328,7 +328,7 @@ if(CURL_LIB)
     add_library(torrent_core STATIC ${TORRENT_CORE_SRC})
     # The DHT stays off the network in the tests that do not test it.
     target_compile_definitions(torrent_core PRIVATE APP_VERSION="test" EQX_DHT_OFF_BY_DEFAULT)
-    target_link_libraries(torrent_core PUBLIC ${CURL_LIB})
+    target_link_libraries(torrent_core PUBLIC ${CURL_LIB} ${MBEDCRYPTO_LIB})
     if(WIN32)
         target_link_libraries(torrent_core PUBLIC ws2_32)
     endif()

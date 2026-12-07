@@ -345,8 +345,8 @@ static FILE *split_part_open(struct file_handle *fh, uint32_t idx) {
     char ppath[STORAGE_PATH_MAX + 16];
     if (!split_part_path(fh, idx, ppath, sizeof(ppath)))
         return NULL;
-    FILE *p = path_fopen(ppath, "r+b");
-    if (!p) {
+    FILE *p = path_fopen(ppath, fh->config.read_only ? "rb" : "r+b");
+    if (!p && !fh->config.read_only) {
         /* Missing part (deleted mid-resume): recreate preallocated; piece
            hashes re-download whatever it held. */
         p = path_fopen(ppath, "w+b");
@@ -363,13 +363,18 @@ static FILE *split_part_open(struct file_handle *fh, uint32_t idx) {
 }
 
 static int open_disk_file(struct file_handle *fh, storage_t *s) {
-    fh->fp = path_fopen(fh->path, "r+b");
+    fh->fp = path_fopen(fh->path, fh->config.read_only ? "rb" : "r+b");
     if (fh->fp)
         return 1;
 
     /* Previous session's split folder? */
     if (path_is_dir(fh->path))
         return split_open(fh);
+    if (fh->config.read_only) {
+        if (s)
+            set_path_errno(s, fh->path, "cannot open file");
+        return 0;
+    }
 
     fh->fp = path_fopen(fh->path, "w+b");
     if (!fh->fp) {
@@ -472,8 +477,8 @@ static int ensure_disk_file_open(struct file_handle *fh, storage_t *s) {
         set_path_errno(s, fh->path, "cannot mkdir for");
     }
 
-    if (strstr(fh->path, "/_files/") || !s || !s->mi || !s->outdir ||
-        use_flat_file_layout(s->mi))
+    if (fh->config.read_only || strstr(fh->path, "/_files/") || !s || !s->mi ||
+        !s->outdir || use_flat_file_layout(s->mi))
         return 0;
 
     const uint32_t index = (uint32_t)(fh - s->files);
