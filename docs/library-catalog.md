@@ -25,6 +25,7 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 | `screenshots` | list of URLs | `http://` or `https://`. |
 | `description` | text | |
 | `title_id` | 16 hex digits | Lets the room mark what is already installed. |
+| `topic_id` | digits (text or number) | The game's number where the catalog comes from: what the statistics below are kept by. 1 to 19 digits. |
 
 An optional field with the wrong type is dropped. An entry without `title` or without a valid `magnet` is skipped, and the room says how many were skipped. A file that is cut short or is not a JSON list is refused whole.
 
@@ -44,5 +45,26 @@ A card says how many sources (seeders) its game has, and its details say how man
 - nothing is asked for pages you do not open, or while a stream or a game runs;
 - a link without trackers, or trackers that do not answer or have no scrape, shows "—"; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
 - the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
+
+## Statistics
+
+Instead of asking the trackers, the sources of each game can come from a file of statistics, read with the catalog. Equinox ships no address for it:
+
+1. A URL you type in the room (X, "Statistics URL", under "Library URL"). Empty by default. Only `http://` and `https://`.
+2. Without one, a file beside the catalog on the card: `sdmc:/equinox/library/library_stats.json`, if it is there.
+
+It is a JSON object: each key is a `topic_id` as text, each value an object with `seeds` and, optionally, `leeches`, whole numbers from 0 to 2147483647. Made-up example:
+
+```json
+{
+  "100001": {"seeds": 42, "leeches": 3},
+  "100002": {"seeds": 0},
+  "100003": {"seeds": 7, "leeches": 12}
+}
+```
+
+- A game whose `topic_id` is in the file shows its `seeds` as its sources and its `leeches` as downloading, over what the catalog itself says, and its trackers are not asked. A game that is not in it goes on as above: its trackers, then the peers an announce gave ("N+ peers").
+- An entry whose key is not digits, or whose `seeds` is missing, negative, not whole or past 2147483647, is left out; `leeches` like that is not shown. A file that is not a JSON object is not used.
+- At most 16 MiB. From a URL it is downloaded when you update the catalog, or when the copy kept is a day old; the copy is kept on the card (`library/cache/stats.json`) and used when a download fails. Typing another address deletes the copy of the old one.
 
 X, "Sort by", "Most sources" orders by the values kept when you pick it: it does not wait for the trackers, and it does not move while they answer. Games without a value go last.

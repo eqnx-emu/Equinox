@@ -52,6 +52,9 @@ struct Entry {
     // once, and no tracker is asked for it. "seeders" (or "seeds"; "peers" or
     // "peer_count" when only that is given) and "leechers" (or "leeches").
     int32_t seeders = -1, leechers = -1;
+    // "topic_id": the game's number where the catalog comes from, which the
+    // statistics are kept by (LibraryStats.hpp). 0 without one.
+    uint64_t topic = 0;
 };
 
 // The rest of an entry, read from the file when the game is on the screen.
@@ -174,6 +177,11 @@ class Store {
     // Another address than before: the copy kept of the old one is deleted.
     bool setUrl(const std::string& url);
 
+    // The address of the statistics (LibraryStats.hpp), as url() and setUrl()
+    // do: another one than before deletes the copy kept of the old one.
+    std::string statsUrl() const;
+    bool setStatsUrl(const std::string& url);
+
     Prefs prefs() const;
     bool setPrefs(const Prefs& prefs);
 
@@ -200,6 +208,11 @@ class Store {
     bool setSources(const SourcesById& all) const;
 
     std::string userFile() const { return folder_ + "/library.json"; }
+    // The statistics on the card, beside library.json: the user's, never written.
+    std::string userStatsFile() const { return folder_ + "/library_stats.json"; }
+    // The copy kept of the statistics of the address, and that address.
+    std::string statsCacheFile() const { return folder_ + "/cache/stats.json"; }
+    std::string statsCacheUrlFile() const { return folder_ + "/cache/stats.url"; }
 
   private:
     std::string folder_;

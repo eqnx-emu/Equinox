@@ -229,6 +229,7 @@ class LibraryView : public brls::Box {
     void openSort();
     void openSearch();
     void askUrl();
+    void askStatsUrl();
     void toggleView();
     void savePrefs();
 };

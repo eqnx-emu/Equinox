@@ -977,6 +977,8 @@
         "url_hint": "An address that starts with http:// or https://",
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
+        "stats_url": "Statistics URL",
+        "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",
         "clear_images_sub": "Covers and screenshots, up to {}",

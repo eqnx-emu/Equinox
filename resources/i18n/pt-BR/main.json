@@ -977,6 +977,8 @@
         "url_hint": "Um endereço que começa com http:// ou https://",
         "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
         "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
+        "stats_url": "URL das estatísticas",
+        "stats_url_hint": "Um endereço http:// ou https:// com as fontes de cada jogo por topic_id. Vazio: usa o library_stats.json ao lado do library.json, se houver.",
         "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
         "clear_images": "Limpar o cache de imagens",
         "clear_images_sub": "Capas e capturas, até {}",

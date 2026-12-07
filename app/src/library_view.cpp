@@ -12,6 +12,7 @@
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
+#include "LibraryStats.hpp"
 #include "emu/LibraryLog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
@@ -487,6 +488,32 @@ void LibraryView::load(bool refresh) {
             return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;
         };
         auto result = std::make_shared<library::Loaded>(disk.load(refresh, fetch));
+        // The sources of each game, from the user's statistics, when there are: before the catalog is shown.
+        if (!result->catalog.entries.empty()) {
+            const library::Fetch fetchStats = [stop](const std::string& url, const std::string& path) {
+                std::string error;
+                bool tooLarge = false;
+                const Progress cap = [&tooLarge, &stop](uint64_t done, uint64_t total) {
+                    tooLarge = done > library::kMaxStatsBytes || total > library::kMaxStatsBytes;
+                    return !tooLarge && !stop->load();
+                };
+                const bool ok = httpGetToFile(url, path, kCatalogTimeout, cap, error);
+                return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;
+            };
+            try {
+                const int64_t start = emu::liblog::nowUs();
+                const library::LoadedStats stats = library::loadStats(disk, refresh, fetchStats);
+                const size_t given = library::applyStats(stats.stats, result->catalog.entries);
+                if (stats.source != library::Source::None)
+                    emu::liblog::note("Stats: {} of {} games from {}{}, {} in the file, problem {}, {} ms", given,
+                                      result->catalog.entries.size(),
+                                      stats.source == library::Source::Url ? "the address" : "the card",
+                                      stats.stale ? " (older copy)" : "", stats.stats.size(),
+                                      static_cast<int>(stats.problem), (emu::liblog::nowUs() - start) / 1000);
+            } catch (...) {
+                // Out of memory for them: the catalog is shown without, as before.
+            }
+        }
         // No more than kMaxImageCache of pictures kept, the oldest going first.
         if (result->problem == library::Problem::None && !result->catalog.entries.empty())
             disk.trimImages();
@@ -1525,6 +1552,9 @@ void LibraryView::openOptions() {
                      updating});
     const std::string url = store.url();
     items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
+    const std::string statsUrl = store.statsUrl();
+    items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
+                     statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
     items.push_back({"catalog/clear_images"_i18n,
                      [this] {
                          std::shared_ptr<bool> token = alive;
@@ -1599,6 +1629,27 @@ void LibraryView::askUrl() {
             load(false);
         },
         "catalog/url"_i18n, "catalog/url_hint"_i18n, library::kMaxUrl, store.url(), 0);
+}
+
+void LibraryView::askStatsUrl() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token)
+                return;
+            const std::string url = trimmed(text);
+            if (!url.empty() && !library::validUrl(url)) {
+                say("catalog/url_invalid"_i18n);
+                return;
+            }
+            if (!store.setStatsUrl(url)) {
+                say("catalog/url_not_saved"_i18n);
+                return;
+            }
+            // The catalog again, from its copy: the new statistics come with it.
+            load(false);
+        },
+        "catalog/stats_url"_i18n, "catalog/stats_url_hint"_i18n, library::kMaxUrl, store.statsUrl(), 0);
 }
 
 void LibraryView::toggleView() {

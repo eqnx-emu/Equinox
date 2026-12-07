@@ -387,6 +387,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/LibrarySources.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryImages.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryStats.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
     target_include_directories(test_library PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/stubs"
