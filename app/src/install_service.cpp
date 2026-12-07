@@ -12,6 +12,7 @@
 #include "install/install_journal.hpp"
 #include "install/package_stream.hpp"
 #include "install/parted_file.hpp"
+#include "install/stream_buffer.hpp"
 #include "torrent/core/util.h"
 
 #include <borealis.hpp>
@@ -149,6 +150,11 @@ uint64_t InstallService::sizeOf(const std::string& path) {
     return file.open(emu::fromUtf8(path)) ? file.size() : 0;
 }
 
+uint64_t InstallService::sizeAt(const InstallStatus& status, uint32_t index) {
+    if (status.streamed) return index < status.sizes.size() ? status.sizes[index] : 0;
+    return index < status.paths.size() ? sizeOf(status.paths[index]) : 0;
+}
+
 bool InstallService::freeSpace(InstallTarget target, uint64_t& bytes) const {
 #ifdef __SWITCH__
     if (R_FAILED(ncmInitialize())) return false;
@@ -273,10 +279,50 @@ bool InstallService::submit(const std::string& id, const std::string& name, std:
     return true;
 }
 
+bool InstallService::submitStream(const std::string& id, const std::string& name, std::vector<std::string> paths,
+                                  std::vector<uint64_t> sizes, InstallTarget target,
+                                  std::shared_ptr<pkg::StreamBuffer> buffer) {
+    if (paths.empty() || paths.size() != sizes.size() || !buffer) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!started_) return false;
+    uint32_t done = 0;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if ((*it)->status.id != id || (*it)->cancel) {
+            ++it;
+            continue;
+        }
+        const InstallStatus& old = (*it)->status;
+        const bool resumable = old.streamed && old.paths == paths &&
+                               (old.state == InstallState::Interrupted || old.state == InstallState::Failed ||
+                                (old.state == InstallState::Queued && !(*it)->buffer));
+        if (!resumable && old.state != InstallState::Done && old.state != InstallState::Failed) return false;
+        if (resumable) done = old.packagesDone;
+        it = entries_.erase(it);
+    }
+    auto added = std::make_shared<Entry>();
+    added->status.id = id;
+    added->status.name = name;
+    added->status.target = target;
+    added->status.streamed = true;
+    added->status.packagesDone = done;
+    for (size_t i = 0; i < sizes.size(); i++) {
+        added->status.bytesTotal += sizes[i];
+        if (i < done) added->status.bytesDone += sizes[i];
+    }
+    added->status.paths = std::move(paths);
+    added->status.sizes = std::move(sizes);
+    added->buffer = std::move(buffer);
+    entries_.push_back(added);
+    dirty_ = true;
+    post(InstallEvent{added->status});
+    wake_.notify_all();
+    return true;
+}
+
 void InstallService::retry(const std::string& id) {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::shared_ptr<Entry> found = entry(id);
-    if (!found ||
+    if (!found || (found->status.streamed && !found->buffer) ||
         (found->status.state != InstallState::Failed && found->status.state != InstallState::Interrupted))
         return;
     found->status.state = InstallState::Queued;
@@ -390,8 +436,14 @@ void InstallService::load() {
             status.packagesDone = static_cast<uint32_t>(std::min<json_int_t>(
                 std::max<json_int_t>(json_integer_value(json_object_get(item, "done")), 0),
                 static_cast<json_int_t>(status.paths.size())));
+            status.streamed = json_is_true(json_object_get(item, "streamed"));
+            json_t* size;
+            json_array_foreach(json_object_get(item, "sizes"), index, size) {
+                status.sizes.push_back(static_cast<uint64_t>(std::max<json_int_t>(json_integer_value(size), 0)));
+            }
+            if (status.streamed && status.sizes.size() != status.paths.size()) continue;
             for (size_t i = 0; i < status.paths.size(); i++) {
-                const uint64_t size = sizeOf(status.paths[i]);
+                const uint64_t size = sizeAt(status, static_cast<uint32_t>(i));
                 status.bytesTotal += size;
                 if (i < status.packagesDone) status.bytesDone += size;
             }
@@ -409,11 +461,16 @@ void InstallService::save(std::unique_lock<std::mutex>& lock) {
         if (status.state == InstallState::Done || status.state == InstallState::Failed) continue;
         json_t* paths = json_array();
         for (const std::string& path : status.paths) json_array_append_new(paths, json_string(path.c_str()));
-        json_array_append_new(
-            installs, json_pack("{s:s, s:s, s:s, s:o, s:I}", "id", status.id.c_str(), "name",
-                                status.name.c_str(), "target",
-                                status.target == InstallTarget::Internal ? "internal" : "sd", "paths",
-                                paths, "done", static_cast<json_int_t>(status.packagesDone)));
+        json_t* item = json_pack("{s:s, s:s, s:s, s:o, s:I}", "id", status.id.c_str(), "name", status.name.c_str(),
+                                 "target", status.target == InstallTarget::Internal ? "internal" : "sd", "paths",
+                                 paths, "done", static_cast<json_int_t>(status.packagesDone));
+        if (status.streamed) {
+            json_t* sizes = json_array();
+            for (uint64_t size : status.sizes) json_array_append_new(sizes, json_integer(static_cast<json_int_t>(size)));
+            json_object_set_new(item, "streamed", json_true());
+            json_object_set_new(item, "sizes", sizes);
+        }
+        json_array_append_new(installs, item);
     }
     json_t* root = json_pack("{s:i, s:o}", "version", 1, "installs", installs);
     char* text = json_dumps(root, JSON_INDENT(2));
@@ -454,7 +511,8 @@ void InstallService::worker() {
         std::shared_ptr<Entry> next;
         if (suspended_ == 0 && discards_.empty()) {
             for (const std::shared_ptr<Entry>& entry : entries_) {
-                if (entry->status.state != InstallState::Queued) continue;
+                if (entry->status.state != InstallState::Queued || (entry->status.streamed && !entry->buffer))
+                    continue;
                 next = entry;
                 break;
             }
@@ -486,6 +544,7 @@ void InstallService::worker() {
         lock.lock();
         busy_ = false;
         next->status.writeBps = 0;
+        next->status.waiting = false;
         switch (outcome) {
             case Outcome::Done:
                 next->status.state = InstallState::Done;
@@ -535,8 +594,13 @@ InstallService::Outcome InstallService::install(const std::shared_ptr<Entry>& en
         first = entry->status.packagesDone;
         paths = entry->status.paths;
     }
+    InstallStatus sized;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        sized = entry->status;
+    }
     uint64_t before = 0;
-    for (uint32_t i = 0; i < first; i++) before += sizeOf(paths[i]);
+    for (uint32_t i = 0; i < first; i++) before += sizeAt(sized, i);
     for (uint32_t i = first; i < paths.size(); i++) {
         bool already = false;
         const Outcome outcome = installPackage(entry, i, before, error, already);
@@ -548,7 +612,7 @@ InstallService::Outcome InstallService::install(const std::shared_ptr<Entry>& en
             return outcome;
         }
         anyNew = anyNew || !already;
-        before += sizeOf(paths[i]);
+        before += sizeAt(sized, i);
         std::unique_lock<std::mutex> lock(mutex_);
         entry->status.packagesDone = i + 1;
         entry->status.bytesDone = before;
@@ -562,23 +626,33 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
                                                        bool& alreadyInstalled) {
     std::string path, id;
     InstallTarget target;
+    std::shared_ptr<pkg::StreamBuffer> buffer;
+    uint64_t streamSize = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         path = entry->status.paths[index];
         id = entry->status.id;
         target = entry->status.target;
+        buffer = entry->buffer;
+        streamSize = sizeAt(entry->status, index);
     }
     const std::string task = taskId(id, index);
     const std::string name = baseName(path);
     const bool compressed = endsWith(lower(path), ".nsz");
     const std::string journalPath = pkg::installJournalPath(stateDir_, task);
 
+    // From the card, or from the download as it comes.
     pkg::PartedFile file;
-    if (!file.open(emu::fromUtf8(path)) || file.size() == 0) {
+    if (!buffer && (!file.open(emu::fromUtf8(path)) || file.size() == 0)) {
         error = "cannot read " + path;
         return Outcome::Failed;
     }
-    const uint64_t size = file.size();
+    const uint64_t size = buffer ? streamSize : file.size();
+    if (size == 0) {
+        error = "empty package " + path;
+        if (buffer) buffer->abort(error);
+        return Outcome::Failed;
+    }
 
     std::unique_ptr<pkg::InstallBackend> backend = pkg::createInstallBackend(stateDir_, backendTarget(target));
     // For the performance log: of one block, the time the backend took (on the
@@ -628,19 +702,39 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         std::string cleanError;
         if (!pkg::discardSavedInstall(stateDir_, task, cleanError)) {
             error = cleanError;
+            if (buffer) buffer->abort(error);
             return Outcome::Failed;
         }
         if (!backend->beginPackage(task, name)) {
             error = backend->error();
+            if (buffer) buffer->abort(error);
             return Outcome::Failed;
         }
     }
+    // The download asks for the bytes from here on.
+    if (buffer) buffer->begin(index, offset);
 
     auto fail = [&](const std::string& why) {
         error = !backend->error().empty() ? backend->error() : why;
         backend->rollbackPackage();
         pkg::removeInstallJournal(journalPath);
+        if (buffer) buffer->abort(error);
         return Outcome::Failed;
+    };
+    // Read from the card, or wait for the download, while it may go on.
+    const auto stopping = [&] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!entry->status.waiting && !entry->cancel) {
+            entry->status.waiting = true;
+            post(InstallEvent{entry->status});
+        }
+        return entry->cancel || quitting_ || suspended_ > 0;
+    };
+    pkg::StreamBuffer::Read got = pkg::StreamBuffer::Read::Ok;
+    const auto read = [&](uint64_t at, uint8_t* out, size_t count) {
+        if (!buffer) return file.read(at, out, count);
+        got = buffer->read(index, at, out, count, stopping);
+        return got == pkg::StreamBuffer::Read::Ok;
     };
     // At a point the package can go on from. False when there is none here:
     // the journal on the card, if any, is the older point it resumes at.
@@ -673,6 +767,7 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         if (cancel) {
             backend->rollbackPackage();
             pkg::removeInstallJournal(journalPath);
+            if (buffer) buffer->abort("cancelled");
             return Outcome::Cancelled;
         }
         if (stop) {
@@ -682,12 +777,16 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
                 backend->rollbackPackage();
             else
                 backend->suspendPackage();
+            if (buffer) buffer->end();
             return Outcome::Stopped;
         }
 
         const size_t count = static_cast<size_t>(std::min<uint64_t>(kBlock, size - offset));
         const uint64_t readAt = perf_on ? now_us() : 0;
-        if (!file.read(offset, block.data(), count)) return fail("cannot read " + path);
+        if (!read(offset, block.data(), count)) {
+            if (got == pkg::StreamBuffer::Read::Stopped) continue;  // the checks above say which
+            return fail(buffer ? buffer->error() : "cannot read " + path);
+        }
         const uint64_t streamAt = perf_on ? now_us() : 0;
         backendUs = 0;
         if (!stream->write(block.data(), count)) return fail(stream->error());
@@ -711,6 +810,7 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         std::lock_guard<std::mutex> lock(mutex_);
         entry->status.bytesDone = before + offset;
         entry->status.writeBps = bps;
+        entry->status.waiting = false;
         if ((now - posted >= kProgressEvery || offset == size) && !entry->cancel) {
             posted = now;
             post(InstallEvent{entry->status});
@@ -723,6 +823,7 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         if (entry->cancel) {
             backend->rollbackPackage();
             pkg::removeInstallJournal(journalPath);
+            if (buffer) buffer->abort("cancelled");
             return Outcome::Cancelled;
         }
     }

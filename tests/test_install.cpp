@@ -8,6 +8,7 @@
 #include "install/install_journal.hpp"
 #include "install/package_stream.hpp"
 #include "install/parted_file.hpp"
+#include "install/stream_buffer.hpp"
 #include "install_service.hpp"
 #include "torrent/core/util.h"
 #include "torrent_fixtures.hpp"
@@ -19,6 +20,8 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <atomic>
+#include <random>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -324,6 +327,203 @@ void feed(const fs::path& state, const std::string& task, const std::string& nam
 }
 
 }  // namespace
+
+// The engine's side of a stream, as the torrent drives it: pieces of
+// `piece` bytes over the packages one after the other, verified in a shuffled
+// order inside a window, each put only once the buffer wants it.
+struct Engine {
+    pkg::StreamBuffer& buffer;
+    std::vector<std::vector<uint8_t>> packages;  // in install order, file i = package i
+    size_t piece;
+    std::atomic<bool> quit{false};
+    std::atomic<bool> refused{false};
+    std::thread thread;
+
+    Engine(pkg::StreamBuffer& b, std::vector<std::vector<uint8_t>> p, size_t pieceSize)
+        : buffer(b), packages(std::move(p)), piece(pieceSize) {}
+    ~Engine() { stop(); }
+    void start() {
+        thread = std::thread([this] { run(); });
+    }
+    void stop() {
+        quit = true;
+        if (thread.joinable()) thread.join();
+    }
+    // All the bytes as one: what pieces cut.
+    void run() {
+        std::vector<std::pair<uint32_t, uint64_t>> at;  // every byte's (file, offset) is base + i
+        uint64_t total = 0;
+        for (const auto& package : packages) total += package.size();
+        std::vector<uint64_t> bases;
+        uint64_t base = 0;
+        for (const auto& package : packages) {
+            bases.push_back(base);
+            base += package.size();
+        }
+        const auto put = [&](uint64_t from, uint64_t to) {  // one piece, across files
+            for (size_t f = 0; f < packages.size() && from < to; f++) {
+                const uint64_t end = bases[f] + packages[f].size();
+                if (from >= end) continue;
+                const uint64_t stop = std::min(end, to);
+                if (!buffer.put(static_cast<uint32_t>(f), from - bases[f], packages[f].data() + (from - bases[f]),
+                                static_cast<size_t>(stop - from)))
+                    refused = true;
+                from = stop;
+            }
+        };
+        const auto fileAt = [&](uint64_t g, uint32_t& file, uint64_t& offset) {
+            for (size_t f = 0; f < packages.size(); f++)
+                if (g < bases[f] + packages[f].size()) {
+                    file = static_cast<uint32_t>(f);
+                    offset = g - bases[f];
+                    return;
+                }
+        };
+        std::mt19937 random(7);
+        const uint64_t pieces = (total + piece - 1) / piece;
+        std::vector<bool> done(pieces, false);
+        while (!quit && !refused) {
+            // The pieces it may ask for now, from the first not done: a window of 4.
+            std::vector<uint64_t> window;
+            const uint64_t read = bases[std::min(buffer.package(), bases.size() - 1)] + buffer.position();
+            for (uint64_t i = 0; i < pieces && window.size() < 4; i++) {
+                if (!done[i] && (i + 1) * piece <= read) done[i] = true;  // below ready_bytes: never asked
+                if (done[i]) continue;
+                uint32_t file = 0;
+                uint64_t offset = 0;
+                fileAt(i * piece, file, offset);
+                if (!buffer.wants(file, offset)) break;
+                window.push_back(i);
+            }
+            if (window.empty()) {
+                bool all = true;
+                for (bool d : done) all = all && d;
+                if (all) return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            const uint64_t i = window[random() % window.size()];
+            put(i * piece, std::min<uint64_t>(total, (i + 1) * piece));
+            done[i] = true;
+        }
+    }
+    // After a restart of the download: what was held is asked again.
+    void again() {
+        stop();
+        quit = false;
+        buffer.dropHeld();
+        start();
+    }
+};
+
+std::shared_ptr<pkg::StreamBuffer> streamOf(const std::vector<const Package*>& packages, uint64_t limit) {
+    std::vector<pkg::StreamBuffer::Package> list;
+    for (size_t i = 0; i < packages.size(); i++)
+        list.push_back({static_cast<uint32_t>(i), packages[i]->bytes.size()});
+    return std::make_shared<pkg::StreamBuffer>(std::move(list), limit);
+}
+
+TEST_CASE("streamed: the pieces as they come, out of order, install byte for byte under the limit") {
+    const fs::path dir = freshDir("install_streamed");
+    const Package base = nsz(6 * 1024 * 1024 + 99, 16, 501), update = plainNsp(3 * 1024 * 1024 + 7, 511);
+    const uint64_t limit = 2 * 1024 * 1024;
+    const auto buffer = streamOf({&base, &update}, limit);
+    Started app(dir / "state");
+    REQUIRE(app.service.submitStream("s1", "Game",
+                                     {"torrent:abc/Game [0100AAAAAAAAA000].nsz",
+                                      "torrent:abc/Game [0100AAAAAAAAA800].nsp"},
+                                     {base.bytes.size(), update.bytes.size()}, InstallTarget::SdCard, buffer));
+    Engine engine(*buffer, {base.bytes, update.bytes}, 256 * 1024);
+    engine.start();
+    REQUIRE(app.waitFor("s1", InstallState::Done));
+    CHECK(!engine.refused);
+    CHECK(buffer->most() <= limit + 256 * 1024);  // a piece that starts inside the limit
+    CHECK(app.status("s1").packagesDone == 2);
+    checkInstalled(dir / "state", "s1-0", base);
+    checkInstalled(dir / "state", "s1-1", update);
+    // Nothing was read from the card: there is no such file.
+    CHECK(!fs::exists(dir / "dl"));
+}
+
+TEST_CASE("streamed: it waits for a slow download and says so, without giving up") {
+    const fs::path dir = freshDir("install_streamed_wait");
+    const Package game = plainNsp(2 * 1024 * 1024, 521);
+    const auto buffer = streamOf({&game}, 4 * 1024 * 1024);
+    Started app(dir / "state");
+    REQUIRE(app.service.submitStream("w", "Game", {"torrent:w/Game.nsp"}, {game.bytes.size()},
+                                     InstallTarget::SdCard, buffer));
+    // Half, then nothing for a while.
+    REQUIRE(pump([&] { return buffer->begun(); }));
+    const size_t half = game.bytes.size() / 2;
+    REQUIRE(buffer->put(0, 0, game.bytes.data(), half));
+    REQUIRE(pump([&] { return app.status("w").waiting; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(app.status("w").state == InstallState::Running);
+    REQUIRE(buffer->put(0, half, game.bytes.data() + half, game.bytes.size() - half));
+    REQUIRE(app.waitFor("w", InstallState::Done));
+    CHECK(!app.status("w").waiting);
+    checkInstalled(dir / "state", "w-0", game);
+}
+
+TEST_CASE("streamed: a bad package fails the install and refuses the download's next piece") {
+    const fs::path dir = freshDir("install_streamed_bad");
+    Package bad = plainNsp(1024 * 1024, 531);
+    std::memset(bad.bytes.data(), 0x5a, 64);  // no PFS0 header
+    const auto buffer = streamOf({&bad}, 8 * 1024 * 1024);
+    Started app(dir / "state");
+    REQUIRE(app.service.submitStream("b", "Bad", {"torrent:b/Bad.nsp"}, {bad.bytes.size()}, InstallTarget::SdCard,
+                                     buffer));
+    Engine engine(*buffer, {bad.bytes}, 64 * 1024);
+    engine.start();
+    REQUIRE(app.waitFor("b", InstallState::Failed));
+    CHECK(!app.status("b").error.empty());
+    CHECK(!buffer->error().empty());
+    CHECK(!buffer->put(0, 0, bad.bytes.data(), 16));
+    CHECK(installedDir(dir / "state", "b-0").empty());
+}
+
+TEST_CASE("streamed: removed while it waits, nothing stays and the download hears it") {
+    const fs::path dir = freshDir("install_streamed_cancel");
+    const Package game = nsz(4 * 1024 * 1024, 16, 541);
+    const auto buffer = streamOf({&game}, 8 * 1024 * 1024);
+    Started app(dir / "state");
+    REQUIRE(app.service.submitStream("c", "Game", {"torrent:c/Game.nsz"}, {game.bytes.size()},
+                                     InstallTarget::SdCard, buffer));
+    REQUIRE(pump([&] { return buffer->begun(); }));
+    REQUIRE(buffer->put(0, 0, game.bytes.data(), game.bytes.size() / 2));
+    REQUIRE(pump([&] { return app.status("c").waiting; }));
+    app.service.remove("c");
+    REQUIRE(pump([&] { return !buffer->error().empty(); }));
+    CHECK(buffer->error() == "cancelled");
+    REQUIRE(pump([&] { return app.service.snapshot().empty(); }));
+    CHECK(installedDir(dir / "state", "c-0").empty());
+    CHECK(!fs::exists(pkg::installJournalPath((dir / "state").generic_string(), "c-0")));
+}
+
+TEST_CASE("streamed: a suspend parks it at its journal; the download goes on from there") {
+    const fs::path dir = freshDir("install_streamed_suspend");
+    const Package game = plainNsp(48 * 1024 * 1024, 551);
+    const auto buffer = streamOf({&game}, 8 * 1024 * 1024);
+    Started app(dir / "state");
+    REQUIRE(app.service.submitStream("p", "Game", {"torrent:p/Game.nsz"}, {game.bytes.size()},
+                                     InstallTarget::SdCard, buffer));
+    Engine engine(*buffer, {game.bytes}, 512 * 1024);
+    engine.start();
+    REQUIRE(pump([&] { return app.status("p").bytesDone > 36 * 1024 * 1024; }));
+    bool stopped = false;
+    app.service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&] { return stopped; }));
+    engine.stop();
+    CHECK(!buffer->begun());
+    CHECK(app.status("p").state == InstallState::Queued);
+    // As the torrent does when both go on: what was held is asked for again.
+    app.service.resumeAll();
+    REQUIRE(pump([&] { return buffer->begun(); }));
+    CHECK(buffer->position() >= 32 * 1024 * 1024);  // from the journal, not from 0
+    engine.again();
+    REQUIRE(app.waitFor("p", InstallState::Done));
+    checkInstalled(dir / "state", "p-0", game);
+}
 
 TEST_CASE("a plain NSP reaches the console byte for byte, ticket and certificate included") {
     const fs::path dir = freshDir("install_nsp");

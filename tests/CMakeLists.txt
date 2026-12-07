@@ -349,6 +349,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
+        "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
     target_include_directories(test_install PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/stubs"
