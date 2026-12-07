@@ -50,6 +50,7 @@ class DownloadSheet : public brls::Box {
     };
     struct Layout {
         float listTop = 0, listBottom = 0, modeTop = 0, diskTop = 0, goTop = 0;
+        float end = 0;  // the bottom of what scrolls
         size_t listRows = 0, modeRows = 0, diskRows = 0;
     };
 
