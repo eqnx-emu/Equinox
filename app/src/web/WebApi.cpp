@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 
 namespace fs = std::filesystem;
 
@@ -62,7 +63,22 @@ const char* typeOf(const std::string& name) {
         return "text/css; charset=utf-8";
     if (ends(".svg"))
         return "image/svg+xml";
+    if (ends(".ttf"))
+        return "font/ttf";
     return "application/octet-stream";
+}
+
+// The files of the page, and nothing else: the fonts are the console's own.
+bool pageFile(const std::string& path) {
+    static const char* const files[] = {"/",
+                                        "/index.html",
+                                        "/app.js",
+                                        "/style.css",
+                                        "/icon.svg",
+                                        "/fonts/big_shoulders_900.ttf",
+                                        "/fonts/hanken_grotesk_600.ttf",
+                                        "/fonts/hanken_grotesk_700.ttf"};
+    return std::any_of(std::begin(files), std::end(files), [&path](const char* f) { return path == f; });
 }
 
 uint64_t nowMs() {
@@ -165,14 +181,15 @@ HttpReply WebApi::serve(const HttpRequest& request) {
     if (auto refused = gate(request, authorized))
         return *refused;
     const std::string& p = request.path;
-    if (request.method == "GET" && (p == "/" || p == "/index.html" || p == "/app.js" || p == "/style.css" ||
-                                    p == "/icon.svg")) {
+    if (request.method == "GET" && pageFile(p)) {
         const std::string name = p == "/" ? "index.html" : p.substr(1);
         std::string body = backend_.asset(name);
         if (body.empty())
             return HttpReply::error(404, "not_found");
         HttpReply reply = HttpReply::json(200, std::move(body));
         reply.type = typeOf(name);
+        if (name.rfind("fonts/", 0) == 0)
+            reply.headers.push_back({"Cache-Control", "max-age=604800"});
         reply.headers.push_back({"Content-Security-Policy",
                                  "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
                                  "frame-ancestors 'none'"});
