@@ -87,6 +87,9 @@ class LibraryView : public brls::Box {
     // elsewhere (the browser page): an open library reads again, as when it
     // is typed here. UI thread.
     static void urlChanged(bool catalog);
+    // "Hide games with up to N sources" was saved elsewhere (the browser
+    // page): an open library lists again, as when it is chosen here. UI thread.
+    static void hideFewChanged(int hideFew);
 
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -161,6 +164,9 @@ class LibraryView : public brls::Box {
     // applied once it is back. -1 none, 0 the statistics, 1 the catalog (which brings them too).
     int urlPending = -1;
     void applyUrl(bool catalog);
+    bool fewPending = false;  // hideFewChanged() so, likewise
+    void applyFew();
+    unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
 
     void load(bool refresh);
     // Another catalog address, or none: what was shown is not its catalog.
@@ -168,7 +174,9 @@ class LibraryView : public brls::Box {
     void readConsole();
     // The queue again, and with it every badge; rows only when one changed.
     void remark(bool force);
-    void arrange();
+    // spare: what is on the screen stays listed whatever number came for it
+    // (not the user's doing: a badge changed); hidden at the next page or load.
+    void arrange(bool spare = false);
     // reset: the user changed what is listed, so page 1 and its first game.
     // Else the selected game stays selected, on whatever page it is now.
     void fill(bool reset = false);
@@ -240,6 +248,7 @@ class LibraryView : public brls::Box {
     void openShots();
     void openOptions();
     void openSort();
+    void openHideFew();
     void openSearch();
     void askUrl();
     void askStatsUrl();

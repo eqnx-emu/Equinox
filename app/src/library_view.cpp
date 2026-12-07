@@ -26,6 +26,7 @@
 #include "torrent_service.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -350,6 +351,22 @@ void LibraryView::applyUrl(bool catalog) {
         load(false);  // the catalog again, from its copy: the new statistics come with it
 }
 
+void LibraryView::hideFewChanged(int hideFew) {
+    for (LibraryView* view : std::vector<LibraryView*>(views)) {
+        // At once in memory: a savePrefs() of this room must not write the old one back.
+        view->prefs.hideFew = hideFew;
+        if (isInside(Application::getCurrentFocus(), view))
+            view->applyFew();
+        else
+            view->fewPending = true;
+    }
+}
+
+void LibraryView::applyFew() {
+    arrange();
+    fill();  // the selected game stays selected when it is still listed
+}
+
 LibraryView::LibraryView() {
     views.push_back(this);
     prefs = store.prefs();
@@ -642,8 +659,8 @@ void LibraryView::remark(bool force) {
             if (queued.count(loaded.catalog.entries[onPage(at)].id))
                 grid->refresh(at);
     if (changed) {
-        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly}))
-            arrange();
+        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly, prefs.hideFew}))
+            arrange(true);
         fill();
     } else if (!gridShown) {
         // A step of a download: its percent on its row, when the row is on the page.
@@ -654,21 +671,33 @@ void LibraryView::remark(bool force) {
     }
 }
 
-void LibraryView::arrange() {
+void LibraryView::arrange(bool spare) {
     const perflog::Scope timed(PERF_LIBRARY_ARRANGE);
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
     // Only what is kept: the order does not wait for any tracker, nor move when one answers.
-    const library::SourcesById sources = prefs.sort == library::Sort::SourcesMost
-                                              ? library::SourceFinder::instance().all()
-                                              : library::SourcesById{};
+    const bool byTrackers = prefs.sort == library::Sort::SourcesMost || prefs.hideFew > 0;
+    sourcesArranged = library::SourceFinder::instance().version();
+    const library::SourcesById sources = byTrackers ? library::SourceFinder::instance().all() : library::SourcesById{};
     for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++) {
-        marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
+        const library::Badge badge = marker.marked().badges[i];
+        marks[i] = {badge == library::Badge::Installed, marker.marked().fits[i].fit};
+        marks[i].queued = badge != library::Badge::None && badge != library::Badge::Installed;
         if (loaded.catalog.entries[i].seeders >= 0)
             marks[i].seeders = loaded.catalog.entries[i].seeders;
-        else if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end())
+        else if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end()) {
             marks[i].seeders = found->second.seeders;
+            marks[i].peers = found->second.peers;
+        }
     }
-    arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly});
+    // The page on the screen and the game selected do not change under the user.
+    if (spare && !arranged.order.empty()) {
+        for (size_t at = 0; at < shown.count && shown.first + at < arranged.order.size(); at++)
+            if (const size_t index = arranged.order[shown.first + at]; index < marks.size())
+                marks[index].spared = true;
+        if (const size_t index = indexOf(selectedId); index < marks.size())
+            marks[index].spared = true;
+    }
+    arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly, prefs.hideFew});
 }
 
 // MARK: Looking things up
@@ -723,7 +752,7 @@ std::string LibraryView::topLine() const {
     if (all == 0)
         return line;
     add(line, pageText());
-    if (search.empty() && !prefs.fitsOnly)
+    if (search.empty() && !prefs.fitsOnly && arranged.fewHidden == 0)
         add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", all));
     else
         add(line, brls::getStr("library/list/count_filtered", count, all));
@@ -733,6 +762,8 @@ std::string LibraryView::topLine() const {
         add(line, "catalog/top/fits"_i18n);
     if (arranged.noSize > 0)
         add(line, brls::getStr("catalog/top/no_size", arranged.noSize));
+    if (arranged.fewHidden > 0)
+        add(line, brls::getStr("catalog/top/few_hidden", arranged.fewHidden));
     return line;
 }
 
@@ -1298,6 +1329,23 @@ bool LibraryView::turnPage(int direction, bool back) {
         return false;
     const library::Page next = library::pageAt(arranged.order.size(), perPage(), shown.page + direction);
     selectedId = loaded.catalog.entries[arranged.order[back ? next.first + next.count - 1 : next.first]].id;
+    // Numbers that came since the list was made hide their games now, between
+    // pages: the page asked for is the one of the game it starts (or ends) with.
+    if (prefs.hideFew > 0 && (arranged.spared > 0 || sourcesArranged != library::SourceFinder::instance().version())) {
+        const std::vector<size_t> before = arranged.order;
+        const size_t from = back ? next.first + next.count - 1 : next.first;
+        arrange();
+        std::unordered_set<size_t> listed(arranged.order.begin(), arranged.order.end());
+        // That game hidden: the nearest one listed the way the user goes.
+        for (size_t at = from; at < before.size(); direction > 0 ? at++ : at--) {
+            if (listed.count(before[at])) {
+                selectedId = loaded.catalog.entries[before[at]].id;
+                break;
+            }
+            if (direction < 0 && at == 0)
+                break;
+        }
+    }
     fill();
     return true;
 }
@@ -1388,6 +1436,13 @@ void LibraryView::fill(bool reset) {
         if (prefs.fitsOnly)
             rows.push_back({"all", {"catalog/show_all"_i18n}, "", [this] {
                                 prefs.fitsOnly = false;
+                                savePrefs();
+                                arrange();
+                                fill(true);
+                            }, nullptr, words(none)});
+        if (arranged.fewHidden > 0)
+            rows.push_back({"few", {"catalog/show_few"_i18n}, "", [this] {
+                                prefs.hideFew = 0;
                                 savePrefs();
                                 arrange();
                                 fill(true);
@@ -1557,6 +1612,8 @@ void LibraryView::openOptions() {
                          fill(true);
                      },
                      prefs.fitsOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
+    items.push_back({"catalog/hide_few"_i18n, [this] { openHideFew(); },
+                     prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n, !any});
     if (!search.empty())
         items.push_back({"catalog/clear_search"_i18n,
                          [this] {
@@ -1609,6 +1666,30 @@ void LibraryView::openSort() {
                          }});
     }
     OptionsSheet::open("catalog/sort/title"_i18n, std::move(items), static_cast<size_t>(prefs.sort));
+}
+
+// Off, or a few limits; one set from the browser that is none of them is offered too.
+void LibraryView::openHideFew() {
+    std::vector<int> limits = {0, 1, 2, 3, 5, 10};
+    if (std::find(limits.begin(), limits.end(), prefs.hideFew) == limits.end()) {
+        limits.push_back(prefs.hideFew);
+        std::sort(limits.begin(), limits.end());
+    }
+    std::vector<OptionsSheet::Item> items;
+    size_t selected = 0;
+    for (size_t i = 0; i < limits.size(); i++) {
+        const int limit = limits[i];
+        if (limit == prefs.hideFew)
+            selected = i;
+        items.push_back({limit > 0 ? brls::getStr("catalog/hide_few_up_to", limit) : "catalog/off"_i18n,
+                         [this, limit] {
+                             prefs.hideFew = limit;
+                             savePrefs();
+                             arrange();
+                             fill(true);
+                         }});
+    }
+    OptionsSheet::open("catalog/hide_few"_i18n, std::move(items), selected);
 }
 
 void LibraryView::openSearch() {
@@ -1697,18 +1778,26 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     const Clock::time_point now = Clock::now();
     // An address saved from the browser while a sheet was open: the focus is
     // back in the room. After this frame, not in the middle of drawing it.
-    if (urlPending >= 0 && isInside(Application::getCurrentFocus(), this)) {
-        const bool catalog = urlPending == 1;
+    if ((urlPending >= 0 || fewPending) && isInside(Application::getCurrentFocus(), this)) {
+        const int url = urlPending;
+        const bool few = fewPending;
         urlPending = -1;
+        fewPending = false;
         std::shared_ptr<bool> token = alive;
-        brls::sync([this, token, catalog] {
+        brls::sync([this, token, url, few] {
             if (!*token)
                 return;
             // A sheet opened in the frame between: pending again.
-            if (isInside(Application::getCurrentFocus(), this))
-                applyUrl(catalog);
-            else
-                urlPending = std::max(urlPending, catalog ? 1 : 0);
+            if (!isInside(Application::getCurrentFocus(), this)) {
+                urlPending = std::max(urlPending, url);
+                fewPending = fewPending || few;
+                return;
+            }
+            // A new catalog is listed with the new limit already.
+            if (url >= 0)
+                applyUrl(url == 1);
+            if (few && url != 1)
+                applyFew();
         });
     }
     if (consoleStale && now - lastConsole >= kConsoleEvery)

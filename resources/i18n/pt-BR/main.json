@@ -210,7 +210,7 @@
                 "remove": "jogo apagado",
                 "remove_content": "atualização ou DLC apagada",
                 "install": "instalação enviada",
-                "library": "endereços da Biblioteca salvos"
+                "library": "Biblioteca configurada"
             }
         },
         "away": {
@@ -965,6 +965,9 @@
         "clear_search": "Limpar a busca",
         "show_all": "Mostrar todos os jogos",
         "fits_only": "Só os que cabem",
+        "hide_few": "Esconder jogos com poucas fontes",
+        "hide_few_up_to": "Até {} fontes",
+        "show_few": "Mostrar os com poucas fontes",
         "on": "Ligado",
         "off": "Desligado",
         "refresh": "Atualizar o catálogo",
@@ -1020,7 +1023,8 @@
         "top": {
             "search": "busca: {}",
             "fits": "só os que cabem",
-            "no_size": "{} sem tamanho"
+            "no_size": "{} sem tamanho",
+            "few_hidden": "{} ocultos (poucas fontes)"
         },
         "badge": {
             "downloading": "Baixando {}%",
@@ -1151,6 +1155,8 @@
         "library_url": "URL do catálogo",
         "library_stats_url": "URL das estatísticas",
         "library_url_info": "http:// ou https://. Sem endereço, o console lê o library.json do cartão.",
-        "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver."
+        "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver.",
+        "library_hide_few": "Esconder jogos com até N fontes",
+        "library_hide_few_info": "0 mostra todos. Esconde também os que o tracker disse ter 0 pares. Jogos sem número, baixando, na fila ou instalados nunca somem."
     }
 }
