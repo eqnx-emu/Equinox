@@ -15,6 +15,9 @@
 
 #include <map>
 #include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace library {
@@ -84,6 +87,13 @@ inline Act actOf(const Entry& entry, Badge badge, const std::set<uint64_t>& inst
     return torrent->state == TorrentState::Choosing ? Act::Choose : Act::Follow;
 }
 
+// What a torrent will still write.
+inline uint64_t leftOf(const TorrentStatus& torrent) {
+    return torrent.state == TorrentState::Done || torrent.bytesTotal < torrent.bytesDone
+               ? 0
+               : torrent.bytesTotal - torrent.bytesDone;
+}
+
 // Whether `entry` fits, with the queue as it is. What the other torrents will
 // still write is taken from the card; of its own torrent only what is left
 // counts, and nothing once it is downloaded.
@@ -93,9 +103,7 @@ inline Fitting fittingOf(const Entry& entry, Badge badge, const std::vector<Torr
     const uint64_t size = entry.bytes;
     uint64_t toDownload = size, committed = 0;
     for (const TorrentStatus& torrent : torrents) {
-        const uint64_t left = torrent.state == TorrentState::Done || torrent.bytesTotal < torrent.bytesDone
-                                  ? 0
-                                  : torrent.bytesTotal - torrent.bytesDone;
+        const uint64_t left = leftOf(torrent);
         if (torrent.id != entry.id) committed += left;
         // A magnet without its file list has no total yet: the catalog's size stands.
         else if (torrent.state == TorrentState::Done || torrent.bytesTotal > 0) toDownload = left;
@@ -113,11 +121,6 @@ struct Marked {
 inline Marked markAll(const Catalog& catalog, const std::set<uint64_t>& installed,
                       const std::vector<TorrentStatus>& torrents, const std::vector<InstallStatus>& installs,
                       const Space& space) {
-    const auto leftOf = [](const TorrentStatus& torrent) {
-        return torrent.state == TorrentState::Done || torrent.bytesTotal < torrent.bytesDone
-                   ? uint64_t{0}
-                   : torrent.bytesTotal - torrent.bytesDone;
-    };
     std::map<std::string, const TorrentStatus*> queued;
     uint64_t committed = 0;
     for (const TorrentStatus& torrent : torrents) {
@@ -143,5 +146,90 @@ inline Marked markAll(const Catalog& catalog, const std::set<uint64_t>& installe
     }
     return out;
 }
+
+// The marks of a catalog kept with the queue. A step of a download moves only
+// its percent, which is read when it is drawn: nothing is marked again. A new
+// state, a new torrent or install, or one gone, marks its own entry again.
+// Every entry is marked again only for a new catalog, console or free space
+// (`everything`), or once what the queue will still write moved by kDrift: what
+// the other entries need is judged against it.
+class Marker {
+  public:
+    static constexpr uint64_t kDrift = 1ull << 30;
+
+    struct Update {
+        bool all = false;             // every entry was marked again
+        bool moved = false;           // a badge or a fit is not what it was
+        std::vector<size_t> touched;  // when not all: the entries marked again
+    };
+
+    Update update(const Catalog& catalog, const std::unordered_map<std::string, size_t>& byId,
+                  const std::set<uint64_t>& installed, const std::vector<TorrentStatus>& torrents,
+                  const std::vector<InstallStatus>& installs, const Space& space, bool everything) {
+        // What moves a mark: a torrent's state and whether it has its file list; an install's state.
+        std::map<std::string, std::pair<TorrentState, bool>> nowTorrents;
+        uint64_t left = 0;
+        for (const TorrentStatus& torrent : torrents) {
+            nowTorrents[torrent.id] = {torrent.state, torrent.bytesTotal > 0};
+            left += leftOf(torrent);
+        }
+        std::map<std::string, InstallState> nowInstalls;
+        for (const InstallStatus& install : installs)
+            nowInstalls[install.id] = install.state;
+
+        Update out;
+        const uint64_t drift = left > left_ ? left - left_ : left_ - left;
+        if (everything || marked_.badges.size() != catalog.entries.size() || drift >= kDrift) {
+            Marked next = markAll(catalog, installed, torrents, installs, space);
+            out.all = true;
+            out.moved = next.badges != marked_.badges || next.fits.size() != marked_.fits.size();
+            for (size_t i = 0; !out.moved && i < next.fits.size(); i++)
+                out.moved = next.fits[i].fit != marked_.fits[i].fit;
+            marked_ = std::move(next);
+            left_ = left;
+            passes_++;
+        } else {
+            std::set<std::string> ids;
+            differ(torrents_, nowTorrents, ids);
+            differ(installs_, nowInstalls, ids);
+            for (const std::string& id : ids) {
+                const auto found = byId.find(id);
+                if (found == byId.end() || found->second >= catalog.entries.size()) continue;
+                const size_t i = found->second;
+                const Badge badge = badgeOf(catalog.entries[i], installed, torrents, installs);
+                const Fitting fit = fittingOf(catalog.entries[i], badge, torrents, space);
+                out.moved = out.moved || badge != marked_.badges[i] || fit.fit != marked_.fits[i].fit;
+                marked_.badges[i] = badge;
+                marked_.fits[i] = fit;
+                out.touched.push_back(i);
+            }
+        }
+        torrents_ = std::move(nowTorrents);
+        installs_ = std::move(nowInstalls);
+        return out;
+    }
+
+    const Marked& marked() const { return marked_; }
+    // The passes over every entry since the start.
+    size_t passes() const { return passes_; }
+
+  private:
+    // The keys of `a` and `b` that are in one only, or with another value.
+    template <typename Map>
+    static void differ(const Map& a, const Map& b, std::set<std::string>& ids) {
+        for (const auto& [id, value] : a) {
+            const auto found = b.find(id);
+            if (found == b.end() || found->second != value) ids.insert(id);
+        }
+        for (const auto& [id, value] : b)
+            if (!a.count(id)) ids.insert(id);
+    }
+
+    Marked marked_;
+    std::map<std::string, std::pair<TorrentState, bool>> torrents_;
+    std::map<std::string, InstallState> installs_;
+    uint64_t left_ = 0;
+    size_t passes_ = 0;
+};
 
 }  // namespace library

@@ -125,6 +125,12 @@ struct Query {
     bool fitsOnly = false;
 };
 
+// Whether the order or the filter read the marks.
+inline bool readsMarks(const Query& query) {
+    return query.fitsOnly || query.sort == Sort::InstalledFirst || query.sort == Sort::InstalledLast ||
+           query.sort == Sort::FitsFirst;
+}
+
 struct Arranged {
     std::vector<size_t> order;  // indexes into the catalog's entries
     size_t noSize = 0;          // left out by fitsOnly for having no size to judge

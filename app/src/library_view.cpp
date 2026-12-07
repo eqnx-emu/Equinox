@@ -588,7 +588,7 @@ void LibraryView::readConsole() {
             installed = ids;
             space = free;
             spaceKnown = known;
-            stale = true;
+            stale = consoleRead = true;
             // Another file on the card than the one in memory, or one where
             // there was none: read. The same file is not read twice.
             if (!loading && loaded.source != library::Source::Url && stamp != loaded.stamp)
@@ -605,20 +605,29 @@ void LibraryView::remark(bool force) {
     queued.clear();
     for (size_t i = 0; i < torrents.size(); i++)
         queued[torrents[i].id] = i;
-    library::Marked next = library::markAll(loaded.catalog, installed, torrents, installs, space);
-    bool changed = force || next.badges != marked.badges || next.fits.size() != marked.fits.size();
-    for (size_t i = 0; !changed && i < next.fits.size(); i++)
-        changed = next.fits[i].fit != marked.fits[i].fit;
-    marked = std::move(next);
+    const library::Marker::Update done =
+        marker.update(loaded.catalog, byId, installed, torrents, installs, space, force || consoleRead);
+    consoleRead = false;
+    bool changed = force || done.moved;
     // What A does is written on the rows: the console's games come a while
     // after the badge of an install that ended, and change it alone.
-    std::vector<library::Act> now(marked.badges.size());
-    for (size_t i = 0; i < now.size(); i++)
-        now[i] = actAt(i);
-    changed = changed || now != acts;
-    acts = std::move(now);
+    if (done.all) {
+        std::vector<library::Act> now(marker.marked().badges.size());
+        for (size_t i = 0; i < now.size(); i++)
+            now[i] = actAt(i);
+        changed = changed || now != acts;
+        acts = std::move(now);
+    } else {
+        for (size_t i : done.touched) {
+            const library::Act act = actAt(i);
+            changed = changed || i >= acts.size() || acts[i] != act;
+            if (i < acts.size())
+                acts[i] = act;
+        }
+    }
     if (changed) {
-        arrange();
+        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly}))
+            arrange();
         fill();
     } else if (!gridShown) {
         menu->refresh();
@@ -627,8 +636,8 @@ void LibraryView::remark(bool force) {
 
 void LibraryView::arrange() {
     std::vector<library::Mark> marks(loaded.catalog.entries.size());
-    for (size_t i = 0; i < marks.size() && i < marked.badges.size(); i++)
-        marks[i] = {marked.badges[i] == library::Badge::Installed, marked.fits[i].fit};
+    for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++)
+        marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
     arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly});
 }
 
@@ -640,8 +649,9 @@ size_t LibraryView::indexOf(const std::string& id) const {
 }
 
 const library::Entry* LibraryView::entryAt(size_t index) const {
-    return index < loaded.catalog.entries.size() && index < marked.badges.size() ? &loaded.catalog.entries[index]
-                                                                                : nullptr;
+    return index < loaded.catalog.entries.size() && index < marker.marked().badges.size()
+               ? &loaded.catalog.entries[index]
+               : nullptr;
 }
 
 const library::Entry* LibraryView::selectedEntry() const { return entryAt(indexOf(selectedId)); }
@@ -718,7 +728,7 @@ std::string LibraryView::badgeText(size_t index, bool brief) const {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return "";
-    switch (marked.badges[index]) {
+    switch (marker.marked().badges[index]) {
     case library::Badge::None:
         return "";
     // Over a card of the grid there is room for a few letters.
@@ -756,8 +766,8 @@ std::string LibraryView::fitText(size_t index) const {
     const library::Entry* entry = entryAt(index);
     if (!entry || !spaceKnown)
         return "";
-    const library::Fitting fit = marked.fits[index];
-    const bool downloaded = marked.badges[index] == library::Badge::Finished;
+    const library::Fitting fit = marker.marked().fits[index];
+    const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
     switch (fit.fit) {
     case library::Fit::NotNeeded:
         return "";
@@ -779,7 +789,7 @@ std::string LibraryView::fitText(size_t index) const {
 
 library::Act LibraryView::actAt(size_t index) const {
     const library::Entry* entry = entryAt(index);
-    return entry ? library::actOf(*entry, marked.badges[index], installed, torrentOf(*entry)) : library::Act::Download;
+    return entry ? library::actOf(*entry, marker.marked().badges[index], installed, torrentOf(*entry)) : library::Act::Download;
 }
 
 std::string LibraryView::actionHint(size_t index) const {
@@ -851,13 +861,13 @@ GridCard LibraryView::cardOf(size_t index) const {
     card.cover = imageFile(entry->cover);
     card.badge = badgeText(index, true);
     // Only what does not fit is marked: the ones that do stay clean.
-    const library::Fit fit = marked.fits[index].fit;
-    const bool downloaded = marked.badges[index] == library::Badge::Finished;
-    if (spaceKnown && marked.badges[index] == library::Badge::None && fit == library::Fit::No) {
+    const library::Fit fit = marker.marked().fits[index].fit;
+    const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
+    if (spaceKnown && marker.marked().badges[index] == library::Badge::None && fit == library::Fit::No) {
         card.dim = true;
         card.badge = "catalog/card/no_fit"_i18n;
     } else if (spaceKnown && fit == library::Fit::DownloadOnly &&
-               (downloaded || marked.badges[index] == library::Badge::None)) {
+               (downloaded || marker.marked().badges[index] == library::Badge::None)) {
         card.dim = !downloaded;
         card.badge = "catalog/card/no_install"_i18n;
     }
@@ -1065,7 +1075,7 @@ bool LibraryView::turnPage(int direction, bool back) {
 
 void LibraryView::fill(bool reset) {
     const std::vector<library::Entry>& entries = loaded.catalog.entries;
-    const bool any = !arranged.order.empty() && marked.badges.size() == entries.size();
+    const bool any = !arranged.order.empty() && marker.marked().badges.size() == entries.size();
     const library::Place place = library::placeAfter(loaded.catalog, arranged, selectedId, perPage(), page, reset);
     page = place.page;
     shown = library::pageAt(arranged.order.size(), perPage(), page);
@@ -1390,7 +1400,7 @@ void LibraryView::askUrl() {
             // Another address, or none: what was shown is not its catalog.
             // With no copy of the new one, this is its first load.
             loaded = {};
-            marked = {};
+            marker = {};
             arranged = {};
             byId.clear();
             selectedId.clear();

@@ -956,6 +956,98 @@ TEST_CASE("marks: every entry at once says what each says alone") {
     }
 }
 
+TEST_CASE("marks: a download's progress marks nothing again; a new state marks its own entry") {
+    // 50 000 games of 2 GB, the console with none, room for a few.
+    library::Catalog catalog;
+    std::unordered_map<std::string, size_t> byId;
+    for (int i = 0; i < 50000; i++) {
+        library::Entry e;
+        e.title = "G" + std::to_string(i);
+        e.id = hashOf(i);
+        e.bytes = 2 * kGiB;
+        byId[e.id] = catalog.entries.size();
+        catalog.entries.push_back(e);
+    }
+    const std::set<uint64_t> console;
+    const library::Space space{20 * kGiB, false, 0};
+    TorrentStatus running;
+    running.id = hashOf(7);
+    running.state = TorrentState::Running;
+    running.bytesTotal = 2 * kGiB;
+    std::vector<TorrentStatus> queue = {running};
+
+    library::Marker marker;
+    library::Marker::Update done = marker.update(catalog, byId, console, queue, {}, space, true);
+    CHECK(done.all);
+    CHECK(marker.passes() == 1);
+    CHECK(marker.marked().badges[7] == library::Badge::Downloading);
+
+    // 1 000 steps of a download: no pass over the catalog, nothing moved, so
+    // neither the order nor the page is made again.
+    for (int step = 1; step <= 1000; step++) {
+        queue[0].bytesDone = static_cast<uint64_t>(step) * kMiB / 2;
+        queue[0].downBps = 10 * kMiB;
+        done = marker.update(catalog, byId, console, queue, {}, space, false);
+        REQUIRE(!done.all);
+        REQUIRE(!done.moved);
+        REQUIRE(done.touched.empty());
+    }
+    CHECK(marker.passes() == 1);
+
+    // Paused: its own entry, and only it.
+    queue[0].state = TorrentState::Paused;
+    done = marker.update(catalog, byId, console, queue, {}, space, false);
+    CHECK(!done.all);
+    CHECK(done.moved);
+    CHECK(done.touched == std::vector<size_t>{7});
+    CHECK(marker.marked().badges[7] == library::Badge::Paused);
+    CHECK(marker.marked().badges[8] == library::Badge::None);
+
+    // Downloaded: 1.5 GB less to write in the queue, more than kDrift, so
+    // every entry is judged again.
+    queue[0].state = TorrentState::Done;
+    queue[0].bytesDone = queue[0].bytesTotal;
+    done = marker.update(catalog, byId, console, queue, {}, space, false);
+    CHECK(done.all);
+    CHECK(marker.passes() == 2);
+    CHECK(marker.marked().badges[7] == library::Badge::Finished);
+
+    // Installing, then installed: the same entry.
+    InstallStatus install;
+    install.id = hashOf(7);
+    install.state = InstallState::Running;
+    done = marker.update(catalog, byId, console, queue, {install}, space, false);
+    CHECK(done.touched == std::vector<size_t>{7});
+    CHECK(marker.marked().badges[7] == library::Badge::Installing);
+    install.state = InstallState::Done;
+    done = marker.update(catalog, byId, console, queue, {install}, space, false);
+    CHECK(done.touched == std::vector<size_t>{7});
+    CHECK(marker.marked().badges[7] == library::Badge::Installed);
+    CHECK(marker.passes() == 2);
+
+    // A new torrent of 30 GB: what the others need moved by more than kDrift, all are marked again.
+    TorrentStatus big;
+    big.id = hashOf(9);
+    big.state = TorrentState::Queued;
+    big.bytesTotal = 30 * kGiB;
+    queue.push_back(big);
+    done = marker.update(catalog, byId, console, queue, {install}, space, false);
+    CHECK(done.all);
+    CHECK(done.moved);
+    CHECK(marker.passes() == 3);
+    CHECK(marker.marked().fits[8].fit == library::Fit::No);
+    CHECK(marker.marked().badges[9] == library::Badge::Queued);
+
+    // The same as a pass over everything would say.
+    const library::Marked whole = library::markAll(catalog, console, queue, {install}, space);
+    CHECK(whole.badges == marker.marked().badges);
+
+    // A new console or free space: everything.
+    done = marker.update(catalog, byId, console, queue, {install}, space, true);
+    CHECK(done.all);
+    CHECK(!done.moved);
+}
+
 TEST_CASE("only what fits: with the search and the order, and the ones without a size counted") {
     const library::Catalog catalog = sample();  // alfa, Beta, Éden, zulu
     using V = std::vector<std::string>;

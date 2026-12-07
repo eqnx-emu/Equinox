@@ -132,7 +132,7 @@ class LibraryView : public brls::Box {
     library::Prefs prefs;
     std::string search;  // not kept between runs
     library::Arranged arranged;
-    library::Marked marked;
+    library::Marker marker;
     std::vector<library::Act> acts;  // what A does on each entry, as the rows say it
     size_t page = 0;       // of the arranged games; fill() settles it
     library::Page shown;   // the page on the screen
@@ -150,6 +150,7 @@ class LibraryView : public brls::Box {
     std::map<std::string, size_t> queued;  // torrent id: index into torrents
     int torrentToken = 0, installToken = 0;
     bool stale = true, consoleStale = false;
+    bool consoleRead = false;  // new games or free space: every entry is marked again
     Clock::time_point lastRead{}, lastConsole{};
 
     std::string selectedId;
