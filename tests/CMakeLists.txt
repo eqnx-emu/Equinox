@@ -402,6 +402,7 @@ if(CURL_LIB)
     add_executable(library_bench library_bench.cpp
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryStats.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
     get_target_property(LIBRARY_TEST_INCLUDES test_library INCLUDE_DIRECTORIES)
     target_include_directories(library_bench PRIVATE ${LIBRARY_TEST_INCLUDES})
