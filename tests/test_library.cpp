@@ -2037,77 +2037,38 @@ TEST_CASE("pictures: the game focused first, then the page, then the page after 
     }
 }
 
-TEST_CASE("pictures: the screenshots of the page after its covers, the page after last; a job knows its priority") {
+TEST_CASE("pictures: a job is told the priority it ran at, for the log") {
     using P = library::ImagePriority;
     Ran ran;
     std::mutex seenLock;
     std::vector<std::pair<std::string, P>> seen;
     const auto noted = [&](const std::string& name) -> library::ImageQueue::Job {
         return [&, name](P at) {
-            std::lock_guard<std::mutex> lock(seenLock);
-            seen.push_back({name, at});
+            {
+                std::lock_guard<std::mutex> lock(seenLock);
+                seen.push_back({name, at});
+            }
             ran.quick(name)(at);
         };
     };
     library::ImageQueue queue(1);
     REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
     REQUIRE(ran.waitStarted(1));
-    CHECK(queue.push("aheadShot", P::AheadDetails, noted("aheadShot")));
-    CHECK(queue.push("aheadCover", P::Ahead, noted("aheadCover")));
-    CHECK(queue.push("pageShot1", P::PageDetails, noted("pageShot1")));
-    CHECK(queue.push("pageShot2", P::PageDetails, noted("pageShot2")));
-    CHECK(queue.push("pageCover", P::Page, noted("pageCover")));
-    CHECK(queue.waiting() == 5);
-
-    SUBCASE("in order, each told the priority it ran at") {
-        ran.release();
-        REQUIRE(ran.waitRan(6));
-        CHECK(ran.ran() == std::vector<std::string>{"busy", "pageCover", "pageShot1", "pageShot2", "aheadCover",
-                                                    "aheadShot"});
-        std::lock_guard<std::mutex> lock(seenLock);
-        REQUIRE(seen.size() == 5);
-        CHECK(seen[0].second == P::Page);
-        CHECK(seen[1].second == P::PageDetails);
-        CHECK(seen[3].second == P::Ahead);
-        CHECK(seen[4].second == P::AheadDetails);
-    }
-    SUBCASE("a screenshot of the game focused goes first, and knows it") {
-        CHECK(queue.raise("pageShot2", P::Now));
-        ran.release();
-        REQUIRE(ran.waitRan(6));
-        CHECK(ran.ran()[1] == "pageShot2");
-        std::lock_guard<std::mutex> lock(seenLock);
-        CHECK(seen[0] == std::make_pair(std::string("pageShot2"), P::Now));
-    }
-    SUBCASE("a sheet open holds the covers and the screenshots of the page after") {
-        queue.holdAhead(true);
-        ran.release();
-        REQUIRE(ran.waitRan(4));
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        CHECK(ran.ran().size() == 4);
-        CHECK(queue.waiting(P::Ahead) == 1);
-        CHECK(queue.waiting(P::AheadDetails) == 1);
-        queue.holdAhead(false);
-        REQUIRE(ran.waitRan(6));
-        CHECK(ran.ran().back() == "aheadShot");
-    }
-    SUBCASE("another page: its screenshots out before they run") {
-        CHECK(queue.drop("pageShot1"));
-        CHECK(queue.drop("aheadShot"));
-        ran.release();
-        REQUIRE(ran.waitRan(4));
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        CHECK(ran.ran() == std::vector<std::string>{"busy", "pageCover", "pageShot2", "aheadCover"});
-    }
-}
-
-TEST_CASE("pictures: the names in the log") {
-    using P = library::ImagePriority;
+    CHECK(queue.push("cover", P::Page, noted("cover")));
+    CHECK(queue.push("next", P::Ahead, noted("next")));
+    CHECK(queue.push("shot", P::Page, noted("shot")));
+    // Raised for the game focused: it runs, and says it ran, as Now.
+    CHECK(queue.raise("shot", P::Now));
+    ran.release();
+    REQUIRE(ran.waitRan(4));
+    std::lock_guard<std::mutex> lock(seenLock);
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0] == std::make_pair(std::string("shot"), P::Now));
+    CHECK(seen[1] == std::make_pair(std::string("cover"), P::Page));
+    CHECK(seen[2] == std::make_pair(std::string("next"), P::Ahead));
     CHECK(std::string(library::nameOf(P::Now)) == "now");
     CHECK(std::string(library::nameOf(P::Page)) == "page");
-    CHECK(std::string(library::nameOf(P::PageDetails)) == "page-details");
     CHECK(std::string(library::nameOf(P::Ahead)) == "ahead");
-    CHECK(std::string(library::nameOf(P::AheadDetails)) == "ahead-details");
 }
 
 TEST_CASE("pictures: the game focused never waits behind covers slow to come") {

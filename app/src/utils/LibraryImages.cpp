@@ -11,9 +11,7 @@ namespace library {
 
 const char* nameOf(ImagePriority priority) {
     switch (priority) {
-        case ImagePriority::AheadDetails: return "ahead-details";
         case ImagePriority::Ahead: return "ahead";
-        case ImagePriority::PageDetails: return "page-details";
         case ImagePriority::Page: return "page";
         case ImagePriority::Now: return "now";
     }
@@ -40,7 +38,7 @@ ImageQueue::~ImageQueue() {
 }
 
 bool ImageQueue::find(const std::string& key, size_t& queue, size_t& place) const {
-    for (queue = 0; queue < kImagePriorities; queue++)
+    for (queue = 0; queue < 3; queue++)
         for (place = 0; place < queues_[queue].size(); place++)
             if (queues_[queue][place].key == key) return true;
     return false;
@@ -117,9 +115,7 @@ void ImageQueue::holdAhead(bool held) {
 
 size_t ImageQueue::waiting() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    size_t count = 0;
-    for (const auto& queue : queues_) count += queue.size();
-    return count;
+    return queues_[0].size() + queues_[1].size() + queues_[2].size();
 }
 
 size_t ImageQueue::waiting(ImagePriority priority) const {
@@ -133,11 +129,11 @@ bool ImageQueue::isWaiting(const std::string& key, ImagePriority priority) const
     return find(key, queue, place) && queue == static_cast<size_t>(priority);
 }
 
-// The highest priority first, in the order asked; the page after only when not held.
+// The highest priority first, in the order asked; Ahead only when not held.
 bool ImageQueue::next(Item& item, ImagePriority& priority, bool nowOnly) {
-    for (size_t queue = kImagePriorities; queue-- > 0;) {
+    for (size_t queue = 3; queue-- > 0;) {
         if (nowOnly && queue != static_cast<size_t>(ImagePriority::Now)) continue;
-        if (aheadHeld_ && queue <= static_cast<size_t>(ImagePriority::Ahead)) continue;
+        if (queue == static_cast<size_t>(ImagePriority::Ahead) && aheadHeld_) continue;
         if (queues_[queue].empty()) continue;
         item = std::move(queues_[queue].front());
         queues_[queue].pop_front();

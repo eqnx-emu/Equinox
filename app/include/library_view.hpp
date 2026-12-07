@@ -137,10 +137,6 @@ class LibraryView : public brls::Box {
     std::unordered_map<std::string, Asked> images;  // by URL
     std::vector<std::string> wanted;                // the covers of the page on the screen
     std::vector<std::string> ahead;                 // of the page after it, to the card only
-    // The screenshots of the games of the page on the screen and of the page
-    // after it, to the card only: a game opened shows them at once.
-    std::vector<std::string> pageShots, aheadShots;
-    unsigned shotsTicket = 0;  // a newer page: the details read for the old one are not asked
     // The covers of a page come behind it: since when. "Loading covers 12 of 48"
     // says so in a corner a while, never over a page whose covers were here.
     bool waiting = false;
@@ -201,12 +197,6 @@ class LibraryView : public brls::Box {
     void wantCovers();
     // Of the page after the one on the screen, once that one is whole.
     void wantAhead();
-    // The screenshots of the games from `from` to `to` in the arranged order,
-    // after their details are read off the UI thread: the page on the screen
-    // (PageDetails) or the one after it (AheadDetails).
-    void wantShots(size_t from, size_t to, bool next);
-    // Out of the queue: the ones still waiting and not of the game focused.
-    void dropWaiting(std::vector<std::string>& urls);
     struct Covers {
         size_t done = 0, total = 0;
         bool finished = false;

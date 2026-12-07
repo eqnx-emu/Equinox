@@ -4,8 +4,7 @@
 //
 //  The order in which the library's pictures are downloaded. The game that is
 //  open or focused goes first, then the covers of the page on the screen, then
-//  the screenshots of its games, then the covers of the page after it and
-//  their screenshots, which wait while a game's sheet is open.
+//  the covers of the page after it, which wait while a game's sheet is open.
 //  One job per picture, by its address; a job asked for again with a higher
 //  priority moves ahead, one no longer wanted is taken out before it runs.
 //
@@ -23,15 +22,12 @@
 namespace library {
 
 enum class ImagePriority {
-    AheadDetails = 0,  // the screenshots of the games of the page after it
-    Ahead = 1,         // the covers of the page after the one on the screen
-    PageDetails = 2,   // the screenshots of the games of the page on the screen
-    Page = 3,          // the covers of the page on the screen
-    Now = 4,           // the game open or focused: its cover and screenshots
+    Ahead = 0,  // the covers of the page after the one on the screen
+    Page = 1,   // the covers of the page on the screen
+    Now = 2,    // the game open or focused: its cover and screenshots
 };
-constexpr size_t kImagePriorities = 5;
 
-// "now", "page", "page-details", "ahead", "ahead-details": for the log.
+// "now", "page", "ahead": for the log.
 const char* nameOf(ImagePriority priority);
 
 class ImageQueue {
@@ -61,7 +57,7 @@ class ImageQueue {
     bool drop(const std::string& key);
     // Every waiting job, out.
     void clear();
-    // The Ahead and AheadDetails jobs wait while held; the others go on. Not nested.
+    // The Ahead jobs wait while held; the others go on. Not nested.
     void holdAhead(bool held);
 
     // For the tests.
@@ -77,7 +73,7 @@ class ImageQueue {
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
-    std::deque<Item> queues_[kImagePriorities];  // by ImagePriority
+    std::deque<Item> queues_[3];  // by ImagePriority
     bool stop_ = false, aheadHeld_ = false;
     std::vector<std::thread> workers_;
 
