@@ -630,9 +630,15 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                         min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
                                                                      m_stream_fps, codec));
                                 }
+                                // The callback may close the view and delete
+                                // the session: nothing touches it after.
+                                const bool due = std::exchange(m_restart_due, false);
                                 callback(GSResult<bool>::success(true));
-                                if (std::exchange(m_restart_due, false))
-                                    restart();
+                                if (due)
+                                    brls::sync([] {
+                                        if (MoonlightSession* session = MoonlightSession::activeSession())
+                                            session->restart();
+                                    });
                             });
                         });
                     };
