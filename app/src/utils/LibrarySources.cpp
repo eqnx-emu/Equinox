@@ -115,6 +115,19 @@ Sources SourceFinder::get(const std::string& id) const {
     return found == kept_.end() ? Sources{} : found->second;
 }
 
+bool SourceFinder::asking(const std::string& id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stop_ || suspended_)
+        return false;
+    if (const auto found = kept_.find(id); found != kept_.end() && found->second.at > 0)
+        return false;
+    if (!loaded_)
+        return true;
+    if (done_ == ticket_)
+        return false;
+    return std::any_of(page_.begin(), page_.end(), [&id](const Entry& entry) { return entry.id == id; });
+}
+
 SourcesById SourceFinder::all() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return kept_;
@@ -225,7 +238,10 @@ void SourceFinder::run() {
             version_++;
         }
         // Let go for a suspend: asked again on resume. For another page: that one is next.
-        if (whole || ticket != ticket_) done_ = ticket;
+        if (whole || ticket != ticket_) {
+            done_ = ticket;
+            version_++;  // the round is over: "loading" becomes a value or "—"
+        }
     }
 }
 

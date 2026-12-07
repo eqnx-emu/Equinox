@@ -803,6 +803,8 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         about();
     if (!sheet)
         info.note = badgeText(index, false);
+    if (!sheet && info.note.empty())
+        info.note = loadingText(*entry);
     return info;
 }
 
@@ -838,6 +840,8 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     content.key = entry->id;
     content.title = entry->title;
     content.state = badgeText(index, false);
+    if (content.state.empty())
+        content.state = loadingText(*entry);
     content.info = infoOf(index, true);
     content.action = actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
@@ -849,11 +853,26 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
 std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
     const library::Sources sources = library::SourceFinder::instance().get(entry.id);
     if (sources.seeders < 0)
-        return brief ? "" : "—";
+        return brief                                                    ? ""
+               : library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n
+                                                                    : "—";
     if (!brief)
         return std::to_string(sources.seeders) + kBetween +
                brls::getStr("catalog/sources/leechers", std::max(0, sources.leechers));
     return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
+}
+
+// "Loading details…" while its cover, a screenshot or its sources are still
+// asked for: without it the details look final while parts are on the way.
+std::string LibraryView::loadingText(const library::Entry& entry) const {
+    const auto coming = [this](const std::string& url) {
+        const auto found = images.find(url);
+        return !url.empty() && found != images.end() && found->second.state == Image::Asked;
+    };
+    bool waiting = coming(entry.cover) || library::SourceFinder::instance().asking(entry.id);
+    for (const std::string& shot : detailsOf(entry).screenshots)
+        waiting = waiting || coming(shot);
+    return waiting ? "catalog/details_loading"_i18n : "";
 }
 
 void LibraryView::wantSources() {

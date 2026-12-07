@@ -12,6 +12,7 @@
 #include "torrent/core/tracker.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1861,6 +1862,56 @@ TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker
         CHECK(finder.requests() == 4);
         CHECK(finder.get(kHashA).seeders == 5);
     }
+}
+
+TEST_CASE("sources: asking while its tracker has not answered; then a value or \"—\"") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-asking");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page =
+        catalogOf(dir / "library.json", {linkWith(kHashA, {kT1}), linkWith(kHashB, {}), linkWith(hashOf(6), {kT1})});
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false, release = false;
+    const library::SourceFinder::Scrape scrape = [&](const std::string&, const std::vector<std::string>& ids,
+                                                      std::vector<library::Sources>& out,
+                                                      const std::function<bool()>&) {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return release; });
+        out.assign(ids.size(), library::Sources{});
+        for (size_t i = 0; i < ids.size(); i++)
+            if (ids[i] == kHashA) out[i] = {4, 1, 0, 0};
+        return true;
+    };
+    library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    // Not on any page yet: nothing is asked for it.
+    REQUIRE(settle(finder));
+    CHECK(!finder.asking(kHashA));
+    const unsigned before = finder.version();
+    finder.want((dir / "library.json").generic_string(), page);
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        REQUIRE(changed.wait_for(lock, std::chrono::seconds(2), [&] { return entered; }));
+    }
+    CHECK(finder.asking(kHashA));
+    CHECK(finder.asking(hashOf(6)));
+    CHECK(!finder.asking(hashOf(5)));  // not on the page
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    changed.notify_all();
+    REQUIRE(settle(finder));
+    CHECK(!finder.asking(kHashA));
+    CHECK(finder.get(kHashA).seeders == 4);
+    // Its tracker did not know it: "—", not "loading" any more.
+    CHECK(!finder.asking(hashOf(6)));
+    CHECK(finder.get(hashOf(6)).seeders == -1);
+    // No tracker: never asked, and not "loading" once the round is over.
+    CHECK(!finder.asking(kHashB));
+    // The round's end moves the version: what is drawn of the page is read again.
+    CHECK(finder.version() != before);
 }
 
 TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes out") {

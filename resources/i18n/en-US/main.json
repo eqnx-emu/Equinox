@@ -886,10 +886,12 @@
         "title": "Library",
         "loading": "Reading the library…",
         "covers_loading": "Loading covers {} of {}",
+        "details_loading": "Loading details…",
         "sources": {
             "one": "1 source",
             "many": "{} sources",
-            "leechers": "{} downloading"
+            "leechers": "{} downloading",
+            "loading": "Looking…"
         },
         "shots": {
             "see": "See pictures",
