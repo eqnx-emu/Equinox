@@ -172,30 +172,38 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
         return;
     }
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
-    // Seen a moment ago: in this frame, from memory, with no read and no decode.
+    // Seen a moment ago: in this frame, from memory, with no read and no
+    // decode. Whether the file is still the same is checked off the UI thread.
     const std::string key = read ? "" : decodedKey(path, minW);
-    if (!key.empty()) {
-        if (const CachedPixels kept = DecodedCache::shared().get(key); kept.pixels) {
-            release(picture.texture);
-            picture.texture = nvgCreateImageRGBA(Application::getNVGContext(), kept.width, kept.height, flags,
-                                                 kept.pixels.get());
-            picture.width = kept.width;
-            picture.height = kept.height;
-            return;
-        }
+    const CachedPixels kept = key.empty() ? CachedPixels{} : DecodedCache::shared().get(key);
+    if (kept.pixels) {
+        release(picture.texture);
+        picture.texture =
+            nvgCreateImageRGBA(Application::getNVGContext(), kept.width, kept.height, flags, kept.pixels.get());
+        picture.width = kept.width;
+        picture.height = kept.height;
     }
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read, key] {
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read, key, stamp = kept.stamp,
+           hit = kept.pixels != nullptr] {
         DecodedImage image;
-        if (!read)
+        std::string now;
+        if (!read) {
+            now = fileStamp(path);
+            // The same file as the pixels shown: nothing to do.
+            if (hit && !now.empty() && now == stamp)
+                return;
             image = decodeIfWanted(ticket, wanted, path, minW, 1);
-        else if (ticket->load() == wanted)
+        } else if (ticket->load() == wanted) {
             image = decodeImageData(read(), minW, 1);
-        sync([token, target, ticket, wanted, image, flags, key] {
+        }
+        sync([token, target, ticket, wanted, image, flags, key, now] {
             // Kept even when no longer wanted here: the next look at it is instant.
-            if (!key.empty() && image.pixels)
-                DecodedCache::shared().put(key, {image.pixels, image.width, image.height});
+            if (!key.empty() && image.pixels && !now.empty())
+                DecodedCache::shared().put(key, {image.pixels, image.width, image.height, now});
+            else if (!key.empty() && now.empty())
+                DecodedCache::shared().erase(key);  // the file is gone
             if (!*token || ticket->load() != wanted)
                 return;
             // The old picture stays until the new one is ready.

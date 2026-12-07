@@ -52,7 +52,7 @@ void DecodedCache::put(const std::string& key, const CachedPixels& image) noexce
     }
 }
 
-void DecodedCache::erase(const std::string& key) {
+void DecodedCache::erase(const std::string& key) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = byKey_.find(key);
     if (found == byKey_.end()) return;
@@ -78,13 +78,14 @@ size_t DecodedCache::count() const {
     return order_.size();
 }
 
-std::string decodedKey(const std::string& path, int minWidth) {
+std::string decodedKey(const std::string& path, int minWidth) { return path + "|" + std::to_string(minWidth); }
+
+std::string fileStamp(const std::string& path) {
     std::error_code ec;
     const auto file = emu::fromUtf8(path);
     const auto size = std::filesystem::file_size(file, ec);
     if (ec) return "";
     const auto time = std::filesystem::last_write_time(file, ec);
     if (ec) return "";
-    return path + "|" + std::to_string(size) + "|" +
-           std::to_string(static_cast<long long>(time.time_since_epoch().count())) + "|" + std::to_string(minWidth);
+    return std::to_string(size) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
 }

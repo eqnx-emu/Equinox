@@ -103,7 +103,13 @@ TEST_CASE("decoded: the budget of the app's cache is between 16 and 24 MB") {
     CHECK(DecodedCache::shared().budget() == kDecodedCacheBytes);
 }
 
-TEST_CASE("decoded: the key of a file changes when the file is written again, or at another width") {
+TEST_CASE("decoded: the key reads no file; the stamp changes when the file is written again") {
+    CHECK(decodedKey("sdmc:/x/cover.jpg", 386) == decodedKey("sdmc:/x/cover.jpg", 386));
+    CHECK(decodedKey("sdmc:/x/cover.jpg", 386) != decodedKey("sdmc:/x/cover.jpg", 579));
+    CHECK(decodedKey("sdmc:/x/cover.jpg", 386) != decodedKey("sdmc:/x/other.jpg", 386));
+    // No file there: still a key, so a lookup never touches the card.
+    CHECK(!decodedKey("sdmc:/absent.jpg", 386).empty());
+
     const fs::path dir = fs::temp_directory_path() / "equinox-decoded-key";
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -113,16 +119,23 @@ TEST_CASE("decoded: the key of a file changes when the file is written again, or
         out << "first";
     }
     const std::string path = file.generic_string();
-    const std::string first = decodedKey(path, 386);
+    const std::string first = fileStamp(path);
     CHECK(!first.empty());
-    CHECK(decodedKey(path, 386) == first);
-    CHECK(decodedKey(path, 579) != first);
+    CHECK(fileStamp(path) == first);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     {
         std::ofstream out(file, std::ios::binary);
         out << "written again, longer";
     }
-    CHECK(decodedKey(path, 386) != first);
-    CHECK(decodedKey((dir / "absent.jpg").generic_string(), 386).empty());
+    CHECK(fileStamp(path) != first);
+    CHECK(fileStamp((dir / "absent.jpg").generic_string()).empty());
     fs::remove_all(dir);
+}
+
+TEST_CASE("decoded: the stamp is kept with the pixels and handed back") {
+    DecodedCache cache(1000);
+    CachedPixels image = picture(2, 2);
+    image.stamp = "21|1234";
+    cache.put("k", image);
+    CHECK(cache.get("k").stamp == "21|1234");
 }
