@@ -41,6 +41,29 @@ std::string read(const fs::path& path) {
     return std::string(data.begin(), data.end());
 }
 
+// The rest of an entry, from the text its catalog was read from.
+library::Details more(const std::string& text, const library::Entry& entry) {
+    library::Details details;
+    REQUIRE(library::detailsIn(text, entry, details));
+    return details;
+}
+
+// A made-up game with every field, about `weight` bytes of JSON.
+std::string fullEntry(int n, size_t weight) {
+    const std::string name = "Jogo " + std::to_string(n);
+    std::string description = "Texto inventado de " + name + ". ";
+    while (description.size() + 600 < weight) description += "Mais uma frase sem sentido, com \\\"aspas\\\", [colchetes] e {chaves}. ";
+    return "{\"title\": \"" + name + "\", \"size\": \"" + std::to_string(1 + n % 40) + "." + std::to_string(n % 10) +
+           " GB\", \"year\": " + std::to_string(2000 + n % 27) +
+           ", \"genre\": [\"Aventura\", \"Quebra-cabeça\"], \"developer\": \"Estúdio " + std::to_string(n % 97) +
+           "\", \"publisher\": \"Editora " + std::to_string(n % 31) +
+           "\", \"interface_lang\": [\"Português\", \"English\"], \"voice_lang\": [\"English\"], "
+           "\"performance\": \"30 fps\", \"cover\": \"http://192.168.1.10/c/" + std::to_string(n) +
+           ".jpg\", \"screenshots\": [\"http://192.168.1.10/s/" + std::to_string(n) + "-1.jpg\", \"http://192.168.1.10/s/" +
+           std::to_string(n) + "-2.jpg\"], \"description\": \"" + description +
+           "\", \"title_id\": \"0100" + hashOf(n).substr(28) + "\", \"magnet\": \"" + magnet(hashOf(n + 1)) + "\"}";
+}
+
 }  // namespace
 
 TEST_CASE("catalog: a whole entry is read as it was written") {
@@ -70,36 +93,63 @@ TEST_CASE("catalog: a whole entry is read as it was written") {
     CHECK(e.id == kHashA);
     CHECK(e.size == "14.4 GB");
     CHECK(e.year == 2017);
-    CHECK(e.genre == std::vector<std::string>{"Adventure", "Action"});
-    CHECK(e.developer == "Estúdio Exemplo");
-    CHECK(e.publisher == "Editora Exemplo");
-    CHECK(e.interfaceLang == std::vector<std::string>{"Português"});
-    CHECK(e.voiceLang == std::vector<std::string>{"Inglês", "Japonês"});
-    CHECK(e.performance == "30 fps");
     CHECK(e.cover == "https://pc.example/cover.jpg");
-    CHECK(e.screenshots.size() == 2);
-    CHECK(e.description == "Linha um.\nLinha dois.");
     CHECK(e.titleId == 0x0100AAAAAAAAA000ull);
+    CHECK(e.key == "jogo ficticio\nestudio exemplo\neditora exemplo\nadventure\naction");
+    // The rest stays in the text, and is read from it when asked.
+    const library::Details d = more(text, e);
+    CHECK(d.magnet.rfind("magnet:?xt=urn:btih:0123456789ABCDEF", 0) == 0);
+    CHECK(d.genre == std::vector<std::string>{"Adventure", "Action"});
+    CHECK(d.developer == "Estúdio Exemplo");
+    CHECK(d.publisher == "Editora Exemplo");
+    CHECK(d.interfaceLang == std::vector<std::string>{"Português"});
+    CHECK(d.voiceLang == std::vector<std::string>{"Inglês", "Japonês"});
+    CHECK(d.performance == "30 fps");
+    CHECK(d.screenshots.size() == 2);
+    CHECK(d.description == "Linha um.\nLinha dois.");
 }
 
 TEST_CASE("catalog: the example of docs/ is read whole") {
-    library::Catalog catalog;
-    REQUIRE(library::parse(read(fs::path(MOONLIGHT_ROOT) / "docs" / "library-catalog.example.json"), catalog) ==
-            library::Problem::None);
+    const fs::path file = fs::path(MOONLIGHT_ROOT) / "docs" / "library-catalog.example.json";
+    library::Catalog catalog, fromText;
+    REQUIRE(library::parseFile(file.generic_string(), catalog) == library::Problem::None);
     CHECK(catalog.ignored == 0);
     REQUIRE(catalog.entries.size() == 2);
     const library::Entry& e = catalog.entries[0];
     CHECK(e.title == "Example Game One");
     CHECK(e.id == kHashA);
-    CHECK(library::sizeBytes(e.size) == 4200000000ull);
+    CHECK(e.bytes == 4200000000ull);
     CHECK(e.year == 2026);
-    CHECK(e.genre.size() == 2);
-    CHECK(e.interfaceLang.size() == 2);
-    CHECK(e.voiceLang.size() == 1);
-    CHECK(!e.cover.empty());
-    CHECK(e.screenshots.size() == 2);
+    CHECK(e.cover == "https://example.invalid/covers/one.jpg");
     CHECK(e.titleId == 0x0100AAAAAAAAA000ull);
     CHECK(catalog.entries[1].id == kHashB);
+    library::Details d;
+    REQUIRE(library::readDetails(file.generic_string(), e, d));
+    CHECK(d.genre == std::vector<std::string>{"Adventure", "Puzzle"});
+    CHECK(d.developer == "Example Studio");
+    CHECK(d.publisher == "Example Publisher");
+    CHECK(d.interfaceLang.size() == 2);
+    CHECK(d.voiceLang.size() == 1);
+    CHECK(d.performance == "30 FPS");
+    CHECK(d.screenshots.size() == 2);
+    CHECK(d.description == "A made-up entry: every field the library reads.");
+    CHECK(d.magnet.find("Example+Game+One") != std::string::npos);
+    // Read whole from memory, it says the same.
+    const std::string text = read(file);
+    REQUIRE(library::parse(text, fromText) == library::Problem::None);
+    REQUIRE(fromText.entries.size() == 2);
+    for (size_t i = 0; i < 2; i++) {
+        CHECK(fromText.entries[i].title == catalog.entries[i].title);
+        CHECK(fromText.entries[i].id == catalog.entries[i].id);
+        CHECK(fromText.entries[i].key == catalog.entries[i].key);
+        CHECK(fromText.entries[i].offset == catalog.entries[i].offset);
+        CHECK(fromText.entries[i].length == catalog.entries[i].length);
+        CHECK(more(text, fromText.entries[i]).magnet == [&] {
+            library::Details other;
+            library::readDetails(file.generic_string(), catalog.entries[i], other);
+            return other.magnet;
+        }());
+    }
 }
 
 TEST_CASE("catalog: a field that is missing, null or of the wrong type is empty; the entry stays") {
@@ -117,17 +167,19 @@ TEST_CASE("catalog: a field that is missing, null or of the wrong type is empty;
     for (const library::Entry& e : catalog.entries) {
         CHECK(e.size.empty());
         CHECK(e.year == 0);
-        CHECK(e.genre.empty());
-        CHECK(e.developer.empty());
-        CHECK(e.publisher.empty());
-        CHECK(e.voiceLang.empty());
-        CHECK(e.performance.empty());
         CHECK(e.cover.empty());
-        CHECK(e.screenshots.empty());
-        CHECK(e.description.empty());
         CHECK(e.titleId == 0);
+        const library::Details d = more(text, e);
+        CHECK(!d.magnet.empty());
+        CHECK(d.genre.empty());
+        CHECK(d.developer.empty());
+        CHECK(d.publisher.empty());
+        CHECK(d.voiceLang.empty());
+        CHECK(d.performance.empty());
+        CHECK(d.screenshots.empty());
+        CHECK(d.description.empty());
     }
-    CHECK(catalog.entries[1].interfaceLang == std::vector<std::string>{"Português"});
+    CHECK(more(text, catalog.entries[1]).interfaceLang == std::vector<std::string>{"Português"});
 }
 
 TEST_CASE("catalog: entries without a title or a usable magnet are left out and counted") {
@@ -162,6 +214,22 @@ TEST_CASE("catalog: what is not a list of entries is said so") {
     CHECK(library::parse("{\"games\": []}", catalog) == library::Problem::NotList);
     CHECK(library::parse("[]", catalog) == library::Problem::None);
     CHECK(catalog.entries.empty());
+    CHECK(library::parse(" \n[ \t]\r\n", catalog) == library::Problem::None);
+    // A byte order mark before the list is not part of it.
+    CHECK(library::parse("\xEF\xBB\xBF[" + entry("With a mark", kHashA) + "]", catalog) == library::Problem::None);
+    CHECK(catalog.entries.size() == 1);
+    // Cut, a comma too many, or something after the list: not a catalog, and nothing of it is kept.
+    const std::string one = entry("One", kHashA);
+    for (const std::string& bad : std::vector<std::string>{"[" + one, "[" + one + ",", "[" + one + ",]", "[," + one + "]", "[" + one + "]x",
+                                   "[" + one + "][]", "[" + one + " " + one + "]", "[" + one + "}", "[{]",
+                                   "[" + one + ", {\"title\": \"cut in the mid", "[\"never closed]"}) {
+        CAPTURE(bad);
+        CHECK(library::parse(bad, catalog) == library::Problem::NotJson);
+        CHECK(catalog.entries.empty());
+        CHECK(catalog.ignored == 0);
+    }
+    for (const char* other : {"7", "\"text\"", "null", "true", "-1"})
+        CHECK(library::parse(other, catalog) == library::Problem::NotList);
     CHECK(library::parse(std::string(library::kMaxBytes + 1, ' '), catalog) == library::Problem::TooLarge);
 }
 
@@ -188,16 +256,17 @@ TEST_CASE("catalog: every text and list has a ceiling") {
     REQUIRE(library::parse(text, catalog) == library::Problem::None);
     REQUIRE(catalog.entries.size() == 1);
     const library::Entry& e = catalog.entries[0];
+    const library::Details d = more(text, e);
     CHECK(e.title.size() == library::kMaxTitle);
     CHECK(e.title.size() % 2 == 0);
-    CHECK(e.description.size() == library::kMaxDescription);
-    CHECK(e.genre.size() == library::kMaxListItems);
-    CHECK(e.screenshots.size() == library::kMaxScreenshots);
-    CHECK(e.developer.size() == library::kMaxField);
+    CHECK(d.description.size() == library::kMaxDescription);
+    CHECK(d.genre.size() == library::kMaxListItems);
+    CHECK(d.screenshots.size() == library::kMaxScreenshots);
+    CHECK(d.developer.size() == library::kMaxField);
     CHECK(e.size.size() == 32);
     CHECK(e.year == 0);
     CHECK(e.cover.empty());  // over the ceiling: not cut into another address
-    CHECK(e.performance == "a b c");
+    CHECK(d.performance == "a b c");
 
     // Past kMaxEntries the rest is counted, not kept.
     std::string big = "[";
@@ -208,6 +277,17 @@ TEST_CASE("catalog: every text and list has a ceiling") {
     REQUIRE(library::parse(big, catalog) == library::Problem::None);
     CHECK(catalog.entries.size() == library::kMaxEntries);
     CHECK(catalog.ignored == 7);
+
+    // An entry of more than kMaxEntryBytes is not one: counted, and the ones around it stay.
+    const std::string fat = "[" + entry("Before", kHashA) + "," +
+                            entry("Fat", hashOf(5), ", \"description\": \"" + std::string(library::kMaxEntryBytes, 'x') + "\"") +
+                            "," + entry("After", kHashB) + "]";
+    REQUIRE(library::parse(fat, catalog) == library::Problem::None);
+    CHECK(catalog.ignored == 1);
+    REQUIRE(catalog.entries.size() == 2);
+    CHECK(catalog.entries[0].title == "After");
+    CHECK(more(fat, catalog.entries[0]).magnet == magnet(kHashB));
+    CHECK(more(fat, catalog.entries[1]).magnet == magnet(kHashA));
 }
 
 TEST_CASE("catalog: pictures only from http and https, never a path of the card") {
@@ -222,7 +302,7 @@ TEST_CASE("catalog: pictures only from http and https, never a path of the card"
     REQUIRE(library::parse(text, catalog) == library::Problem::None);
     REQUIRE(catalog.entries.size() == 1);
     CHECK(catalog.entries[0].cover.empty());
-    CHECK(catalog.entries[0].screenshots ==
+    CHECK(more(text, catalog.entries[0]).screenshots ==
           std::vector<std::string>{"http://ok.example/a.jpg", "HTTPS://OK.example/b.jpg"});
     CHECK(library::validUrl("http://192.168.1.10:8000/library.json"));
     CHECK(!library::validUrl("192.168.1.10/library.json"));
@@ -238,12 +318,13 @@ TEST_CASE("source: the URL when there is one, else the file on the card; never b
     int asked = 0;
     bool online = true;
     std::string served = fromUrl;
-    const library::Fetch fetch = [&](const std::string& url, std::string& body) {
+    const library::Fetch fetch = [&](const std::string& url, const std::string& path) {
         asked++;
         CHECK(url == "http://192.168.1.10:8000/library.json");
-        if (!online) return false;
-        body = served;
-        return body.size() <= library::kMaxBytes;
+        if (!online) return library::Problem::Network;
+        // As the download does: what came is on the card when it stops for being too much.
+        write(path, served.substr(0, library::kMaxBytes + 1));
+        return served.size() > library::kMaxBytes ? library::Problem::TooLarge : library::Problem::None;
     };
 
     SUBCASE("neither") {
@@ -264,7 +345,10 @@ TEST_CASE("source: the URL when there is one, else the file on the card; never b
         CHECK(loaded.readAt > 0);
         CHECK(asked == 0);
         store.load(false, fetch);
-        store.pruneImages(loaded.catalog);
+        CHECK(loaded.file == store.userFile());
+        library::Details details;
+        CHECK(library::readDetails(loaded.file, loaded.catalog.entries[0], details));
+        CHECK(details.magnet == magnet(kHashB));
         CHECK(read(dir / "library.json") == fromCard);
         CHECK(fs::last_write_time(dir / "library.json") == before);
         CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json"));
@@ -321,12 +405,26 @@ TEST_CASE("source: the URL when there is one, else the file on the card; never b
             loaded = store.load(true, fetch);
             CHECK(loaded.problem == library::Problem::TooLarge);
             REQUIRE(loaded.catalog.entries.size() == 1);
+            // Cut in the middle of an entry: the copy from before, whole.
+            served = "[" + entry("New one", kHashB) + ", {\"title\": \"Cut he";
+            loaded = store.load(true, fetch);
+            CHECK(loaded.problem == library::Problem::NotJson);
+            CHECK(loaded.stale);
+            REQUIRE(loaded.catalog.entries.size() == 1);
+            CHECK(loaded.catalog.entries[0].title == "From the URL");
             CHECK(read(dir / "cache" / "catalog.json") == fromUrl);
+            // Nothing of a download that was refused stays on the card.
+            CHECK_FALSE(fs::exists(dir / "cache" / "catalog.json.part"));
+            library::Details details;
+            CHECK(library::readDetails(loaded.file, loaded.catalog.entries[0], details));
+            CHECK(details.magnet == magnet(kHashA));
         }
         SUBCASE("another address: the copy of the old one is not its catalog") {
             online = false;
             REQUIRE(store.setUrl("http://192.168.1.10:8000/library.json?v=2"));
-            const library::Fetch other = [](const std::string&, std::string&) { return false; };
+            const library::Fetch other = [](const std::string&, const std::string&) {
+                return library::Problem::Network;
+            };
             loaded = store.load(true, other);
             CHECK(loaded.source == library::Source::Url);
             CHECK(loaded.problem == library::Problem::Network);
@@ -364,26 +462,90 @@ TEST_CASE("source: the URL when there is one, else the file on the card; never b
     }
 }
 
-TEST_CASE("pictures: one file per address, and the ones no entry names go away") {
+TEST_CASE("pictures: one file per address") {
     const fs::path dir = fx::freshDir("equinox-library-images");
     library::Store store(dir.generic_string());
-    library::Catalog catalog;
-    REQUIRE(library::parse("[" + entry("A", kHashA, R"(, "cover": "http://pc.example/a.jpg",
-                               "screenshots": ["http://pc.example/a1.jpg"])") + "]",
-                           catalog) == library::Problem::None);
     const std::string cover = store.imagePath("http://pc.example/a.jpg");
     const std::string shot = store.imagePath("http://pc.example/a1.jpg");
-    const std::string old = store.imagePath("http://pc.example/gone.jpg");
     CHECK(cover != shot);
     CHECK(cover == store.imagePath("http://pc.example/a.jpg"));
     // Inside the library's own folder, whatever the address says.
     const std::string odd = store.imagePath("http://pc.example/../../../switch/x.nro");
     CHECK(fs::path(odd).parent_path() == fs::path(cover).parent_path());
-    for (const std::string& path : {cover, shot, old}) write(path, "img");
-    store.pruneImages(catalog);
-    CHECK(fs::exists(cover));
-    CHECK(fs::exists(shot));
-    CHECK_FALSE(fs::exists(old));
+}
+
+TEST_CASE("large: 30 MB are read a piece at a time, and the long fields stay in the file") {
+    const fs::path dir = fx::freshDir("equinox-library-large");
+    const fs::path file = dir / "library.json";
+    // Made here, not kept in the repository: 12,000 made-up games of about 2.7 KB.
+    const int games = 12000;
+    std::string text = "[\n";
+    for (int i = 0; i < games; i++) text += std::string(i ? ",\n  " : "  ") + fullEntry(i, 2700);
+    text += "\n]\n";
+    REQUIRE(text.size() > 29 * 1024 * 1024);
+    REQUIRE(text.size() < library::kMaxBytes);
+    write(file, text);
+
+    library::Catalog catalog;
+    REQUIRE(library::parseFile(file.generic_string(), catalog) == library::Problem::None);
+    CHECK(catalog.ignored == 0);
+    REQUIRE(catalog.entries.size() == static_cast<size_t>(games));
+    // What stays in memory of each game is small, whatever its text weighs.
+    size_t kept = 0;
+    for (const library::Entry& e : catalog.entries)
+        kept += sizeof(e) + e.title.size() + e.id.size() + e.size.size() + e.cover.size() + e.key.size();
+    CHECK(kept / games < 400);
+    // In title order, and each one's details are where it says, across the pieces the file was read in.
+    for (size_t i = 1; i < catalog.entries.size(); i++)
+        CHECK(library::fold(catalog.entries[i - 1].title) <= library::fold(catalog.entries[i].title));
+    for (size_t i = 0; i < catalog.entries.size(); i += 97) {
+        const library::Entry& e = catalog.entries[i];
+        library::Details d;
+        REQUIRE(library::readDetails(file.generic_string(), e, d));
+        const int n = std::stoi(e.title.substr(5));
+        CHECK(d.magnet == magnet(hashOf(n + 1)));
+        CHECK(d.developer == "Estúdio " + std::to_string(n % 97));
+        CHECK(d.screenshots.size() == 2);
+        CHECK(d.description.size() > 1500);
+        CHECK(e.cover == "http://192.168.1.10/c/" + std::to_string(n) + ".jpg");
+        CHECK(e.year == 2000 + n % 27);
+    }
+    // The same as read whole from memory.
+    library::Catalog whole;
+    REQUIRE(library::parse(text, whole) == library::Problem::None);
+    REQUIRE(whole.entries.size() == catalog.entries.size());
+    bool same = true;
+    for (size_t i = 0; same && i < whole.entries.size(); i++) {
+        const library::Entry &a = whole.entries[i], &b = catalog.entries[i];
+        same = a.title == b.title && a.id == b.id && a.size == b.size && a.bytes == b.bytes && a.year == b.year &&
+               a.cover == b.cover && a.titleId == b.titleId && a.key == b.key && a.rank == b.rank &&
+               a.offset == b.offset && a.length == b.length;
+    }
+    CHECK(same);
+
+    // Cut in the middle of an entry: an error, and nothing kept.
+    write(file, text.substr(0, text.size() / 2));
+    CHECK(library::parseFile(file.generic_string(), catalog) == library::Problem::NotJson);
+    CHECK(catalog.entries.empty());
+    // The file is another one: the details of an entry of the old one are not there.
+    library::Details d;
+    write(file, "[" + entry("Other", kHashA) + "]");
+    CHECK_FALSE(library::readDetails(file.generic_string(), whole.entries[games / 2], d));
+    CHECK_FALSE(library::readDetails(file.generic_string(), whole.entries[0], d));
+    CHECK_FALSE(library::readDetails((dir / "none.json").generic_string(), whole.entries[0], d));
+    CHECK(library::parseFile((dir / "none.json").generic_string(), catalog) == library::Problem::Unreadable);
+
+    // Over the ceiling of bytes: said so before anything is interpreted.
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "[";
+        const std::string filler(1024 * 1024, ' ');
+        for (size_t written = 0; written <= library::kMaxBytes; written += filler.size()) out << filler;
+        out << "]";
+    }
+    CHECK(library::parseFile(file.generic_string(), catalog) == library::Problem::TooLarge);
+    CHECK(catalog.entries.empty());
+    fs::remove_all(dir);
 }
 
 TEST_CASE("badge: installed by the title ID, or where the torrent is in the queue") {
@@ -771,11 +933,11 @@ TEST_CASE("cache: the room opens from the copy; the network only the first time 
     std::string served = "[" + entry("First", kHashA) + "]";
     int asked = 0;
     bool online = true;
-    const library::Fetch fetch = [&](const std::string&, std::string& body) {
+    const library::Fetch fetch = [&](const std::string&, const std::string& path) {
         asked++;
-        if (!online) return false;
-        body = served;
-        return true;
+        if (!online) return library::Problem::Network;
+        write(path, served);
+        return library::Problem::None;
     };
     REQUIRE(store.setUrl(address));
 

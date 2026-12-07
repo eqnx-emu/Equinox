@@ -69,6 +69,7 @@ struct Arranged {
     size_t noSize = 0;          // left out by fitsOnly for having no size to judge
 };
 
+// In one line of the entry's key.
 bool matches(const Entry& entry, const std::string& foldedSearch);
 
 // `marks` has one per entry. Stable: equal ones stay in title order. Entries

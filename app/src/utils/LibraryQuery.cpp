@@ -29,10 +29,7 @@ Fitting fitOf(uint64_t size, uint64_t toDownload, uint64_t committed, const Spac
 }
 
 bool matches(const Entry& entry, const std::string& search) {
-    if (search.empty()) return true;
-    const auto has = [&](const std::string& text) { return fold(text).find(search) != std::string::npos; };
-    return has(entry.title) || has(entry.developer) || has(entry.publisher) ||
-           std::any_of(entry.genre.begin(), entry.genre.end(), has);
+    return search.empty() || entry.key.find(search) != std::string::npos;
 }
 
 Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Query& query) {
@@ -57,12 +54,9 @@ Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Q
     case Sort::TitleAz:
         return out;
     case Sort::TitleZa:
-        std::reverse(out.order.begin(), out.order.end());
-        // Titles equal but for case and accents: back in the catalog's order.
-        std::stable_sort(out.order.begin(), out.order.end(), [&](size_t a, size_t b) {
-            return fold(catalog.entries[a].title) > fold(catalog.entries[b].title);
-        });
-        return out;
+        // Titles equal but for case and accents share a rank: they stay in the catalog's order.
+        for (size_t i : out.order) key[i] = UINT32_MAX - catalog.entries[i].rank;
+        break;
     case Sort::YearNew:
     case Sort::YearOld:
         for (size_t i : out.order) {

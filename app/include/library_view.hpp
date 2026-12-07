@@ -114,6 +114,8 @@ class LibraryView : public brls::Box {
     Clock::time_point lastRead{}, lastConsole{};
 
     std::string selectedId;
+    mutable std::string detailsId;  // whose details are these
+    mutable library::Details details;
     std::unordered_map<std::string, size_t> byId;   // into the catalog's entries
     std::unordered_map<std::string, Asked> images;  // by URL
     std::vector<std::string> wanted;                // the covers the grid asked for last
@@ -140,6 +142,7 @@ class LibraryView : public brls::Box {
 
     const library::Entry* entryAt(size_t index) const;
     const library::Entry* selectedEntry() const;
+    const library::Details& detailsOf(const library::Entry& entry) const;
     size_t indexOf(const std::string& id) const;  // in the catalog, or npos
     const TorrentStatus* torrentOf(const library::Entry& entry) const;
 

@@ -18,8 +18,9 @@
 
 namespace library {
 
-constexpr size_t kMaxBytes = 4 * 1024 * 1024;  // of the JSON
-constexpr size_t kMaxEntries = 5000;
+constexpr size_t kMaxBytes = 64 * 1024 * 1024;  // of the JSON
+constexpr size_t kMaxEntries = 50000;
+constexpr size_t kMaxEntryBytes = 256 * 1024;  // of the JSON of one entry: a longer one is left out
 constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
 constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept
 constexpr size_t kMaxTitle = 200;        // bytes of UTF-8, as the ones below
@@ -29,25 +30,36 @@ constexpr size_t kMaxListItems = 16;     // genres, languages
 constexpr size_t kMaxScreenshots = 8;
 constexpr size_t kMaxUrl = 1024;
 
+// What stays in memory of every game: what the lists, the search, the orders
+// and the badges read. The rest is in the file, where `offset` says.
 struct Entry {
     std::string title;   // required
-    std::string magnet;  // required: a link with a v1 info hash
-    std::string id;      // that hash, in hex: what the torrent queue calls it
+    std::string id;      // the v1 info hash of its magnet, in hex: what the torrent queue calls it
     // Everything below is optional: absent, null or of the wrong type, it is
     // empty and the entry stays.
     std::string size;    // as written
     uint64_t bytes = 0;  // what sizeBytes reads in it: an estimate, 0 when it cannot be read
     int year = 0;
+    std::string cover;     // http or https only
+    uint64_t titleId = 0;  // 16 hex digits, or 0
+    std::string key;       // searchKey(): what the search looks in
+    uint32_t rank = 0;     // its place in title order; equal titles share one
+    uint64_t offset = 0;   // of its JSON in the file it was read from
+    uint32_t length = 0;
+};
+
+// The rest of an entry, read from the file when the game is on the screen.
+struct Details {
+    std::string magnet;  // required
     std::vector<std::string> genre, interfaceLang, voiceLang;
     std::string developer, publisher, performance, description;
-    std::string cover;                     // http or https only
-    std::vector<std::string> screenshots;  // the same
-    uint64_t titleId = 0;                  // 16 hex digits, or 0
+    std::vector<std::string> screenshots;  // http or https only
 };
 
 struct Catalog {
     std::vector<Entry> entries;  // by title
-    size_t ignored = 0;          // no title, no usable magnet, a repeat, or past kMaxEntries
+    // No title, no usable magnet, a repeat, over kMaxEntryBytes, or past kMaxEntries.
+    size_t ignored = 0;
 };
 
 enum class Problem {
@@ -59,7 +71,20 @@ enum class Problem {
     Unreadable,  // the file on the card could not be read
 };
 
+// The file is read a piece at a time and each entry is interpreted on its
+// own: the memory taken follows the number of games, not the size of the file.
+Problem parseFile(const std::string& path, Catalog& out);
+// The same over a text in memory.
 Problem parse(const std::string& text, Catalog& out);
+
+// The details of `entry`, from the file (or the text) it was read from. False
+// when they are not there any more: the file is another one.
+bool readDetails(const std::string& path, const Entry& entry, Details& out);
+bool detailsIn(const std::string& text, const Entry& entry, Details& out);
+
+// Title, developer, publisher and genres, folded, a line each.
+std::string searchKey(const std::string& title, const std::string& developer, const std::string& publisher,
+                      const std::vector<std::string>& genre);
 
 // Lower case and without accents, for comparing and searching: Latin and
 // Cyrillic letters; everything else as it is.
@@ -98,12 +123,14 @@ std::string settingsFile();  // <folder>/settings.json: the URL and how the room
 // http:// or https://, at most kMaxUrl, no spaces or control characters.
 bool validUrl(const std::string& url);
 
-// Body of `url` into `body`, stopping past kMaxBytes. False on any failure.
-using Fetch = std::function<bool(const std::string& url, std::string& body)>;
+// The body of `url` into the file `path`, stopping past kMaxBytes: None,
+// Network or TooLarge.
+using Fetch = std::function<Problem(const std::string& url, const std::string& path)>;
 
 struct Loaded {
     Source source = Source::None;
     Catalog catalog;
+    std::string file;                 // the one the catalog was read from, where the details are
     Problem problem = Problem::None;  // of this read; the catalog may be an older copy
     std::time_t readAt = 0;           // when the catalog shown was read; 0 without one
     bool stale = false;               // an older copy is shown: the read failed
@@ -135,8 +162,6 @@ class Store {
 
     // Where the picture of `url` is kept once downloaded.
     std::string imagePath(const std::string& url) const;
-    // Removes kept pictures the catalog no longer names.
-    void pruneImages(const Catalog& catalog) const;
     // Removes the oldest kept pictures until they take `most` bytes or less.
     // What they take after.
     uint64_t trimImages(uint64_t most = kMaxImageCache) const;

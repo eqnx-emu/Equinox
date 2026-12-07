@@ -20,8 +20,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
-#include <set>
+#include <string_view>
 #include <system_error>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -198,61 +199,265 @@ uint64_t sizeBytes(const std::string& text) {
     return static_cast<uint64_t>(bytes + 0.5);
 }
 
-Problem parse(const std::string& text_, Catalog& out) {
-    out = Catalog{};
-    if (text_.size() > kMaxBytes) return Problem::TooLarge;
-    json_error_t error;
-    json_t* root = json_loadb(text_.data(), text_.size(), 0, &error);
-    if (!root) return Problem::NotJson;
-    if (!json_is_array(root)) {
-        json_decref(root);
-        return Problem::NotList;
+std::string searchKey(const std::string& title, const std::string& developer, const std::string& publisher,
+                      const std::vector<std::string>& genre) {
+    std::string key = fold(title);
+    for (const std::string* part : {&developer, &publisher}) key += "\n" + fold(*part);
+    for (const std::string& one : genre) key += "\n" + fold(one);
+    return key;
+}
+
+namespace {
+// What one element of the list says. False when it is not an entry: no title
+// or no usable magnet.
+bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* details) {
+    const json_t* magnet = json_object_get(item, "magnet");
+    entry.title = text(item, "title", kMaxTitle);
+    if (!json_is_object(item) || entry.title.empty() || !json_is_string(magnet) ||
+        json_string_length(magnet) > MAGNET_MAX_URI ||
+        strlen(json_string_value(magnet)) != json_string_length(magnet) ||
+        !magnet_parse(json_string_value(magnet), link))
+        return false;
+    char id[41];
+    hex20(id, link->info_hash);
+    entry.id = id;
+    entry.size = text(item, "size", 32);
+    entry.bytes = sizeBytes(entry.size);
+    const json_t* year = json_object_get(item, "year");
+    if (json_is_integer(year) && json_integer_value(year) >= 1900 && json_integer_value(year) <= 2999)
+        entry.year = static_cast<int>(json_integer_value(year));
+    entry.cover = text(item, "cover", kMaxUrl + 1);
+    if (!validUrl(entry.cover)) entry.cover.clear();
+    entry.titleId = titleIdOf(text(item, "title_id", 32));
+    const std::vector<std::string> genre = list(item, "genre", kMaxListItems, 64);
+    const std::string developer = text(item, "developer", kMaxField);
+    const std::string publisher = text(item, "publisher", kMaxField);
+    entry.key = searchKey(entry.title, developer, publisher, genre);
+    if (!details) return true;
+    details->magnet = json_string_value(magnet);
+    details->genre = genre;
+    details->developer = developer;
+    details->publisher = publisher;
+    details->interfaceLang = list(item, "interface_lang", kMaxListItems, 64);
+    details->voiceLang = list(item, "voice_lang", kMaxListItems, 64);
+    details->performance = text(item, "performance", kMaxField);
+    details->description = text(item, "description", kMaxDescription, true);
+    details->screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
+    return true;
+}
+
+// The title an entry is ordered by: the first line of its key.
+std::string_view titleKey(const Entry& entry) {
+    return std::string_view(entry.key).substr(0, entry.key.find('\n'));
+}
+
+// Reads a JSON list a piece at a time. It finds where each element ends (a
+// comma or the closing bracket outside any text or nested value) and gives the
+// element alone to the JSON parser: one entry in memory at a time.
+class Scanner {
+  public:
+    explicit Scanner(Catalog& out) : out_(out), link_(std::make_unique<magnet_t>()) { out_ = Catalog{}; }
+
+    // False: stop, problem() says why.
+    bool feed(const char* data, size_t size) {
+        size_t from = 0;  // where the element's bytes of this piece begin
+        for (size_t i = 0; i < size; i++, at_++) {
+            const unsigned char c = static_cast<unsigned char>(data[i]);
+            const bool space = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+            switch (state_) {
+            case State::Start:
+                if (space) break;
+                // A UTF-8 byte order mark before the list.
+                if (at_ < 3 && c == static_cast<unsigned char>("\xEF\xBB\xBF"[at_])) break;
+                if (c != '[') {
+                    // JSON of another shape, or not JSON at all.
+                    const bool json = c == '{' || c == '"' || c == '-' || (c >= '0' && c <= '9') || c == 't' ||
+                                      c == 'f' || c == 'n';
+                    return fail(json ? Problem::NotList : Problem::NotJson);
+                }
+                state_ = State::Next;
+                break;
+            case State::Next:
+                if (space) break;
+                if (c == ']') {
+                    if (expect_) return fail(Problem::NotJson);  // a comma with nothing after
+                    state_ = State::After;
+                    break;
+                }
+                if (c == ',') return fail(Problem::NotJson);
+                expect_ = false;
+                state_ = State::In;
+                element_.clear();
+                over_ = text_ = escape_ = false;
+                depth_ = 0;
+                offset_ = at_;
+                from = i;
+                [[fallthrough]];
+            case State::In:
+                if (text_) {
+                    if (escape_) escape_ = false;
+                    else if (c == '\\') escape_ = true;
+                    else if (c == '"') text_ = false;
+                } else if (c == '"') {
+                    text_ = true;
+                } else if (c == '{' || c == '[') {
+                    depth_++;
+                } else if (c == '}') {
+                    if (depth_-- == 0) return fail(Problem::NotJson);
+                } else if ((c == ']' || c == ',') && depth_ == 0) {
+                    take(data + from, i - from);
+                    if (!end()) return false;
+                    state_ = c == ',' ? State::Next : State::After;
+                    // A comma promises one more.
+                    expect_ = c == ',';
+                } else if (c == ']') {
+                    depth_--;
+                }
+                break;
+            case State::After:
+                if (!space) return fail(Problem::NotJson);
+                break;
+            }
+        }
+        if (state_ == State::In) take(data + from, size - from);
+        return true;
     }
-    auto link = std::make_unique<magnet_t>();
-    std::set<std::string> seen;
-    size_t index;
-    json_t* item;
-    json_array_foreach(root, index, item) {
+
+    // After the last piece: the entries in title order.
+    Problem finish() {
+        if (problem_ != Problem::None) return problem_;
+        // The list did not close: the file was cut.
+        if (state_ != State::After) return fail(Problem::NotJson), problem_;
+        std::vector<uint32_t> order(out_.entries.size());
+        for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [this](uint32_t a, uint32_t b) {
+            return titleKey(out_.entries[a]) < titleKey(out_.entries[b]);
+        });
+        std::vector<Entry> sorted;
+        sorted.reserve(order.size());
+        for (uint32_t i : order) {
+            Entry& entry = out_.entries[i];
+            entry.rank = sorted.empty() ? 0
+                         : sorted.back().rank + (titleKey(sorted.back()) == titleKey(entry) ? 0 : 1);
+            sorted.push_back(std::move(entry));
+        }
+        out_.entries = std::move(sorted);
+        return Problem::None;
+    }
+
+    Problem problem() const { return problem_; }
+
+  private:
+    enum class State { Start, Next, In, After };
+
+    Catalog& out_;
+    std::unique_ptr<magnet_t> link_;
+    std::unordered_set<std::string> seen_;
+    State state_ = State::Start;
+    Problem problem_ = Problem::None;
+    uint64_t at_ = 0, offset_ = 0;
+    std::string element_;
+    bool expect_ = false, over_ = false, text_ = false, escape_ = false;
+    int depth_ = 0;
+
+    bool fail(Problem problem) {
+        problem_ = problem;
+        out_ = Catalog{};
+        return false;
+    }
+
+    void take(const char* data, size_t size) {
+        if (over_) return;
+        if (element_.size() + size > kMaxEntryBytes) {
+            over_ = true;
+            element_.clear();
+        } else {
+            element_.append(data, size);
+        }
+    }
+
+    // The element is whole: an entry, or one more to count.
+    bool end() {
+        // Too long to be an entry, or past the ceiling: not even interpreted.
+        if (over_ || out_.entries.size() >= kMaxEntries) {
+            out_.ignored++;
+            return true;
+        }
+        json_t* item = json_loadb(element_.data(), element_.size(), JSON_DECODE_ANY, nullptr);
+        if (!item) return fail(Problem::NotJson);
         Entry entry;
-        const json_t* magnet = json_object_get(item, "magnet");
-        entry.title = text(item, "title", kMaxTitle);
-        if (!json_is_object(item) || entry.title.empty() || !json_is_string(magnet) ||
-            json_string_length(magnet) > MAGNET_MAX_URI ||
-            strlen(json_string_value(magnet)) != json_string_length(magnet) ||
-            !magnet_parse(json_string_value(magnet), link.get())) {
-            out.ignored++;
-            continue;
+        const bool usable = readEntry(item, link_.get(), entry, nullptr) && seen_.insert(entry.id).second;
+        json_decref(item);
+        if (!usable) {
+            out_.ignored++;
+            return true;
         }
-        char id[41];
-        hex20(id, link->info_hash);
-        entry.id = id;
-        if (out.entries.size() >= kMaxEntries || !seen.insert(entry.id).second) {
-            out.ignored++;
-            continue;
-        }
-        entry.magnet = json_string_value(magnet);
-        entry.size = text(item, "size", 32);
-        entry.bytes = sizeBytes(entry.size);
-        const json_t* year = json_object_get(item, "year");
-        if (json_is_integer(year) && json_integer_value(year) >= 1900 && json_integer_value(year) <= 2999)
-            entry.year = static_cast<int>(json_integer_value(year));
-        entry.genre = list(item, "genre", kMaxListItems, 64);
-        entry.interfaceLang = list(item, "interface_lang", kMaxListItems, 64);
-        entry.voiceLang = list(item, "voice_lang", kMaxListItems, 64);
-        entry.developer = text(item, "developer", kMaxField);
-        entry.publisher = text(item, "publisher", kMaxField);
-        entry.performance = text(item, "performance", kMaxField);
-        entry.description = text(item, "description", kMaxDescription, true);
-        entry.cover = text(item, "cover", kMaxUrl + 1);
-        if (!validUrl(entry.cover)) entry.cover.clear();
-        entry.screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
-        entry.titleId = titleIdOf(text(item, "title_id", 32));
-        out.entries.push_back(std::move(entry));
+        entry.offset = offset_;
+        entry.length = static_cast<uint32_t>(at_ - offset_);
+        out_.entries.push_back(std::move(entry));
+        return true;
     }
-    json_decref(root);
-    std::stable_sort(out.entries.begin(), out.entries.end(),
-                     [](const Entry& a, const Entry& b) { return fold(a.title) < fold(b.title); });
-    return Problem::None;
+};
+
+bool detailsOf(const char* data, size_t size, const Entry& entry, Details& out) {
+    json_t* item = json_loadb(data, size, JSON_DECODE_ANY, nullptr);
+    if (!item) return false;
+    auto link = std::make_unique<magnet_t>();
+    Entry read;
+    Details details;
+    const bool same = readEntry(item, link.get(), read, &details) && read.id == entry.id;
+    json_decref(item);
+    if (same) out = std::move(details);
+    return same;
+}
+
+}  // namespace
+
+Problem parse(const std::string& text, Catalog& out) {
+    Scanner scanner(out);
+    if (text.size() > kMaxBytes) {
+        out = Catalog{};
+        return Problem::TooLarge;
+    }
+    scanner.feed(text.data(), text.size());
+    return scanner.finish();
+}
+
+Problem parseFile(const std::string& path, Catalog& out) {
+    Scanner scanner(out);
+    std::ifstream in(emu::fromUtf8(path), std::ios::binary);
+    if (!in) return Problem::Unreadable;
+    std::vector<char> piece(64 * 1024);
+    uint64_t total = 0;
+    while (in.read(piece.data(), static_cast<std::streamsize>(piece.size())) || in.gcount() > 0) {
+        const size_t got = static_cast<size_t>(in.gcount());
+        total += got;
+        if (total > kMaxBytes) {
+            out = Catalog{};
+            return Problem::TooLarge;
+        }
+        if (!scanner.feed(piece.data(), got)) break;
+    }
+    if (in.bad()) {
+        out = Catalog{};
+        return Problem::Unreadable;
+    }
+    return scanner.finish();
+}
+
+bool readDetails(const std::string& path, const Entry& entry, Details& out) {
+    if (entry.length == 0 || entry.length > kMaxEntryBytes) return false;
+    std::ifstream in(emu::fromUtf8(path), std::ios::binary);
+    std::string element(entry.length, '\0');
+    if (!in || !in.seekg(static_cast<std::streamoff>(entry.offset)) ||
+        !in.read(element.data(), static_cast<std::streamsize>(element.size())))
+        return false;
+    return detailsOf(element.data(), element.size(), entry, out);
+}
+
+bool detailsIn(const std::string& text, const Entry& entry, Details& out) {
+    return entry.offset <= text.size() && entry.length <= text.size() - entry.offset &&
+           detailsOf(text.data() + entry.offset, entry.length, entry, out);
 }
 
 std::string folder() { return std::string(emu::kDataRoot) + "/library"; }
@@ -341,44 +546,51 @@ std::string Store::cardStamp() const {
 Loaded Store::load(bool refresh, const Fetch& fetch) const {
     Loaded loaded;
     const std::string address = url();
-    bool tooLarge = false;
-    std::string body;
+    std::error_code ec;
     if (!address.empty()) {
         loaded.source = Source::Url;
+        loaded.file = cacheFile();
         // The copy of another address is not this library; a damaged one is no copy.
-        Catalog kept;
+        bool tooLarge = false;
         std::string keptOf;
-        const bool have = readFile(cacheUrlFile(), keptOf, kMaxUrl, tooLarge) && keptOf == address &&
-                          readFile(cacheFile(), body, kMaxBytes, tooLarge) && parse(body, kept) == Problem::None;
-        if (refresh || !have) {
-            Catalog fresh;
-            body.clear();
-            if (!fetch || !fetch(address, body))
-                loaded.problem = body.size() > kMaxBytes ? Problem::TooLarge : Problem::Network;
-            else
-                loaded.problem = parse(body, fresh);
-            if (loaded.problem == Problem::None) {
-                // Kept for the next time; shown even when the card refuses it.
-                if (writeFile(cacheFile(), body)) writeFile(cacheUrlFile(), address);
-                loaded.catalog = std::move(fresh);
-                loaded.readAt = std::time(nullptr);
-                return loaded;
-            }
-        }
-        if (have) {
-            loaded.catalog = std::move(kept);
+        const bool mine = readFile(cacheUrlFile(), keptOf, kMaxUrl, tooLarge) && keptOf == address;
+        const auto kept = [&] { return mine && parseFile(cacheFile(), loaded.catalog) == Problem::None; };
+        if (!refresh && kept()) {
             loaded.readAt = modified(cacheFile());
-            loaded.stale = loaded.problem != Problem::None;
+            return loaded;
+        }
+        // Downloaded beside the copy and read from there: the copy stays until the new one is good.
+        const std::string part = cacheFile() + ".part";
+        fs::create_directories(emu::fromUtf8(part).parent_path(), ec);
+        Catalog fresh;
+        loaded.problem = fetch ? fetch(address, part) : Problem::Network;
+        if (loaded.problem == Problem::None) loaded.problem = parseFile(part, fresh);
+        if (loaded.problem == Problem::None) {
+            // The card renames onto no existing file. A copy of an older version of the app goes too.
+            fs::remove(emu::fromUtf8(cacheFile() + ".old"), ec);
+            fs::remove(emu::fromUtf8(cacheFile()), ec);
+            fs::rename(emu::fromUtf8(part), emu::fromUtf8(cacheFile()), ec);
+            // Shown even when the card refuses the rename: from where it was downloaded.
+            if (ec) loaded.file = part;
+            else writeFile(cacheUrlFile(), address);
+            loaded.catalog = std::move(fresh);
+            loaded.readAt = std::time(nullptr);
+            return loaded;
+        }
+        fs::remove(emu::fromUtf8(part), ec);
+        if (refresh && kept()) {
+            loaded.readAt = modified(cacheFile());
+            loaded.stale = true;
+        } else {
+            loaded.catalog = Catalog{};
         }
         return loaded;
     }
     loaded.stamp = cardStamp();
     if (loaded.stamp.empty()) return loaded;
     loaded.source = Source::Card;
-    if (!readFile(userFile(), body, kMaxBytes, tooLarge))
-        loaded.problem = tooLarge ? Problem::TooLarge : Problem::Unreadable;
-    else
-        loaded.problem = parse(body, loaded.catalog);
+    loaded.file = userFile();
+    loaded.problem = parseFile(userFile(), loaded.catalog);
     if (loaded.problem == Problem::None) loaded.readAt = std::time(nullptr);
     return loaded;
 }
@@ -389,21 +601,6 @@ std::string Store::imagePath(const std::string& url) const {
     char name[41];
     hex20(name, digest);
     return folder_ + "/cache/images/" + name;
-}
-
-void Store::pruneImages(const Catalog& catalog) const {
-    std::set<std::string> kept;
-    for (const Entry& entry : catalog.entries) {
-        if (!entry.cover.empty()) kept.insert(emu::toUtf8(emu::fromUtf8(imagePath(entry.cover)).filename()));
-        for (const std::string& shot : entry.screenshots)
-            kept.insert(emu::toUtf8(emu::fromUtf8(imagePath(shot)).filename()));
-    }
-    std::error_code ec;
-    std::vector<fs::path> gone;
-    for (fs::directory_iterator it(emu::fromUtf8(folder_ + "/cache/images"), ec), end; !ec && it != end;
-         it.increment(ec))
-        if (!kept.count(emu::toUtf8(it->path().filename()))) gone.push_back(it->path());
-    for (const fs::path& path : gone) fs::remove(path, ec);
 }
 
 uint64_t Store::trimImages(uint64_t most) const {

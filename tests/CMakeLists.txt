@@ -381,6 +381,18 @@ if(CURL_LIB)
     target_link_libraries(test_library PRIVATE torrent_core ${JANSSON_LIB})
     target_compile_definitions(test_library PRIVATE MOONLIGHT_ROOT="${MOONLIGHT_ROOT}")
 
+    # library_bench is a manual tool: times and memory of a large made-up catalog.
+    add_executable(library_bench library_bench.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryQuery.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
+    get_target_property(LIBRARY_TEST_INCLUDES test_library INCLUDE_DIRECTORIES)
+    target_include_directories(library_bench PRIVATE ${LIBRARY_TEST_INCLUDES})
+    target_link_libraries(library_bench PRIVATE torrent_core ${JANSSON_LIB})
+    if(WIN32)
+        target_link_libraries(library_bench PRIVATE psapi)
+    endif()
+
     find_library(ARCHIVE_LIB archive REQUIRED)
     add_executable(test_ports
         test_ports.cpp

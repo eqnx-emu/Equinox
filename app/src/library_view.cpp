@@ -33,7 +33,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr long kCatalogTimeout = 30, kImageTimeout = 20;
+// A catalog of kMaxBytes takes its time on a slow line.
+constexpr long kCatalogTimeout = 300, kImageTimeout = 20;
 constexpr auto kRefreshEvery = std::chrono::milliseconds(250);
 constexpr auto kConsoleEvery = std::chrono::seconds(2);
 const std::string kBetween = "  ·  ";
@@ -382,27 +383,21 @@ void LibraryView::load(bool refresh) {
     std::shared_ptr<bool> token = alive;
     brls::async([this, token, ticket, refresh] {
         const library::Store disk;
-        const library::Fetch fetch = [](const std::string& url, std::string& body) {
+        // Straight to the file: the catalog is never whole in memory.
+        const library::Fetch fetch = [](const std::string& url, const std::string& path) {
             std::string error;
-            long status = 0;
             bool tooLarge = false;
             const Progress cap = [&tooLarge](uint64_t done, uint64_t total) {
                 tooLarge = done > library::kMaxBytes || total > library::kMaxBytes;
                 return !tooLarge;
             };
-            const bool ok = httpGetToString(url, body, kCatalogTimeout, cap, error, status);
-            // What the store takes for "too large".
-            if (tooLarge)
-                body.assign(library::kMaxBytes + 1, ' ');
-            return ok && !tooLarge;
+            const bool ok = httpGetToFile(url, path, kCatalogTimeout, cap, error);
+            return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;
         };
         auto result = std::make_shared<library::Loaded>(disk.load(refresh, fetch));
-        // The pictures kept: none the catalog no longer names, and no more
-        // than kMaxImageCache of them, the oldest going first.
-        if (result->problem == library::Problem::None && !result->catalog.entries.empty()) {
-            disk.pruneImages(result->catalog);
+        // No more than kMaxImageCache of pictures kept, the oldest going first.
+        if (result->problem == library::Problem::None && !result->catalog.entries.empty())
             disk.trimImages();
-        }
         brls::sync([this, token, ticket, refresh, result] {
             if (!*token || ticket != loadTicket)
                 return;
@@ -424,9 +419,11 @@ void LibraryView::load(bool refresh) {
                                                                       : brls::getStr("library/list/count_many", games))
                                                         : brls::getStr("catalog/updated", games, added));
             byId.clear();
+            byId.reserve(games);
             for (size_t i = 0; i < games; i++)
                 byId[loaded.catalog.entries[i].id] = i;
-            // The pictures on the card were just pruned: each is looked for again.
+            detailsId.clear();
+            // The pictures on the card were just trimmed: each is looked for again.
             forgetImages();
             remark(true);
             if (const library::Entry* entry = selectedEntry(); entry && !gridShown)
@@ -513,6 +510,17 @@ const library::Entry* LibraryView::entryAt(size_t index) const {
 }
 
 const library::Entry* LibraryView::selectedEntry() const { return entryAt(indexOf(selectedId)); }
+
+// From the file, once for the game on the screen. Empty when the file is no
+// longer the one the catalog was read from: the next read of the room fixes it.
+const library::Details& LibraryView::detailsOf(const library::Entry& entry) const {
+    if (detailsId != entry.id) {
+        details = {};
+        library::readDetails(loaded.file, entry, details);
+        detailsId = entry.id;
+    }
+    return details;
+}
 
 const TorrentStatus* LibraryView::torrentOf(const library::Entry& entry) const {
     const auto found = queued.find(entry.id);
@@ -648,16 +656,17 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
     info.cover = imageFile(entry->cover);
     if (info.cover.empty())
         info.placeholder = entry->title;
-    for (const std::string& shot : entry->screenshots)
+    const library::Details& more = detailsOf(*entry);
+    for (const std::string& shot : more.screenshots)
         if (const std::string file = imageFile(shot); !file.empty())
             info.shots.push_back(file);
 
     if (entry->year > 0)
         add(info.facts, std::to_string(entry->year));
-    add(info.facts, join(entry->genre, ", "));
-    add(info.facts, entry->developer);
-    if (entry->publisher != entry->developer)
-        add(info.facts, entry->publisher);
+    add(info.facts, join(more.genre, ", "));
+    add(info.facts, more.developer);
+    if (more.publisher != more.developer)
+        add(info.facts, more.publisher);
 
     const auto line = [&info](const std::string& name, const std::string& value) {
         if (!value.empty())
@@ -665,16 +674,16 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
     };
     const auto about = [&] {
         line("catalog/about/size"_i18n, entry->size.empty() ? "" : brls::getStr("catalog/declared", entry->size));
-        line("catalog/about/interface"_i18n, join(entry->interfaceLang, ", "));
-        line("catalog/about/voice"_i18n, join(entry->voiceLang, ", "));
-        line("catalog/about/performance"_i18n, entry->performance);
+        line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
+        line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
+        line("catalog/about/performance"_i18n, more.performance);
     };
     info.text = fitText(index);
     // In the sheet the facts come first; in the list, the description.
     if (sheet)
         about();
-    if (!entry->description.empty())
-        info.text += (info.text.empty() ? "" : "\n\n") + entry->description + (sheet ? "" : "\n");
+    if (!more.description.empty())
+        info.text += (info.text.empty() ? "" : "\n\n") + more.description + (sheet ? "" : "\n");
     if (!sheet)
         about();
     if (!sheet)
@@ -778,13 +787,13 @@ void LibraryView::want(const std::string& url) {
 
 void LibraryView::wantPictures(const library::Entry& entry) {
     want(entry.cover);
-    for (const std::string& shot : entry.screenshots)
+    for (const std::string& shot : detailsOf(entry).screenshots)
         want(shot);
 }
 
 // The covers of the page on the screen, and of no other. The ones of the
 // page before that were still waiting are not downloaded: turning pages past
-// 5000 games asks for few.
+// 50,000 games asks for few.
 void LibraryView::wantCovers() {
     std::vector<std::string> next;
     for (size_t i = 0; gridShown && i < shown.count; i++)
@@ -971,6 +980,13 @@ void LibraryView::confirmDownload(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return;
+    // The link is in the file. Gone from there: the file is another one, and is read again.
+    const std::string magnet = detailsOf(*entry).magnet;
+    if (magnet.empty()) {
+        if (!loading)
+            load(false);
+        return;
+    }
     const library::Fit fit = marked.fits[index].fit;
     std::string message = brls::getStr("catalog/confirm", entry->title) + "\n\n" +
                           "catalog/about/size"_i18n + ": " +
@@ -988,7 +1004,7 @@ void LibraryView::confirmDownload(size_t index) {
     auto* confirm = new Dialog(message);
     confirm->addButton("common/cancel"_i18n, [] {});
     confirm->addButton("catalog/download"_i18n,
-                       [this, token = alive, magnet = entry->magnet, title = entry->title] {
+                       [this, token = alive, magnet, title = entry->title] {
                            const TorrentRefusal refusal = TorrentService::instance().submitMagnet(
                                magnet, TorrentService::downloadsFolder(), title);
                            if (refusal != TorrentRefusal::None) {
