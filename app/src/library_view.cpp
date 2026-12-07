@@ -1187,6 +1187,8 @@ void LibraryView::fill(bool reset) {
         grid->setCount(shown.count);
         grid->select(place.position - shown.first, false);
         wantCovers();
+        // The game selected when the page comes: its pictures too, with no move needed.
+        focusSoon();
         applyActions();
         return;
     }
@@ -1265,6 +1267,8 @@ void LibraryView::fill(bool reset) {
     if (any) {
         menu->select(wanted);
         selectedId = wanted;
+        // The row kept is not a move: its pictures are asked here.
+        focusSoon();
     }
     applyActions();
 }

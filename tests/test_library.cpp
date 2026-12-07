@@ -2037,6 +2037,26 @@ TEST_CASE("pictures: the game focused first, then the page, then the page after 
     }
 }
 
+TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
+    using P = library::ImagePriority;
+    Ran slow, fast;
+    library::ImageQueue queue(2);  // one worker for anything, one only for Now
+    // Covers that hang: the worker for anything takes one, the others wait.
+    REQUIRE(queue.push("cover1", P::Page, slow.job("cover1")));
+    REQUIRE(slow.waitStarted(1));
+    CHECK(queue.push("cover2", P::Page, slow.job("cover2")));
+    CHECK(queue.push("ahead1", P::Ahead, slow.job("ahead1")));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // The worker for Now took none of them.
+    CHECK(queue.waiting() == 2);
+    CHECK(queue.push("shot1", P::Now, fast.quick("shot1")));
+    REQUIRE(fast.waitRan(1));
+    CHECK(fast.ran() == std::vector<std::string>{"shot1"});
+    CHECK(queue.waiting() == 2);
+    slow.release();
+    REQUIRE(slow.waitRan(3));
+}
+
 TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {
     using P = library::ImagePriority;
     Ran ran;
@@ -2118,6 +2138,66 @@ TEST_CASE("sources: asking while its tracker has not answered; then a value or \
     CHECK(!finder.asking(kHashB));
     // The round's end moves the version: what is drawn of the page is read again.
     CHECK(finder.version() != before);
+}
+
+TEST_CASE("sources: leaving ends the thread at once, with a request hanging or a pause going on") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-leave");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page =
+        catalogOf(dir / "library.json", {linkWith(kHashA, {kT1}), linkWith(kHashB, {kT2})});
+    std::atomic<bool> entered{false}, cancelled{false};
+    // A tracker that never answers: it only gives up when told to stop.
+    const library::SourceFinder::Scrape hang = [&](const std::string&, const std::vector<std::string>&,
+                                                    std::vector<library::Sources>&,
+                                                    const std::function<bool()>& stop) {
+        entered = true;
+        while (!stop()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        cancelled = true;
+        return false;
+    };
+    const auto waitFor = [](const std::atomic<bool>& flag) {
+        for (int i = 0; i < 400 && !flag.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return flag.load();
+    };
+
+    SUBCASE("shutdown, with a request hanging") {
+        library::SourceFinder finder(store, hang, std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(waitFor(entered));
+        const auto from = std::chrono::steady_clock::now();
+        finder.shutdown();
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(cancelled.load());
+        CHECK(!finder.asking(kHashA));
+        finder.shutdown();  // again: nothing
+    }
+    SUBCASE("the destructor, with a request hanging") {
+        std::chrono::steady_clock::time_point from;
+        {
+            library::SourceFinder finder(store, hang, std::chrono::milliseconds(0));
+            finder.want((dir / "library.json").generic_string(), page);
+            REQUIRE(waitFor(entered));
+            from = std::chrono::steady_clock::now();
+        }
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(cancelled.load());
+    }
+    SUBCASE("shutdown, in the pause between two requests to one tracker") {
+        FakeTrackers trackers;
+        trackers.seeders[kT1] = {{kHashA, 1}, {kHashB, 1}};
+        // Two pages for one tracker, with a long gap: the second waits for it.
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::seconds(30));
+        finder.want((dir / "library.json").generic_string(), {page[0]});
+        REQUIRE(settle(finder));
+        const std::vector<library::Entry> other =
+            catalogOf(dir / "other.json", {linkWith(hashOf(11), {kT1})});
+        finder.want((dir / "other.json").generic_string(), other);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto from = std::chrono::steady_clock::now();
+        finder.shutdown();
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(trackers.asked().size() == 1);
+    }
 }
 
 TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes out") {

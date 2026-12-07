@@ -9,10 +9,12 @@
 
 namespace library {
 
-ImageQueue::ImageQueue(size_t workers) {
+ImageQueue::ImageQueue(size_t workers, size_t forNow) {
     if (workers == 0) workers = 1;
+    // At least one takes anything.
+    if (forNow >= workers) forNow = workers - 1;
     workers_.reserve(workers);
-    for (size_t i = 0; i < workers; i++) workers_.emplace_back([this] { run(); });
+    for (size_t i = 0; i < workers; i++) workers_.emplace_back([this, nowOnly = i < forNow] { run(nowOnly); });
 }
 
 ImageQueue::~ImageQueue() {
@@ -48,7 +50,8 @@ bool ImageQueue::push(const std::string& key, ImagePriority priority, Job job) {
         }
         queues_[static_cast<size_t>(priority)].push_back({key, std::move(job)});
     }
-    wake_.notify_one();
+    // All: the one woken could be a worker only for Now.
+    wake_.notify_all();
     return true;
 }
 
@@ -118,8 +121,9 @@ bool ImageQueue::isWaiting(const std::string& key, ImagePriority priority) const
 }
 
 // The highest priority first, in the order asked; Ahead only when not held.
-bool ImageQueue::next(Item& item) {
+bool ImageQueue::next(Item& item, bool nowOnly) {
     for (size_t queue = 3; queue-- > 0;) {
+        if (nowOnly && queue != static_cast<size_t>(ImagePriority::Now)) continue;
         if (queue == static_cast<size_t>(ImagePriority::Ahead) && aheadHeld_) continue;
         if (queues_[queue].empty()) continue;
         item = std::move(queues_[queue].front());
@@ -129,11 +133,11 @@ bool ImageQueue::next(Item& item) {
     return false;
 }
 
-void ImageQueue::run() {
+void ImageQueue::run(bool nowOnly) {
     std::unique_lock<std::mutex> lock(mutex_);
     while (true) {
         Item item;
-        wake_.wait(lock, [&] { return stop_ || next(item); });
+        wake_.wait(lock, [&] { return stop_ || next(item, nowOnly); });
         if (stop_) return;
         lock.unlock();
         // A job that throws is its own failure: the worker goes on with the next.

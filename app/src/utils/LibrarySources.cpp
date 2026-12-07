@@ -83,20 +83,35 @@ SourceFinder::SourceFinder(Store store, Scrape scrape, std::chrono::milliseconds
     worker_ = std::thread([this] { run(); });
 }
 
-SourceFinder::~SourceFinder() {
+SourceFinder::~SourceFinder() { shutdown(); }
+
+void SourceFinder::shutdown() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
     }
     wake_.notify_all();
-    worker_.join();
+    if (worker_.joinable() && worker_.get_id() != std::this_thread::get_id()) worker_.join();
 }
 
-// Never destroyed: leaving the app does not wait for a name lookup that does
-// not return (it cannot be cancelled), as torrent_destroy does not either.
+namespace {
+std::atomic<SourceFinder*> appFinder{nullptr};
+}
+
+// Never destroyed: its values outlive every view. Its thread is ended by
+// shutdownInstance() before main() returns: one still alive keeps the
+// Homebrew Loader from loading what comes next.
 SourceFinder& SourceFinder::instance() {
-    static SourceFinder* finder = new SourceFinder();
+    static SourceFinder* finder = [] {
+        auto* made = new SourceFinder();
+        appFinder.store(made);
+        return made;
+    }();
     return *finder;
+}
+
+void SourceFinder::shutdownInstance() {
+    if (SourceFinder* finder = appFinder.load()) finder->shutdown();
 }
 
 void SourceFinder::want(const std::string& file, std::vector<Entry> page) {

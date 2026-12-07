@@ -61,6 +61,14 @@ class SourceFinder {
 
     // The app's: its values and its pauses between requests last as long as it.
     static SourceFinder& instance();
+    // Leaving the app: the app's finder, if it was ever made, stops (see shutdown).
+    static void shutdownInstance();
+
+    // Its thread ends, and is waited for: a request on the way is cancelled
+    // (its socket polls the stop every 100 ms) and a pause between requests is
+    // cut short. Only a name lookup cannot be cut: it ends at its own timeout.
+    // Once is enough; the destructor does it too. Afterwards nothing is asked.
+    void shutdown();
 
     // The games of the page on the screen, from the catalog in `file`: their
     // links are read there, off the UI thread. The page before is not asked
