@@ -65,6 +65,6 @@ It is a JSON object: each key is a `topic_id` as text, each value an object with
 
 - A game whose `topic_id` is in the file shows its `seeds` as its sources and its `leeches` as downloading, over what the catalog itself says, and its trackers are not asked. A game that is not in it goes on as above: its trackers, then the peers an announce gave ("N+ peers").
 - An entry whose key is not digits, or whose `seeds` is missing, negative, not whole or past 2147483647, is left out; `leeches` like that is not shown. A file that is not a JSON object is not used.
-- At most 16 MiB. From a URL it is downloaded when you update the catalog, or when the copy kept is a day old; the copy is kept on the card (`library/cache/stats.json`) and used when a download fails. Typing another address deletes the copy of the old one.
+- At most 16 MiB. From a URL it is downloaded when you update the catalog, or when the copy kept is a day old; the copy is kept on the card (`library/cache/stats.json`) and used when a download fails, for a week at most: past that its games go back to their trackers. Typing another address deletes the copy of the old one.
 
 X, "Sort by", "Most sources" orders by the values kept when you pick it: it does not wait for the trackers, and it does not move while they answer. Games without a value go last.
