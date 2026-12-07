@@ -43,14 +43,14 @@ class DownloadSheet : public brls::Box {
 
   private:
     enum class Phase { Fetching, Failed, Ready };
-    enum class Slot { None, All, File, Card, Internal, Go, Retry };
+    enum class Slot { None, All, File, Stream, After, Card, Internal, Go, Retry };
     struct Place {
         Slot slot = Slot::None;
         size_t file = 0;
     };
     struct Layout {
-        float listTop = 0, listBottom = 0, diskTop = 0, goTop = 0;
-        size_t listRows = 0, diskRows = 0;
+        float listTop = 0, listBottom = 0, modeTop = 0, diskTop = 0, goTop = 0;
+        size_t listRows = 0, modeRows = 0, diskRows = 0;
     };
 
     DownloadSheet(const std::string& title, const std::string& id, bool mine);
@@ -71,6 +71,9 @@ class DownloadSheet : public brls::Box {
     uint64_t committed = 0;
     library::Disks disks;
     library::Where wanted = library::Where::Card;
+    // Its packages install as it downloads (Settings: the first answer). Asked
+    // only when packages are on.
+    bool stream = false;
 
     size_t cursor = 0;
     float scroll = 0, velocity = 0, lastY = 0;
@@ -88,7 +91,9 @@ class DownloadSheet : public brls::Box {
     void show(size_t slot);
     void act(Place place);
     void toggleAll();
+    bool streaming() const { return stream && picked.packages > 0; }
     void confirm();
+    void submit(bool streamed);
     void close();
     void tap(float x, float y);
 };

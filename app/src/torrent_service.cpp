@@ -647,6 +647,7 @@ void TorrentService::cancel(const std::string& id) {
 
 void TorrentService::clear(const std::string& id) {
     std::string copy;
+    bool stream = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto it = std::find_if(tasks_.begin(), tasks_.end(), [&id](const auto& task) {
@@ -654,6 +655,7 @@ void TorrentService::clear(const std::string& id) {
         });
         if (it == tasks_.end()) return;
         const std::shared_ptr<Task> task = *it;
+        stream = task->stream;
         tasks_.erase(it);
         dirty_ = true;
         copy = stateDir_ + "/" + id + ".torrent";
@@ -662,6 +664,10 @@ void TorrentService::clear(const std::string& id) {
     }
     std::error_code ec;
     fs::remove(emu::fromUtf8(copy), ec);
+    // Its install, kept listed while the download was not over, goes with it.
+    InstallStatus install;
+    if (stream && InstallService::instance().find(id, install) && install.streamed)
+        InstallService::instance().remove(id);
 }
 
 void TorrentService::pauseAll() {
@@ -948,9 +954,9 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
         // is asked for again, the packages it installed are left out, and so
         // is what it read of the one it is in. Pieces go in its order.
         pkg::StreamBuffer& buffer = *task.buffer;
-        buffer.dropHeld();
-        const size_t current = buffer.package();
-        const uint64_t position = buffer.position();
+        const pkg::StreamBuffer::Start start = buffer.reopen();
+        const size_t current = start.package;
+        const uint64_t position = start.position;
         const metainfo_t& mi = task.mi;
         const int64_t length = mi.piece_length;
         task.spans.assign(mi.num_pieces, {UINT64_MAX, 0});
@@ -987,7 +993,7 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
             return span.first == UINT64_MAX || task.buffer->wants(span.first, span.first + span.second);
         };
         options.request_allowed_user = &task;
-        task.opened = buffer.starts();
+        task.opened = start.starts;
     }
     options.files = task.configs.data();
     options.max_inflight_pieces =
@@ -1183,11 +1189,22 @@ TorrentService::StreamStep TorrentService::stepStream(Task& task, std::string& e
     const std::string& id = task.status.id;
     InstallStatus install;
     const bool known = installs.find(id, install) && install.streamed;
-    // Also when the app closed between its last package and this. A Done one
+    // Also when the app closed or it paused between its last package and the
+    // last piece: the engine opens again for what is not a package. A Done one
     // of an earlier download of it goes when this one submits.
     if (known && install.state == InstallState::Done && (task.buffer || task.status.bytesDone > 0)) {
-        task.buffer.reset();
-        return StreamStep::Finish;
+        if (task.complete) {
+            task.buffer.reset();
+            return StreamStep::Finish;
+        }
+        if (!task.buffer) {
+            std::vector<pkg::StreamBuffer::Package> packages;
+            for (uint32_t file : task.packages)
+                packages.push_back({file, static_cast<uint64_t>(task.mi.files[file].length)});
+            task.buffer = std::make_shared<pkg::StreamBuffer>(std::move(packages), 0);
+            task.buffer->begin(task.packages.size(), 0);  // all installed
+        }
+        return StreamStep::Open;
     }
     if (task.buffer && !task.buffer->error().empty()) {
         error = task.buffer->error();
@@ -1251,6 +1268,10 @@ void TorrentService::worker() {
         }
         if (stepFetch(lock)) continue;
         if (quitting_) break;
+        // A stream paused or failed: its installer parks instead of holding
+        // the install worker; it goes on when the download does.
+        for (const std::shared_ptr<Task>& other : tasks_)
+            if (other->buffer) other->buffer->park(!running(other->status.state));
 
         if (allowed) {
             const auto gone = std::find_if(tasks_.begin(), tasks_.end(),
@@ -1261,10 +1282,11 @@ void TorrentService::worker() {
                 dirty_ = true;
                 const std::string copy = stateDir_ + "/" + cancelled->status.id + ".torrent";
                 lock.unlock();
-                // What it installed of the package it was in is undone too.
+                // What it installed of the package it was in is undone too; a
+                // Done one only leaves the list.
                 InstallStatus install;
                 if (cancelled->stream && InstallService::instance().find(cancelled->status.id, install) &&
-                    install.streamed && install.state != InstallState::Done)
+                    install.streamed)
                     InstallService::instance().remove(cancelled->status.id);
                 std::error_code ec;
                 // A magnet link without its file list has downloaded nothing.

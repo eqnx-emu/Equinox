@@ -52,11 +52,25 @@ class StreamBuffer {
     uint64_t at(uint32_t file, uint64_t offset) const;
     // Whether a piece whose package bytes start at `from` (a position of at())
     // and end at `to` may be asked for now: some are past the installer, and
-    // all fit in the limit, or it holds the byte the installer needs next.
-    // So no more than `limit` is ever held.
+    // all fit in the limit counted from the first byte still kept, or it holds
+    // the byte the installer needs next. So no more than `limit` is held, but
+    // for the part of a piece that crosses into a package installed later.
     bool wants(uint64_t from, uint64_t to) const;
     // The engine opens again: what was held is dropped and asked for again.
     void dropHeld();
+    // dropHeld(), and where the installer stands, under one lock: a begin()
+    // between the reads cannot be missed.
+    struct Start {
+        size_t package = 0;
+        uint64_t position = 0;
+        uint32_t starts = 0;
+    };
+    Start reopen();
+
+    // The download stopped (paused or failed): the installer parks at its
+    // journal instead of waiting, and goes on once this is false again.
+    void park(bool parked);
+    bool parked() const;
 
     // Either side gives up; the other sees it at its next call.
     void abort(const std::string& why);
@@ -92,7 +106,7 @@ class StreamBuffer {
     uint32_t starts_ = 0;
     // For the performance log: since when the engine is held back, 0 if not.
     mutable uint64_t fullSince_ = 0;
-    bool begun_ = false, waiting_ = false;
+    bool begun_ = false, waiting_ = false, parked_ = false;
     std::string error_;
 };
 

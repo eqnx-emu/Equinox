@@ -647,6 +647,18 @@ TEST_CASE("badge: installed by the title ID, or where the torrent is in the queu
     // Installed from here: known without a title ID.
     CHECK(library::badgeOf(without, {}, done, install(kHashB, InstallState::Done)) == Badge::Installed);
     CHECK(library::badgeOf(without, {}, done, install(kHashB, InstallState::Failed)) == Badge::Finished);
+
+    // Installed as it downloads: what the download does, until it is over.
+    std::vector<TorrentStatus> streaming = torrent(kHashB, TorrentState::Running);
+    streaming[0].stream = true;
+    std::vector<InstallStatus> streamed = install(kHashB, InstallState::Running);
+    streamed[0].streamed = true;
+    CHECK(library::badgeOf(without, {}, streaming, streamed) == Badge::Downloading);
+    streaming[0].state = TorrentState::Paused;
+    CHECK(library::badgeOf(without, {}, streaming, streamed) == Badge::Paused);
+    streaming[0].state = TorrentState::Done;
+    streamed[0].state = InstallState::Done;
+    CHECK(library::badgeOf(without, {}, streaming, streamed) == Badge::Installed);
 }
 
 TEST_CASE("action: an installed game is played; the queue comes first, and without a title ID there is nothing to open") {
@@ -1535,6 +1547,25 @@ TEST_CASE("download sheet: what is picked, and where it fits, follow the files t
     space.internal--;
     CHECK_FALSE(disksFor(some, 0, space).internal);
     CHECK(disksFor(some, 0, space).internalMissing == 1);
+
+    // Installed as it downloads: only the text and the video reach the card,
+    // and the packages need their size and the margin where they install.
+    space = Space{2 * GB + 4000 + 7 * GB + kInternalMargin, true, 7 * GB + kInternalMargin};
+    disks = disksFor(all, 0, space, true);
+    CHECK(disks.download);
+    CHECK(disks.card);
+    CHECK(disks.internal);
+    space.card--;
+    disks = disksFor(all, 0, space, true);
+    CHECK_FALSE(disks.card);
+    CHECK(disks.cardMissing == 1);
+    CHECK(disks.internal);
+    CHECK_FALSE(disksFor(all, 0, space).card);  // the other way, the card needs 16 GB
+    // Not even the files that are not packages: nothing asked.
+    space.card = 2 * GB;
+    disks = disksFor(all, 0, space, true);
+    CHECK_FALSE(disks.download);
+    CHECK(disks.downloadMissing == 4000);
 }
 
 TEST_CASE("install: where a game goes is asked, told, kept, and never swapped unasked") {

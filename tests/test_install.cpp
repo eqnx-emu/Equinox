@@ -516,6 +516,7 @@ TEST_CASE("streamed: a suspend parks it at its journal; the download goes on fro
     Started app(dir / "state");
     REQUIRE(app.service.submitStream("p", "Game", {"torrent:p/Game.nsz"}, {game.bytes.size()},
                                      InstallTarget::SdCard, buffer));
+    app.service.debugBlockDelay(20);  // the suspend comes before the end
     Engine engine(*buffer, {game.bytes}, 512 * 1024);
     engine.start();
     REQUIRE(pump([&] { return app.status("p").bytesDone > 36 * 1024 * 1024; }));
@@ -1152,12 +1153,15 @@ TEST_CASE("installing as it downloads: pause, pause all and a suspend stop it; i
     REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
                                             true) == TorrentRefusal::None);
     REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 1024 * 1024; }));
-    // Paused, the download stops; the install waits for it.
+    // Paused, the download stops; the install parks at its journal and lets
+    // another one install meanwhile.
     both.torrents.pause(seeded.id);
-    REQUIRE(pump([&] { return both.install(seeded.id).waiting; }));
-    CHECK(both.install(seeded.id).state == InstallState::Running);
+    REQUIRE(pump([&] { return both.install(seeded.id).state == InstallState::Queued; }));
     const uint64_t sent = seeded.swarm->bytesSent();
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const Package other = plainNsp(1024 * 1024, 662);
+    REQUIRE(both.installs.submit("other", "Other", {write(dir / "Other.nsp", other.bytes)}, InstallTarget::SdCard));
+    REQUIRE(pump([&] { return both.install("other").state == InstallState::Done; }));
+    CHECK(both.install(seeded.id).state == InstallState::Queued);
     CHECK(seeded.swarm->bytesSent() - sent <= 2 * 256 * 1024);  // what was in flight
     both.torrents.resume(seeded.id);
     REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 4 * 1024 * 1024; }));
@@ -1179,6 +1183,55 @@ TEST_CASE("installing as it downloads: pause, pause all and a suspend stop it; i
     seeded.swarm->setBlockDelay(0);
     REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
     checkInstalled(dir / "state", seeded.id + "-0", base);
+}
+
+TEST_CASE("installing as it downloads: installed, then closed before the rest came: the packages are not asked again") {
+    const fs::path dir = freshDir("stream_torrent_installed");
+    const Package base = plainNsp(4 * 1024 * 1024, 665);
+    const std::vector<uint8_t> notes = noise(3 * 1024 * 1024, 666);  // not a package: last
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}, {"notes.txt", &notes}}, 256 * 1024);
+    seeded.swarm->setBlockDelay(20);
+    {
+        Both both(dir);
+        REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {},
+                                                TorrentInstall::SdCard, true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return both.install(seeded.id).state == InstallState::Done; }, 120));
+        CHECK(both.torrent(seeded.id).state != TorrentState::Done);
+    }
+    seeded.swarm->setBlockDelay(0);
+    const uint64_t sent = seeded.swarm->bytesSent();
+    {
+        Both both(dir);
+        CHECK(both.install(seeded.id).state == InstallState::Done);
+        REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
+        // Listed until the download leaves the list.
+        CHECK(both.install(seeded.id).state == InstallState::Done);
+        both.torrents.clear(seeded.id);
+        REQUIRE(pump([&] { return both.gone(seeded.id); }));
+    }
+    checkInstalled(dir / "state", seeded.id + "-0", base);
+    CHECK(readFile(dir / "dl" / "Game" / "notes.txt") == notes);
+    const uint64_t again = seeded.swarm->bytesSent() - sent;
+    MESSAGE("downloaded after the restart: " << again / 1024 << " KiB; the package is " << base.bytes.size() / 1024);
+    CHECK(again <= notes.size() + 256 * 1024);
+}
+
+TEST_CASE("installing as it downloads: taken out of the installs before it began, the download goes too") {
+    const fs::path dir = freshDir("stream_torrent_removed_queued");
+    const Package base = plainNsp(2 * 1024 * 1024, 667);
+    Seeded seeded(dir, {{game(kBaseId, ".nsp"), &base.bytes}}, 256 * 1024);
+    Both both(dir);
+    bool stopped = false;
+    both.installs.suspend([&] { stopped = true; });  // the install stays queued
+    REQUIRE(pump([&] { return stopped; }));
+    REQUIRE(both.torrents.submitTorrentFile(seeded.path, (dir / "dl").generic_string(), {}, TorrentInstall::SdCard,
+                                            true) == TorrentRefusal::None);
+    const bool queued = pump([&] { return both.install(seeded.id).state == InstallState::Queued; });
+    both.installs.remove(seeded.id);
+    const bool gone = pump([&] { return both.gone(seeded.id) && !packagesOnCard(dir / "dl"); });
+    both.installs.resumeAll();
+    CHECK(queued);
+    CHECK(gone);
 }
 
 TEST_CASE("installing as it downloads: cancelled, it undoes the install and leaves nothing") {

@@ -2,7 +2,7 @@
 
 #include "stream_buffer.hpp"
 
-#include "torrent/core/util.h"
+#include "../torrent/core/util.h"
 
 #include <algorithm>
 #include <chrono>
@@ -68,6 +68,10 @@ StreamBuffer::Read StreamBuffer::read(size_t index, uint64_t offset, uint8_t* ou
     };
     const uint64_t waitedFrom = perf_on && error_.empty() && !ready() ? now_us() : 0;
     while (error_.empty() && !ready()) {
+        if (parked_) {
+            waiting_ = false;
+            return Read::Stopped;
+        }
         waiting_ = true;
         came_.wait_for(lock, std::chrono::milliseconds(100));
         if (!error_.empty() || ready()) break;
@@ -143,7 +147,9 @@ uint64_t StreamBuffer::at(uint32_t file, uint64_t offset) const {
 
 bool StreamBuffer::wants(uint64_t from, uint64_t to) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    const bool room = from <= next_ || to <= next_ + limit_;
+    // A chunk read in part is kept whole until it is all read.
+    const uint64_t kept = held_.empty() ? next_ : std::min(next_, held_.begin()->first);
+    const bool room = from <= next_ || to <= kept + limit_;
     if (perf_on && room == (fullSince_ != 0)) {
         if (room) perf_add(PERF_STREAM_FULL, now_us() - fullSince_, 0);
         fullSince_ = room ? 0 : now_us();
@@ -155,6 +161,29 @@ void StreamBuffer::dropHeld() {
     std::lock_guard<std::mutex> lock(mutex_);
     held_.clear();
     heldBytes_ = 0;
+}
+
+StreamBuffer::Start StreamBuffer::reopen() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    held_.clear();
+    heldBytes_ = 0;
+    Start start;
+    start.package = index_;
+    start.position = index_ < packages_.size() ? next_ - base(index_) : 0;
+    start.starts = starts_;
+    return start;
+}
+
+void StreamBuffer::park(bool parked) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (parked_ == parked) return;
+    parked_ = parked;
+    came_.notify_all();
+}
+
+bool StreamBuffer::parked() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return parked_;
 }
 
 void StreamBuffer::abort(const std::string& why) {

@@ -39,16 +39,17 @@ Picked pickedOf(const std::vector<PickFile>& files, const std::vector<bool>& on)
     return out;
 }
 
-Disks disksFor(const Picked& picked, uint64_t committed, const Space& space) {
+Disks disksFor(const Picked& picked, uint64_t committed, const Space& space, bool stream) {
     Disks out;
     const uint64_t card = space.card > committed ? space.card - committed : 0;
-    out.download = card >= picked.bytes;
-    if (!out.download) out.downloadMissing = picked.bytes - card;
+    const uint64_t written = stream ? picked.bytes - picked.packages : picked.bytes;
+    out.download = card >= written;
+    if (!out.download) out.downloadMissing = written - card;
     out.asked = out.download && picked.packages > 0;
     if (!out.asked) return out;
-    const uint64_t left = card - picked.bytes;
-    out.card = left >= picked.packages;
-    if (!out.card) out.cardMissing = picked.packages - left;
+    const uint64_t left = card - written, onCard = picked.packages + (stream ? kInternalMargin : 0);
+    out.card = left >= onCard;
+    if (!out.card) out.cardMissing = onCard - left;
     if (space.hasInternal) {
         const uint64_t need = picked.packages + kInternalMargin;
         out.internal = space.internal >= need;

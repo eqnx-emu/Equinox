@@ -388,7 +388,10 @@
         "pc_title": "Quality · {}",
         "pc_own": "Own settings",
         "warn_stream_pause": "Stream pause warning",
-        "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running."
+        "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running.",
+        "downloads": "Downloads",
+        "install_while": "Install while downloading",
+        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again."
     },
     "streaming": {
         "intro_opening": "Opening {}…",
@@ -851,7 +854,16 @@
         "choose": "Choose files",
         "choose_notice": "{}: choose its files in Downloads.",
         "fetching_body": "Asking the peers of the magnet link for its list of files. It gives up after {} seconds.",
-        "choosing_body": "This torrent has several files. Choose the ones to download."
+        "choosing_body": "This torrent has several files. Choose the ones to download.",
+        "stream": {
+            "state": "Downloading and installing",
+            "waiting": "waiting for data",
+            "downloaded": "Downloaded",
+            "installed": "Installed",
+            "card": "On the SD card",
+            "card_note": "only the files that do not install",
+            "done": "{} is installed."
+        }
     },
     "download": {
         "fetching": "Fetching information…",
@@ -864,7 +876,11 @@
         "install_on": "Install on",
         "short": "{} short",
         "card_short": "The card is {} short for this download. It pauses when the card is full.",
-        "no_packages": "No file that installs is selected: download only."
+        "no_packages": "No file that installs is selected: download only.",
+        "stream": "Install while downloading",
+        "after": "Download, then install",
+        "stream_note": "The game is not kept on the card: reinstalling or seeding means downloading it again.",
+        "no_memory": "There is not enough memory to install while downloading: it needs {} and {} is free. Download it and install it afterwards instead."
     },
     "catalog": {
         "title": "Library",
@@ -947,7 +963,8 @@
         "badge": {
             "downloading": "Downloading {}%",
             "fetching": "Fetching…",
-            "choosing": "Choose files"
+            "choosing": "Choose files",
+            "streaming": "Installing {}%"
         },
         "card": {
             "no_fit": "Does not fit",

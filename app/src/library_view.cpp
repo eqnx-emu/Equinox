@@ -756,6 +756,16 @@ std::string LibraryView::badgeText(size_t index, bool brief) const {
         const TorrentStatus* torrent = torrentOf(*entry);
         if (!torrent || torrent->bytesTotal == 0)
             return "torrents/state/running"_i18n;
+        // Installing as it downloads: both as one, as in Downloads.
+        if (torrent->stream) {
+            const auto install = std::find_if(installs.begin(), installs.end(),
+                                              [torrent](const InstallStatus& i) { return i.id == torrent->id; });
+            std::string text = brls::getStr("catalog/badge/streaming",
+                                            library::streamPercent(*torrent, install == installs.end() ? nullptr : &*install));
+            if (!brief && torrent->state == TorrentState::Running)
+                text += kBetween + brls::getStr("torrents/speed", torrentSizeText(torrent->downBps));
+            return text;
+        }
         const int percent = std::clamp(static_cast<int>(torrent->bytesDone * 100 / torrent->bytesTotal), 0, 99);
         std::string text = brls::getStr("catalog/badge/downloading", percent);
         if (!brief && torrent->state == TorrentState::Running)

@@ -13,6 +13,7 @@
 #include "install_service.hpp"
 #include "torrent_service.hpp"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -37,12 +38,18 @@ enum class Badge {
 
 // `installed`: the title IDs of the console's games. An entry without a title
 // ID is never Installed by it. The queue comes before the console: a game
-// that is installed and downloading again says Downloading.
+// that is installed and downloading again says Downloading. One that installs
+// as it downloads says what its download does until that is over.
 inline Badge badgeOf(const Entry& entry, const std::set<uint64_t>& installed,
                      const std::vector<TorrentStatus>& torrents,
                      const std::vector<InstallStatus>& installs) {
+    const auto streaming = [&](const std::string& id) {
+        for (const TorrentStatus& torrent : torrents)
+            if (torrent.id == id && torrent.stream && torrent.state != TorrentState::Done) return true;
+        return false;
+    };
     for (const InstallStatus& install : installs) {
-        if (install.id != entry.id) continue;
+        if (install.id != entry.id || (install.streamed && streaming(install.id))) continue;
         if (install.state == InstallState::Queued || install.state == InstallState::Running)
             return Badge::Installing;
         if (install.state == InstallState::Done) return Badge::Installed;
@@ -68,6 +75,15 @@ inline Badge badgeOf(const Entry& entry, const std::set<uint64_t>& installed,
         }
     }
     return entry.titleId && installed.count(entry.titleId) ? Badge::Installed : Badge::None;
+}
+
+// Of one that installs as it downloads: the download and the install as one,
+// 100 only once both are over.
+inline int streamPercent(const TorrentStatus& torrent, const InstallStatus* install) {
+    const uint64_t total = torrent.bytesTotal + (install ? install->bytesTotal : 0);
+    const uint64_t done = torrent.bytesDone + (install ? install->bytesDone : 0);
+    if (install && install->state == InstallState::Done && torrent.state == TorrentState::Done) return 100;
+    return total == 0 ? 0 : static_cast<int>(std::min<uint64_t>(99, done * 100 / total));
 }
 
 // What A does on an entry.

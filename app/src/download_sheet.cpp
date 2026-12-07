@@ -18,6 +18,12 @@
 #include <cmath>
 #include <cstdlib>
 
+#if defined(PLATFORM_SWITCH)
+#include <malloc.h>
+extern "C" char* fake_heap_start;
+extern "C" char* fake_heap_end;
+#endif
+
 using namespace brls;
 using namespace brls::literals;
 
@@ -26,7 +32,7 @@ namespace {
 constexpr float kPanelWidth = 720, kPanelLeft = look::kWidth - kPanelWidth, kPad = 32;
 constexpr float kInner = kPanelWidth - 2 * kPad;
 constexpr float kRow = 40, kListTop = 124, kGoHeight = 52, kGoTop = look::kFloor - 18 - kGoHeight;
-constexpr float kDiskLabel = 30, kNote = 56;
+constexpr float kDiskLabel = 30, kNote = 56, kWarn = 28;
 constexpr float kBox = 22;
 constexpr Time kPollUsec = 250000, kListedUsec = 600000;
 constexpr float kSeconds = 0.25f;
@@ -54,6 +60,27 @@ uint64_t committedBut(const std::string& id) {
     }
     return bytes;
 }
+
+// What malloc can still give. False when nobody says: on a PC, where
+// EQX_FREE_RAM makes it up (in MB), to try the screens.
+bool readFreeMemory(uint64_t& bytes) {
+#if defined(PLATFORM_SWITCH)
+    // The heap is taken whole at start.
+    bytes = static_cast<uint64_t>(fake_heap_end - fake_heap_start) - mallinfo().uordblks;
+    return true;
+#else
+    const char* made = std::getenv("EQX_FREE_RAM");
+    if (made)
+        bytes = std::strtoull(made, nullptr, 10) * 1000 * 1000;
+    return made != nullptr;
+#endif
+}
+
+// What installing as it downloads takes beside what runs already: the piece
+// buffers and the bytes held for the installer (one budget), the installer,
+// and room for the rest of the app to keep going.
+constexpr uint64_t kStreamMemory =
+    TorrentService::kPieceMemory + TorrentService::kInstallerMemory + 64 * 1024 * 1024;
 
 }  // namespace
 
@@ -187,6 +214,7 @@ DownloadSheet::DownloadSheet(const std::string& title, const std::string& id, bo
         PanAxis::VERTICAL));
 
     openedAt = fetchSince = getCPUTimeUsec();
+    stream = Settings::instance().install_while_downloading();
     spaceKnown = readInstallSpace(space);
     committed = committedBut(id);
     hints();
@@ -256,7 +284,7 @@ void DownloadSheet::count() {
     // The disks come and go with the packages: the cursor stays on its row.
     const Place was = placeOf(cursor);
     picked = library::pickedOf(files, on);
-    disks = spaceKnown ? library::disksFor(picked, committed, space) : library::Disks{};
+    disks = spaceKnown ? library::disksFor(picked, committed, space, streaming()) : library::Disks{};
     if (!spaceKnown)
         disks.download = true;
     const size_t count = slots();
@@ -285,11 +313,13 @@ DownloadSheet::Layout DownloadSheet::layout() const {
     at.goTop = kGoTop;
     at.listTop = kListTop;
     at.listRows = phase == Phase::Ready ? files.size() + (files.size() > 1 ? 1 : 0) : 0;
+    at.modeRows = phase == Phase::Ready && picked.packages > 0 ? 2 : 0;
     at.diskRows = disks.asked ? 1 + (space.hasInternal ? 1 : 0) : 0;
     const bool note = !disks.asked && (!disks.download || (picked.files > 0 && picked.packages == 0));
     const float under = at.diskRows ? kDiskLabel + at.diskRows * kRow : note ? kNote : 0;
     at.diskTop = kGoTop - 12 - under;
-    at.listBottom = at.diskTop - 8;
+    at.modeTop = at.diskTop - (at.modeRows ? at.modeRows * kRow + (streaming() ? kWarn : 0) + 8 : 0);
+    at.listBottom = at.modeTop - 8;
     return at;
 }
 
@@ -299,7 +329,7 @@ size_t DownloadSheet::slots() const {
     if (phase == Phase::Failed)
         return 1;
     const Layout at = layout();
-    return at.listRows + at.diskRows + 1;
+    return at.listRows + at.modeRows + at.diskRows + 1;
 }
 
 DownloadSheet::Place DownloadSheet::placeOf(size_t slot) const {
@@ -314,6 +344,9 @@ DownloadSheet::Place DownloadSheet::placeOf(size_t slot) const {
     if (slot < at.listRows)
         return {Slot::File, slot - head};
     slot -= at.listRows;
+    if (slot < at.modeRows)
+        return {slot == 0 ? Slot::Stream : Slot::After, 0};
+    slot -= at.modeRows;
     if (slot < at.diskRows)
         return {slot == 0 ? Slot::Card : Slot::Internal, 0};
     return {Slot::Go, 0};
@@ -348,6 +381,13 @@ void DownloadSheet::act(Place place) {
         break;
     case Slot::File:
         on[place.file] = !on[place.file];
+        count();
+        hints();
+        break;
+    case Slot::Stream:
+    case Slot::After:
+        // The disks follow: the card holds less of it as it installs.
+        stream = place.slot == Slot::Stream;
         count();
         hints();
         break;
@@ -387,24 +427,46 @@ void DownloadSheet::confirm() {
     // The list has only just come: this press was not for it.
     if (getCPUTimeUsec() - listedAt < kListedUsec)
         return;
+    library::Where place = wanted;
+    // Installed as it comes, it needs a place that takes it now (when the
+    // console says what is free).
+    if (streaming() && spaceKnown && !library::placeFor(disks, wanted, place))
+        return;
+    if (streaming()) {
+        uint64_t free = 0;
+        if (readFreeMemory(free) && free < kStreamMemory) {
+            auto* dialog = new Dialog(brls::getStr("download/no_memory", torrentSizeText(kStreamMemory),
+                                                   torrentSizeText(free)));
+            dialog->addButton("common/cancel"_i18n, [] {});
+            dialog->addButton("download/after"_i18n, [this] { submit(false); });
+            dialog->open();
+            return;
+        }
+    }
+    submit(streaming());
+}
+
+void DownloadSheet::submit(bool streamed) {
+    if (closing)
+        return;
     std::vector<uint32_t> chosen;
     if (picked.files != files.size())
         for (size_t i = 0; i < on.size(); i++)
             if (on[i])
                 chosen.push_back(static_cast<uint32_t>(i));
+    // The place said for the mode it goes with: the card takes less as it installs.
+    const library::Disks said = spaceKnown ? library::disksFor(picked, committed, space, streamed) : disks;
     library::Where place = wanted;
-    const TorrentInstall install = !library::placeFor(disks, wanted, place) ? TorrentInstall::Unset
+    const TorrentInstall install = !library::placeFor(said, wanted, place) ? TorrentInstall::Unset
                                    : place == library::Where::Internal    ? TorrentInstall::Internal
                                                                           : TorrentInstall::SdCard;
     TorrentService& service = TorrentService::instance();
     TorrentRefusal refusal;
     if (!torrentPath.empty()) {
-        refusal = service.submitTorrentFile(torrentPath, TorrentService::downloadsFolder(), chosen);
-        if (refusal == TorrentRefusal::None)
-            service.setInstall(id, install);
+        refusal = service.submitTorrentFile(torrentPath, TorrentService::downloadsFolder(), chosen, install, streamed);
     } else {
         service.setInstall(id, install);
-        refusal = service.chooseFiles(id, chosen);
+        refusal = service.chooseFiles(id, chosen, streamed);
     }
     if (refusal != TorrentRefusal::None) {
         say(torrentRefusalText(refusal));
@@ -459,8 +521,10 @@ void DownloadSheet::tap(float x, float y) {
         const size_t row = static_cast<size_t>((y - at.listTop + scroll) / kRow);
         if (row < at.listRows)
             slot = row;
+    } else if (at.modeRows && y >= at.modeTop && y < at.modeTop + at.modeRows * kRow) {
+        slot = at.listRows + static_cast<size_t>((y - at.modeTop) / kRow);
     } else if (at.diskRows && y >= at.diskTop + kDiskLabel && y < at.diskTop + kDiskLabel + at.diskRows * kRow) {
-        slot = at.listRows + static_cast<size_t>((y - at.diskTop - kDiskLabel) / kRow);
+        slot = at.listRows + at.modeRows + static_cast<size_t>((y - at.diskTop - kDiskLabel) / kRow);
     } else if (y >= at.goTop && y < at.goTop + kGoHeight) {
         slot = slots() - 1;
     }
@@ -596,11 +660,23 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
                        a(look::fade(ink, 0.5f)));
         }
 
+        library::Where place = wanted;
+        const bool placed = library::placeFor(disks, wanted, place);
+        if (at.modeRows) {
+            for (size_t i = 0; i < at.modeRows; i++) {
+                const bool streamRow = i == 0;
+                const float top = at.modeTop + i * kRow;
+                box(top, streamRow == streaming(), true);
+                line(top, streamRow ? "download/stream"_i18n : "download/after"_i18n, "", true,
+                     cursor == at.listRows + i);
+            }
+            if (streaming())
+                look::text(vg, look::elided(vg, "download/stream_note"_i18n, 19, look::textFont(), kInner), left,
+                           y + at.modeTop + at.modeRows * kRow + 20, 19, look::textFont(), a(look::fade(ink, 0.9f)));
+        }
         if (at.diskRows) {
             look::text(vg, "download/install_on"_i18n, left, y + at.diskTop + 20, 20, look::boldFont(),
                        a(look::fade(ink, 0.9f)));
-            library::Where place = wanted;
-            const bool placed = library::placeFor(disks, wanted, place);
             for (size_t i = 0; i < at.diskRows; i++) {
                 const bool card = i == 0, enabled = card ? disks.card : disks.internal;
                 const library::Where where = card ? library::Where::Card : library::Where::Internal;
@@ -610,7 +686,7 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
                             : brls::getStr("download/short",
                                            torrentSizeText(card ? disks.cardMissing : disks.internalMissing));
                 box(top, placed && place == where, enabled);
-                line(top, placeName(where), value, enabled, cursor == at.listRows + i);
+                line(top, placeName(where), value, enabled, cursor == at.listRows + at.modeRows + i);
             }
         } else if (!disks.download || (picked.files > 0 && picked.packages == 0)) {
             const std::string note = !disks.download
@@ -622,7 +698,8 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
                 lineY += 26;
             }
         }
-        button("catalog/download"_i18n, at.goTop, picked.files > 0, cursor == slots() - 1);
+        button("catalog/download"_i18n, at.goTop, picked.files > 0 && (!streaming() || !spaceKnown || placed),
+               cursor == slots() - 1);
     }
     Box::draw(vg, x, y, width, height, style, ctx);
 }

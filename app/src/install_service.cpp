@@ -341,6 +341,8 @@ void InstallService::remove(const std::string& id) {
         wake_.notify_all();
         return;
     }
+    // Its download waits for it to begin: it goes too.
+    if (found->buffer) found->buffer->abort("cancelled");
     // Queued may have a journal too: a suspend parked it in the middle.
     if (found->status.state == InstallState::Interrupted || found->status.state == InstallState::Queued)
         discards_.push_back(found->status);
@@ -400,7 +402,9 @@ void InstallService::post(InstallEvent event) {
 //
 // {"version": 1, "installs": [{"id", "name", "target": "sd" | "internal",
 //   "paths": [...], "done": packages already committed}]}
-// Only what is not over: at the next start each of them is Interrupted.
+// Only what is not over: at the next start each of them is Interrupted. A
+// streamed one also when over ("over": true, Done again at the start; a failed
+// one comes back Interrupted): its torrent may not be, and goes on from it.
 // A damaged file falls back to install.json.old.
 
 void InstallService::load() {
@@ -437,6 +441,10 @@ void InstallService::load() {
                 std::max<json_int_t>(json_integer_value(json_object_get(item, "done")), 0),
                 static_cast<json_int_t>(status.paths.size())));
             status.streamed = json_is_true(json_object_get(item, "streamed"));
+            if (status.streamed && json_is_true(json_object_get(item, "over"))) {
+                status.state = InstallState::Done;
+                status.packagesDone = static_cast<uint32_t>(status.paths.size());
+            }
             json_t* size;
             json_array_foreach(json_object_get(item, "sizes"), index, size) {
                 status.sizes.push_back(static_cast<uint64_t>(std::max<json_int_t>(json_integer_value(size), 0)));
@@ -458,7 +466,8 @@ void InstallService::save(std::unique_lock<std::mutex>& lock) {
     json_t* installs = json_array();
     for (const std::shared_ptr<Entry>& entry : entries_) {
         const InstallStatus& status = entry->status;
-        if (status.state == InstallState::Done || status.state == InstallState::Failed) continue;
+        if (!status.streamed && (status.state == InstallState::Done || status.state == InstallState::Failed))
+            continue;
         json_t* paths = json_array();
         for (const std::string& path : status.paths) json_array_append_new(paths, json_string(path.c_str()));
         json_t* item = json_pack("{s:s, s:s, s:s, s:o, s:I}", "id", status.id.c_str(), "name", status.name.c_str(),
@@ -469,6 +478,7 @@ void InstallService::save(std::unique_lock<std::mutex>& lock) {
             for (uint64_t size : status.sizes) json_array_append_new(sizes, json_integer(static_cast<json_int_t>(size)));
             json_object_set_new(item, "streamed", json_true());
             json_object_set_new(item, "sizes", sizes);
+            if (status.state == InstallState::Done) json_object_set_new(item, "over", json_true());
         }
         json_array_append_new(installs, item);
     }
@@ -509,16 +519,24 @@ void InstallService::worker() {
         if (quitting_) break;
 
         std::shared_ptr<Entry> next;
+        bool parked = false;  // a stream whose download stopped: it goes on when that does
         if (suspended_ == 0 && discards_.empty()) {
             for (const std::shared_ptr<Entry>& entry : entries_) {
                 if (entry->status.state != InstallState::Queued || (entry->status.streamed && !entry->buffer))
                     continue;
+                if (entry->buffer && entry->buffer->parked()) {
+                    parked = true;
+                    continue;
+                }
                 next = entry;
                 break;
             }
         }
         if (suspended_ > 0 || (discards_.empty() && !next)) {
-            wake_.wait(lock);
+            if (parked && suspended_ == 0)
+                wake_.wait_for(lock, std::chrono::milliseconds(200));
+            else
+                wake_.wait(lock);
             continue;
         }
 
@@ -565,6 +583,7 @@ void InstallService::worker() {
         }
         // Over: what it held of the download goes. A failed stream comes back
         // only from its torrent.
+        if (outcome == Outcome::Failed && next->buffer) next->buffer->abort(error);
         if (outcome == Outcome::Done || outcome == Outcome::Failed) next->buffer.reset();
         if (next->cancel) entries_.erase(std::find(entries_.begin(), entries_.end(), next));
         dirty_ = true;
@@ -760,11 +779,11 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
     uint64_t speedBytes = backend->installedBytes(), bps = 0;
     while (offset < size) {
         int delay;
-        bool cancel, stop;
+        bool cancel, stop = buffer && buffer->parked();
         {
             std::lock_guard<std::mutex> lock(mutex_);
             cancel = entry->cancel;
-            stop = quitting_ || suspended_ > 0;
+            stop = stop || quitting_ || suspended_ > 0;
             delay = blockDelayMs_;
         }
         if (cancel) {
