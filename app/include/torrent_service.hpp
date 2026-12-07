@@ -249,8 +249,9 @@ class TorrentService {
     void setNotes(std::function<void(const std::string&)> note);
     // What the trackers' announces of a file list fetch said of a game, when
     // one answered: id, seeding and downloading (-1 when they did not say;
-    // this console among them, asking), and how many peers they gave. Called
-    // on the worker thread, unlocked; set before start().
+    // this console among them, asking), and how many peers they gave, each
+    // once (at least 1 when the list came). Called on the worker thread,
+    // unlocked; set before start().
     void setSwarms(
         std::function<void(const std::string& id, int32_t seeders, int32_t leechers, int32_t peers)> swarms);
     // The info hash of a magnet link, in hex, or empty.

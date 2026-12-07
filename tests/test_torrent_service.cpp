@@ -1242,12 +1242,15 @@ TEST_CASE("prefetch: another page forgets the games that wait; the fetch running
     CHECK(stateOf(service, slow.id) == Fetch::Failed);
     CHECK(slow.swarm.metadataRequests() == again);
 
-    // The sheet's game: again, with the whole time, which ends when the sheet leaves it.
+    // The sheet's game: again, with the whole time, which ends when the sheet
+    // closes; asked again in the time of the page, it fails.
     service.prefetch({itemOf(slow.link, {}, true), itemOf(next.link)});
     CHECK(stateOf(service, slow.id) == Fetch::Busy);
     REQUIRE(pump([&] { return noteAt(notes, slow.id, "asking the peers (the sheet's)") >= 0; }));
-    service.prefetch({itemOf(next.link)});
+    service.prefetch({itemOf(slow.link), itemOf(next.link)});
     REQUIRE(pump([&] { return noteAt(notes, slow.id, "cancelled") >= 0; }));
+    CHECK(stateOf(service, slow.id) != Fetch::Failed);
+    REQUIRE(pump([&] { return stateOf(service, slow.id) == Fetch::Failed; }));
 }
 
 TEST_CASE("prefetch: the games of the page on the card are never the ones trimmed") {

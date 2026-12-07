@@ -1180,9 +1180,11 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     // the queue waits for another file list.
     const auto prefetchGoesOn = [&](const FetchJob& job) {
         if (!job.prefetch || job.cancelling || prefetchStopped_) return false;
-        // The sheet's whole minute is for the sheet: off the list, it ends.
-        if (job.whole && std::none_of(prefetchList_.begin(), prefetchList_.end(),
-                                      [&](const PrefetchItem& item) { return item.id == job.id; }))
+        // The sheet's whole minute is for the sheet: once its game is not the
+        // sheet's, it ends, and the game is asked again in the time of the page.
+        if (job.whole && std::none_of(prefetchList_.begin(), prefetchList_.end(), [&](const PrefetchItem& item) {
+                return item.id == job.id && item.sheet;
+            }))
             return false;
         return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
             return wants(task) && task->status.id != job.id;
@@ -1198,9 +1200,13 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             job->thread.join();
             const bool saved = job->result == METADATA_OK && saveMeta(stateDir, job->id, job->torrent);
             const tracker_scrape_t& swarm = job->stats.swarm;
-            if (swarm.answered && swarms)
+            if (swarm.answered && swarms) {
+                // The list came: never "no peers", whoever sent it.
+                uint32_t peers = job->stats.tracker_peers;
+                if (job->result == METADATA_OK) peers = std::max({peers, job->stats.peers_connected, 1u});
                 swarms(job->id, swarm.found ? swarm.seeders : -1, swarm.found ? swarm.leechers : -1,
-                       static_cast<int32_t>(job->stats.tracker_peers));
+                       static_cast<int32_t>(std::min<uint32_t>(peers, INT32_MAX)));
+            }
             lock.lock();
             metaTrimDue_ = metaTrimDue_ || saved;
             if (const auto found = prefetched_.find(job->id);
