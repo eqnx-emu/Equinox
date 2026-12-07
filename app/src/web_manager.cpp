@@ -789,16 +789,20 @@ class Manager : public web::Backend {
         const std::optional<std::string> done = onUi([url, statsUrl]() -> std::string {
             library::Store store;
             bool catalog = false, stats = false;
+            std::string failed;
             if (url && *url != store.url()) {
-                if (!store.setUrl(*url))
-                    return "url";
-                catalog = true;
+                if (store.setUrl(*url))
+                    catalog = true;
+                else
+                    failed = "url";
             }
-            if (statsUrl && *statsUrl != store.statsUrl()) {
-                if (!store.setStatsUrl(*statsUrl))
-                    return "stats_url";
-                stats = true;
+            if (failed.empty() && statsUrl && *statsUrl != store.statsUrl()) {
+                if (store.setStatsUrl(*statsUrl))
+                    stats = true;
+                else
+                    failed = "stats_url";
             }
+            // One saved and the other not: the open library still follows the one saved.
             // What typing it in the room does: the catalog (and with it the
             // statistics) read again by an open library.
 #if defined(EQX_EMU_UI)
@@ -809,7 +813,7 @@ class Manager : public web::Backend {
                 emu::liblog::write(std::string("web: library ") + (catalog ? "catalog" : "") +
                                    (catalog && stats ? " and " : "") + (stats ? "statistics" : "") +
                                    " address saved");
-            return "";
+            return failed;
         });
         if (!done) {
             error = "busy";

@@ -157,6 +157,10 @@ class LibraryView : public brls::Box {
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     static std::vector<LibraryView*> views;  // the ones alive, for urlChanged()
+    // urlChanged() while the focus was outside the room (a sheet, the screenshots, a keyboard):
+    // applied once it is back. -1 none, 0 the statistics, 1 the catalog (which brings them too).
+    int urlPending = -1;
+    void applyUrl(bool catalog);
 
     void load(bool refresh);
     // Another catalog address, or none: what was shown is not its catalog.

@@ -334,11 +334,20 @@ std::vector<LibraryView*> LibraryView::views;
 
 void LibraryView::urlChanged(bool catalog) {
     for (LibraryView* view : std::vector<LibraryView*>(views)) {
-        if (catalog)
-            view->catalogChanged();
+        // Not under a sheet or a keyboard: the catalog would go, and the grid
+        // cell the focus goes back to with it.
+        if (isInside(Application::getCurrentFocus(), view))
+            view->applyUrl(catalog);
         else
-            view->load(false);  // the catalog again, from its copy: the new statistics come with it
+            view->urlPending = std::max(view->urlPending, catalog ? 1 : 0);
     }
+}
+
+void LibraryView::applyUrl(bool catalog) {
+    if (catalog)
+        catalogChanged();
+    else
+        load(false);  // the catalog again, from its copy: the new statistics come with it
 }
 
 LibraryView::LibraryView() {
@@ -1686,6 +1695,17 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
                        FrameContext* ctx) {
     const perflog::Scope timed(PERF_LIBRARY_DRAW);
     const Clock::time_point now = Clock::now();
+    // An address saved from the browser while a sheet was open: the focus is
+    // back in the room. After this frame, not in the middle of drawing it.
+    if (urlPending >= 0 && isInside(Application::getCurrentFocus(), this)) {
+        const bool catalog = urlPending == 1;
+        urlPending = -1;
+        std::shared_ptr<bool> token = alive;
+        brls::sync([this, token, catalog] {
+            if (*token)
+                applyUrl(catalog);
+        });
+    }
     if (consoleStale && now - lastConsole >= kConsoleEvery)
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
