@@ -659,6 +659,7 @@
             "step_done": "Concluindo",
             "facts_pending": "Gênero, jogadores, desenvolvedora e ano aparecem depois de baixar os dados.",
             "synopsis_empty": "Sem sinopse para este jogo.",
+            "loading": "Carregando…",
             "no_data": "Nada baixado deste jogo ainda. As imagens, a ficha e a sinopse aparecem depois de baixar os dados.",
             "players_one": "1 jogador",
             "players_many": "{} jogadores",
