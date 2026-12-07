@@ -109,8 +109,7 @@ HomeView::HomeView() {
 
     const auto side = [this](ControllerButton button, int direction) {
         registerAction("", button, [this, direction](View*) {
-            move(direction);
-            return true;
+            return move(direction);
         }, true, true, SOUND_FOCUS_CHANGE);
     };
     side(BUTTON_LB, -1);
@@ -124,7 +123,7 @@ HomeView::HomeView() {
         else
             confirmExit();
         return true;
-    });
+    }, false, false, SOUND_BACK);
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
             const float moved = status.position.x - status.startPosition.x;
@@ -209,12 +208,13 @@ size_t HomeView::Floor::find(const std::string& id) const {
     return 0;
 }
 
-void HomeView::move(int direction) {
+bool HomeView::move(int direction) {
     if (level().rooms.size() < 2)
-        return;
+        return false;
     leave();
     level().goal += direction;
     look::enter(here().id);
+    return true;
 }
 
 void HomeView::go(Floor& floor, size_t room, bool animate) {

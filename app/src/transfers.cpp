@@ -11,6 +11,7 @@
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
+#include "web_manager.hpp"
 
 #include <borealis.hpp>
 
@@ -20,13 +21,14 @@ namespace transfers {
 
 void suspend(std::function<void()> stopped) {
     // Both callbacks run on the UI thread, so the count needs no lock.
-    auto left = std::make_shared<int>(3);
+    auto left = std::make_shared<int>(4);
     auto one = [left, stopped = std::move(stopped)] {
         if (--*left == 0 && stopped) stopped();
     };
     DownloadService::instance().suspend(one);
     TorrentService::instance().suspend(one);
     InstallService::instance().suspend(one);
+    webmgr::suspend(one);
     // The trackers of the library page are not asked meanwhile: nothing to wait for.
     library::SourceFinder::instance().suspend();
 }
@@ -35,6 +37,7 @@ void resumeAll() {
     DownloadService::instance().resumeAll();
     TorrentService::instance().resumeAll();
     InstallService::instance().resumeAll();
+    webmgr::resumeAll();
     library::SourceFinder::instance().resume();
 }
 
