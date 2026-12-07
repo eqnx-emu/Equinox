@@ -206,6 +206,10 @@ class LibraryView : public brls::Box {
     void waitForCovers();
 
     void act(size_t index);
+    library::Act actAt(size_t index) const;
+    // The sheet, or the downloads room for what is in the queue.
+    void download(size_t index);
+    void play(const library::Entry& entry);
     void openDetails();
     // The screenshots of the selected game, full screen.
     void openShots();

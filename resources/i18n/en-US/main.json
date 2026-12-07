@@ -509,7 +509,14 @@
         "missing": "Not on the console",
         "missing_text": "Insert its game card, or download the game again from the HOME Menu.",
         "open_message": "Open {}? This closes Equinox.",
-        "cannot_open": "The console did not open this game."
+        "cannot_open": "The console did not open this game.",
+        "pause_warning": {
+            "download_one": "1 download will be paused when the game opens and resumed when you come back to Equinox.",
+            "downloads": "{} downloads will be paused when the game opens and resumed when you come back to Equinox.",
+            "install": "The installation in progress will be paused when the game opens and resumed when you come back to Equinox.",
+            "both_one": "1 download and the installation in progress will be paused when the game opens and resumed when you come back to Equinox.",
+            "both": "{} downloads and the installation in progress will be paused when the game opens and resumed when you come back to Equinox."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -872,6 +879,7 @@
         "details": "Details",
         "download": "Download",
         "see_downloads": "See in Downloads",
+        "download_again": "Download again",
         "view_grid": "Grid",
         "view_list": "List",
         "previous": "Previous",

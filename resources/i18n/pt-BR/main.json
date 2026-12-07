@@ -509,7 +509,14 @@
         "missing": "Não está no Switch",
         "missing_text": "Insira o cartão do jogo ou baixe o jogo de novo pelo Menu HOME.",
         "open_message": "Abrir {}? Isso fecha o Equinox.",
-        "cannot_open": "O Switch não abriu este jogo."
+        "cannot_open": "O Switch não abriu este jogo.",
+        "pause_warning": {
+            "download_one": "1 download será pausado ao abrir o jogo e retomado quando você voltar ao Equinox.",
+            "downloads": "{} downloads serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox.",
+            "install": "A instalação em andamento será pausada ao abrir o jogo e retomada quando você voltar ao Equinox.",
+            "both_one": "1 download e a instalação em andamento serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox.",
+            "both": "{} downloads e a instalação em andamento serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -872,6 +879,7 @@
         "details": "Detalhes",
         "download": "Baixar",
         "see_downloads": "Ver em Downloads",
+        "download_again": "Baixar de novo",
         "view_grid": "Grade",
         "view_list": "Lista",
         "previous": "Anterior",

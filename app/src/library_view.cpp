@@ -17,7 +17,9 @@
 #include "look.hpp"
 #include "options_sheet.hpp"
 #include "room_frame.hpp"
+#include "switch_view.hpp"
 #include "torrent_rows.hpp"
+#include "transfers.hpp"
 #include "torrent_service.hpp"
 
 #include <algorithm>
@@ -765,14 +767,25 @@ std::string LibraryView::fitText(size_t index) const {
     return "";
 }
 
-std::string LibraryView::actionHint(size_t index) const {
+library::Act LibraryView::actAt(size_t index) const {
     const library::Entry* entry = entryAt(index);
-    if (!entry)
+    return entry ? library::actOf(*entry, marked.badges[index], installed, torrentOf(*entry)) : library::Act::Download;
+}
+
+std::string LibraryView::actionHint(size_t index) const {
+    if (!entryAt(index))
         return "";
-    const TorrentStatus* torrent = torrentOf(*entry);
-    return !torrent                                   ? "catalog/download"_i18n
-           : torrent->state == TorrentState::Choosing ? "torrents/choose"_i18n
-                                                      : "catalog/see_downloads"_i18n;
+    switch (actAt(index)) {
+    case library::Act::Play:
+        return "emu/play"_i18n;
+    case library::Act::Choose:
+        return "torrents/choose"_i18n;
+    case library::Act::Follow:
+        return "catalog/see_downloads"_i18n;
+    case library::Act::Download:
+        break;
+    }
+    return "catalog/download"_i18n;
 }
 
 RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
@@ -1155,6 +1168,31 @@ void LibraryView::act(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return;
+    if (actAt(index) == library::Act::Play)
+        play(*entry);
+    else
+        download(index);
+}
+
+// The same way as from the room of the Switch. Opening it closes Equinox, and
+// with it what transfers: said first, as before a stream.
+void LibraryView::play(const library::Entry& entry) {
+    std::shared_ptr<bool> token = alive;
+    transfers::warnThen("switch/pause_warning", [this, token, id = entry.titleId, title = entry.title] {
+        if (!*token)
+            return;
+        // Gone from the console since it was read: said there, and the badges are read again.
+        openSwitchGame(id, title, token, [this](bool here) {
+            if (!here)
+                readConsole();
+        });
+    });
+}
+
+void LibraryView::download(size_t index) {
+    const library::Entry* entry = entryAt(index);
+    if (!entry)
+        return;
     const TorrentStatus* torrent = torrentOf(*entry);
     if (!torrent) {
         // The link is in the file. Gone from there: the file is another one, and is read again.
@@ -1240,6 +1278,15 @@ void LibraryView::openShots() {
 void LibraryView::openOptions() {
     std::vector<OptionsSheet::Item> items;
     const bool any = !loaded.catalog.entries.empty();
+    // A plays an installed game: its download and its place among the favorites are here.
+    const size_t index = indexOf(selectedId);
+    if (const library::Entry* entry = entryAt(index); entry && actAt(index) == library::Act::Play) {
+        const SwitchFavorite favorite{entry->titleId, entry->title};
+        items.push_back({"catalog/download_again"_i18n, [this, index] { download(index); }, entry->title});
+        items.push_back({Settings::instance().is_switch_favorite(favorite.id) ? "app_list/unstar"_i18n
+                                                                              : "app_list/star"_i18n,
+                         [favorite] { Settings::instance().toggle_switch_favorite(favorite); }, entry->title});
+    }
     items.push_back({"catalog/sort/title"_i18n, [this] { openSort(); }, brls::getStr(sortKey(prefs.sort)), !any});
     items.push_back({"catalog/fits_only"_i18n,
                      [this] {

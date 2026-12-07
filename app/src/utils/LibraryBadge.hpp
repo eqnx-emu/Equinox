@@ -67,6 +67,23 @@ inline Badge badgeOf(const Entry& entry, const std::set<uint64_t>& installed,
     return entry.titleId && installed.count(entry.titleId) ? Badge::Installed : Badge::None;
 }
 
+// What A does on an entry.
+enum class Act {
+    Download,  // opens the download sheet
+    Choose,    // back to the sheet of a link that waits for its files
+    Follow,    // in the queue: shown in the downloads room
+    Play,      // a game of the console: opened
+};
+
+// The queue first, as in its badge: a game that is installed and downloads or
+// installs again is followed, and played once that is over. Only a title ID of
+// the console is played: what the installer says it installed has none to open.
+inline Act actOf(const Entry& entry, Badge badge, const std::set<uint64_t>& installed, const TorrentStatus* torrent) {
+    if (badge == Badge::Installed && entry.titleId && installed.count(entry.titleId)) return Act::Play;
+    if (!torrent) return Act::Download;
+    return torrent->state == TorrentState::Choosing ? Act::Choose : Act::Follow;
+}
+
 // Whether `entry` fits, with the queue as it is. What the other torrents will
 // still write is taken from the card; of its own torrent only what is left
 // counts, and nothing once it is downloaded.

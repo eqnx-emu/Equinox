@@ -260,7 +260,14 @@
         "missing": "본체에 없음",
         "missing_text": "게임 카드를 넣거나 HOME 메뉴에서 게임을 다시 다운로드하세요.",
         "open_message": "{}을(를) 열까요? Equinox가 종료됩니다.",
-        "cannot_open": "이 게임을 열지 못했습니다."
+        "cannot_open": "이 게임을 열지 못했습니다.",
+        "pause_warning": {
+            "download_one": "게임을 열면 다운로드 1개가 일시 정지되고 Equinox로 돌아오면 다시 시작됩니다.",
+            "downloads": "게임을 열면 다운로드 {}개가 일시 정지되고 Equinox로 돌아오면 다시 시작됩니다.",
+            "install": "게임을 열면 진행 중인 설치가 일시 정지되고 Equinox로 돌아오면 다시 시작됩니다.",
+            "both_one": "게임을 열면 다운로드 1개와 진행 중인 설치가 일시 정지되고 Equinox로 돌아오면 다시 시작됩니다.",
+            "both": "게임을 열면 다운로드 {}개와 진행 중인 설치가 일시 정지되고 Equinox로 돌아오면 다시 시작됩니다."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -442,6 +449,7 @@
         "details": "상세 정보",
         "download": "다운로드",
         "see_downloads": "다운로드에서 보기",
+        "download_again": "다시 다운로드",
         "view_grid": "격자",
         "view_list": "목록",
         "previous": "이전",

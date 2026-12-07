@@ -260,7 +260,14 @@
         "missing": "不在主机上",
         "missing_text": "请插入游戏卡带，或从 HOME 菜单重新下载游戏。",
         "open_message": "打开 {}？这会关闭 Equinox。",
-        "cannot_open": "主机未能打开此游戏。"
+        "cannot_open": "主机未能打开此游戏。",
+        "pause_warning": {
+            "download_one": "打开游戏时将暂停 1 个下载，回到 Equinox 后继续。",
+            "downloads": "打开游戏时将暂停 {} 个下载，回到 Equinox 后继续。",
+            "install": "打开游戏时将暂停正在进行的安装，回到 Equinox 后继续。",
+            "both_one": "打开游戏时将暂停 1 个下载和正在进行的安装，回到 Equinox 后继续。",
+            "both": "打开游戏时将暂停 {} 个下载和正在进行的安装，回到 Equinox 后继续。"
+        }
     },
     "ports": {
         "title": "Ports",
@@ -442,6 +449,7 @@
         "details": "详情",
         "download": "下载",
         "see_downloads": "在下载中查看",
+        "download_again": "重新下载",
         "view_grid": "网格",
         "view_list": "列表",
         "previous": "上一个",

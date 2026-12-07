@@ -649,6 +649,58 @@ TEST_CASE("badge: installed by the title ID, or where the torrent is in the queu
     CHECK(library::badgeOf(without, {}, done, install(kHashB, InstallState::Failed)) == Badge::Finished);
 }
 
+TEST_CASE("action: an installed game is played; the queue comes first, and without a title ID there is nothing to open") {
+    library::Catalog catalog;
+    REQUIRE(library::parse("[" + entry("With id", kHashA, R"(, "title_id": "0100AAAAAAAAA000")") + "," +
+                               entry("Without id", kHashB) + "]",
+                           catalog) == library::Problem::None);
+    const library::Entry& with = catalog.entries[0];
+    const library::Entry& without = catalog.entries[1];
+    const std::set<uint64_t> console = {0x0100AAAAAAAAA000ull};
+    using library::Act;
+    const auto act = [](const library::Entry& entry, const std::set<uint64_t>& installed,
+                        const std::vector<TorrentStatus>& torrents, const std::vector<InstallStatus>& installs = {}) {
+        const TorrentStatus* own = nullptr;
+        for (const TorrentStatus& torrent : torrents)
+            if (torrent.id == entry.id) own = &torrent;
+        return library::actOf(entry, library::badgeOf(entry, installed, torrents, installs), installed, own);
+    };
+    const auto torrent = [](const std::string& id, TorrentState state) {
+        TorrentStatus status;
+        status.id = id;
+        status.state = state;
+        return std::vector<TorrentStatus>{status};
+    };
+
+    // Not installed: the download sheet.
+    CHECK(act(with, {}, {}) == Act::Download);
+    // Installed: played.
+    CHECK(act(with, console, {}) == Act::Play);
+    // Installed and in the queue: followed there while it is going on, whatever it is doing.
+    for (TorrentState state : {TorrentState::FetchingInfo, TorrentState::Queued, TorrentState::Verifying,
+                               TorrentState::Running, TorrentState::Paused, TorrentState::Failed})
+        CHECK(act(with, console, torrent(kHashA, state)) == Act::Follow);
+    CHECK(act(with, console, torrent(kHashA, TorrentState::Choosing)) == Act::Choose);
+    // Downloaded and installed: played again.
+    CHECK(act(with, console, torrent(kHashA, TorrentState::Done)) == Act::Play);
+    // Being installed over the one of the console: followed.
+    InstallStatus running;
+    running.id = kHashA;
+    running.state = InstallState::Running;
+    CHECK(act(with, console, torrent(kHashA, TorrentState::Done), {running}) == Act::Follow);
+    // Downloaded, not on the console: followed in the downloads room, where it installs.
+    CHECK(act(with, {}, torrent(kHashA, TorrentState::Done)) == Act::Follow);
+
+    // No title ID in the catalog: installed from here or not, nothing to open.
+    CHECK(act(without, console, {}) == Act::Download);
+    InstallStatus installed;
+    installed.id = kHashB;
+    installed.state = InstallState::Done;
+    CHECK(act(without, console, torrent(kHashB, TorrentState::Done), {installed}) == Act::Follow);
+    // A title ID that is not the entry's is not it.
+    CHECK(act(with, {0x0100BBBBBBBBB000ull}, {}) == Act::Download);
+}
+
 // --- order, search, what fits ---------------------------------------------
 
 namespace {

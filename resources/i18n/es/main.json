@@ -260,7 +260,14 @@
         "missing": "No está en la consola",
         "missing_text": "Inserta la tarjeta del juego o descárgalo de nuevo desde el menú HOME.",
         "open_message": "¿Abrir {}? Esto cierra Equinox.",
-        "cannot_open": "La consola no abrió este juego."
+        "cannot_open": "La consola no abrió este juego.",
+        "pause_warning": {
+            "download_one": "1 descarga se pausará al abrir el juego y se reanudará cuando vuelvas a Equinox.",
+            "downloads": "{} descargas se pausarán al abrir el juego y se reanudarán cuando vuelvas a Equinox.",
+            "install": "La instalación en curso se pausará al abrir el juego y se reanudará cuando vuelvas a Equinox.",
+            "both_one": "1 descarga y la instalación en curso se pausarán al abrir el juego y se reanudarán cuando vuelvas a Equinox.",
+            "both": "{} descargas y la instalación en curso se pausarán al abrir el juego y se reanudarán cuando vuelvas a Equinox."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -443,6 +450,7 @@
         "details": "Detalles",
         "download": "Descargar",
         "see_downloads": "Ver en Descargas",
+        "download_again": "Descargar de nuevo",
         "view_grid": "Cuadrícula",
         "view_list": "Lista",
         "previous": "Anterior",

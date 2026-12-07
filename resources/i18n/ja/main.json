@@ -260,7 +260,14 @@
         "missing": "本体にありません",
         "missing_text": "ゲームカードを挿入するか、HOMEメニューからもう一度ダウンロードしてください。",
         "open_message": "{}を開きますか？Equinoxは終了します。",
-        "cannot_open": "このゲームを開けませんでした。"
+        "cannot_open": "このゲームを開けませんでした。",
+        "pause_warning": {
+            "download_one": "ゲームを開くと1件のダウンロードが一時停止し、Equinoxに戻ると再開します。",
+            "downloads": "ゲームを開くと{}件のダウンロードが一時停止し、Equinoxに戻ると再開します。",
+            "install": "ゲームを開くと進行中のインストールが一時停止し、Equinoxに戻ると再開します。",
+            "both_one": "ゲームを開くと1件のダウンロードと進行中のインストールが一時停止し、Equinoxに戻ると再開します。",
+            "both": "ゲームを開くと{}件のダウンロードと進行中のインストールが一時停止し、Equinoxに戻ると再開します。"
+        }
     },
     "ports": {
         "title": "Ports",
@@ -442,6 +449,7 @@
         "details": "詳細",
         "download": "ダウンロード",
         "see_downloads": "ダウンロードで見る",
+        "download_again": "もう一度ダウンロード",
         "view_grid": "グリッド",
         "view_list": "リスト",
         "previous": "前へ",

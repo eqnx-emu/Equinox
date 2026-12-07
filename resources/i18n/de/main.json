@@ -260,7 +260,14 @@
         "missing": "Nicht auf der Konsole",
         "missing_text": "Lege die Spielkarte ein oder lade das Spiel im HOME-Menü erneut herunter.",
         "open_message": "{} öffnen? Equinox wird dabei geschlossen.",
-        "cannot_open": "Die Konsole hat dieses Spiel nicht geöffnet."
+        "cannot_open": "Die Konsole hat dieses Spiel nicht geöffnet.",
+        "pause_warning": {
+            "download_one": "1 Download wird beim Start des Spiels pausiert und fortgesetzt, wenn du zu Equinox zurückkehrst.",
+            "downloads": "{} Downloads werden beim Start des Spiels pausiert und fortgesetzt, wenn du zu Equinox zurückkehrst.",
+            "install": "Die laufende Installation wird beim Start des Spiels pausiert und fortgesetzt, wenn du zu Equinox zurückkehrst.",
+            "both_one": "1 Download und die laufende Installation werden beim Start des Spiels pausiert und fortgesetzt, wenn du zu Equinox zurückkehrst.",
+            "both": "{} Downloads und die laufende Installation werden beim Start des Spiels pausiert und fortgesetzt, wenn du zu Equinox zurückkehrst."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -443,6 +450,7 @@
         "details": "Details",
         "download": "Herunterladen",
         "see_downloads": "In Downloads ansehen",
+        "download_again": "Erneut herunterladen",
         "view_grid": "Raster",
         "view_list": "Liste",
         "previous": "Zurück",
