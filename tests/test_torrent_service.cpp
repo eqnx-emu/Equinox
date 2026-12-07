@@ -746,6 +746,14 @@ TEST_CASE("magnet: asked by the download sheet, one file waits too; cancelling l
         CHECK_FALSE(fs::exists(dir / "asked.bin.part"));
         CHECK_FALSE(fs::exists(dir / "state" / (id + ".torrent")));
 
+        // Cancelled and asked again at once, the first maybe still on its way out: the second is the one cancelled next.
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
+        service.cancel(id);
+        REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
+        CHECK(service.snapshot().size() == 1);
+        service.cancel(id);
+        REQUIRE(pump([&] { return service.snapshot().empty(); }));
+
         // Asked again, and closed before the list came: it still waits for the user after a restart.
         REQUIRE(service.submitMagnet(link, dir.generic_string(), "Asked", true) == TorrentRefusal::None);
         brls::runSync();

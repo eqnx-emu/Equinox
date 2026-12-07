@@ -543,8 +543,10 @@ TorrentRefusal TorrentService::refusalFor(const Task& task) const {
 }
 
 std::shared_ptr<TorrentService::Task> TorrentService::find(const std::string& id) const {
+    // One that was cancelled stays until the worker takes it out, and the
+    // same link may be asked for again before that.
     for (const std::shared_ptr<Task>& task : tasks_)
-        if (task->status.id == id) return task;
+        if (task->status.id == id && !task->cancelled) return task;
     return nullptr;
 }
 
@@ -974,7 +976,7 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
 void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) {
     const auto entry = [this, &job] {
         return std::find_if(tasks_.begin(), tasks_.end(),
-                            [&job](const auto& task) { return task->status.id == job.id; });
+                            [&job](const auto& task) { return task->status.id == job.id && !task->cancelled; });
     };
     auto it = entry();
     if (it == tasks_.end()) return;

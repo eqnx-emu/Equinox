@@ -57,10 +57,10 @@ class DownloadSheet : public brls::Box {
 
     std::string title, id, torrentPath;
     bool mine = false;      // the sheet put it in the queue: cancelling takes it out
-    bool decided = false, closing = false;
+    bool decided = false, closing = false, leaving = false;
     Phase phase = Phase::Fetching;
     std::string error;
-    brls::Time openedAt = 0, fetchSince = 0, polledAt = 0, lastFrame = 0;
+    brls::Time openedAt = 0, fetchSince = 0, polledAt = 0, lastFrame = 0, listedAt = 0;
 
     TorrentInfo info;
     std::vector<library::PickFile> files;

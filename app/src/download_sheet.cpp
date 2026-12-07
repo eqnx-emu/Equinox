@@ -28,7 +28,7 @@ constexpr float kInner = kPanelWidth - 2 * kPad;
 constexpr float kRow = 40, kListTop = 124, kGoHeight = 52, kGoTop = look::kFloor - 18 - kGoHeight;
 constexpr float kDiskLabel = 30, kNote = 56;
 constexpr float kBox = 22;
-constexpr Time kPollUsec = 250000;
+constexpr Time kPollUsec = 250000, kListedUsec = 600000;
 constexpr float kSeconds = 0.25f;
 const std::string kBetween = "  ·  ";
 
@@ -245,17 +245,28 @@ void DownloadSheet::ready(TorrentInfo next) {
     phase = Phase::Ready;
     scroll = velocity = 0;
     count();
-    // On the button: A downloads everything, as it comes.
+    // On the button: A downloads everything, as it comes. Not the A that was
+    // pressed while the list was awaited: see confirm.
     cursor = slots() - 1;
+    listedAt = getCPUTimeUsec();
     hints();
 }
 
 void DownloadSheet::count() {
+    // The disks come and go with the packages: the cursor stays on its row.
+    const Place was = placeOf(cursor);
     picked = library::pickedOf(files, on);
     disks = spaceKnown ? library::disksFor(picked, committed, space) : library::Disks{};
     if (!spaceKnown)
         disks.download = true;
-    cursor = std::min(cursor, slots() - 1);
+    const size_t count = slots();
+    cursor = std::min(cursor, count - 1);
+    for (size_t slot = 0; slot < count; slot++) {
+        const Place place = placeOf(slot);
+        if (place.slot == was.slot && place.file == was.file)
+            cursor = slot;
+    }
+    show(cursor);
 }
 
 void DownloadSheet::hints() {
@@ -373,6 +384,9 @@ void DownloadSheet::toggleAll() {
 void DownloadSheet::confirm() {
     if (phase != Phase::Ready || picked.files == 0 || closing)
         return;
+    // The list has only just come: this press was not for it.
+    if (getCPUTimeUsec() - listedAt < kListedUsec)
+        return;
     std::vector<uint32_t> chosen;
     if (picked.files != files.size())
         for (size_t i = 0; i < on.size(); i++)
@@ -408,8 +422,18 @@ void DownloadSheet::close() {
     // Asked for here and not wanted after all: out of the queue.
     if (mine && !decided)
         TorrentService::instance().cancel(id);
-    // Not in the middle of a frame.
-    brls::sync([] { Application::popActivity(TransitionAnimation::FADE); });
+    // Not in the middle of a frame, and not whatever came on top meanwhile:
+    // then the next frame asks again.
+    brls::sync([self = this] {
+        if (openSheet != self)
+            return;
+        const std::vector<Activity*> stack = Application::getActivitiesStack();
+        if (stack.empty() || stack.back()->getContentView() != self) {
+            self->closing = false;
+            self->leaving = true;
+        } else
+            Application::popActivity(TransitionAnimation::FADE);
+    });
 }
 
 void DownloadSheet::tap(float x, float y) {
@@ -452,6 +476,10 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
     const Time now = getCPUTimeUsec();
     const float dt = lastFrame ? std::min(0.1f, (now - lastFrame) / 1e6f) : 0;
     lastFrame = now;
+    if (leaving) {
+        leaving = false;
+        close();
+    }
     if (now - polledAt > kPollUsec)
         poll();
     const Layout at = layout();
@@ -517,8 +545,10 @@ void DownloadSheet::draw(NVGcontext* vg, float x, float y, float width, float he
 
     if (phase == Phase::Fetching) {
         look::text(vg, "download/fetching"_i18n, left, y + 250, 26, look::boldFont(), a(ink));
-        look::text(vg, look::elided(vg, "download/fetching_sub"_i18n, 20, look::textFont(), kInner), left, y + 286, 20,
-                   look::textFont(), a(look::fade(ink, 0.85f)));
+        // "B cancels" is for the one the sheet queued itself.
+        if (mine)
+            look::text(vg, look::elided(vg, "download/fetching_sub"_i18n, 20, look::textFont(), kInner), left, y + 286,
+                       20, look::textFont(), a(look::fade(ink, 0.85f)));
         const float part =
             std::min(1.0f, (now - fetchSince) / 1000.0f / static_cast<float>(TorrentService::kMetadataTimeoutMs));
         look::rect(vg, left, y + 312, kInner, 8, a(look::fade(ink, 0.25f)));
