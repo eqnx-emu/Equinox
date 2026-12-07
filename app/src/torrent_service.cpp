@@ -465,8 +465,7 @@ void TorrentService::shutdown() {
     // socket go too, its idle grace with them. The worker left it held (it
     // holds it to quit); the release lets a later start() use it again, and
     // with no session attached it starts nothing.
-    dht_engine_shutdown();
-    dht_engine_hold(0);
+    if (dht_engine_shutdown()) dht_engine_hold(0);
     std::lock_guard<std::mutex> lock(mutex_);
     started_ = false;
     tasks_.clear();
