@@ -15,7 +15,7 @@ enum class FetchState {
     Unknown,  // not asked (yet), or not on the page
     Busy,     // being fetched: "…"
     Ready,    // here
-    Failed,   // asked, and nothing came: no mark
+    Failed,   // asked, and nothing came: "?"
 };
 
 // Busy when either is; else Ready when either is; else Failed when either
