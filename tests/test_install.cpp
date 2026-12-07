@@ -775,27 +775,29 @@ TEST_CASE("bench: an install's read, decode and write" * doctest::skip()) {
         Package package;
     };
     Case cases[] = {{"Plain.nsp", plainNsp(256 * 1024 * 1024, 7)}, {"Packed.nsz", nsz(256 * 1024 * 1024, 20, 9)}};
-    Started app(dir / "state");
-    int n = 0;
-    for (Case& c : cases) {
-        const std::string path = write(dir / "dl" / c.name, c.package.bytes);
-        c.package.bytes.clear();
-        c.package.bytes.shrink_to_fit();
-        for (int k = 0; k < PERF_COUNTERS; k++)
-            perf_take(k);
-        const std::string id = "b" + std::to_string(n++);
-        const auto at = Clock::now();
-        REQUIRE(app.service.submit(id, c.name, {path}, InstallTarget::SdCard));
-        REQUIRE(app.waitFor(id, InstallState::Done));
-        const double seconds = std::chrono::duration<double>(Clock::now() - at).count();
-        const perf_counter_t read = perf_take(PERF_INSTALL_READ), decode = perf_take(PERF_INSTALL_DECODE),
-                             store = perf_take(PERF_INSTALL_WRITE);
-        const double busy = static_cast<double>(read.total_us + decode.total_us + store.total_us);
-        const double in = static_cast<double>(read.bytes) / (1024 * 1024);
-        MESSAGE(c.name << ": " << in << " MB in, " << static_cast<double>(store.bytes) / (1024 * 1024)
-                       << " MB out, " << seconds << " s | read " << 100.0 * read.total_us / busy << "% ("
-                       << read.total_us / 1000.0 / in << " ms/MB) | decode " << 100.0 * decode.total_us / busy
-                       << "% | write " << 100.0 * store.total_us / busy << "%");
+    {
+        Started app(dir / "state");
+        int n = 0;
+        for (Case& c : cases) {
+            const std::string path = write(dir / "dl" / c.name, c.package.bytes);
+            c.package.bytes.clear();
+            c.package.bytes.shrink_to_fit();
+            for (int k = 0; k < PERF_COUNTERS; k++)
+                perf_take(k);
+            const std::string id = "b" + std::to_string(n++);
+            const auto at = Clock::now();
+            REQUIRE(app.service.submit(id, c.name, {path}, InstallTarget::SdCard));
+            REQUIRE(app.waitFor(id, InstallState::Done));
+            const double seconds = std::chrono::duration<double>(Clock::now() - at).count();
+            const perf_counter_t read = perf_take(PERF_INSTALL_READ), decode = perf_take(PERF_INSTALL_DECODE),
+                                 store = perf_take(PERF_INSTALL_WRITE);
+            const double busy = static_cast<double>(read.total_us + decode.total_us + store.total_us);
+            const double in = static_cast<double>(read.bytes) / (1024 * 1024);
+            MESSAGE(c.name << ": " << in << " MB in, " << static_cast<double>(store.bytes) / (1024 * 1024)
+                           << " MB out, " << seconds << " s | read " << 100.0 * read.total_us / busy << "% ("
+                           << read.total_us / 1000.0 / in << " ms/MB) | decode " << 100.0 * decode.total_us / busy
+                           << "% | backend " << 100.0 * store.total_us / busy << "%");
+        }
     }
     perf_on = 0;
 }

@@ -66,9 +66,10 @@ std::string memory() {
     u64 used = 0, total = 0;
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    // The heap is taken whole at start: what malloc says is the use.
     const struct mallinfo heap = mallinfo();
-    return format("ram used %.0f MB free %.0f MB malloc %.0f MB", mb(used), mb(total > used ? total - used : 0),
-                  mb(static_cast<size_t>(heap.uordblks)));
+    return format("heap used %.0f MB free %.0f MB of %.0f MB | process %.0f/%.0f MB", mb(static_cast<size_t>(heap.uordblks)),
+                  mb(static_cast<size_t>(heap.fordblks)), mb(static_cast<size_t>(heap.arena)), mb(used), mb(total));
 #elif defined(_WIN32)
     PROCESS_MEMORY_COUNTERS counters{};
     if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters))
@@ -124,8 +125,8 @@ void lines(uint64_t now) {
         const double busy = ms(read.total_us + decode.total_us + store.total_us);
         const double per = mb(read.bytes);
         const auto share = [busy](const perf_counter_t& c) { return busy > 0 ? 100.0 * ms(c.total_us) / busy : 0.0; };
-        write(format("perf %us install %.1f MB/s in | read %.0f%% decode %.0f%% write %.0f%% | per MB in: read %.2f "
-                     "decode %.2f write %.2f ms | out %.1f MB",
+        write(format("perf %us install %.1f MB/s in | read %.0f%% decode %.0f%% backend %.0f%% | per MB in: read %.2f "
+                     "decode %.2f backend %.2f ms | out %.1f MB",
                      at, per / seconds, share(read), share(decode), share(store), per > 0 ? ms(read.total_us) / per : 0,
                      per > 0 ? ms(decode.total_us) / per : 0, per > 0 ? ms(store.total_us) / per : 0, mb(store.bytes)));
     }
@@ -134,7 +135,7 @@ void lines(uint64_t now) {
                          fill = perf_take(PERF_LIBRARY_FILL), covers = perf_take(PERF_LIBRARY_COVERS),
                          draw = perf_take(PERF_LIBRARY_DRAW);
     if (remark.count + arrange.count + fill.count + covers.count + draw.count > 0)
-        write(format("perf %us library draw %.3f/%.1f ms x%llu | remark %.2f/%.1f ms x%llu | arrange %.2f/%.1f ms "
+        write(format("perf %us library draw (with remark) %.3f/%.1f ms x%llu | remark %.2f/%.1f ms x%llu | arrange %.2f/%.1f ms "
                      "x%llu | fill %.2f/%.1f ms x%llu | covers %llu pages %.0f ms each",
                      at, average(draw), ms(draw.max_us), static_cast<unsigned long long>(draw.count), average(remark),
                      ms(remark.max_us), static_cast<unsigned long long>(remark.count),
@@ -152,7 +153,7 @@ void start() {
         return;
     std::fclose(flag);
     perf_on = 1;
-    file = std::fopen((folder + "/perf.log").c_str(), "ab");
+    file = std::fopen((folder + "/perf.log").c_str(), "wb");
     frames.reserve(512);
     startedAt = lastLine = now_us();
     write("perf on: one line a section every 5 s (frame p50/p95/max in ms, slow = over 33 ms)");
@@ -165,8 +166,10 @@ void frame() {
     if (lastFrame)
         frames.push_back(static_cast<float>(ms(now - lastFrame)));
     lastFrame = now;
-    if (now - lastLine >= kEveryUs)
+    if (now - lastLine >= kEveryUs) {
         lines(now);
+        lastFrame = now_us();
+    }
 }
 
 }  // namespace perflog

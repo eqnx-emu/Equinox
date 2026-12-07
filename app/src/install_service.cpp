@@ -581,24 +581,31 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
     const uint64_t size = file.size();
 
     std::unique_ptr<pkg::InstallBackend> backend = pkg::createInstallBackend(stateDir_, backendTarget(target));
-    uint64_t writeUs = 0;  // for the performance log: of one block, the part the backend took
+    // For the performance log: of one block, the time the backend took (on the
+    // console: the SHA-256, the placeholder writes and the content storage calls).
+    uint64_t backendUs = 0;
+    const auto timed = [&](uint64_t bytes, auto&& call) {
+        if (!perf_on)
+            return call();
+        const uint64_t at = now_us();
+        const bool ok = call();
+        const uint64_t took = now_us() - at;
+        backendUs += took;
+        perf_add(PERF_INSTALL_WRITE, took, bytes);
+        return ok;
+    };
     auto makeStream = [&] {
         pkg::PackageCallbacks callbacks;
         callbacks.beginFile = [&](const std::string& entryName, uint64_t entrySize) {
-            return backend->beginFile(entryName, entrySize);
+            return timed(0, [&] { return backend->beginFile(entryName, entrySize); });
         };
-        callbacks.setFileSize = [&](uint64_t entrySize) { return backend->setFileSize(entrySize); };
+        callbacks.setFileSize = [&](uint64_t entrySize) {
+            return timed(0, [&] { return backend->setFileSize(entrySize); });
+        };
         callbacks.writeFile = [&](const uint8_t* data, size_t count) {
-            if (!perf_on)
-                return backend->writeFile(data, count);
-            const uint64_t at = now_us();
-            const bool written = backend->writeFile(data, count);
-            const uint64_t took = now_us() - at;
-            writeUs += took;
-            perf_add(PERF_INSTALL_WRITE, took, count);
-            return written;
+            return timed(count, [&] { return backend->writeFile(data, count); });
         };
-        callbacks.endFile = [&] { return backend->endFile(); };
+        callbacks.endFile = [&] { return timed(0, [&] { return backend->endFile(); }); };
         callbacks.skipFile = [&](const std::string& entryName) { return backend->shouldSkipFile(entryName); };
         return std::make_unique<pkg::PackageStream>(compressed, std::move(callbacks));
     };
@@ -682,12 +689,12 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         const uint64_t readAt = perf_on ? now_us() : 0;
         if (!file.read(offset, block.data(), count)) return fail("cannot read " + path);
         const uint64_t streamAt = perf_on ? now_us() : 0;
-        writeUs = 0;
+        backendUs = 0;
         if (!stream->write(block.data(), count)) return fail(stream->error());
         if (perf_on) {
             const uint64_t streamUs = now_us() - streamAt;
             perf_add(PERF_INSTALL_READ, streamAt - readAt, count);
-            perf_add(PERF_INSTALL_DECODE, streamUs - std::min(streamUs, writeUs), count);
+            perf_add(PERF_INSTALL_DECODE, streamUs - std::min(streamUs, backendUs), count);
         }
         offset += count;
         if (journaled == 0 || offset - journaled >= kJournalEvery) checkpoint();

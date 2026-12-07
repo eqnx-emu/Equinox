@@ -6,7 +6,7 @@
 //  the torrent, the installer and the library. On only when the file
 //  perf.on is in the data folder (sdmc:/equinox/perf.on on the console) when
 //  the app starts; the lines go to the log (nxlink) and to perf.log next to
-//  it. Off, every measured place costs the test of one int.
+//  it, written anew at each start. Off, every measured place costs the test of one int.
 //
 
 #pragma once
