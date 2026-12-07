@@ -27,9 +27,13 @@ enum class ImagePriority {
     Now = 2,    // the game open or focused: its cover and screenshots
 };
 
+// "now", "page", "ahead": for the log.
+const char* nameOf(ImagePriority priority);
+
 class ImageQueue {
   public:
-    using Job = std::function<void()>;
+    // Told the priority it was taken at: the last one asked, not the first.
+    using Job = std::function<void(ImagePriority)>;
 
     // `forNow` of the workers take only Now jobs: the game focused never
     // waits behind covers that are slow to come.
@@ -76,7 +80,7 @@ class ImageQueue {
     void run(bool nowOnly);
     // The queue and place of a waiting key, under the lock. False when absent.
     bool find(const std::string& key, size_t& queue, size_t& place) const;
-    bool next(Item& item, bool nowOnly);  // under the lock
+    bool next(Item& item, ImagePriority& priority, bool nowOnly);  // under the lock
 };
 
 }  // namespace library

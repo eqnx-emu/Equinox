@@ -9,6 +9,15 @@
 
 namespace library {
 
+const char* nameOf(ImagePriority priority) {
+    switch (priority) {
+        case ImagePriority::Ahead: return "ahead";
+        case ImagePriority::Page: return "page";
+        case ImagePriority::Now: return "now";
+    }
+    return "?";
+}
+
 ImageQueue::ImageQueue(size_t workers, size_t forNow) {
     if (workers == 0) workers = 1;
     // At least one takes anything.
@@ -121,13 +130,14 @@ bool ImageQueue::isWaiting(const std::string& key, ImagePriority priority) const
 }
 
 // The highest priority first, in the order asked; Ahead only when not held.
-bool ImageQueue::next(Item& item, bool nowOnly) {
+bool ImageQueue::next(Item& item, ImagePriority& priority, bool nowOnly) {
     for (size_t queue = 3; queue-- > 0;) {
         if (nowOnly && queue != static_cast<size_t>(ImagePriority::Now)) continue;
         if (queue == static_cast<size_t>(ImagePriority::Ahead) && aheadHeld_) continue;
         if (queues_[queue].empty()) continue;
         item = std::move(queues_[queue].front());
         queues_[queue].pop_front();
+        priority = static_cast<ImagePriority>(queue);
         return true;
     }
     return false;
@@ -137,12 +147,13 @@ void ImageQueue::run(bool nowOnly) {
     std::unique_lock<std::mutex> lock(mutex_);
     while (true) {
         Item item;
-        wake_.wait(lock, [&] { return stop_ || next(item, nowOnly); });
+        ImagePriority priority = ImagePriority::Now;
+        wake_.wait(lock, [&] { return stop_ || next(item, priority, nowOnly); });
         if (stop_) return;
         lock.unlock();
         // A job that throws is its own failure: the worker goes on with the next.
         try {
-            if (item.job) item.job();
+            if (item.job) item.job(priority);
         } catch (...) {
         }
         item = Item{};  // the job's captures go before the lock is taken again

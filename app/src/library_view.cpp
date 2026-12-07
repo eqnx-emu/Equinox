@@ -12,6 +12,7 @@
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
+#include "emu/LibraryLog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "install_service.hpp"
@@ -949,16 +950,25 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
     asked.path = store.imagePath(url);
     images[url] = asked;
     std::shared_ptr<bool> token = alive;
-    fetcher.push(url, priority, [this, token, url, timeout, stop = asked.stop, path = asked.path] {
+    const int64_t queuedUs = emu::liblog::nowUs();
+    fetcher.push(url, priority, [this, token, url, timeout, queuedUs, stop = asked.stop, path = asked.path](
+                                    library::ImagePriority at) {
         if (stop->load())
             return;
         // Whatever goes wrong here, the picture is said to have failed: never
         // left "asked" for ever.
         bool here = false;
+        const int64_t startUs = emu::liblog::nowUs();
+        const char* how = "card";
+        uint64_t got = 0;
         try {
             std::error_code ec;
             here = fs::is_regular_file(emu::fromUtf8(path), ec);
+            // Used again: the newest for trimImages, which takes the oldest first.
+            if (here)
+                fs::last_write_time(emu::fromUtf8(path), fs::file_time_type::clock::now(), ec);
             if (!here) {
+                how = "failed";
                 // One per job: a job that was stopped never touches the file of the next.
                 const std::string part = path + "." + std::to_string(partNumber++) + ".part";
                 fs::create_directories(emu::fromUtf8(path).parent_path(), ec);
@@ -970,6 +980,10 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
                     const uint64_t size = fs::file_size(emu::fromUtf8(part), ec);
                     fs::rename(emu::fromUtf8(part), emu::fromUtf8(path), ec);
                     here = !ec;
+                    if (here) {
+                        how = "fetched";
+                        got = size;
+                    }
                     // Turning pages downloads too: the ceiling of the pictures kept holds between updates.
                     if (here && fetchedSinceTrim.fetch_add(size) + size >= kTrimEvery) {
                         fetchedSinceTrim = 0;
@@ -981,6 +995,18 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             }
         } catch (...) {
             here = false;
+            how = "failed";
+        }
+        // No longer wanted while it came: not a failure of the network.
+        if (!here && stop->load())
+            how = "stopped";
+        // Its file's name, not its address: short, and no catalog URL in the log.
+        try {
+            const std::string name = path.substr(path.find_last_of("/\\") + 1, 8);
+            emu::liblog::note("Library: picture {} {} {}, {} KB, waited {} ms, took {} ms", library::nameOf(at), name,
+                              how, got / 1024, (startUs - queuedUs) / 1000, (emu::liblog::nowUs() - startUs) / 1000);
+            emu::liblog::flushSoon();
+        } catch (...) {
         }
         brls::sync([this, token, url, stop, here] {
             if (!*token)

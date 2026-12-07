@@ -1929,7 +1929,7 @@ struct Ran {
     int started = 0;
 
     library::ImageQueue::Job job(const std::string& name) {
-        return [this, name] {
+        return [this, name](library::ImagePriority) {
             std::unique_lock<std::mutex> lock(mutex);
             started++;
             changed.notify_all();
@@ -1939,7 +1939,7 @@ struct Ran {
         };
     }
     library::ImageQueue::Job quick(const std::string& name) {
-        return [this, name] {
+        return [this, name](library::ImagePriority) {
             std::lock_guard<std::mutex> lock(mutex);
             order.push_back(name);
             changed.notify_all();
@@ -2037,6 +2037,40 @@ TEST_CASE("pictures: the game focused first, then the page, then the page after 
     }
 }
 
+TEST_CASE("pictures: a job is told the priority it ran at, for the log") {
+    using P = library::ImagePriority;
+    Ran ran;
+    std::mutex seenLock;
+    std::vector<std::pair<std::string, P>> seen;
+    const auto noted = [&](const std::string& name) -> library::ImageQueue::Job {
+        return [&, name](P at) {
+            {
+                std::lock_guard<std::mutex> lock(seenLock);
+                seen.push_back({name, at});
+            }
+            ran.quick(name)(at);
+        };
+    };
+    library::ImageQueue queue(1);
+    REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
+    REQUIRE(ran.waitStarted(1));
+    CHECK(queue.push("cover", P::Page, noted("cover")));
+    CHECK(queue.push("next", P::Ahead, noted("next")));
+    CHECK(queue.push("shot", P::Page, noted("shot")));
+    // Raised for the game focused: it runs, and says it ran, as Now.
+    CHECK(queue.raise("shot", P::Now));
+    ran.release();
+    REQUIRE(ran.waitRan(4));
+    std::lock_guard<std::mutex> lock(seenLock);
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0] == std::make_pair(std::string("shot"), P::Now));
+    CHECK(seen[1] == std::make_pair(std::string("cover"), P::Page));
+    CHECK(seen[2] == std::make_pair(std::string("next"), P::Ahead));
+    CHECK(std::string(library::nameOf(P::Now)) == "now");
+    CHECK(std::string(library::nameOf(P::Page)) == "page");
+    CHECK(std::string(library::nameOf(P::Ahead)) == "ahead");
+}
+
 TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
     using P = library::ImagePriority;
     Ran slow, fast;
@@ -2062,7 +2096,7 @@ TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops wh
     Ran ran;
     {
         library::ImageQueue queue(2);
-        CHECK(queue.push("bad", P::Now, [] { throw std::runtime_error("made up"); }));
+        CHECK(queue.push("bad", P::Now, [](P) { throw std::runtime_error("made up"); }));
         CHECK(queue.push("good", P::Now, ran.quick("good")));
         REQUIRE(ran.waitRan(1));
         CHECK(ran.ran() == std::vector<std::string>{"good"});
@@ -2076,7 +2110,7 @@ TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops wh
         Ran gate;
         queue.push("busy", P::Now, gate.job("busy"));
         REQUIRE(gate.waitStarted(1));
-        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs] { runs++; });
+        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs](P) { runs++; });
         std::thread opener([&gate] {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             gate.release();
