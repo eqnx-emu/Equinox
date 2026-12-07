@@ -576,7 +576,7 @@ std::string TorrentService::magnetId(const std::string& magnet) {
 
 void TorrentService::prefetch(const std::string& magnet, const std::vector<uint8_t>& infoDict) {
     const std::string id = magnetId(magnet);
-    if (id.empty()) return;
+    if (id.empty()) return stopPrefetch();
     std::lock_guard<std::mutex> lock(mutex_);
     if (id == prefetchId_) return;
     prefetchMagnet_ = magnet;
@@ -1125,7 +1125,7 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
     // A prefetch goes on while it is still asked for and no link of the
     // queue waits for another file list.
     const auto prefetchGoesOn = [&](const FetchJob& job) {
-        if (!job.prefetch || job.id != prefetchId_) return false;
+        if (!job.prefetch || job.cancelling || job.id != prefetchId_) return false;
         return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
             return wants(task) && task->status.id != job.id;
         });
@@ -1150,7 +1150,11 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
                          (job->result == METADATA_NO_PEERS ? "no peers" : "no answer") + ")");
                 if (job->id == prefetchId_ && job->result != METADATA_CANCELLED) prefetchOver_ = true;
             }
-            if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED) fetched(lock, *job);
+            // A prefetch without the list does not fail a Download that took it
+            // over late: that one asks the peers with its own time.
+            if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED &&
+                (!job->prefetch || job->result == METADATA_OK))
+                fetched(lock, *job);
             return true;
         }
         if (allowed && (wants(find(fetch_->id)) || prefetchGoesOn(*fetch_))) return false;

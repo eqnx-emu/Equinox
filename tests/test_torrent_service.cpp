@@ -1085,6 +1085,7 @@ TEST_CASE("prefetch: the catalog's info_dict is kept without any peer; one of an
     CHECK_FALSE(fs::exists(kept));
     service.stopPrefetch();
     REQUIRE(pump([&] { return notes.has("cancelled"); }, 5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     const int asked = swarm.metadataRequests();
     service.prefetch(link, bytesOf(info));
@@ -1168,6 +1169,28 @@ TEST_CASE("prefetch: cancelled when the sheet closes, during a stream, and for a
     REQUIRE(pump([&] { return other.metadataRequests() > 0; }));
     service.cancel(TorrentService::magnetId(otherLink));
     REQUIRE(pump([&] { return service.snapshot().empty(); }));
+}
+
+TEST_CASE("prefetch: a Download that took the fetch over gets its own time when the prefetch runs out") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-late");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string info = fx::infoDict(data, "taken.bin", kPiece);
+    fx::Swarm swarm(data, kPiece);
+    swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+    const std::string link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+    const std::string id = TorrentService::magnetId(link);
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.debugMetadataTimeout(2000);
+    service.prefetch(link);
+    REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
+    REQUIRE(service.submitMagnet(link, dir.generic_string(), "Taken", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return notes.has("no file list after"); }, 5));
+    CHECK(statusOf(id).state == TorrentState::FetchingInfo);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 10));
+    service.debugMetadataTimeout(0);
 }
 
 TEST_CASE("pieces of 8 and 16 MiB: downloaded whole") {

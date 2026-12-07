@@ -1343,7 +1343,7 @@ void LibraryView::download(size_t index) {
 // the peers. One in the queue asks for its own.
 void LibraryView::prefetchTorrent(const library::Entry& entry) {
     if (torrentOf(entry))
-        return;
+        return TorrentService::instance().stopPrefetch();
     const library::Details& found = detailsOf(entry);
     if (found.infoDictRefused)
         emu::liblog::note("prefetch {}: the catalog's info_dict is not this torrent's, or not usable",
