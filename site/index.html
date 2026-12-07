@@ -191,11 +191,10 @@
           <ul class="points">
             <li><b>Each PC shows how it is.</b> <span>Online, asleep or out of reach, and the game it is running, so you can resume
               straight away.</span></li>
-            <li><b>Home opens on your last game.</b> <span>Your favorites from every PC, the Switch and each console, the last one
-              played first, each with a badge that says where it runs. No favorites yet? Home shows the games you played
-              last.</span></li>
+            <li><b>Home opens on your favorites.</b> <span>From every PC, the Switch and each console, the last one played first,
+              each with a badge that says where it runs. No favorites yet? Home shows the games you played last.</span></li>
             <li><b>The Switch's own games too.</b> <span>The Switch screen lists the games installed on the console, on a game card
-              or downloaded, and opens them.</span></li>
+              or downloaded, and opens them. Opening one closes Equinox.</span></li>
             <li><b>Settings in seven groups.</b> <span>Video, Controls, Audio, Keyboard and mouse, Game screen, Accounts and
               services, and System. The options you rarely touch wait on Advanced screens. In a game, the menu keeps the quick
               actions, and More settings opens the same groups.</span></li>
@@ -203,8 +202,8 @@
         </div>
         <div class="shots">
           <figure class="screen">
-            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: the last game played in a large picture, over a row of favorite games from the PC, the Switch and the emulators">
-            <figcaption><b>Home</b>Your last game first, then your favorites from everywhere.</figcaption>
+            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: the favorite played last in a large picture, over a row of favorite games from the PC, the Switch and the emulators">
+            <figcaption><b>Home</b>Your favorites from everywhere, the last one played first.</figcaption>
           </figure>
           <figure class="screen">
             <img src="assets/pc.webp" width="1280" height="720" loading="lazy" alt="The PC screen: the list of games on a PC, with the cover, a picture and the description of the one in focus">
@@ -269,12 +268,13 @@
         <div>
           <h2 id="away-title">Play away from home.</h2>
           <p class="sub">Equinox signs the console in to <a href="https://tailscale.com">Tailscale</a> by itself. Sign in with the same
-            Tailscale account as your PC, and your PC is in reach wherever the Switch has internet.</p>
+            Tailscale account as your PC, and you can reach it wherever the Switch has internet.</p>
           <ul class="points">
-            <li><b>One setting.</b> <span>Settings, System, Network: Play away from home. It is off until you turn it on.</span></li>
+            <li><b>One setting.</b> <span>Settings, Accounts and services, Network: Play away from home. It is off until you turn it on.</span></li>
             <li><b>Sign in with your phone.</b> <span>Scan the code on the screen, or open the link on another device.</span></li>
-            <li><b>Home first.</b> <span>At home, Equinox still tries the PC's local address first. It keeps the PC's Tailscale
-              address for when you are out, and shows whether the path to the PC is direct or through a relay.</span></li>
+            <li><b>Home first.</b> <span>At home, Equinox still tries the PC's local address first. With Solstice, it learns the
+              PC's Tailscale address at home; with Sunshine, set it in Edit connection. The screen shows whether the path to the PC
+              is direct or through a relay.</span></li>
             <li><b>Already use the tailscale-nx sysmodule?</b> <span>Equinox uses it and does not start its own.</span></li>
           </ul>
         </div>
@@ -332,8 +332,8 @@
             60/48&nbsp;FPS, so you see where frames go missing.</p></li>
           <li><h3>Decoder at full speed</h3><p>An option keeps the Switch's video decoder at its highest clock. It can cut a few
             milliseconds of delay, and the battery lasts less.</p></li>
-          <li><h3>Debug mode for Solstice</h3><p>It records the stream and the console once a second, to the SD card and to
-            Solstice on the PC, so a bad session can be looked at later.</p></li>
+          <li><h3>Debug mode for Solstice</h3><p>It records the stream and the console once a second: to Solstice on the PC during a
+            stream, or to the SD card otherwise, so a bad session can be looked at later.</p></li>
           <li><h3>Settings that say what they cost</h3><p>Video settings tell you when a choice uses more battery,
             and how long each frame pacing option holds a frame.</p></li>
           <li><h3>Your pairings carry over</h3><p>Settings live where Moonlight-Switch keeps them, so your PCs and favorites are
@@ -356,7 +356,7 @@
             <tbody>
               <tr><th scope="row">Connection test</th><td data-label="Moonlight-Switch">No</td><td class="ours" data-label="Equinox"><b>Yes</b>, with a live preview</td></tr>
               <tr><th scope="row">Recommended stream settings</th><td data-label="Moonlight-Switch">No, set by hand</td><td class="ours" data-label="Equinox"><b>Yes</b>, from the connection test</td></tr>
-              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Home</b>, opening on your last game, and one screen each for PC games, Switch games, emulators, ports and settings</td></tr>
+              <tr><th scope="row">Home screen</th><td data-label="Moonlight-Switch">Tabs with a list of PCs</td><td class="ours" data-label="Equinox"><b>Home</b> with your favorites, and one screen each for PC games, Switch games, emulators, ports and settings</td></tr>
               <tr><th scope="row">Favorites</th><td data-label="Moonlight-Switch">A favorites tab</td><td class="ours" data-label="Equinox"><b>On Home</b>, from every PC, the Switch and each console</td></tr>
               <tr><th scope="row">Play away from home</th><td data-label="Moonlight-Switch">A remote address you set up yourself</td><td class="ours" data-label="Equinox"><b>Yes</b>, the console joins Tailscale from Equinox</td></tr>
               <tr><th scope="row">Quality per PC</th><td data-label="Moonlight-Switch">No, one setting for every PC</td><td class="ours" data-label="Equinox"><b>Yes</b>, resolution, FPS and bitrate</td></tr>
