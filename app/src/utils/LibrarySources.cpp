@@ -125,7 +125,9 @@ bool SourceFinder::asking(const std::string& id) const {
         return true;
     if (done_ == ticket_)
         return false;
-    return std::any_of(page_.begin(), page_.end(), [&id](const Entry& entry) { return entry.id == id; });
+    // The catalog said its sources: nobody asks for them.
+    return std::any_of(page_.begin(), page_.end(),
+                       [&id](const Entry& entry) { return entry.id == id && entry.seeders < 0; });
 }
 
 SourcesById SourceFinder::all() const {
@@ -175,6 +177,8 @@ void SourceFinder::run() {
         const std::time_t now = std::time(nullptr);
         std::vector<Asked> asked;
         for (const Entry& entry : page) {
+            // The catalog says them already.
+            if (entry.seeders >= 0) continue;
             const auto found = kept.find(entry.id);
             if (found != kept.end() && found->second.at > 0 && now - found->second.at < kSourcesFresh) continue;
             Details details;

@@ -15,6 +15,7 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -48,6 +49,29 @@ std::string text(const json_t* object, const char* key, size_t limit, bool lines
     const json_t* value = json_object_get(object, key);
     return json_is_string(value) ? clean(json_string_value(value), json_string_length(value), limit, lines)
                                  : std::string();
+}
+
+// A count the catalog may write as a number or as a string of digits: -1
+// when absent, negative, not whole or not a number.
+int32_t countOf(const json_t* object, std::initializer_list<const char*> keys) {
+    for (const char* key : keys) {
+        const json_t* value = json_object_get(object, key);
+        long long n = -1;
+        if (json_is_integer(value)) {
+            n = json_integer_value(value);
+        } else if (json_is_real(value)) {
+            const double d = json_real_value(value);
+            if (d >= 0 && d < 2147483647.0 && d == static_cast<double>(static_cast<long long>(d)))
+                n = static_cast<long long>(d);
+        } else if (json_is_string(value)) {
+            const char* text = json_string_value(value);
+            const size_t length = json_string_length(value);
+            if (length > 0 && length <= 10 && std::all_of(text, text + length, [](char c) { return c >= '0' && c <= '9'; }))
+                n = std::stoll(std::string(text, length));
+        }
+        if (value) return n >= 0 && n <= 2147483647LL ? static_cast<int32_t>(n) : -1;
+    }
+    return -1;
 }
 
 std::vector<std::string> list(const json_t* object, const char* key, size_t most, size_t limit,
@@ -258,6 +282,11 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     entry.cover = text(item, "cover", kMaxUrl + 1);
     if (!validUrl(entry.cover)) entry.cover.clear();
     entry.titleId = titleIdOf(text(item, "title_id", 32));
+    entry.seeders = countOf(item, {"seeders", "seeds"});
+    if (entry.seeders < 0) entry.seeders = countOf(item, {"peers", "peer_count"});
+    entry.leechers = countOf(item, {"leechers", "leeches"});
+    // Leechers alone say nothing of the sources: not shown as a count.
+    if (entry.seeders < 0) entry.leechers = -1;
     const std::vector<std::string> genre = list(item, "genre", kMaxListItems, 64);
     const std::string developer = text(item, "developer", kMaxField);
     const std::string publisher = text(item, "publisher", kMaxField);

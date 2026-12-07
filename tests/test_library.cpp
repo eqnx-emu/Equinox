@@ -8,6 +8,7 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryImages.hpp"
 #include "LibrarySources.hpp"
 #include "torrent/core/tracker.h"
 
@@ -15,6 +16,8 @@
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
+#include <stdexcept>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -1862,6 +1865,209 @@ TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker
         CHECK(finder.requests() == 4);
         CHECK(finder.get(kHashA).seeders == 5);
     }
+}
+
+TEST_CASE("catalog: the swarm a catalog says, in the names catalogs use; none, -1") {
+    const auto read = [](const std::string& fields) {
+        library::Catalog catalog;
+        const std::string text = "[{\"title\": \"Jogo\", \"magnet\": \"" + magnet(kHashA) + "\"" + fields + "}]";
+        REQUIRE(library::parse(text, catalog) == library::Problem::None);
+        REQUIRE(catalog.entries.size() == 1);
+        return std::make_pair(catalog.entries[0].seeders, catalog.entries[0].leechers);
+    };
+    CHECK(read("") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 12, \"leechers\": 3") == std::make_pair(12, 3));
+    CHECK(read(", \"seeds\": 5, \"leeches\": 0") == std::make_pair(5, 0));
+    CHECK(read(", \"seeders\": \"40\", \"leechers\": \"7\"") == std::make_pair(40, 7));
+    CHECK(read(", \"seeders\": 8.0") == std::make_pair(8, -1));
+    // Only a count of peers: taken as the sources.
+    CHECK(read(", \"peers\": 9") == std::make_pair(9, -1));
+    CHECK(read(", \"peer_count\": 4, \"leechers\": 1") == std::make_pair(4, 1));
+    // Seeders win over peers.
+    CHECK(read(", \"seeders\": 2, \"peers\": 30") == std::make_pair(2, -1));
+    // Leechers alone say nothing of the sources.
+    CHECK(read(", \"leechers\": 6") == std::make_pair(-1, -1));
+    // Not a count: as if absent.
+    CHECK(read(", \"seeders\": -3") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 1.5") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"many\"") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"\"") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": null") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 99999999999") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"99999999999\"") == std::make_pair(-1, -1));
+}
+
+TEST_CASE("sources: a game whose catalog says its swarm is never asked, nor said to be asked") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-catalog");
+    const library::Store store(dir.generic_string());
+    std::vector<library::Entry> page =
+        catalogOf(dir / "library.json", {linkWith(kHashA, {kT1}), linkWith(kHashB, {kT1})});
+    page[0].seeders = 7;
+    page[0].leechers = 2;
+    FakeTrackers trackers;
+    trackers.seeders[kT1] = {{kHashA, 3}, {kHashB, 8}};
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    finder.want((dir / "library.json").generic_string(), page);
+    CHECK(!finder.asking(kHashA));
+    REQUIRE(settle(finder));
+    const auto asked = trackers.asked();
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0].ids == std::vector<std::string>{kHashB});
+    CHECK(finder.get(kHashA).at == 0);
+    CHECK(finder.get(kHashB).seeders == 8);
+}
+
+namespace {
+
+// A job that waits for its gate, and says it ran, in order.
+struct Ran {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<std::string> order;
+    bool open = false;
+    int started = 0;
+
+    library::ImageQueue::Job job(const std::string& name) {
+        return [this, name] {
+            std::unique_lock<std::mutex> lock(mutex);
+            started++;
+            changed.notify_all();
+            changed.wait(lock, [this] { return open; });
+            order.push_back(name);
+            changed.notify_all();
+        };
+    }
+    library::ImageQueue::Job quick(const std::string& name) {
+        return [this, name] {
+            std::lock_guard<std::mutex> lock(mutex);
+            order.push_back(name);
+            changed.notify_all();
+        };
+    }
+    bool waitStarted(int n) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(2), [&] { return started >= n; });
+    }
+    bool waitRan(size_t n) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(2), [&] { return order.size() >= n; });
+    }
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            open = true;
+        }
+        changed.notify_all();
+    }
+    std::vector<std::string> ran() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return order;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("pictures: the game focused first, then the page, then the page after it") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue queue(1);
+    // The one worker is busy: everything after this waits in the queue.
+    REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
+    REQUIRE(ran.waitStarted(1));
+    CHECK(queue.push("ahead1", P::Ahead, ran.quick("ahead1")));
+    CHECK(queue.push("page1", P::Page, ran.quick("page1")));
+    CHECK(queue.push("page2", P::Page, ran.quick("page2")));
+    CHECK(queue.push("now1", P::Now, ran.quick("now1")));
+    CHECK(queue.push("page3", P::Page, ran.quick("page3")));
+    CHECK(queue.waiting() == 5);
+
+    SUBCASE("in order of priority, and in the order asked within one") {
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page1", "page2", "page3", "ahead1"});
+    }
+    SUBCASE("asked again higher, it moves up; never down, and its job is the first one") {
+        CHECK(!queue.push("page2", P::Now, ran.quick("page2-again")));
+        CHECK(queue.isWaiting("page2", P::Now));
+        CHECK(!queue.push("now1", P::Ahead, ran.quick("now1-again")));
+        CHECK(queue.isWaiting("now1", P::Now));
+        CHECK(queue.raise("ahead1", P::Page));
+        CHECK(queue.raise("page1", P::Ahead));  // waiting: true, but never lower
+        CHECK(queue.isWaiting("page1", P::Page));
+        CHECK(!queue.raise("unknown", P::Now));
+        CHECK(queue.waiting() == 5);
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page2", "page1", "page3", "ahead1"});
+    }
+    SUBCASE("the game left: back to its place, or out of the queue") {
+        CHECK(queue.prioritize("now1", P::Ahead));
+        CHECK(queue.isWaiting("now1", P::Ahead));
+        CHECK(queue.drop("page2"));
+        CHECK(!queue.drop("page2"));
+        CHECK(!queue.drop("busy"));  // running: not waiting
+        CHECK(!queue.prioritize("busy", P::Now));
+        ran.release();
+        REQUIRE(ran.waitRan(5));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "page1", "page3", "ahead1", "now1"});
+    }
+    SUBCASE("a sheet open: the page after waits; the rest goes on; then it comes") {
+        queue.holdAhead(true);
+        ran.release();
+        REQUIRE(ran.waitRan(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page1", "page2", "page3"});
+        CHECK(queue.waiting(P::Ahead) == 1);
+        // Something new for the game open still goes first.
+        CHECK(queue.push("now2", P::Now, ran.quick("now2")));
+        REQUIRE(ran.waitRan(6));
+        CHECK(queue.waiting(P::Ahead) == 1);
+        queue.holdAhead(false);
+        REQUIRE(ran.waitRan(7));
+        CHECK(ran.ran().back() == "ahead1");
+    }
+    SUBCASE("cleared: nothing that waited runs") {
+        queue.clear();
+        CHECK(queue.waiting() == 0);
+        ran.release();
+        REQUIRE(ran.waitRan(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran() == std::vector<std::string>{"busy"});
+    }
+}
+
+TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {
+    using P = library::ImagePriority;
+    Ran ran;
+    {
+        library::ImageQueue queue(2);
+        CHECK(queue.push("bad", P::Now, [] { throw std::runtime_error("made up"); }));
+        CHECK(queue.push("good", P::Now, ran.quick("good")));
+        REQUIRE(ran.waitRan(1));
+        CHECK(ran.ran() == std::vector<std::string>{"good"});
+        // Asked for again once done: a new job.
+        CHECK(queue.push("good", P::Page, ran.quick("good")));
+        REQUIRE(ran.waitRan(2));
+    }
+    std::atomic<int> runs{0};
+    {
+        library::ImageQueue queue(1);
+        Ran gate;
+        queue.push("busy", P::Now, gate.job("busy"));
+        REQUIRE(gate.waitStarted(1));
+        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs] { runs++; });
+        std::thread opener([&gate] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            gate.release();
+        });
+        opener.join();
+        // The destructor drops the 20 before the worker is free again (or a
+        // few ran in between): it never hangs and never runs one after.
+    }
+    const int after = runs.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(runs.load() == after);
 }
 
 TEST_CASE("sources: asking while its tracker has not answered; then a value or \"—\"") {

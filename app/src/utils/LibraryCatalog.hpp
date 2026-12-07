@@ -48,6 +48,10 @@ struct Entry {
     uint32_t rank = 0;     // its place in title order; equal titles share one
     uint64_t offset = 0;   // of its JSON in the file it was read from
     uint32_t length = 0;
+    // What the catalog says of its swarm, -1 when it says nothing: shown at
+    // once, and no tracker is asked for it. "seeders" (or "seeds"; "peers" or
+    // "peer_count" when only that is given) and "leechers" (or "leeches").
+    int32_t seeders = -1, leechers = -1;
 };
 
 // The rest of an entry, read from the file when the game is on the screen.

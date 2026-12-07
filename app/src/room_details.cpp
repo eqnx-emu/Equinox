@@ -302,7 +302,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             const float boxW = hasShot ? kCoverWidth : 420, boxH = hasShot ? kCoverHeight : kBottom - kTop;
             const float k = std::min(boxW / cover.width, boxH / cover.height);
             picture(cover, {kLeft - slide, kBottom - cover.height * k, cover.width * k, cover.height * k});
-        } else if (info.cover.empty() && !info.placeholder.empty()) {
+        } else if (info.cover.empty() && !info.placeholder.empty() && !(info.coming && !hasShot)) {
             const Frame f = hasShot ? Frame{kLeft, kBottom - 210, 210, 210} : Frame{kLeft, kTop, 300, kBottom - kTop};
             look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
             look::rect(vg, f.x, f.y, f.w, f.h, ink(1));
@@ -326,8 +326,9 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             const float k = std::min(boxW / shot.width, boxH / shot.height), w = shot.width * k, h = shot.height * k;
             picture(shot, {(beside ? kRight - w : kLeft) + slide, kBottom - h, w, h});
         }
-        // A picture still being decoded: say so where it will stand, not an empty side.
-        const bool waiting = (!info.cover.empty() && !hasCover) || (!info.shots.empty() && !hasShot);
+        // A picture still downloading or being decoded: say so where it will stand, not an empty side.
+        const bool waiting =
+            info.coming || (!info.cover.empty() && !hasCover) || (!info.shots.empty() && !hasShot);
         if (waiting && !hasCover && !hasShot)
             look::text(vg, brls::getStr("library/details/loading"), kLeft + slide, (kTop + kBottom) / 2, 24,
                        look::textFont(), still(0.6f));

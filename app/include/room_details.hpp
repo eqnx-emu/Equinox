@@ -23,6 +23,7 @@ struct RoomInfo {
     std::vector<std::string> shots;  // screenshots, one after the other
     bool pixels = false;             // keep the shots' pixels sharp
     std::string placeholder;         // on a plain card when there is no picture
+    bool coming = false;             // a picture is on its way: "Loading…" where it will stand, not the plain card
     std::string big;                 // a figure instead of pictures: "61%"
     float progress = -1;             // a bar under the figure, or none
     std::vector<float> graph;        // a line under the bar: samples, oldest first

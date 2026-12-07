@@ -13,6 +13,7 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
 #include "library_grid.hpp"
@@ -20,7 +21,6 @@
 #include "room_menu.hpp"
 
 #include <borealis.hpp>
-#include <borealis/core/thread_pool.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -53,6 +53,8 @@ class LibrarySheet : public brls::Box {
                      std::function<void()> shots);
     // Closes the one that is open, then runs `then`.
     static void close(std::function<void()> then = nullptr);
+    // One is open and not leaving.
+    static bool isOpen();
 
     ~LibrarySheet() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -139,7 +141,11 @@ class LibraryView : public brls::Box {
     // says so in a corner a while, never over a page whose covers were here.
     bool waiting = false;
     Clock::time_point waitSince{};
-    brls::ThreadPool fetcher{4};  // pictures downloaded at once
+    library::ImageQueue fetcher{4};  // pictures downloaded at once, the game focused first
+    bool aheadHeld = false;          // the next page's covers wait: a sheet is open
+    std::vector<std::string> focused;  // the pictures of the game focused or open
+    std::string focusedId;
+    unsigned focusTicket = 0;
     std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
     unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -180,8 +186,14 @@ class LibraryView : public brls::Box {
 
     // The file of a picture once it is on the card, or empty.
     std::string imageFile(const std::string& url) const;
-    void want(const std::string& url, long timeout);
-    void wantPictures(const library::Entry& entry);
+    void want(const std::string& url, long timeout, library::ImagePriority priority);
+    // The game the user stays on, or opened: its cover and every screenshot,
+    // first. The game focused before is no longer first.
+    void focus(const library::Entry& entry);
+    // In a while, if the same game is still focused (the grid).
+    void focusSoon();
+    // Asked for and not on the card yet.
+    bool coming(const std::string& url) const;
     void wantCovers();
     // Of the page after the one on the screen, once that one is whole.
     void wantAhead();

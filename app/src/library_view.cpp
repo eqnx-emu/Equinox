@@ -42,6 +42,8 @@ namespace fs = std::filesystem;
 constexpr long kCatalogTimeout = 300, kImageTimeout = 20;
 // A cover of the page that is waited for: one that takes longer is a plain card.
 constexpr long kCoverTimeout = 10;
+// Stopped on a game this long: its pictures are fetched, first. As the list's rows settle.
+constexpr int kFocusSettleMs = 350;
 // The covers already on the card are read and decoded in less than this: nothing is said for them.
 constexpr auto kWaitQuietly = std::chrono::milliseconds(300);
 // "Loading covers" says no more after this; the covers still come.
@@ -83,6 +85,16 @@ std::string join(const std::vector<std::string>& parts, const std::string& betwe
 void add(std::string& line, const std::string& part) {
     if (!part.empty())
         line += (line.empty() ? "" : kBetween) + part;
+}
+
+// "Downloading 43%  ·  Loading details…": either alone when the other is empty.
+std::string joined(std::string first, const std::string& second) {
+    add(first, second);
+    return first;
+}
+
+bool contains(const std::vector<std::string>& urls, const std::string& url) {
+    return std::find(urls.begin(), urls.end(), url) != urls.end();
 }
 
 // "3 days ago": how old the catalog on the screen is.
@@ -176,6 +188,8 @@ void LibrarySheet::open(std::function<Content()> content, std::function<void()> 
         new Activity(new LibrarySheet(std::move(content), std::move(act), std::move(step), std::move(shots))),
         TransitionAnimation::FADE);
 }
+
+bool LibrarySheet::isOpen() { return openSheet && !sheetClosing; }
 
 void LibrarySheet::close(std::function<void()> then) {
     if (!then)
@@ -336,16 +350,17 @@ LibraryView::LibraryView() {
             selectedId = menu->selected();
         applyActions();
     };
-    // The pictures of the game the list stopped on, and of no other.
+    // The pictures of the game the list stopped on, first.
     menu->onSettled = [this] {
         if (const library::Entry* entry = selectedEntry())
-            wantPictures(*entry);
+            focus(*entry);
     };
     grid->card = [this](size_t i) { return i < shown.count ? cardOf(onPage(i)) : GridCard{}; };
     grid->onMove = [this](size_t i) {
         if (i < shown.count)
             selectedId = loaded.catalog.entries[onPage(i)].id;
         applyActions();
+        focusSoon();
     };
     grid->onPick = [this](size_t) { openDetails(); };
 
@@ -498,7 +513,7 @@ void LibraryView::load(bool refresh) {
             forgetImages();
             remark(true);
             if (const library::Entry* entry = selectedEntry(); entry && !gridShown)
-                wantPictures(*entry);
+                focus(*entry);
         });
     });
 }
@@ -593,7 +608,9 @@ void LibraryView::arrange() {
                                               : library::SourcesById{};
     for (size_t i = 0; i < marks.size() && i < marker.marked().badges.size(); i++) {
         marks[i] = {marker.marked().badges[i] == library::Badge::Installed, marker.marked().fits[i].fit};
-        if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end())
+        if (loaded.catalog.entries[i].seeders >= 0)
+            marks[i].seeders = loaded.catalog.entries[i].seeders;
+        else if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end())
             marks[i].seeders = found->second.seeders;
     }
     arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly});
@@ -785,9 +802,12 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
     if (info.cover.empty())
         info.placeholder = entry->title;
     const library::Details& more = detailsOf(*entry);
-    for (const std::string& shot : more.screenshots)
+    info.coming = coming(entry->cover);
+    for (const std::string& shot : more.screenshots) {
         if (const std::string file = imageFile(shot); !file.empty())
             info.shots.push_back(file);
+        info.coming = info.coming || coming(shot);
+    }
 
     if (entry->year > 0)
         add(info.facts, std::to_string(entry->year));
@@ -816,9 +836,7 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
     if (!sheet)
         about();
     if (!sheet)
-        info.note = badgeText(index, false);
-    if (!sheet && info.note.empty())
-        info.note = loadingText(*entry);
+        info.note = joined(badgeText(index, false), loadingText(*entry));
     return info;
 }
 
@@ -853,9 +871,7 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
         return content;
     content.key = entry->id;
     content.title = entry->title;
-    content.state = badgeText(index, false);
-    if (content.state.empty())
-        content.state = loadingText(*entry);
+    content.state = joined(badgeText(index, false), loadingText(*entry));
     content.info = infoOf(index, true);
     content.action = actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
@@ -865,24 +881,24 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
 // "3 sources" on a card, nothing there without a value; "Sources: 3 · 5
 // downloading" in the details, "—" without.
 std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
-    const library::Sources sources = library::SourceFinder::instance().get(entry.id);
+    // What the catalog says first: at once, and no tracker is asked for it.
+    library::Sources sources = library::SourceFinder::instance().get(entry.id);
+    if (entry.seeders >= 0)
+        sources = {entry.seeders, entry.leechers, -1, 0};
     if (sources.seeders < 0)
         return brief                                                    ? ""
                : library::SourceFinder::instance().asking(entry.id) ? "catalog/sources/loading"_i18n
                                                                     : "—";
     if (!brief)
-        return std::to_string(sources.seeders) + kBetween +
-               brls::getStr("catalog/sources/leechers", std::max(0, sources.leechers));
+        return sources.leechers < 0 ? std::to_string(sources.seeders)
+                                    : std::to_string(sources.seeders) + kBetween +
+                                          brls::getStr("catalog/sources/leechers", sources.leechers);
     return sources.seeders == 1 ? "catalog/sources/one"_i18n : brls::getStr("catalog/sources/many", sources.seeders);
 }
 
 // "Loading details…" while its cover, a screenshot or its sources are still
 // asked for: without it the details look final while parts are on the way.
 std::string LibraryView::loadingText(const library::Entry& entry) const {
-    const auto coming = [this](const std::string& url) {
-        const auto found = images.find(url);
-        return !url.empty() && found != images.end() && found->second.state == Image::Asked;
-    };
     bool waiting = coming(entry.cover) || library::SourceFinder::instance().asking(entry.id);
     for (const std::string& shot : detailsOf(entry).screenshots)
         waiting = waiting || coming(shot);
@@ -912,17 +928,27 @@ std::string LibraryView::imageFile(const std::string& url) const {
     return found != images.end() && found->second.state == Image::Here ? found->second.path : "";
 }
 
+bool LibraryView::coming(const std::string& url) const {
+    const auto found = url.empty() ? images.end() : images.find(url);
+    return found != images.end() && found->second.state == Image::Asked;
+}
+
 // Once per picture: from the card when it is there, else from its address,
-// up to kMaxImageBytes.
-void LibraryView::want(const std::string& url, long timeout) {
-    if (url.empty() || images.count(url))
+// up to kMaxImageBytes. Asked for again while it waits: it moves up, never down.
+void LibraryView::want(const std::string& url, long timeout, library::ImagePriority priority) {
+    if (url.empty())
         return;
+    if (const auto found = images.find(url); found != images.end()) {
+        if (found->second.state == Image::Asked)
+            fetcher.raise(url, priority);
+        return;
+    }
     Asked asked;
     asked.stop = std::make_shared<std::atomic<bool>>(false);
     asked.path = store.imagePath(url);
     images[url] = asked;
     std::shared_ptr<bool> token = alive;
-    fetcher.async([this, token, url, timeout, stop = asked.stop, path = asked.path] {
+    fetcher.push(url, priority, [this, token, url, timeout, stop = asked.stop, path = asked.path] {
         if (stop->load())
             return;
         std::error_code ec;
@@ -961,13 +987,46 @@ void LibraryView::want(const std::string& url, long timeout) {
     });
 }
 
-void LibraryView::wantPictures(const library::Entry& entry) {
-    want(entry.cover, kCoverTimeout);
+void LibraryView::focus(const library::Entry& entry) {
+    std::vector<std::string> urls;
+    if (!entry.cover.empty())
+        urls.push_back(entry.cover);
     for (const std::string& shot : detailsOf(entry).screenshots)
-        want(shot, kImageTimeout);
+        urls.push_back(shot);
+    // The game left: a cover of the page goes back to its place; a screenshot
+    // still waiting is no longer wanted. One already downloading finishes, to the card.
+    for (const std::string& url : focused) {
+        if (contains(urls, url))
+            continue;
+        if (contains(wanted, url) || contains(ahead, url)) {
+            fetcher.prioritize(url, contains(wanted, url) ? library::ImagePriority::Page : library::ImagePriority::Ahead);
+            continue;
+        }
+        const auto found = images.find(url);
+        if (found != images.end() && found->second.state == Image::Asked && fetcher.drop(url)) {
+            found->second.stop->store(true);
+            images.erase(found);
+        }
+    }
+    focused = urls;
+    focusedId = entry.id;
+    want(entry.cover, kCoverTimeout, library::ImagePriority::Now);
+    for (const std::string& shot : detailsOf(entry).screenshots)
+        want(shot, kImageTimeout, library::ImagePriority::Now);
     // In the list this is where the details of the game are first read: now it is known whether it has screenshots.
     if (!gridShown)
         applyActions();
+}
+
+void LibraryView::focusSoon() {
+    const unsigned ticket = ++focusTicket;
+    std::shared_ptr<bool> token = alive;
+    brls::delay(kFocusSettleMs, [this, token, ticket] {
+        if (!*token || ticket != focusTicket)
+            return;
+        if (const library::Entry* entry = selectedEntry(); entry && entry->id != focusedId)
+            focus(*entry);
+    });
 }
 
 // The covers of the page on the screen, of the grid or of the list, and of no
@@ -981,10 +1040,11 @@ void LibraryView::wantCovers() {
     for (const std::vector<std::string>* before : {&wanted, &ahead})
         for (const std::string& url : *before) {
             const auto found = images.find(url);
-            if (found == images.end() || found->second.state != Image::Asked ||
-                std::find(next.begin(), next.end(), url) != next.end())
+            if (found == images.end() || found->second.state != Image::Asked || contains(next, url) ||
+                contains(focused, url))
                 continue;
             found->second.stop->store(true);
+            fetcher.drop(url);
             images.erase(found);
         }
     ahead.clear();
@@ -997,7 +1057,7 @@ void LibraryView::wantCovers() {
             another && found != images.end() && found->second.state == Image::Failed)
             images.erase(found);
     for (const std::string& url : next)
-        want(url, kCoverTimeout);
+        want(url, kCoverTimeout, library::ImagePriority::Page);
     wanted = std::move(next);
     if (!waiting && another) {
         waiting = true;
@@ -1043,7 +1103,7 @@ void LibraryView::wantAhead() {
     const size_t from = shown.first + shown.count, to = std::min(arranged.order.size(), from + perPage());
     for (size_t i = from; i < to; i++)
         if (const library::Entry* entry = entryAt(arranged.order[i]); entry && !entry->cover.empty()) {
-            want(entry->cover, kCoverTimeout);
+            want(entry->cover, kCoverTimeout, library::ImagePriority::Ahead);
             ahead.push_back(entry->cover);
         }
 }
@@ -1066,11 +1126,14 @@ void LibraryView::drawCoversNote(NVGcontext* vg, float x, float y) {
 }
 
 void LibraryView::forgetImages() {
+    fetcher.clear();
     for (auto& [url, image] : images)
         image.stop->store(true);
     images.clear();
     wanted.clear();
     ahead.clear();
+    focused.clear();
+    focusedId.clear();
     waiting = false;
     grid->refresh();
 }
@@ -1268,8 +1331,10 @@ void LibraryView::openDetails() {
     const library::Entry* entry = selectedEntry();
     if (!entry)
         return;
-    // The screenshots only come with the sheet open.
-    wantPictures(*entry);
+    // Its pictures first; the next page's covers wait while the sheet is open.
+    focus(*entry);
+    aheadHeld = true;
+    fetcher.holdAhead(true);
     std::shared_ptr<bool> token = alive;
     LibrarySheet::open(
         [this, token] { return *token ? sheetOf(indexOf(selectedId)) : LibrarySheet::Content{}; },
@@ -1287,7 +1352,7 @@ void LibraryView::openDetails() {
             else if (!turnPage(direction, direction < 0))
                 return;
             if (const library::Entry* next = selectedEntry())
-                wantPictures(*next);
+                focus(*next);
         },
         [this, token] {
             if (*token)
@@ -1313,7 +1378,7 @@ void LibraryView::openShots() {
         shot.state = LibraryShots::State::Failed;
         if (!*token || index >= urls.size())
             return shot;
-        want(urls[index], kImageTimeout);
+        want(urls[index], kImageTimeout, library::ImagePriority::Now);
         const auto found = images.find(urls[index]);
         if (found == images.end())
             return shot;
@@ -1377,7 +1442,7 @@ void LibraryView::openOptions() {
                                  Application::notify("catalog/images_cleared"_i18n);
                                  fill();
                                  if (const library::Entry* entry = selectedEntry(); entry && !gridShown)
-                                     wantPictures(*entry);
+                                     focus(*entry);
                              });
                          });
                      },
@@ -1447,7 +1512,7 @@ void LibraryView::toggleView() {
     fill();
     if (!gridShown)
         if (const library::Entry* entry = selectedEntry())
-            wantPictures(*entry);
+            focus(*entry);
 }
 
 void LibraryView::savePrefs() {
@@ -1465,6 +1530,11 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         remark(false);
     if (waiting)
         waitForCovers();
+    // The sheet closed: the next page's covers go on.
+    if (const bool held = LibrarySheet::isOpen(); held != aheadHeld) {
+        aheadHeld = held;
+        fetcher.holdAhead(held);
+    }
     // A tracker answered: the cards and the details say it.
     if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
         sourcesSeen = version;
