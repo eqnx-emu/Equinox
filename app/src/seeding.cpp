@@ -18,9 +18,13 @@ namespace seeding {
 
 void apply() {
     Settings& s = Settings::instance();
+    // Nothing is shared before the notice is answered: torrents kept from an
+    // earlier run start without passing through the download sheet.
+    const bool share = s.live_seeding() && s.seeding_notice_ack();
     // The engine's side comes with the seeding of the torrent engine; until
     // then the choices are kept and shown, and nothing is shared.
-    // TorrentService::instance().setLiveSeeding(s.live_seeding());
+    // TorrentService::instance().setLiveSeeding(share);
+    (void)share;
     // TorrentService::instance().setListenPort((uint16_t)s.listen_port());
     // TorrentService::instance().setSeedCacheLimit(cacheBytes(s.seed_cache_mb()));
     (void)s;
@@ -51,6 +55,7 @@ void beforeTorrent(std::function<void()> go) {
         Settings& s = Settings::instance();
         s.set_seeding_notice_ack(true);
         s.save();
+        apply();
         (*next)();
     });
     dialog->open();

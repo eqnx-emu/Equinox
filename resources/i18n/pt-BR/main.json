@@ -828,7 +828,7 @@
             "choosing": "Escolha os arquivos"
         },
         "seeding": {
-            "notice": "Depois de baixar um torrent, o Equinox compartilha as partes dele com outros jogadores enquanto o app estiver aberto. Isso ajuda os downloads de todos e usa a sua conexão. Dá para mudar depois em Configurações → Downloads.",
+            "notice": "Depois de baixar um torrent, o Equinox compartilha as partes dele com outros jogadores enquanto o app estiver aberto. Isso ajuda os downloads de todos e usa a sua conexão. Dá para mudar depois em Configurações → Geral → Sistema.",
             "understood": "Entendi",
             "turn_off": "Desligar compartilhamento",
             "status": "Compartilhando",

@@ -828,7 +828,7 @@
             "choosing": "Choose the files"
         },
         "seeding": {
-            "notice": "After a torrent downloads, Equinox shares its pieces with other players while the app is open. It helps everyone's downloads and uses your connection. You can change it later in Settings → Downloads.",
+            "notice": "After a torrent downloads, Equinox shares its pieces with other players while the app is open. It helps everyone's downloads and uses your connection. You can change it later in Settings → General → System.",
             "understood": "Understood",
             "turn_off": "Turn off sharing",
             "status": "Sharing",

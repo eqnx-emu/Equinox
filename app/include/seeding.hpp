@@ -17,6 +17,7 @@
 namespace seeding {
 
 // Puts Settings' live seeding, port and seed cache in the torrent engine.
+// Live seeding goes on only once the notice is answered.
 // UI thread: at start, before TorrentService::start, and after each change.
 void apply();
 
