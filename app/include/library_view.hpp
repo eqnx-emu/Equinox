@@ -95,6 +95,7 @@ class LibraryView : public brls::Box {
         std::string path;  // where it is kept
         std::shared_ptr<std::atomic<bool>> stop;  // still waiting, and no longer wanted
         // The ImagePriority asked last: what it goes to the network at, once the card had not got it.
+        // -1: no longer wanted while the card was looked at; it does not go to the network.
         std::shared_ptr<std::atomic<int>> priority;
     };
 

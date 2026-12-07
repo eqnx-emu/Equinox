@@ -1079,7 +1079,7 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
         note(at, how, got, startUs, fetcher.onReserved() ? "now" : "any");
         done(here);
     };
-    cards.push(url, priority, [this, url, path, stop, wanted = asked.priority, note, done, download](
+    cards.push(url, priority, [this, token, url, path, stop, wanted = asked.priority, note, done, download](
                                   library::ImagePriority at) {
         if (stop->load())
             return;
@@ -1103,15 +1103,39 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             done(true);
             return;
         }
+        // The game left while this looked (focus()): not downloaded. The UI
+        // thread decides, as it may have been asked for again since.
+        if (wanted->load() < 0) {
+            brls::sync([this, token, url, stop, wanted, download] {
+                if (!*token)
+                    return;
+                const auto found = images.find(url);
+                if (found == images.end() || found->second.stop != stop)
+                    return;
+                if (wanted->load() < 0) {
+                    images.erase(found);
+                    return;
+                }
+                try {
+                    if (!fetcher.push(url, static_cast<library::ImagePriority>(wanted->load()), download))
+                        found->second.state = Image::Failed;
+                } catch (...) {
+                    found->second.state = Image::Failed;
+                }
+            });
+            return;
+        }
         // To the network, at the priority asked last. Asked again while this
         // looked: reprioritize() may have missed it in both queues, so it is
-        // read once more after the push.
-        if (!fetcher.push(url, static_cast<library::ImagePriority>(wanted->load()), download)) {
+        // read once more after the push. Never below Ahead: -1 only means
+        // "not wanted", and a download that started goes on.
+        const auto now = [wanted] { return static_cast<library::ImagePriority>(std::max(0, wanted->load())); };
+        if (!fetcher.push(url, now(), download)) {
             note(at, "failed", 0, startUs, "");
             done(false);
             return;
         }
-        fetcher.prioritize(url, static_cast<library::ImagePriority>(wanted->load()));
+        fetcher.prioritize(url, now());
     });
 }
 
@@ -1151,9 +1175,14 @@ void LibraryView::focus(const library::Entry& entry) {
             continue;
         }
         const auto found = images.find(url);
-        if (found != images.end() && found->second.state == Image::Asked && dropImage(url)) {
+        if (found == images.end() || found->second.state != Image::Asked)
+            continue;
+        if (dropImage(url)) {
             found->second.stop->store(true);
             images.erase(found);
+        } else if (found->second.priority) {
+            // Looked for on the card right now: it stays there. Downloading: it finishes.
+            found->second.priority->store(-1);
         }
     }
     focused = urls;

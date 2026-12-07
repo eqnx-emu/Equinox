@@ -80,7 +80,9 @@ class ImageQueue {
     std::deque<Item> queues_[3];  // by ImagePriority
     bool stop_ = false, aheadHeld_ = false;
     std::vector<std::thread> workers_;
-    size_t forNow_ = 0;  // the first ones of workers_
+    // Of the workers kept for Now: set in the constructor, before any job, and never
+    // changed after (join() changes a std::thread, not this).
+    std::vector<std::thread::id> reserved_;
 
     void run(bool nowOnly);
     // The queue and place of a waiting key, under the lock. False when absent.
