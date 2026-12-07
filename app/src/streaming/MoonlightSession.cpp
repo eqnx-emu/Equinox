@@ -17,6 +17,7 @@
 #include <functional>
 #include <mutex>
 #include <string.h>
+#include <utility>
 #include <vector>
 
 
@@ -419,6 +420,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_is_sunshine = is_sunshine;
     m_stop_requested = false;
     m_interrupted = false;
+    m_restart_due = false;
     m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
@@ -629,6 +631,8 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
                                                                      m_stream_fps, codec));
                                 }
                                 callback(GSResult<bool>::success(true));
+                                if (std::exchange(m_restart_due, false))
+                                    restart();
                             });
                         });
                     };
@@ -718,10 +722,14 @@ void MoonlightSession::interrupt() {
 
 void MoonlightSession::restart() {
     // Queued from the decoder thread with brls::sync; the user may have
-    // stopped the stream before it ran. Don't bring it back. A start still
-    // running is the reconnection already.
-    if (m_stop_requested || m_is_terminated || m_pending > 0)
+    // stopped the stream before it ran. Don't bring it back.
+    if (m_stop_requested || m_is_terminated)
         return;
+    // LiStopConnection must not run beside a start: ask again once it is back.
+    if (m_pending > 0) {
+        m_restart_due = true;
+        return;
+    }
 
     if (m_config_override) {
         // Capacity-test stage: count it as a lost connection instead.

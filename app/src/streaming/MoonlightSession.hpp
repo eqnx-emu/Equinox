@@ -158,6 +158,7 @@ class MoonlightSession {
     // session, so it lives until the last one.
     int m_pending = 0;
     bool m_released = false;
+    bool m_restart_due = false;  // the decoder asked while a start ran
     // One callback came back: true when the session was released and the
     // callback must not go on (the session may be deleted).
     bool settle();
