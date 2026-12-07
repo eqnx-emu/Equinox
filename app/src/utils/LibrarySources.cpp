@@ -1,0 +1,232 @@
+//
+//  LibrarySources.cpp
+//  Equinox
+//
+
+#include "LibrarySources.hpp"
+
+#include "../torrent/core/magnet.h"
+#include "../torrent/core/tracker.h"
+
+#include <algorithm>
+#include <cstring>
+#include <ctime>
+#include <memory>
+#include <set>
+
+namespace library {
+
+std::vector<std::string> trackersOf(const std::string& magnet) {
+    std::vector<std::string> out;
+    if (magnet.size() > MAGNET_MAX_URI) return out;
+    auto parsed = std::make_unique<magnet_t>();
+    if (!magnet_parse(magnet.c_str(), parsed.get())) return out;
+    for (uint32_t i = 0; i < parsed->num_trackers; i++) {
+        const std::string tracker = parsed->trackers[i];
+        if (std::find(out.begin(), out.end(), tracker) == out.end()) out.push_back(tracker);
+    }
+    return out;
+}
+
+std::map<std::string, std::vector<std::string>> byTracker(const std::vector<Asked>& page, const SourcesById& kept,
+                                                          std::time_t now) {
+    std::map<std::string, std::vector<std::string>> out;
+    for (const Asked& game : page) {
+        const auto found = kept.find(game.id);
+        if (found != kept.end() && found->second.at > 0 && now - found->second.at < kSourcesFresh) continue;
+        for (const std::string& tracker : game.trackers) {
+            std::vector<std::string>& ids = out[tracker];
+            if (std::find(ids.begin(), ids.end(), game.id) == ids.end()) ids.push_back(game.id);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+bool hashOf(const std::string& hex, uint8_t out[20]) {
+    if (hex.size() != 40) return false;
+    for (size_t i = 0; i < 20; i++) {
+        unsigned byte = 0;
+        for (size_t k = 0; k < 2; k++) {
+            const char c = hex[i * 2 + k];
+            const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                        : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (v < 0) return false;
+            byte = byte * 16 + static_cast<unsigned>(v);
+        }
+        out[i] = static_cast<uint8_t>(byte);
+    }
+    return true;
+}
+
+bool scrapeNet(const std::string& tracker, const std::vector<std::string>& ids, std::vector<Sources>& out,
+               const std::function<bool()>& stop) {
+    std::vector<uint8_t> hashes(ids.size() * 20);
+    for (size_t i = 0; i < ids.size(); i++)
+        if (!hashOf(ids[i], &hashes[i * 20])) return false;
+    std::vector<tracker_scrape_t> got(ids.size());
+    const auto cancel = [](void* user) { return (*static_cast<const std::function<bool()>*>(user))() ? 1 : 0; };
+    if (!tracker_scrape(tracker.c_str(), reinterpret_cast<const uint8_t(*)[20]>(hashes.data()), ids.size(),
+                        got.data(), kScrapeTimeoutMs, cancel, const_cast<std::function<bool()>*>(&stop)))
+        return false;
+    out.assign(ids.size(), Sources{});
+    for (size_t i = 0; i < ids.size(); i++)
+        if (got[i].found) out[i] = {got[i].seeders, got[i].leechers, got[i].downloads, 0};
+    return true;
+}
+
+}  // namespace
+
+SourceFinder::SourceFinder(Store store, Scrape scrape, std::chrono::milliseconds gap)
+    : store_(std::move(store)), scrape_(scrape ? std::move(scrape) : Scrape(scrapeNet)), gap_(gap) {
+    worker_ = std::thread([this] { run(); });
+}
+
+SourceFinder::~SourceFinder() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_all();
+    worker_.join();
+}
+
+// Never destroyed: leaving the app does not wait for a name lookup that does
+// not return (it cannot be cancelled), as torrent_destroy does not either.
+SourceFinder& SourceFinder::instance() {
+    static SourceFinder* finder = new SourceFinder();
+    return *finder;
+}
+
+void SourceFinder::want(const std::string& file, std::vector<Entry> page) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        file_ = file;
+        page_ = std::move(page);
+        ticket_++;
+    }
+    wake_.notify_all();
+}
+
+Sources SourceFinder::get(const std::string& id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = kept_.find(id);
+    return found == kept_.end() ? Sources{} : found->second;
+}
+
+SourcesById SourceFinder::all() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return kept_;
+}
+
+void SourceFinder::suspend() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    suspended_++;
+}
+
+void SourceFinder::resume() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (suspended_ > 0) suspended_--;
+    }
+    wake_.notify_all();
+}
+
+bool SourceFinder::idle() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return loaded_ && done_ == ticket_;
+}
+
+void SourceFinder::run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!stop_) {
+        if (!loaded_) {
+            // The values kept, once, before the first page.
+            lock.unlock();
+            SourcesById kept = store_.sources();
+            lock.lock();
+            for (auto& [id, one] : kept) kept_.emplace(id, one);
+            loaded_ = true;
+            version_++;
+        }
+        wake_.wait(lock, [this] { return stop_ || (!suspended_ && done_ != ticket_); });
+        if (stop_) break;
+        const unsigned ticket = ticket_;
+        const std::string file = file_;
+        const std::vector<Entry> page = page_;
+        const SourcesById kept = kept_;
+        lock.unlock();
+
+        // The links of the games that need asking, from the file.
+        const std::time_t now = std::time(nullptr);
+        std::vector<Asked> asked;
+        for (const Entry& entry : page) {
+            const auto found = kept.find(entry.id);
+            if (found != kept.end() && found->second.at > 0 && now - found->second.at < kSourcesFresh) continue;
+            Details details;
+            if (readDetails(file, entry, details)) asked.push_back({entry.id, trackersOf(details.magnet)});
+        }
+        const auto requests = byTracker(asked, kept, now);
+
+        lock.lock();
+        SourcesById round;  // the most any tracker said of each game, this time
+        std::set<std::string> heard;  // games one of whose trackers answered
+        bool whole = true;
+        for (const auto& [tracker, ids] : requests) {
+            for (size_t first = 0; first < ids.size() && whole; first += TRACKER_SCRAPE_MAX) {
+                const std::vector<std::string> chunk(
+                    ids.begin() + first, ids.begin() + std::min(ids.size(), first + TRACKER_SCRAPE_MAX));
+                // Not twice in kTrackerGap to one tracker.
+                if (const auto last = lastAsked_.find(tracker); last != lastAsked_.end())
+                    wake_.wait_until(lock, last->second + gap_, [&] { return !current(ticket); });
+                if (!current(ticket)) {
+                    whole = false;
+                    break;
+                }
+                lastAsked_[tracker] = Clock::now();
+                requests_++;
+                lock.unlock();
+                std::vector<Sources> said;
+                const std::function<bool()> stop = [this, ticket] {
+                    std::lock_guard<std::mutex> guard(mutex_);
+                    return !current(ticket);
+                };
+                const bool answered = scrape_(tracker, chunk, said, stop) && said.size() == chunk.size();
+                lock.lock();
+                // No answer (no network, a refusal): nothing learned, the old values stay.
+                if (!answered) continue;
+                const std::time_t at = std::time(nullptr);
+                for (size_t i = 0; i < chunk.size(); i++) {
+                    heard.insert(chunk[i]);
+                    if (said[i].seeders < 0) continue;
+                    Sources& most = round[chunk[i]];
+                    most.seeders = std::max(most.seeders, said[i].seeders);
+                    most.leechers = std::max(most.leechers, said[i].leechers);
+                    most.downloads = std::max(most.downloads, said[i].downloads);
+                    most.at = at;
+                    kept_[chunk[i]] = most;
+                }
+                version_++;
+            }
+            if (!whole) break;
+        }
+        // A tracker of theirs answered and none knew them: "—" for kSourcesFresh too.
+        if (whole) {
+            const std::time_t at = std::time(nullptr);
+            for (const Asked& game : asked)
+                if (heard.count(game.id) && !round.count(game.id)) kept_[game.id] = {-1, -1, -1, at};
+        }
+        if (!requests.empty()) {
+            const SourcesById save = kept_;
+            lock.unlock();
+            store_.setSources(save);
+            lock.lock();
+            version_++;
+        }
+        // Let go for a suspend: asked again on resume. For another page: that one is next.
+        if (whole || ticket != ticket_) done_ = ticket;
+    }
+}
+
+}  // namespace library

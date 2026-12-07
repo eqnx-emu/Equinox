@@ -204,8 +204,8 @@ void sortBySection(std::vector<emu::DlGroup>& groups) {
 } // namespace
 
 // "2 downloading  ·  1 paused", without the parts at zero.
-std::string downloadsSummary(const emu::DlOverview& overview) {
-    size_t downloading = 0, paused = 0;
+std::string downloadsSummary(const emu::DlOverview& overview, size_t torrentsDownloading, size_t torrentsPaused) {
+    size_t downloading = torrentsDownloading, paused = torrentsPaused;
     for (const emu::DlGroup& group : overview.groups) {
         if (group.running + group.queued > 0)
             downloading++;
@@ -262,8 +262,12 @@ float DownloadsRefresh::progressOf(const emu::DlGroup& group) const {
 
 // MARK: - DownloadsView
 
-DownloadsView::DownloadsView() : refresher([this] { fill(); }) {
+DownloadsView::DownloadsView() : refresher([this] { fill(); }), torrents([this] { refresher.touch(); }) {
     registerAction("downloads/action/cancel"_i18n, BUTTON_X, [this](View*) {
+        if (const TorrentStatus* torrent = selectedTorrent()) {
+            torrents.cancel(*torrent);
+            return true;
+        }
         const emu::DlGroup* group = selectedGroup();
         if (!group)
             return true;
@@ -280,10 +284,12 @@ DownloadsView::DownloadsView() : refresher([this] { fill(); }) {
         DownloadService& service = DownloadService::instance();
         if (resumesAll()) {
             service.resumePaused();
+            torrents.resumePaused();
         } else {
             for (const emu::DlGroup& group : shown.groups)
                 if (pausable(group))
                     service.pauseGroup(group.group, group.kind);
+            torrents.pauseAll();
         }
         refresher.now();
         return true;
@@ -301,6 +307,11 @@ DownloadsView::DownloadsView() : refresher([this] { fill(); }) {
     refresher.now();
 }
 
+void DownloadsView::reveal(const std::string& key) {
+    refresher.now();
+    select(key);
+}
+
 void DownloadsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                          FrameContext* ctx) {
     refresher.tick();
@@ -315,16 +326,20 @@ const emu::DlGroup* DownloadsView::selectedGroup() const {
 }
 
 bool DownloadsView::resumesAll() const {
-    return shown.active() == 0 && std::any_of(shown.groups.begin(), shown.groups.end(),
-                                              [](const emu::DlGroup& g) { return g.paused > 0; });
+    return shown.active() == 0 && torrents.downloading() == 0 &&
+           (torrents.paused() > 0 || std::any_of(shown.groups.begin(), shown.groups.end(),
+                                                 [](const emu::DlGroup& g) { return g.paused > 0; }));
 }
 
 void DownloadsView::applyActions() {
     const emu::DlGroup* group = selectedGroup();
-    const bool anyPausable = std::any_of(shown.groups.begin(), shown.groups.end(), pausable);
+    const TorrentStatus* torrent = selectedTorrent();
+    const bool anyPausable =
+        torrents.downloading() > 0 || std::any_of(shown.groups.begin(), shown.groups.end(), pausable);
     updateActionHint(BUTTON_Y, resumesAll() ? "downloads/resume_all"_i18n : "downloads/pause_all"_i18n);
     setActionAvailable(BUTTON_Y, resumesAll() || anyPausable);
-    setActionAvailable(BUTTON_X, group != nullptr);
+    updateActionHint(BUTTON_X, torrent ? torrents.cancelHint(*torrent) : "downloads/action/cancel"_i18n);
+    setActionAvailable(BUTTON_X, group != nullptr || torrent != nullptr);
     if (group && group->failed > 1)
         updateActionHint(BUTTON_RT, brls::getStr("downloads/action/retry_failed", group->failed));
     else
@@ -335,7 +350,8 @@ void DownloadsView::applyActions() {
 void DownloadsView::fill() {
     shown = DownloadService::instance().overview();
     sortBySection(shown.groups);
-    top = downloadsSummary(shown);
+    torrents.read();
+    top = downloadsSummary(shown, torrents.downloading(), torrents.paused());
 
     std::vector<RoomItem> rows;
     const auto notice = [&rows](const std::string& key, const std::string& text, const std::string& action,
@@ -384,12 +400,13 @@ void DownloadsView::fill() {
                         },
                         nullptr, [this, key] { return infoOf(key); }});
     }
-    if (rows.empty())
+    if (rows.empty() && torrents.empty())
         rows.push_back({"none", {"downloads/empty_title"_i18n, "", "", true}, "", nullptr, nullptr, [] {
                             RoomInfo info;
                             info.text = "downloads/empty_body"_i18n;
                             return info;
                         }});
+    torrents.addRows(rows, [this] { refresher.now(); });
     setItems(std::move(rows));
     applyActions();
 }

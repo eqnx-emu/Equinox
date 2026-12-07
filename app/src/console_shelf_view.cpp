@@ -9,6 +9,7 @@
 
 #include "Settings.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/CoverName.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/EmuLauncher.hpp"
@@ -201,13 +202,13 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt);
 void finishLaunch(std::shared_ptr<LaunchRequest> request) {
     if (!*request->alive) {
         LaunchIntro::uncover();
-        DownloadService::instance().resumeAll();
+        transfers::resumeAll();
         return;
     }
     if (emu::launchRom(*request->console, request->rom, request->origin,
                        request->filter))
         return; // quitting: the saved queue resumes on the next start
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     if (request->onFail)
         request->onFail();
 }
@@ -225,7 +226,7 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt) {
 
     if (attempt >= kStopPolls) {
         brls::Logger::warning("Launch: downloads did not stop");
-        DownloadService::instance().resumeAll();
+        transfers::resumeAll();
         auto giveUp = [request] {
             LaunchIntro::uncover();
             if (!*request->alive)
@@ -284,7 +285,7 @@ void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
     auto request = std::make_shared<LaunchRequest>(LaunchRequest{
         &console, rom, origin, filter, std::move(alive), std::move(onFail)});
     std::shared_ptr<bool> stopped = request->stopped;
-    DownloadService::instance().suspend([stopped] { *stopped = true; });
+    transfers::suspend([stopped] { *stopped = true; });
     launchWhenIdle(request, 0);
 }
 
@@ -1023,7 +1024,7 @@ void ConsoleShelfView::play(size_t index) {
     // Nothing may be downloading or writing to the SD card while the app
     // hands over.
     auto stopped = std::make_shared<bool>(false);
-    DownloadService::instance().suspend([stopped] { *stopped = true; });
+    transfers::suspend([stopped] { *stopped = true; });
     std::shared_ptr<bool> token = alive;
     const LaunchTarget target{index, games[index].rom, generation, stopped};
     LaunchIntro::cover([this, token, target] {
@@ -1031,7 +1032,7 @@ void ConsoleShelfView::play(size_t index) {
             waitForCovers(target, 0);
         } else {
             LaunchIntro::uncover();
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
         }
     });
 }
@@ -1049,7 +1050,7 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
             loader->close([this, token, target] {
                 if (!*token) {
                     LaunchIntro::uncover();
-                    DownloadService::instance().resumeAll();
+                    transfers::resumeAll();
                     return;
                 }
                 launch(target);
@@ -1077,7 +1078,7 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
             waitForCovers(target, attempt + 1);
         } else {
             LaunchIntro::uncover();
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
         }
     });
 }
@@ -1091,7 +1092,7 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
     saveIndex(true);
     if (emu::launchRom(consoleRef, target.rom, emu::Origin::Shelf, -1))
         return; // quitting: the saved queue resumes on the next start
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     launching = false;
     LaunchIntro::uncover();
 
@@ -1103,7 +1104,7 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
 }
 
 void ConsoleShelfView::endLaunch(bool notify) {
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     launching = false;
     LaunchIntro::uncover();
     Dialog* loader = stopLoader;

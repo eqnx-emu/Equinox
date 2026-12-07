@@ -386,7 +386,12 @@
         "next_game": "no próximo jogo",
         "more": "Mais ajustes",
         "pc_title": "Qualidade · {}",
-        "pc_own": "Ajustes próprios"
+        "pc_own": "Ajustes próprios",
+        "warn_stream_pause": "Aviso antes do streaming",
+        "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento.",
+        "downloads": "Downloads",
+        "install_while": "Instalar enquanto baixa",
+        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo."
     },
     "streaming": {
         "intro_opening": "Abrindo {}…",
@@ -405,7 +410,16 @@
         "options": "Opções",
         "show_logs": "Mostrar logs",
         "terminate": "Encerrar aplicativo",
-        "volume": "Volume"
+        "volume": "Volume",
+        "pause_warning": {
+            "download_one": "1 download será pausado durante o streaming e retomado quando você sair.",
+            "downloads": "{} downloads serão pausados durante o streaming e retomados quando você sair.",
+            "install": "A instalação em andamento será pausada durante o streaming e retomada quando você sair.",
+            "both_one": "1 download e a instalação em andamento serão pausados durante o streaming e retomados quando você sair.",
+            "both": "{} downloads e a instalação em andamento serão pausados durante o streaming e retomados quando você sair.",
+            "continue": "Continuar",
+            "never": "Não avisar de novo"
+        }
     },
     "tabs": {
         "favorites": "Favoritos",
@@ -498,7 +512,14 @@
         "missing": "Não está no Switch",
         "missing_text": "Insira o cartão do jogo ou baixe o jogo de novo pelo Menu HOME.",
         "open_message": "Abrir {}? Isso fecha o Equinox.",
-        "cannot_open": "O Switch não abriu este jogo."
+        "cannot_open": "O Switch não abriu este jogo.",
+        "pause_warning": {
+            "download_one": "1 download será pausado ao abrir o jogo e retomado quando você voltar ao Equinox.",
+            "downloads": "{} downloads serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox.",
+            "install": "A instalação em andamento será pausada ao abrir o jogo e retomada quando você voltar ao Equinox.",
+            "both_one": "1 download e a instalação em andamento serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox.",
+            "both": "{} downloads e a instalação em andamento serão pausados ao abrir o jogo e retomados quando você voltar ao Equinox."
+        }
     },
     "ports": {
         "title": "Ports",
@@ -735,5 +756,255 @@
         "try_now": "Tentar agora",
         "disk_notice": "Cartão SD cheio — libere espaço e escolha Retomar tudo",
         "disk_paused": "Downloads pausados: o cartão SD está cheio. Libere espaço e retome-os em Downloads."
+    },
+    "torrents": {
+        "state": {
+            "queued": "Na fila",
+            "verifying": "Verificando",
+            "running": "Baixando",
+            "paused": "Pausado",
+            "done": "Concluído",
+            "failed": "Falhou",
+            "fetching": "Buscando informações",
+            "choosing": "Escolha os arquivos"
+        },
+        "speed": "{}/s",
+        "peers": "{} peers",
+        "peers_one": "{} peer",
+        "peak": "Pico {}",
+        "of": "{} de {}",
+        "files_chosen": "{} de {} arquivos",
+        "tile": {
+            "size": "Tamanho",
+            "pieces": "Peças",
+            "dest": "Salvo em",
+            "error": "Erro",
+            "reason": "Motivo"
+        },
+        "reason": {
+            "user": "Pausado por você",
+            "disk": "Cartão SD cheio. Libere espaço e retome."
+        },
+        "add": "Adicionar torrent",
+        "add_body": "Copie seus arquivos .torrent para {} no cartão SD e escolha um aqui. Os downloads ficam em {}.",
+        "add_empty": "Nenhum arquivo .torrent em {}. Copie os arquivos para essa pasta e tente de novo.",
+        "added": "{} entrou na fila",
+        "refused": {
+            "not_torrent": "Este arquivo não é um torrent que o Equinox consiga ler.",
+            "no_tracker": "Este torrent não tem tracker. O Equinox só encontra peers por trackers.",
+            "pieces": "As peças deste torrent são grandes demais para a memória do console.",
+            "pieces_size": "As peças deste torrent têm {}. O console aceita peças de até {}: recrie o torrent com peças menores.",
+            "too_many_files": "Este torrent tem arquivos demais.",
+            "no_files": "Escolha pelo menos um arquivo.",
+            "exists": "Já existe um download com este nome na pasta de downloads.",
+            "queued": "Este torrent já está na fila.",
+            "name_taken": "Outro torrent da fila baixa com o mesmo nome. Espere ele terminar ou cancele-o antes.",
+            "not_saved": "Não foi possível salvar este torrent no cartão SD. Confira o espaço livre e tente de novo.",
+            "bad_magnet": "Este não é um link magnet que o Equinox consiga ler.",
+            "no_peer_source": "Este link magnet não traz tracker nem peer. O Equinox só encontra peers pelos trackers (tr) e pelos peers (x.pe) do link.",
+            "no_peers": "Os trackers deste link magnet não indicaram nenhum peer a tempo.",
+            "no_metadata": "Nenhum peer enviou a lista de arquivos deste link magnet a tempo."
+        },
+        "cancel_message": "Cancelar {}? O que já foi baixado será apagado.",
+        "keep": "Manter",
+        "remove": "Remover da lista",
+        "remove_sub": "Os arquivos baixados continuam no cartão",
+        "retry": "Tentar de novo",
+        "options": "Opções",
+        "install": {
+            "action": "Instalar",
+            "again": "Tentar instalar de novo",
+            "where": "Onde instalar {}?",
+            "sd": "Cartão SD",
+            "internal": "Memória interna",
+            "free": "{} livres",
+            "other": "{0} não tem mais espaço para esta instalação. Instalar em {1}?",
+            "other_confirm": "Instalar em {}",
+            "no_space": "Falta espaço em {0}: a instalação precisa de {1} e há {2} livres. O download continua ocupando {3} no cartão SD até você apagar.",
+            "state": {
+                "queued": "Aguardando para instalar",
+                "running": "Instalando",
+                "done": "Instalado",
+                "already": "Já estava instalado",
+                "failed": "Falha na instalação",
+                "interrupted": "Instalação interrompida"
+            },
+            "tile": {
+                "target": "Instala em",
+                "package": "Pacote"
+            },
+            "cancel_message": "Cancelar a instalação de {}? O pacote em instalação é desfeito; os que já foram instalados continuam.",
+            "cancel": "Cancelar instalação",
+            "keep": "Continuar instalando",
+            "done_message": "{0} foi instalado. Apagar os arquivos baixados ({1}) do cartão SD?",
+            "already_message": "{} já estava instalado no console. Nada foi alterado.",
+            "delete": "Apagar os arquivos baixados",
+            "delete_sub": "Libera {} no cartão SD",
+            "delete_message": "Apagar os arquivos baixados de {0} ({1})? O que foi instalado continua no console.",
+            "delete_keep": "Manter os arquivos",
+            "delete_confirm": "Apagar",
+            "resume": "Retomar a instalação",
+            "clean": "Limpar a instalação",
+            "clean_sub": "Remove o que ficou pela metade no console",
+            "interrupted_message": "A instalação de {} foi interrompida. Retomar, ou limpar o que ficou no console?",
+            "later": "Depois",
+            "failed_notice": "A instalação de {} falhou. Veja o motivo em Downloads."
+        },
+        "disk_paused": "Torrents pausados: o cartão SD está cheio. Libere espaço e retome-os em Downloads.",
+        "choose": "Escolher arquivos",
+        "choose_notice": "{}: escolha os arquivos em Downloads.",
+        "fetching_body": "Pedindo aos peers do link magnet a lista de arquivos. Desiste depois de {} segundos.",
+        "choosing_body": "Este torrent tem vários arquivos. Escolha quais baixar.",
+        "stream": {
+            "state": "Baixando e instalando",
+            "waiting": "aguardando dados",
+            "downloaded": "Baixado",
+            "installed": "Instalado",
+            "card": "No cartão SD",
+            "card_note": "só os arquivos que não se instalam",
+            "done": "{} foi instalado."
+        }
+    },
+    "download": {
+        "fetching": "Buscando informações…",
+        "fetching_sub": "Pode levar até 1 minuto. B cancela.",
+        "retry": "Tentar de novo",
+        "summary": "{} de {} arquivos",
+        "one": "1 arquivo",
+        "all": "Marcar todos",
+        "none": "Desmarcar todos",
+        "install_on": "Instalar em",
+        "short": "faltam {}",
+        "card_short": "Faltam {} no cartão para este download. Ele pausa quando o cartão enche.",
+        "no_packages": "Nenhum arquivo instalável marcado: só o download.",
+        "stream": "Instalar enquanto baixa",
+        "after": "Baixar e depois instalar",
+        "stream_note": "O jogo não fica no cartão: reinstalar ou semear exige baixar de novo.",
+        "no_memory": "Falta memória para instalar enquanto baixa: são precisos {} e há {} livres. Baixe e instale depois."
+    },
+    "catalog": {
+        "title": "Biblioteca",
+        "loading": "Lendo a biblioteca…",
+        "covers_loading": "Carregando capas {} de {}",
+        "sources": {
+            "one": "1 fonte",
+            "many": "{} fontes",
+            "leechers": "{} baixando"
+        },
+        "shots": {
+            "see": "Ver imagens",
+            "loading": "Carregando imagem…",
+            "failed": "Não foi possível carregar esta imagem"
+        },
+        "options": "Opções",
+        "details": "Detalhes",
+        "download": "Baixar",
+        "see_downloads": "Ver em Downloads",
+        "download_again": "Baixar de novo",
+        "view_grid": "Grade",
+        "view_list": "Lista",
+        "previous": "Anterior",
+        "next": "Próximo",
+        "page": "Página {} de {}",
+        "search": "Buscar na biblioteca",
+        "clear_search": "Limpar a busca",
+        "show_all": "Mostrar todos os jogos",
+        "fits_only": "Só os que cabem",
+        "on": "Ligado",
+        "off": "Desligado",
+        "refresh": "Atualizar o catálogo",
+        "update": "Atualizar",
+        "updating": "Atualizando…",
+        "updated": "{} jogos, {} novos",
+        "retry": "Tentar de novo",
+        "url": "URL da biblioteca",
+        "url_unset": "Não definida",
+        "url_type": "Digitar",
+        "url_hint": "Um endereço que começa com http:// ou https://",
+        "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
+        "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
+        "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
+        "clear_images": "Limpar o cache de imagens",
+        "clear_images_sub": "Capas e capturas, até {}",
+        "images_cleared": "Cache de imagens limpo.",
+        "empty_body": "A biblioteca mostra um catálogo que você monta e mantém: uma lista dos seus jogos em um arquivo JSON. O Equinox não vem com nenhum.\n\nHá duas formas de trazer o seu:\n• Digite o endereço (URL) do arquivo, por exemplo em um computador da sua rede: escolha URL da biblioteca.\n• Ou copie o arquivo para o cartão SD como {}\nCom URL, vale a URL; sem URL, o arquivo do cartão.",
+        "no_games": "Catálogo vazio",
+        "no_games_body": "O catálogo foi lido e não tem nenhum jogo.",
+        "no_games_ignored": "O catálogo foi lido, mas nenhuma das {} entradas pode ser usada: cada uma precisa de um título e de um link magnet.",
+        "nothing": "Nenhum jogo para mostrar",
+        "nothing_fits": "Nenhum jogo do catálogo cabe nos seus discos agora.",
+        "problem": {
+            "title": "O catálogo não foi lido",
+            "network": "O endereço da biblioteca não respondeu.",
+            "too_large": "O catálogo é maior que {}.",
+            "not_json": "O que veio não é um arquivo JSON.",
+            "not_list": "O catálogo precisa ser uma lista JSON de jogos.",
+            "unreadable": "Não foi possível ler o arquivo do cartão SD."
+        },
+        "copy_shown": "Mostrando a cópia salva antes.",
+        "from": {
+            "url": "URL",
+            "card": "Cartão"
+        },
+        "read_at": "lido {}",
+        "age": {
+            "now": "agora há pouco",
+            "minutes": "há {} min",
+            "hours": "há {} h",
+            "day_one": "há 1 dia",
+            "days": "há {} dias"
+        },
+        "ignored": "{} entradas ignoradas",
+        "ignored_one": "1 entrada ignorada",
+        "free": {
+            "card": "Cartão: {} livres",
+            "internal": "Interna: {} livres"
+        },
+        "top": {
+            "search": "busca: {}",
+            "fits": "só os que cabem",
+            "no_size": "{} sem tamanho"
+        },
+        "badge": {
+            "downloading": "Baixando {}%",
+            "fetching": "Buscando…",
+            "choosing": "Escolha arquivos",
+            "streaming": "Instalando {}%"
+        },
+        "card": {
+            "no_fit": "Não cabe",
+            "no_install": "Só download"
+        },
+        "fit": {
+            "both": "Cabe no cartão SD e na memória interna",
+            "card": "Cabe instalando no cartão SD",
+            "internal": "Cabe só instalando na memória interna",
+            "download_only": "Dá para baixar, mas não para instalar",
+            "no_install": "Baixado, mas sem espaço para instalar",
+            "no": "Não cabe (faltam {} no cartão SD)",
+            "unknown": "Tamanho desconhecido: não dá para saber se cabe"
+        },
+        "about": {
+            "size": "Tamanho",
+            "interface": "Interface",
+            "voice": "Vozes",
+            "performance": "Desempenho",
+            "sources": "Fontes"
+        },
+        "size_unknown": "desconhecido",
+        "queued": "{} entrou na fila. Acompanhe em Downloads.",
+        "sort": {
+            "title": "Ordenar por",
+            "title_az": "Título A–Z",
+            "title_za": "Título Z–A",
+            "year_new": "Mais novos primeiro",
+            "year_old": "Mais antigos primeiro",
+            "size_big": "Maiores primeiro",
+            "size_small": "Menores primeiro",
+            "installed_last": "Instalados por último",
+            "installed_first": "Instalados primeiro",
+            "fits_first": "Os que cabem primeiro",
+            "sources_most": "Mais fontes"
+        }
     }
 }

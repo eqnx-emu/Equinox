@@ -1,0 +1,203 @@
+//
+//  LibraryCatalog.hpp
+//  Equinox
+//
+//  "My library": a catalog the user makes and keeps, a JSON array of games
+//  with a magnet link each. It comes from a URL the user types, or from a file
+//  the user puts on the card. Equinox ships no catalog, no address and no
+//  example of one. Everything in it is untrusted text.
+//
+
+#pragma once
+
+#include <cstdint>
+#include <ctime>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace library {
+
+constexpr size_t kMaxBytes = 64 * 1024 * 1024;  // of the JSON
+constexpr size_t kMaxEntries = 50000;
+constexpr int kMaxDepth = 16;  // of lists and objects inside one entry: a deeper one is left out
+constexpr size_t kMaxEntryBytes = 256 * 1024;  // of the JSON of one entry: a longer one is left out
+constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
+constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept
+constexpr size_t kMaxTitle = 200;        // bytes of UTF-8, as the ones below
+constexpr size_t kMaxField = 200;
+constexpr size_t kMaxDescription = 4000;
+constexpr size_t kMaxListItems = 16;     // genres, languages
+constexpr size_t kMaxScreenshots = 8;
+constexpr size_t kMaxUrl = 1024;
+
+// What stays in memory of every game: what the lists, the search, the orders
+// and the badges read. The rest is in the file, where `offset` says.
+struct Entry {
+    std::string title;   // required; shown as cleanTitle() leaves it
+    std::string id;      // the v1 info hash of its magnet, in hex: what the torrent queue calls it
+    // Everything below is optional: absent, null or of the wrong type, it is
+    // empty and the entry stays.
+    std::string size;    // as written
+    uint64_t bytes = 0;  // what sizeBytes reads in it: an estimate, 0 when it cannot be read
+    int year = 0;
+    std::string cover;     // http or https only
+    uint64_t titleId = 0;  // 16 hex digits, or 0
+    std::string key;       // searchKey(): what the search looks in
+    uint32_t rank = 0;     // its place in title order; equal titles share one
+    uint64_t offset = 0;   // of its JSON in the file it was read from
+    uint32_t length = 0;
+};
+
+// The rest of an entry, read from the file when the game is on the screen.
+struct Details {
+    std::string magnet;  // required
+    std::vector<std::string> genre, interfaceLang, voiceLang;
+    std::string developer, publisher, performance, description;
+    std::vector<std::string> screenshots;  // http or https only
+};
+
+struct Catalog {
+    std::vector<Entry> entries;  // by title
+    // No title, no usable magnet, a repeat, over kMaxEntryBytes, or past kMaxEntries.
+    size_t ignored = 0;
+};
+
+enum class Problem {
+    None,
+    Network,   // the URL did not answer, or answered with an error
+    TooLarge,  // over kMaxBytes
+    NotJson,
+    NotList,   // JSON, but not an array
+    Unreadable,  // the file on the card could not be read
+};
+
+// The file is read a piece at a time and each entry is interpreted on its
+// own: the memory taken follows the number of games, not the size of the file.
+Problem parseFile(const std::string& path, Catalog& out);
+// The same over a text in memory.
+Problem parse(const std::string& text, Catalog& out);
+
+// The details of `entry`, from the file (or the text) it was read from. False
+// when they are not there any more: the file is another one.
+bool readDetails(const std::string& path, const Entry& entry, Details& out);
+bool detailsIn(const std::string& text, const Entry& entry, Details& out);
+
+// Title, developer, publisher and genres, folded, a line each. The title is
+// the one shown; `written`, when it is another, comes last, so a search for
+// a tag that is not shown still finds the game.
+std::string searchKey(const std::string& title, const std::string& developer, const std::string& publisher,
+                      const std::vector<std::string>& genre, const std::string& written = "");
+
+// The title without its tags in square brackets ("[NSP]", "[v1.2.0]"), with
+// the spaces they leave put right. A bracket that never closes stays, and so
+// does a title that is only tags.
+std::string cleanTitle(const std::string& title);
+
+// Lower case and without accents, for comparing and searching: Latin and
+// Cyrillic letters; everything else as it is.
+std::string fold(const std::string& text);
+
+// "14.4 GB", "850 MB", "14,4 GB", "700MiB": in bytes, by 1024. 0 when it
+// cannot be read.
+uint64_t sizeBytes(const std::string& text);
+
+enum class Sort {
+    TitleAz,
+    TitleZa,
+    YearNew,
+    YearOld,
+    SizeBig,
+    SizeSmall,
+    InstalledLast,
+    InstalledFirst,
+    FitsFirst,
+    SourcesMost,  // by the sources kept (LibrarySources.hpp); the ones without come last
+};
+
+// How the room is shown: kept between runs. The search is not.
+struct Prefs {
+    bool grid = false;
+    Sort sort = Sort::TitleAz;
+    bool fitsOnly = false;
+};
+
+enum class Source { None, Url, Card };
+
+// What the trackers of a game said of it, kept by info hash.
+struct Sources {
+    int seeders = -1;  // complete; -1: no tracker of it answered
+    int leechers = -1;
+    int downloads = -1;
+    std::time_t at = 0;  // when they were asked; 0: never
+};
+using SourcesById = std::unordered_map<std::string, Sources>;
+constexpr size_t kMaxSources = 5000;  // kept: the ones asked last
+
+// Where things are, under the app's data folder.
+std::string folder();        // <data>/library
+std::string userFile();      // <folder>/library.json: the user's, never written
+std::string settingsFile();  // <folder>/settings.json: the URL and how the room is shown
+
+// http:// or https://, at most kMaxUrl, no spaces or control characters.
+bool validUrl(const std::string& url);
+
+// The body of `url` into the file `path`, stopping past kMaxBytes: None,
+// Network or TooLarge.
+using Fetch = std::function<Problem(const std::string& url, const std::string& path)>;
+
+struct Loaded {
+    Source source = Source::None;
+    Catalog catalog;
+    std::string file;                 // the one the catalog was read from, where the details are
+    Problem problem = Problem::None;  // of this read; the catalog may be an older copy
+    std::time_t readAt = 0;           // when the catalog shown was read; 0 without one
+    bool stale = false;               // an older copy is shown: the read failed
+    std::string stamp;                // Card: Store::cardStamp() when it was read
+};
+
+// One library folder. Plain files, no thread of its own.
+class Store {
+  public:
+    explicit Store(std::string folder = library::folder());
+
+    std::string url() const;
+    // Empty forgets it. False when it is not a valid URL or cannot be saved.
+    // Another address than before: the copy kept of the old one is deleted.
+    bool setUrl(const std::string& url);
+
+    Prefs prefs() const;
+    bool setPrefs(const Prefs& prefs);
+
+    // With a URL, the URL: the copy kept of it, with no request at all. It is
+    // downloaded only when `refresh` asks, or when there is no copy to read
+    // (the first time, or a copy that is damaged); a download that fails
+    // leaves the copy as it was. Without a URL, the file on the card. The two
+    // are never mixed.
+    Loaded load(bool refresh, const Fetch& fetch) const;
+    // The size and date of the file on the card, or empty without one: the
+    // same stamp, the same catalog.
+    std::string cardStamp() const;
+
+    // Where the picture of `url` is kept once downloaded.
+    std::string imagePath(const std::string& url) const;
+    // Removes the oldest kept pictures until they take `most` bytes or less.
+    // What they take after.
+    uint64_t trimImages(uint64_t most = kMaxImageCache) const;
+    void clearImages() const { trimImages(0); }
+
+    // <folder>/cache/sources.json. Empty when there is none or it is damaged.
+    SourcesById sources() const;
+    // The kMaxSources asked last.
+    bool setSources(const SourcesById& all) const;
+
+    std::string userFile() const { return folder_ + "/library.json"; }
+
+  private:
+    std::string folder_;
+    std::string cacheFile() const { return folder_ + "/cache/catalog.json"; }
+    std::string cacheUrlFile() const { return folder_ + "/cache/catalog.url"; }
+};
+
+}  // namespace library

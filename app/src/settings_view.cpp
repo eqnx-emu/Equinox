@@ -728,6 +728,14 @@ void SettingsView::system() {
            });
     toggle("motion", "settings/reduce_motion"_i18n, s.reduce_motion(),
            [](bool on) { Settings::instance().set_reduce_motion(on); }, "settings/reduce_motion_note"_i18n);
+    toggle("stream_pause", "settings/warn_stream_pause"_i18n, s.warn_stream_pause(),
+           [](bool on) { Settings::instance().set_warn_stream_pause(on); }, "settings/warn_stream_pause_note"_i18n);
+    if (!stream) {
+        section = "settings/downloads"_i18n;
+        toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
+               [](bool on) { Settings::instance().set_install_while_downloading(on); },
+               "settings/install_while_note"_i18n);
+    }
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
         Settings::instance().set_write_log(on);

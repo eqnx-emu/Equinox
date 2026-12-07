@@ -1,0 +1,576 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest/doctest.h"
+
+#include "torrent_fixtures.hpp"
+
+#include "torrent_swarm.hpp"
+
+#include "torrent/core/bencode.h"
+#include "torrent/core/magnet.h"
+#include "torrent/core/metadata_fetch.h"
+#include "torrent/core/sha1.h"
+#include "torrent/core/torrent.h"
+#include "torrent/core/metainfo.h"
+#include "torrent/core/piece.h"
+#include "torrent/core/storage.h"
+#include "torrent/core/tracker.h"
+#include "torrent/core/util.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace fx = torrent_fixtures;
+
+namespace {
+
+constexpr size_t kPiece = 32 * 1024;  // two blocks
+constexpr size_t kSize = 3 * kPiece + 5000;  // a short last piece
+
+struct Parsed {
+    metainfo_t mi{};
+    bool ok = false;
+    explicit Parsed(const std::string& torrent) {
+        ok = metainfo_parse(reinterpret_cast<const uint8_t*>(torrent.data()), torrent.size(),
+                            &mi) != 0;
+    }
+    ~Parsed() {
+        if (ok) metainfo_free(&mi);
+    }
+};
+
+// Every block of piece `idx`, taken from `data`.
+void feedPiece(piece_mgr_t* pm, const std::vector<uint8_t>& data, uint32_t idx) {
+    const size_t start = idx * kPiece;
+    const size_t end = std::min(start + kPiece, data.size());
+    for (size_t off = start; off < end; off += BLOCK_SIZE) {
+        const size_t len = std::min<size_t>(BLOCK_SIZE, end - off);
+        CHECK(piece_mgr_got_block(pm, idx, static_cast<uint32_t>(off - start),
+                                  data.data() + off, static_cast<uint32_t>(len)) >= 1);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("bencode: values, dictionary lookup and junk") {
+    const std::string text = "d3:bar4:spam3:fooi-42e4:listl1:a1:bee";
+    const char* p = text.data();
+    be_node_t root;
+    REQUIRE(be_decode(&p, text.data() + text.size(), &root));
+    CHECK(root.type == BE_DICT);
+    CHECK(root.raw_len == text.size());
+
+    be_node_t value;
+    REQUIRE(be_dict_get(root.buf, root.buf + root.raw_len, "foo", 3, &value));
+    CHECK(value.type == BE_INT);
+    CHECK(value.ival == -42);
+    REQUIRE(be_dict_get(root.buf, root.buf + root.raw_len, "bar", 3, &value));
+    CHECK(std::string(value.sval, value.slen) == "spam");
+    REQUIRE(be_dict_get(root.buf, root.buf + root.raw_len, "list", 4, &value));
+    CHECK(value.type == BE_LIST);
+    CHECK_FALSE(be_dict_get(root.buf, root.buf + root.raw_len, "nope", 4, &value));
+
+    for (const std::string bad : {"", "i12", "5:abc", "d3:foo", "l", "x"}) {
+        const char* q = bad.data();
+        be_node_t node;
+        CHECK_FALSE(be_decode(&q, bad.data() + bad.size(), &node));
+    }
+}
+
+TEST_CASE("metainfo: a single-file torrent") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string torrent = fx::torrent(data, "game.iso", kPiece, "udp://tracker.test:6969");
+    Parsed parsed(torrent);
+    REQUIRE(parsed.ok);
+    const metainfo_t& mi = parsed.mi;
+    CHECK(std::string(mi.name) == "game.iso");
+    CHECK_FALSE(mi.is_multi);
+    CHECK(mi.num_files == 1);
+    CHECK(std::string(mi.files[0].path) == "game.iso");
+    CHECK(mi.total_length == static_cast<int64_t>(kSize));
+    CHECK(mi.piece_length == static_cast<int64_t>(kPiece));
+    CHECK(mi.num_pieces == 4);
+    REQUIRE(mi.num_trackers == 1);
+    CHECK(std::string(mi.trackers[0]) == "udp://tracker.test:6969");
+
+    const std::string info = fx::infoDict(data, "game.iso", kPiece);
+    uint8_t digest[20];
+    sha1(info.data(), info.size(), digest);
+    CHECK(memcmp(mi.info_hash, digest, 20) == 0);
+    sha1(data.data() + kPiece, kPiece, digest);
+    CHECK(memcmp(mi.piece_hashes + 20, digest, 20) == 0);
+}
+
+TEST_CASE("metainfo: refuses what it cannot trust") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    CHECK_FALSE(Parsed(fx::torrent(data, "../escape.iso", kPiece)).ok);
+    CHECK_FALSE(Parsed(fx::torrent(data, "/abs.iso", kPiece)).ok);
+    const std::string whole = fx::torrent(data, "game.iso", kPiece);
+    CHECK_FALSE(Parsed(whole.substr(0, whole.size() / 2)).ok);
+    CHECK_FALSE(Parsed("not a torrent").ok);
+    // One hash too few for the length.
+    std::string info = fx::infoDict(data, "game.iso", kPiece);
+    const std::string pieces = "6:pieces80:";
+    const size_t at = info.find(pieces);
+    REQUIRE(at != std::string::npos);
+    info.replace(at, pieces.size() + 80, "6:pieces60:" + info.substr(at + pieces.size(), 60));
+    CHECK_FALSE(Parsed("d4:info" + info + "e").ok);
+}
+
+TEST_CASE("pieces: verified blocks reach the file, a bad piece does not") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-pieces");
+    const std::string outdir = dir.generic_string();
+
+    storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+    REQUIRE(store);
+    piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+    REQUIRE(pm);
+
+    std::vector<uint8_t> corrupt = data;
+    corrupt[kPiece + 7] ^= 0xFF;
+    feedPiece(pm, corrupt, 1);
+    piece_mgr_hash_flush(pm);
+    CHECK(pm->num_done == 0);
+    CHECK_FALSE(bf_has(pm->have_bf, 1));
+
+    for (uint32_t idx : {3u, 0u, 1u}) feedPiece(pm, data, idx);
+    piece_mgr_hash_flush(pm);
+    CHECK(pm->num_done == 3);
+    CHECK(bf_has(pm->have_bf, 0));
+    CHECK(bf_has(pm->have_bf, 1));
+    CHECK_FALSE(bf_has(pm->have_bf, 2));
+    CHECK(bf_has(pm->have_bf, 3));
+    CHECK(pm->completed_bytes == 2 * kPiece + 5000);
+
+    feedPiece(pm, data, 2);
+    piece_mgr_hash_flush(pm);
+    CHECK(pm->num_done == 4);
+    CHECK(piece_mgr_verify_all(pm) == 1);
+    piece_mgr_destroy(pm);
+    storage_close(store);
+
+    CHECK(fx::readFile(dir / "game.iso") == data);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("pieces: no more in flight than the cap, whatever the peers have") {
+    const std::vector<uint8_t> data = fx::payload(6 * kPiece);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-cap");
+    storage_t* store = storage_open(&parsed.mi, dir.generic_string().c_str());
+    REQUIRE(store);
+    piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+    REQUIRE(pm);
+    piece_mgr_set_buf_limit(pm, 2);
+    // One peer has the first two pieces, another the next two, a seed all six.
+    const uint8_t first[] = {0xC0}, second[] = {0x30}, seed[] = {0xFC};
+    const auto open = [&](const uint8_t* has) {
+        const uint32_t piece = piece_mgr_pick(pm, has, 1);
+        if (piece != UINT32_MAX) piece_mgr_mark_pending(pm, piece);
+        return piece;
+    };
+    const auto ask = [&](uint32_t piece) {
+        for (uint32_t block = 0; block < 2; block++) piece_mgr_mark_block_requested(pm, piece, block);
+    };
+    CHECK(open(first) == 0);
+    ask(0);
+    CHECK(open(first) == 1);
+    ask(1);
+    CHECK(pm->inflight_pieces == 2);
+    // Every block of the two is asked for: a peer with other pieces waits, and so does the seed.
+    CHECK(open(second) == UINT32_MAX);
+    CHECK(open(seed) == UINT32_MAX);
+    CHECK(pm->inflight_pieces == 2);
+
+    // A piece that is being sent, or that a peer still has, keeps its place.
+    const auto nobody = [](void*, uint32_t) { return 0; };
+    const auto somebody = [](void*, uint32_t) { return 1; };
+    CHECK(piece_mgr_release_stranded(pm, nobody, nullptr) == 0);
+    for (uint32_t block = 0; block < 2; block++) piece_mgr_clear_block_requested(pm, 0, block);
+    CHECK(piece_mgr_release_stranded(pm, somebody, nullptr) == 0);
+    // Half of piece 0 came, then its peers left: it gives its place, and its buffer.
+    REQUIRE(piece_mgr_got_block(pm, 0, 0, data.data(), BLOCK_SIZE) == 1);
+    CHECK(pm->slots[0].buf != nullptr);
+    CHECK(piece_mgr_release_stranded(pm, nobody, nullptr) == 1);
+    CHECK(pm->slots[0].state == PS_EMPTY);
+    CHECK(pm->slots[0].buf == nullptr);
+    CHECK(pm->inflight_pieces == 1);
+    CHECK(open(second) == 2);
+    CHECK(pm->inflight_pieces == 2);
+    // A block of piece 0 that comes late does not open a third.
+    CHECK(piece_mgr_got_block(pm, 0, 0, data.data(), BLOCK_SIZE) == 3);
+    CHECK(pm->inflight_pieces == 2);
+
+    // A piece that fails its hash leaves no buffer behind.
+    std::vector<uint8_t> corrupt = data;
+    corrupt[2 * kPiece + 7] ^= 0xFF;
+    feedPiece(pm, corrupt, 2);
+    piece_mgr_hash_flush(pm);
+    CHECK(pm->slots[2].state == PS_EMPTY);
+    CHECK(pm->slots[2].buf == nullptr);
+    CHECK(pm->inflight_pieces == 1);
+
+    // And the download still ends.
+    for (uint32_t piece = 0; piece < 6; piece++) {
+        if (pm->slots[piece].state == PS_EMPTY) piece_mgr_mark_pending(pm, piece);
+        CHECK(pm->inflight_pieces <= 2);
+        feedPiece(pm, data, piece);
+        piece_mgr_hash_flush(pm);
+    }
+    CHECK(pm->num_done == 6);
+    CHECK(pm->inflight_pieces == 0);
+    CHECK(piece_mgr_verify_all(pm) == 1);
+    piece_mgr_destroy(pm);
+    storage_close(store);
+}
+
+TEST_CASE("resume: a saved bitfield is trusted, the disk scan and the final pass are not fooled") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-resume");
+    const std::string outdir = dir.generic_string();
+
+    // Pieces 0 and 3 are on disk, piece 1 is garbage, piece 2 is zeros.
+    std::vector<uint8_t> disk(kSize, 0);
+    std::copy(data.begin(), data.begin() + kPiece, disk.begin());
+    std::copy(data.begin() + 3 * kPiece, data.end(), disk.begin() + 3 * kPiece);
+    std::fill(disk.begin() + kPiece, disk.begin() + 2 * kPiece, 0x5A);
+    fx::writeFile(dir / "game.iso", disk.data(), disk.size());
+
+    SUBCASE("startup scan") {
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        CHECK(piece_mgr_check_existing(pm, 0) == 1);
+        CHECK(piece_mgr_check_existing(pm, 1) == 0);
+        CHECK(piece_mgr_check_existing(pm, 2) == 0);
+        CHECK(piece_mgr_check_existing(pm, 3) == 1);
+        CHECK(pm->num_done == 2);
+        CHECK(pm->have_bf[0] == 0x90);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+    }
+
+    SUBCASE("saved bitfield") {
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        const uint8_t saved[1] = {0xD0};  // claims 0, 1 and 3
+        const uint8_t wrongSize[2] = {0xFF, 0xFF};
+        piece_mgr_preset_have(pm, wrongSize, sizeof(wrongSize));
+        CHECK(pm->num_done == 0);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 3);
+        // The pass before completion re-hashes: the lie about piece 1 ends here.
+        CHECK(piece_mgr_verify_piece(pm, 0) == 1);
+        CHECK(piece_mgr_verify_piece(pm, 1) == 0);
+        CHECK(pm->num_done == 2);
+        CHECK_FALSE(bf_has(pm->have_bf, 1));
+        feedPiece(pm, data, 1);
+        feedPiece(pm, data, 2);
+        piece_mgr_hash_flush(pm);
+        CHECK(pm->num_done == 4);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+        CHECK(fx::readFile(dir / "game.iso") == data);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// MARK: - Magnet links
+
+namespace {
+
+const char* kHex = "0123456789abcdef0123456789ABCDEF01234567";
+
+std::string hexOf(const uint8_t hash[20]) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (int i = 0; i < 20; i++) {
+        out += digits[hash[i] >> 4];
+        out += digits[hash[i] & 15];
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("magnet: the hash in hex or base32, the name, trackers and direct peers") {
+    magnet_t m;
+    REQUIRE(magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex +
+                          "&dn=Jogo%20Livre+v1&tr=http%3A%2F%2Fpc.lan%3A6969%2Fannounce"
+                          "&tr=udp://tracker.example:1337&tr.2=https://t.example/a"
+                          "&tr=http%3A%2F%2Fpc.lan%3A6969%2Fannounce"  // again: once
+                          "&tr=wss://not.taken&x.pe=192.168.1.20:51413&x.pe=pc.lan:6881"
+                          "&x.pe=10.0.0.2%3A6881&ws=http://ignored&unknown")
+                             .c_str(),
+                         &m));
+    CHECK(hexOf(m.info_hash) == "0123456789abcdef0123456789abcdef01234567");
+    CHECK(std::string(m.name) == "Jogo Livre+v1");
+    REQUIRE(m.num_trackers == 3);
+    CHECK(std::string(m.trackers[0]) == "http://pc.lan:6969/announce");
+    CHECK(std::string(m.trackers[1]) == "udp://tracker.example:1337");
+    CHECK(std::string(m.trackers[2]) == "https://t.example/a");
+    REQUIRE(m.num_peers == 2);  // the host name is left out
+    const uint8_t first[6] = {192, 168, 1, 20, 0xC8, 0xD5}, second[6] = {10, 0, 0, 2, 0x1A, 0xE1};
+    CHECK(memcmp(m.peers, first, 6) == 0);
+    CHECK(memcmp(m.peers + 6, second, 6) == 0);
+
+    // Base32: the same 20 bytes as "ABCDEFGHIJKLMNOPQRST".
+    REQUIRE(magnet_parse("magnet:?xt=urn:btih:IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2U", &m));
+    CHECK(memcmp(m.info_hash, "ABCDEFGHIJKLMNOPQRST", 20) == 0);
+    CHECK(m.num_trackers == 0);
+    CHECK(m.num_peers == 0);
+    CHECK(m.name[0] == 0);
+    REQUIRE(magnet_parse("magnet:?dn=x&xt=urn:btih:ifbegrcfizduqskkjnge2tspkbiveu2u", &m));
+    CHECK(memcmp(m.info_hash, "ABCDEFGHIJKLMNOPQRST", 20) == 0);
+}
+
+TEST_CASE("magnet: what is not a v1 magnet link is refused") {
+    magnet_t m;
+    CHECK(!magnet_parse(nullptr, &m));
+    CHECK(!magnet_parse("", &m));
+    CHECK(!magnet_parse("http://example.com/a.torrent", &m));
+    CHECK(!magnet_parse("magnet:?dn=only-a-name", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:0123", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:zz23456789abcdef0123456789abcdef01234567", &m));
+    CHECK(!magnet_parse("magnet:?xt=urn:btih:IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU1U", &m));  // 1 is not base32
+    CHECK(!magnet_parse("magnet:?xt=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e",
+                        &m));
+    CHECK(!magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex + "&dn=" +
+                         std::string(MAGNET_MAX_URI, 'a'))
+                            .c_str(),
+                        &m));
+    // A name with a control character is dropped; the link stays good.
+    REQUIRE(magnet_parse((std::string("magnet:?xt=urn:btih:") + kHex + "&dn=a%00b").c_str(), &m));
+    CHECK(m.name[0] == 0);
+    uint8_t peer[6];
+    CHECK(!magnet_parse_peer("1.2.3.4", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:0", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:70000", peer));
+    CHECK(!magnet_parse_peer("256.2.3.4:80", peer));
+    CHECK(!magnet_parse_peer("1.2.3.4:80x", peer));
+}
+
+// MARK: - Metadata from peers (BEP 9, BEP 10)
+
+namespace {
+
+struct Fetched {
+    metadata_result_t result;
+    metadata_stats_t stats{};
+    std::string torrent;
+};
+
+Fetched fetch(const std::string& link, uint32_t timeoutMs, std::atomic<bool>* cancel = nullptr) {
+    magnet_t m;
+    REQUIRE(magnet_parse(link.c_str(), &m));
+    uint8_t peerId[20];
+    memset(peerId, 'E', sizeof(peerId));
+    uint8_t* out = nullptr;
+    size_t size = 0;
+    Fetched f;
+    f.result = metadata_fetch(
+        &m, peerId, timeoutMs,
+        [](void* user) -> int { return user && *static_cast<std::atomic<bool>*>(user); }, cancel, &out,
+        &size, &f.stats);
+    if (out) f.torrent.assign(reinterpret_cast<const char*>(out), size);
+    free(out);
+    return f;
+}
+
+std::string linkOf(const std::string& info) {
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    return "magnet:?xt=urn:btih:" + hexOf(hash);
+}
+
+}  // namespace
+
+TEST_CASE("metadata: fetched from a peer, checked against the hash, made a .torrent") {
+    torrent_debug_loopback_peers(1);
+    // Over 16 KiB of piece hashes: the dictionary comes in three blocks.
+    const std::vector<uint8_t> data = fx::payload(2000 * 1024);
+    const std::string info = fx::infoDict(data, "meta.bin", 1024);
+    REQUIRE(info.size() > 2 * 16384);
+    fx::Swarm swarm(data, 1024);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+
+    SUBCASE("through the tracker of the link") {
+        const Fetched f = fetch(linkOf(info) + "&tr=" + swarm.announceUrl(), 10000);
+        REQUIRE(f.result == METADATA_OK);
+        CHECK(f.stats.peers_found == 1);
+        CHECK(f.stats.peers_connected == 1);
+        Parsed parsed(f.torrent);
+        REQUIRE(parsed.ok);
+        uint8_t hash[20];
+        sha1(info.data(), info.size(), hash);
+        CHECK(memcmp(parsed.mi.info_hash, hash, 20) == 0);
+        CHECK(std::string(parsed.mi.name) == "meta.bin");
+        CHECK(parsed.mi.total_length == static_cast<int64_t>(data.size()));
+        REQUIRE(parsed.mi.num_trackers == 1);
+        CHECK(std::string(parsed.mi.trackers[0]) == swarm.announceUrl());
+        CHECK(swarm.announced("/announce?"));
+    }
+    SUBCASE("from a direct peer, without any tracker") {
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 10000);
+        REQUIRE(f.result == METADATA_OK);
+        Parsed parsed(f.torrent);
+        REQUIRE(parsed.ok);
+        CHECK(parsed.mi.num_trackers == 0);
+        CHECK(swarm.announces().empty());
+    }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: a dictionary of another hash is thrown away") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "right.bin", 16384);
+    fx::Swarm swarm(data, 16384);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, fx::infoDict(data, "wrong.bin", 16384));
+    const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 2500);
+    CHECK(f.result == METADATA_NO_ANSWER);
+    CHECK(f.stats.hash_mismatches == 1);  // not asked twice
+    CHECK(f.torrent.empty());
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: peers that cannot give it, and the deadline") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "x.bin", 16384);
+    fx::Swarm swarm(data, 16384);
+
+    SUBCASE("a peer without the extension protocol") {
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 2000);
+        CHECK(f.result == METADATA_NO_ANSWER);
+        CHECK(f.stats.peers_connected == 1);
+        CHECK(f.stats.peers_no_metadata == 1);
+        CHECK(swarm.metadataRequests() == 0);
+    }
+    SUBCASE("a peer that offers it and never sends it: the deadline ends the wait") {
+        swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 1500);
+        const uint64_t took = now_ms() - before;
+        CHECK(f.result == METADATA_NO_ANSWER);
+        CHECK(took >= 1400);
+        CHECK(took < 3000);
+    }
+    SUBCASE("nobody to ask") {
+        // A tracker that answers with a peer on a closed port is still a peer;
+        // a link whose only peer is refused by the engine has none.
+        torrent_debug_loopback_peers(0);
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 800);
+        CHECK(f.result == METADATA_NO_PEERS);
+        CHECK(f.stats.peers_found == 0);
+    }
+    SUBCASE("cancelled") {
+        swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+        std::atomic<bool> cancel{false};
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            cancel = true;
+        });
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress(), 20000, &cancel);
+        later.join();
+        CHECK(f.result == METADATA_CANCELLED);
+        CHECK(now_ms() - before < 1500);
+    }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("scrape: one request for many torrents, over HTTP and over UDP") {
+    uint8_t hashes[3][20];
+    for (int i = 0; i < 3; i++) memset(hashes[i], 0x20 + i * 0x31, 20);  // '%' among them, and bytes past ASCII
+    tracker_scrape_t out[3];
+
+    SUBCASE("HTTP: /announce made /scrape, every info_hash in it") {
+        fx::Swarm swarm(fx::payload(1024), 1024);
+        REQUIRE(tracker_scrape(swarm.announceUrl().c_str(), hashes, 3, out, 5000, nullptr, nullptr));
+        for (int i = 0; i < 3; i++) {
+            CHECK(out[i].found);
+            CHECK(out[i].seeders == 1);
+            CHECK(out[i].leechers == 2);
+            CHECK(out[i].downloads == 5);
+        }
+        const auto lines = swarm.announces();
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].rfind("GET /scrape?info_hash=", 0) == 0);
+    }
+    SUBCASE("HTTP without a scrape address: nothing is sent") {
+        fx::Swarm swarm(fx::payload(1024), 1024);
+        std::string url = swarm.announceUrl();
+        url.replace(url.find("/announce"), 9, "/a");
+        CHECK(!tracker_scrape(url.c_str(), hashes, 3, out, 5000, nullptr, nullptr));
+        CHECK(swarm.announces().empty());
+    }
+    SUBCASE("UDP: connect, then action 2 with the hashes; rows in their order") {
+        net_init();
+        const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_DGRAM, 0));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        const uint16_t port = net_local_port(fd);
+        size_t askedFor = 0;
+        bool connIdBack = false;
+        std::thread tracker([&] {
+            const auto rd32 = [](const uint8_t* p) {
+                return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+            };
+            const auto wr32 = [](uint8_t* p, uint32_t v) {
+                for (int i = 0; i < 4; i++) p[i] = uint8_t(v >> (24 - 8 * i));
+            };
+            for (int step = 0; step < 2; step++) {
+                uint8_t in[1500], reply[1500];
+                sockaddr_in from{};
+                socklen_t len = sizeof(from);
+                const int n = static_cast<int>(recvfrom(fd, reinterpret_cast<char*>(in), sizeof(in), 0,
+                                                        reinterpret_cast<sockaddr*>(&from), &len));
+                if (n < 16) return;
+                size_t size = 8;
+                wr32(reply, rd32(in + 8));
+                memcpy(reply + 4, in + 12, 4);  // the transaction
+                if (step == 0) {
+                    memset(reply + 8, 0x77, 8);  // the connection id
+                    size = 16;
+                } else {
+                    connIdBack = in[0] == 0x77 && in[7] == 0x77;
+                    askedFor = (n - 16) / 20;
+                    for (size_t i = 0; i < askedFor; i++, size += 12) {
+                        wr32(reply + size, 10 + i);     // seeders
+                        wr32(reply + size + 4, 100);    // completed
+                        wr32(reply + size + 8, 20 + i); // leechers
+                    }
+                }
+                sendto(fd, reinterpret_cast<const char*>(reply), static_cast<int>(size), 0,
+                       reinterpret_cast<sockaddr*>(&from), len);
+            }
+        });
+        const std::string url = "udp://127.0.0.1:" + std::to_string(port) + "/announce";
+        const bool answered = tracker_scrape(url.c_str(), hashes, 3, out, 5000, nullptr, nullptr);
+        tracker.join();
+        net_close(fd);
+        REQUIRE(answered);
+        CHECK(askedFor == 3);
+        CHECK(connIdBack);
+        for (int i = 0; i < 3; i++) {
+            CHECK(out[i].seeders == 10 + i);
+            CHECK(out[i].leechers == 20 + i);
+            CHECK(out[i].downloads == 100);
+        }
+    }
+    SUBCASE("UDP nobody answers: gives up in its time") {
+        const uint64_t before = now_ms();
+        CHECK(!tracker_scrape("udp://127.0.0.1:9/announce", hashes, 3, out, 800, nullptr, nullptr));
+        CHECK(now_ms() - before < 2000);
+        CHECK(!out[0].found);
+    }
+}

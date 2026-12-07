@@ -19,6 +19,9 @@
 #include <vector>
 
 #include "download_service.hpp"
+#include "install_service.hpp"
+#include "torrent_service.hpp"
+#include "perf_log.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
@@ -27,6 +30,7 @@
 
 #if defined(EQX_EMU_UI)
 #include "downloads_view.hpp"
+#include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
 #endif
@@ -200,22 +204,33 @@ int main(int argc, char* argv[]) {
     brls::Application::enableDebuggingView(Settings::instance().write_log());
     DebugMode::instance().apply(Settings::instance().debug_mode());
 
+    perflog::start();
     DownloadService::instance().start();
+    TorrentService::instance().start();
+    InstallService::instance().start();
 #ifdef EQX_TAILSCALE
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
 #endif
+#if defined(EQX_EMU_UI)
+    watchInstalls();
+    watchMagnets();
+#endif
 #if defined(PLATFORM_SWITCH)
     watchDiskStops();
+    watchTorrentDiskStops();
 #endif
 
     // Run the app.
     while (brls::Application::mainLoop()) {
+        perflog::frame();
     }
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     DownloadService::instance().shutdown();
+    InstallService::instance().shutdown();
+    TorrentService::instance().shutdown();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();
 #ifdef EQX_TAILSCALE

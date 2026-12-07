@@ -21,7 +21,7 @@ constexpr float kLeft = 616, kRight = 1216;
 constexpr float kTop = 112, kBottom = 402;  // the pictures stand here
 constexpr float kShotWidth = 386;
 constexpr float kCoverWidth = 250, kCoverHeight = 250;
-constexpr float kAlone = 300, kFacts = 446, kText = 478, kTextBottom = 590;
+constexpr float kAlone = 300, kFacts = 446, kText = 478;
 constexpr float kNote = 622; // over the hints
 constexpr float kTextSize = 20, kLineHeight = 1.32f;
 constexpr float kEnterSeconds = 0.35f;
@@ -34,6 +34,57 @@ struct Frame {
 
 void fill(NVGcontext* vg, int texture, int tw, int th, const Frame& f, float alpha) {
     look::picture(vg, texture, tw, th, f.x, f.y, f.w, f.h, alpha);
+}
+
+// The figure and its bar move up by this to make room for a graph.
+constexpr float kGraphRise = 96, kGraphTop = 322, kGraphBottom = 414;
+
+// A line over a soft fill, as high as its highest sample, and a dashed line
+// at the average.
+void graph(NVGcontext* vg, const std::vector<float>& samples, const std::string& peak, NVGcolor ink) {
+    const float left = kLeft, width = kRight - kLeft, height = kGraphBottom - kGraphTop;
+    float top = 0, sum = 0;
+    for (float sample : samples) {
+        top = std::max(top, sample);
+        sum += sample;
+    }
+    const auto at = [&](size_t i, float& x, float& y) {
+        x = left + width * i / std::max<size_t>(samples.size() - 1, 1);
+        y = kGraphBottom - (top > 0 ? height * std::clamp(samples[i] / top, 0.0f, 1.0f) : 0);
+    };
+    look::rect(vg, left, kGraphBottom, width, 2, look::fade(ink, 0.25f));
+    if (samples.size() < 2 || top <= 0)
+        return;
+
+    float x, y;
+    nvgBeginPath(vg);
+    nvgMoveTo(vg, left, kGraphBottom);
+    for (size_t i = 0; i < samples.size(); i++) {
+        at(i, x, y);
+        nvgLineTo(vg, x, y);
+    }
+    nvgLineTo(vg, left + width, kGraphBottom);
+    nvgClosePath(vg);
+    nvgFillPaint(vg, nvgLinearGradient(vg, 0, kGraphTop, 0, kGraphBottom, look::fade(ink, 0.34f),
+                                       look::fade(ink, 0.06f)));
+    nvgFill(vg);
+
+    nvgBeginPath(vg);
+    for (size_t i = 0; i < samples.size(); i++) {
+        at(i, x, y);
+        i == 0 ? nvgMoveTo(vg, x, y) : nvgLineTo(vg, x, y);
+    }
+    nvgLineJoin(vg, NVG_ROUND);
+    nvgStrokeWidth(vg, 2.5f);
+    nvgStrokeColor(vg, ink);
+    nvgStroke(vg);
+
+    const float average = kGraphBottom - height * sum / samples.size() / top;
+    for (float dash = left; dash < left + width; dash += 14)
+        look::rect(vg, dash, average, 7, 1.5f, look::fade(ink, 0.55f));
+    if (!peak.empty())
+        look::text(vg, peak, kRight, kGraphTop - 6, 16, look::textFont(), look::fade(ink, 0.85f),
+                   NVG_ALIGN_RIGHT);
 }
 
 // Two lines at most, broken between facts.
@@ -116,8 +167,18 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
     });
 }
 
+bool RoomDetails::scrollBy(float by) {
+    if (hidden <= 0)
+        return false;
+    scroll = std::clamp(scroll + by, 0.0f, hidden);
+    return true;
+}
+
 void RoomDetails::show(const RoomInfo& next, bool fresh) {
     const bool sameShots = next.shots == info.shots;
+    if (next.facts != info.facts || next.text != info.text || next.big != info.big || next.note != info.note ||
+        next.placeholder != info.placeholder)
+        laid = {};
     info = next;
     if (fresh) {
         shownAt = getCPUTimeUsec();
@@ -165,13 +226,38 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     nvgSave(vg);
     nvgTranslate(vg, x, y);
 
-    if (!info.big.empty()) {
-        const float size = std::min(230.0f, 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont())));
-        look::text(vg, info.big, kLeft + slide, kBottom - 60, size, look::titleFont(), ink(1), NVG_ALIGN_LEFT, 230);
-        if (info.progress >= 0) {
-            look::rect(vg, kLeft, kBottom - 26, kRight - kLeft, 14, ink(0.25f));
-            look::rect(vg, kLeft, kBottom - 26, (kRight - kLeft) * std::min(1.0f, info.progress), 14, ink(1));
+    if (!laid.done) {
+        laid.done = true;
+        laid.facts = factLines(vg, info.facts);
+        if (!info.big.empty())
+            laid.bigSize = 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont()));
+        if (!info.note.empty())
+            laid.note = look::elided(vg, info.note, 20, look::textFont(), 480);
+        if (!info.text.empty()) {
+            nvgFontFaceId(vg, look::textFont());
+            nvgFontSize(vg, kTextSize);
+            nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
+            nvgTextLineHeight(vg, kLineHeight);
+            float bounds[4];
+            nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
+            laid.textHeight = bounds[3] - bounds[1];
+            nvgTextLineHeight(vg, 1);
         }
+    }
+
+    if (!info.big.empty()) {
+        // With a graph the figure is smaller and higher.
+        const bool graphed = !info.graph.empty();
+        const float most = graphed ? 150 : 230, rise = graphed ? kGraphRise : 0;
+        const float size = std::min(most, laid.bigSize);
+        look::text(vg, info.big, kLeft + slide, kBottom - 60 - rise + (graphed ? 14 : 0), size, look::titleFont(),
+                   ink(1), NVG_ALIGN_LEFT, most);
+        if (info.progress >= 0) {
+            look::rect(vg, kLeft, kBottom - 26 - rise, kRight - kLeft, 14, ink(0.25f));
+            look::rect(vg, kLeft, kBottom - 26 - rise, (kRight - kLeft) * std::min(1.0f, info.progress), 14, ink(1));
+        }
+        if (graphed)
+            graph(vg, info.graph, info.graphPeak, still(1));
     } else {
         const bool hasShot = !info.shots.empty() && shot.texture > 0;
         const bool hasCover = !info.cover.empty() && cover.texture > 0;
@@ -190,8 +276,11 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
             look::rect(vg, f.x, f.y, f.w, f.h, ink(1));
             const float size = hasShot ? 34 : 46;
-            const std::vector<std::string> lines =
-                look::wrapped(vg, info.placeholder, size, look::titleFont(), f.w - 36, 4);
+            if (laid.placeholderSize != size) {
+                laid.placeholderSize = size;
+                laid.placeholder = look::wrapped(vg, info.placeholder, size, look::titleFont(), f.w - 36, 4);
+            }
+            const std::vector<std::string>& lines = laid.placeholder;
             for (size_t i = 0; i < lines.size(); i++)
                 look::text(vg, lines[i], f.x + 18, f.y + f.h - 20 - (lines.size() - 1 - i) * size, size,
                            look::titleFont(), a(look::fade(c.wall, in)));
@@ -208,10 +297,12 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         }
     }
 
-    const std::vector<std::string> facts = factLines(vg, info.facts);
+    const std::vector<std::string>& facts = laid.facts;
     for (size_t i = 0; i < facts.size(); i++)
         look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), still(1));
 
+    if (info.text.empty())
+        hidden = 0;
     if (!info.text.empty()) {
         const bool alone = info.big.empty() && info.cover.empty() && info.shots.empty() && info.placeholder.empty();
         const float top = !facts.empty() ? kText - 18 + (facts.size() - 1) * 30 : alone ? kAlone : kFacts - 22;
@@ -219,9 +310,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgFontSize(vg, kTextSize);
         nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
         nvgTextLineHeight(vg, kLineHeight);
-        float bounds[4];
-        nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
-        const float hidden = std::max(0.0f, bounds[3] - bounds[1] - (kTextBottom - top));
+        hidden = std::max(0.0f, laid.textHeight - (textBottom - top));
         const float stick = Application::getControllerState().axes[RIGHT_Y];
         if (std::fabs(stick) > kStickDeadzone)
             scroll += stick * 480 * dt;
@@ -229,20 +318,19 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgSave(vg);
         // Room above the first line for the accent of a capital, as in "É".
         const float lift = std::max(0.0f, 8 - scroll);
-        nvgIntersectScissor(vg, kLeft - 4, top - lift, kRight - kLeft + 8, kTextBottom - top + lift);
+        nvgIntersectScissor(vg, kLeft - 4, top - lift, kRight - kLeft + 8, textBottom - top + lift);
         nvgFillColor(vg, still(0.92f));
         nvgTextBox(vg, kLeft, top - scroll, kRight - kLeft - 16, info.text.c_str(), nullptr);
         nvgRestore(vg);
         if (hidden > 0) {
-            const float room = kTextBottom - top, bar = std::max(18.0f, room * room / (room + hidden));
+            const float room = textBottom - top, bar = std::max(18.0f, room * room / (room + hidden));
             look::rect(vg, kRight - 3, top + (room - bar) * scroll / hidden, 3, bar, ink(0.6f));
         }
         nvgTextLineHeight(vg, 1);
     }
 
-    if (!info.note.empty())
-        look::text(vg, look::elided(vg, info.note, 20, look::textFont(), 480), kRight, kNote, 20, look::textFont(),
-                   still(0.9f), NVG_ALIGN_RIGHT);
+    if (!laid.note.empty())
+        look::text(vg, laid.note, kRight, kNote, 20, look::textFont(), still(0.9f), NVG_ALIGN_RIGHT);
 
     nvgRestore(vg);
 }

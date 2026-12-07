@@ -8,6 +8,7 @@
 #include "Updater.hpp"
 #include "look.hpp"
 #include "name_strips.hpp"
+#include "torrent_rows.hpp"
 
 #include <algorithm>
 
@@ -58,7 +59,14 @@ void SplashView::finish() {
     // screen: a dialog opened earlier would be the activity popped here.
     brls::sync([] {
         Application::popActivity(TransitionAnimation::NONE,
-                                 [] { brls::sync([] { Updater::offerStaged(); }); });
+                                 [] {
+                                     brls::sync([] {
+                                         Updater::offerStaged();
+#if defined(EQX_EMU_UI)
+                                         offerInterruptedInstalls();
+#endif
+                                     });
+                                 });
     });
 }
 

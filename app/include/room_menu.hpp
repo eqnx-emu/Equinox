@@ -43,6 +43,8 @@ class RoomMenu : public brls::Box {
     std::string selected() const;
     // The details again: more is known about the same row.
     void refresh();
+    // The value of the row of `key`, if it is there.
+    void setValue(const std::string& key, const std::string& value);
     // A small line above the list.
     std::string top;
     std::function<void()> onMove;

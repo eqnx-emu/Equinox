@@ -90,6 +90,8 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/ffmpeg/*.cpp
     app/src/streaming/switch/*.cpp
     app/src/utils/*.cpp
+    app/src/torrent/core/*.c
+    app/src/install/*.cpp
     app/src/utils/emu/*.cpp
     extern/lzma/*.c)
 
@@ -102,6 +104,8 @@ if (PLATFORM_SWITCH)
     list(APPEND MAIN_SRC
             ${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c
             app/src/switch/wrapper.c
+            extern/libnx-ipcext/source/es.c
+            extern/libnx-ipcext/source/ns-ext.c
             app/src/streaming/video/deko3d/DKVideoRenderer.cpp)
 else ()
     configure_file("${CMAKE_SOURCE_DIR}/app/platforms/windows/windows.manifest.in" "${CMAKE_BINARY_DIR}/app.manifest")
@@ -152,6 +156,11 @@ else ()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FillTranslations.cmake
     )
     add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}.data)
+endif ()
+
+if (PLATFORM_SWITCH)
+    # es and ns calls libnx does not have, for the package installer
+    target_include_directories(${PROJECT_NAME} PRIVATE extern/libnx-ipcext/include)
 endif ()
 
 target_include_directories(${PROJECT_NAME} PUBLIC

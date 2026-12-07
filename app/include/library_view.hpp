@@ -1,0 +1,213 @@
+//
+//  library_view.hpp
+//  Equinox
+//
+//  The library room: the user's own catalog (a URL they typed, or a file they
+//  put on the card), as a list with details or as a grid of covers, a page at
+//  a time. A game goes from here to the torrent queue through its magnet link.
+//  The room opens from the copy of the catalog kept on the card: the network
+//  is asked only the first time and when the user says "update".
+//
+
+#pragma once
+
+#include "LibraryBadge.hpp"
+#include "LibraryCatalog.hpp"
+#include "LibraryQuery.hpp"
+#include "LibrarySources.hpp"
+#include "library_grid.hpp"
+#include "library_shots.hpp"
+#include "room_menu.hpp"
+
+#include <borealis.hpp>
+#include <borealis/core/thread_pool.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// The details of one game over the grid: a panel that comes in from the
+// right, with the room's own details drawn in it. B or a touch outside
+// closes it; L and R go to the game before and after; the left stick,
+// pressed, shows its screenshots full screen.
+class LibrarySheet : public brls::Box {
+  public:
+    struct Content {
+        std::string key;     // another key: another game, shown from its top
+        std::string title;
+        std::string state;   // "Downloading 43%", or empty
+        RoomInfo info;
+        std::string action;  // what A does, or empty for nothing
+        bool shots = false;  // it has screenshots to see
+    };
+
+    // content: asked again a few times a second, so what it shows follows
+    // the download. act: A. step: the game before (-1) or after (1). shots:
+    // its screenshots, full screen.
+    static void open(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step,
+                     std::function<void()> shots);
+    // Closes the one that is open, then runs `then`.
+    static void close(std::function<void()> then = nullptr);
+
+    ~LibrarySheet() override;
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
+    bool isTranslucent() override { return true; }
+    brls::View* getDefaultFocus() override { return this; }
+
+  private:
+    LibrarySheet(std::function<Content()> content, std::function<void()> act, std::function<void(int)> step,
+                 std::function<void()> shots);
+
+    std::function<Content()> content;
+    Content shown;
+    RoomDetails* details = nullptr;
+    brls::Time openedAt = 0, readAt = 0;
+
+    void read();
+};
+
+class LibraryView : public brls::Box {
+  public:
+    LibraryView();
+    ~LibraryView() override;
+
+    // Back in the room: the card, the console and the disks may have changed.
+    void lookAgain();
+
+    brls::View* getDefaultFocus() override;
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override;
+
+  private:
+    using Clock = std::chrono::steady_clock;
+    enum class Image { Asked, Here, Failed };
+    struct Asked {
+        Image state = Image::Asked;
+        std::string path;  // where it is kept
+        std::shared_ptr<std::atomic<bool>> stop;  // still waiting, and no longer wanted
+    };
+
+    RoomMenu* menu = nullptr;
+    LibraryGrid* grid = nullptr;
+    bool gridShown = false;
+    float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
+    // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
+    std::string topDrawn, footDrawn;
+    bool linesStale = true;
+    Clock::time_point linesAt{};
+
+    library::Store store;
+    library::Loaded loaded;
+    library::Prefs prefs;
+    std::string search;  // not kept between runs
+    library::Arranged arranged;
+    library::Marker marker;
+    std::vector<library::Act> acts;  // what A does on each entry, as the rows say it
+    size_t page = 0;       // of the arranged games; fill() settles it
+    library::Page shown;   // the page on the screen
+    bool loading = false, updating = false;  // updating: the user asked for the catalog again
+    unsigned loadTicket = 0, consoleTicket = 0;
+    std::shared_ptr<std::atomic<bool>> stopLoad;  // of the catalog being read: a newer one, or leaving, stops it
+
+    // What the console and the queue say, read off the UI thread or from the
+    // services' snapshots.
+    std::set<uint64_t> installed;
+    library::Space space;
+    bool spaceKnown = false;
+    std::vector<TorrentStatus> torrents;
+    std::vector<InstallStatus> installs;
+    std::map<std::string, size_t> queued;  // torrent id: index into torrents
+    int torrentToken = 0, installToken = 0;
+    bool stale = true, consoleStale = false;
+    bool consoleRead = false;  // new games or free space: every entry is marked again
+    Clock::time_point lastRead{}, lastConsole{};
+
+    std::string selectedId;
+    mutable std::string detailsId;  // whose details are these
+    mutable library::Details details;
+    std::unordered_map<std::string, size_t> byId;   // into the catalog's entries
+    std::unordered_map<std::string, Asked> images;  // by URL
+    std::vector<std::string> wanted;                // the covers of the page on the screen
+    std::vector<std::string> ahead;                 // of the page after it, to the card only
+    // The covers of a page come behind it: since when. "Loading covers 12 of 48"
+    // says so in a corner a while, never over a page whose covers were here.
+    bool waiting = false;
+    Clock::time_point waitSince{};
+    brls::ThreadPool fetcher{4};  // pictures downloaded at once
+    std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
+    unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+
+    void load(bool refresh);
+    void readConsole();
+    // The queue again, and with it every badge; rows only when one changed.
+    void remark(bool force);
+    void arrange();
+    // reset: the user changed what is listed, so page 1 and its first game.
+    // Else the selected game stays selected, on whatever page it is now.
+    void fill(bool reset = false);
+    size_t perPage() const;
+    // The catalog index of the game at this place of the page shown.
+    size_t onPage(size_t place) const { return arranged.order[shown.first + place]; }
+    // back: to the last game of the page before, as the D-pad leaves the
+    // first one. False at the first or last page.
+    bool turnPage(int direction, bool back);
+    void forgetImages();
+    void showGrid(bool on);
+    void applyActions();
+
+    const library::Entry* entryAt(size_t index) const;
+    const library::Entry* selectedEntry() const;
+    const library::Details& detailsOf(const library::Entry& entry) const;
+    size_t indexOf(const std::string& id) const;  // in the catalog, or npos
+    const TorrentStatus* torrentOf(const library::Entry& entry) const;
+
+    std::string pageText() const;
+    std::string topLine() const;
+    std::string footLine() const;
+    std::string badgeText(size_t index, bool brief) const;
+    std::string fitText(size_t index) const;
+    std::string actionHint(size_t index) const;
+    RoomInfo infoOf(size_t index, bool sheet) const;
+    GridCard cardOf(size_t index) const;
+    LibrarySheet::Content sheetOf(size_t index) const;
+
+    // The file of a picture once it is on the card, or empty.
+    std::string imageFile(const std::string& url) const;
+    void want(const std::string& url, long timeout);
+    void wantPictures(const library::Entry& entry);
+    void wantCovers();
+    // Of the page after the one on the screen, once that one is whole.
+    void wantAhead();
+    struct Covers {
+        size_t done = 0, total = 0;
+        bool finished = false;
+    };
+    Covers coversProgress() const;
+    void waitForCovers();
+    void drawCoversNote(NVGcontext* vg, float x, float y);
+    // The trackers of the page shown, when it is another page.
+    void wantSources();
+    std::string sourcesText(const library::Entry& entry, bool brief) const;
+
+    void act(size_t index);
+    library::Act actAt(size_t index) const;
+    // The sheet, or the downloads room for what is in the queue.
+    void download(size_t index);
+    void play(const library::Entry& entry);
+    void openDetails();
+    // The screenshots of the selected game, full screen.
+    void openShots();
+    void openOptions();
+    void openSort();
+    void openSearch();
+    void askUrl();
+    void toggleView();
+    void savePrefs();
+};
