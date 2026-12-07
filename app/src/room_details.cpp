@@ -6,6 +6,7 @@
 #include "room_details.hpp"
 
 #include "Settings.hpp"
+#include "image_viewer.hpp"
 #include "launch_intro.hpp"
 #include "look.hpp"
 
@@ -118,6 +119,27 @@ RoomDetails::RoomDetails() {
     setPositionLeft(0);
     setWidth(look::kWidth);
     setHeight(look::kHeight);
+    addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
+        if (status.state == GestureState::END)
+            openAt(status.position);
+    }));
+}
+
+View* RoomDetails::hitTest(Point point) {
+    if (getAlpha() == 0.0f || getVisibility() != Visibility::VISIBLE)
+        return nullptr;
+    for (const Shown& s : shown)
+        if (Rect(s.x, s.y, s.w, s.h).pointInside(point))
+            return this;
+    return nullptr;
+}
+
+void RoomDetails::openAt(Point point) {
+    for (const Shown& s : shown)
+        if (Rect(s.x, s.y, s.w, s.h).pointInside(point) && s.picture->texture > 0) {
+            ImageViewer::open(s.picture->texture, s.picture->width, s.picture->height);
+            return;
+        }
 }
 
 RoomDetails::~RoomDetails() {
@@ -215,9 +237,11 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     auto ink = [&](float alpha) { return a(look::fade(c.ink, alpha * in)); };
     // The words do not fade in: they would blink at every step.
     auto still = [&](float alpha) { return a(look::fade(c.ink, alpha)); };
+    shown.clear();
     auto picture = [&](const Picture& p, const Frame& f) {
         look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
         fill(vg, p.texture, p.width, p.height, f, getAlpha() * in);
+        shown.push_back({x + f.x, y + f.y, f.w, f.h, &p});
     };
 
     if (!LaunchIntro::covering() && now - shotSince > kShotUsec)
@@ -265,8 +289,9 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         if (hasCover && info.cutOut) {
             const float k = std::min((kRight - kLeft) / cover.width, (kBottom - kTop) / cover.height);
             const float w = cover.width * k, h = cover.height * k;
-            fill(vg, cover.texture, cover.width, cover.height,
-                 {(kLeft + kRight - w) / 2 + slide, (kTop + kBottom - h) / 2, w, h}, getAlpha() * in);
+            const Frame f{(kLeft + kRight - w) / 2 + slide, (kTop + kBottom - h) / 2, w, h};
+            fill(vg, cover.texture, cover.width, cover.height, f, getAlpha() * in);
+            shown.push_back({x + f.x, y + f.y, f.w, f.h, &cover});
         } else if (hasCover) {
             const float boxW = hasShot ? kCoverWidth : 420, boxH = hasShot ? kCoverHeight : kBottom - kTop;
             const float k = std::min(boxW / cover.width, boxH / cover.height);
