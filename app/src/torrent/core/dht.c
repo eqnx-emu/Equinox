@@ -7,7 +7,8 @@
  *  - a fresh search for every session once the routing table gets its first
  *    good node, so a cold start does not wait the 60 s re-search;
  *  - a fixed stack for the engine thread, a Winsock branch for the desktop
- *    test build, and a bootstrap override for the tests.
+ *    test build, and a bootstrap override for the tests;
+ *  - dht_add_node, for the nodes that peers announce with PORT (BEP 5).
  */
 #include "dht.h"
 #include "util.h"
@@ -677,6 +678,23 @@ int dht_session_poll(dht_session_t *s, uint8_t (*out)[6], int max) {
     }
     pthread_mutex_unlock(&g_dht.jech_mu);
     return n;
+}
+
+void dht_add_node(uint32_t ip, uint16_t port) {
+    if (!ip || !port)
+        return;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = ip;
+    addr.sin_port = port;
+    pthread_mutex_lock(&g_dht.lifecycle_mu);
+    if (g_dht.running) {
+        pthread_mutex_lock(&g_dht.jech_mu);
+        dht_ping_node((struct sockaddr*)&addr, sizeof(addr));
+        pthread_mutex_unlock(&g_dht.jech_mu);
+    }
+    pthread_mutex_unlock(&g_dht.lifecycle_mu);
 }
 
 int dht_shared_running(void) {

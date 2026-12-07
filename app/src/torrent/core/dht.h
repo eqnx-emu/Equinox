@@ -62,6 +62,13 @@ int dht_session_poll(dht_session_t *s, uint8_t (*out)[6], int max);
 void dht_engine_hold(int hold);
 
 /*
+ * Equinox. A peer's PORT message (BEP 5): ping its DHT node, which enters the
+ * routing table if it answers. ip and port in network order. Does nothing
+ * while the engine is stopped or held. Any thread but the engine's.
+ */
+void dht_add_node(uint32_t ip, uint16_t port);
+
+/*
  * Node-cache persistence (fast warm start). Set the path once at startup,
  * before any session exists; NULL or "" disables persistence (the default).
  * The first attach of a busy period pings the cached nodes (live ones

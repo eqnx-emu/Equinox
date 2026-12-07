@@ -788,6 +788,8 @@ static void fill_ctx(torrent_t *t, peer_ctx_t *ctx) {
     ctx->our_bf      = t->pm->available_bf;
     ctx->have_bf     = t->pm->have_bf;
     ctx->listen_port = t->listen_port;
+    /* t->dht is NULL for a private torrent and with the DHT off. */
+    ctx->dht_port    = t->dht ? DHT_SHARED_PORT : 0;
     ctx->piece_length = (uint32_t)t->mi.piece_length;
     ctx->total_length = (uint64_t)t->mi.total_length;
     ctx->use_mse     = 1; /* MSE first, to reach peers that require it */
@@ -1571,7 +1573,8 @@ static void announce_collect(torrent_t *t) {
 
 
 /* Equinox: drain the peers the DHT found into the same queue as the
-   trackers'. Called every tick, right after announce_collect. */
+   trackers' and PEX's, under the same limits; the connect log names the
+   origin. Called every tick, right after announce_collect. */
 static void dht_collect(torrent_t *t) {
     if (!t->dht)
         return;
@@ -1582,12 +1585,8 @@ static void dht_collect(torrent_t *t) {
         uint16_t port;
         memcpy(&ip, found[i], 4);
         memcpy(&port, found[i] + 4, 2);
-        if (!torrent_add_peer(t, ip, port))
-            continue; /* known, blocked or the queue is full */
-        t->dht_peers++;
-        const uint8_t *a = found[i];
-        log_msg("[torrent] peer %u.%u.%u.%u:%u from dht\n", a[0], a[1], a[2],
-                a[3], (unsigned)ntohs(port));
+        if (queue_push(t, ip, port, PEER_FROM_DHT))
+            t->dht_peers++; /* else known, blocked or the queue is full */
     }
 }
 
@@ -2042,6 +2041,11 @@ int torrent_tick(torrent_t *t) {
         if (err < 0) {
             drop_peer(t, slot, now, "connection closed");
             continue;
+        }
+        if (p->dht_port) {
+            /* BEP 5 PORT: its DHT node may enter our routing table. */
+            dht_add_node(p->addr.sin_addr.s_addr, htons(p->dht_port));
+            p->dht_port = 0;
         }
         if (before != PS_ACTIVE && p->state == PS_ACTIVE)
             log_msg("[peer] connected from=%s via=%s incoming=%d ext=%d "

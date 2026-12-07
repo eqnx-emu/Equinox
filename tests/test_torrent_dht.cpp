@@ -421,3 +421,96 @@ TEST_CASE("dht: a torrent downloads from a seed only the DHT knows") {
     std::filesystem::remove_all(dir);
     torrent_debug_loopback_peers(0);
 }
+
+// A peer that dials the torrent from this machine's address, so the node its
+// PORT names is one the DHT pings (jech ignores 127.0.0.0/8).
+TEST_CASE("dht: the handshake's DHT bit and PORT, both ways") {
+    NEED_NETWORK(ip);
+    FakeNode router(ip), announced(ip);
+    Engine engine(router);
+
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string file = fx::torrent(data, "port.bin", 16384, "");
+    metainfo_t mi{};
+    REQUIRE(metainfo_parse(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &mi));
+    const std::filesystem::path dir = fx::freshDir("eqnx_dht_port");
+    const std::string outDir = dir.string();
+    torrent_t* t = torrent_create_ex(&mi, 0, outDir.c_str(), nullptr);
+    REQUIRE(t != nullptr);
+    const uint16_t listenPort = torrent_listen_port(t);
+    REQUIRE(listenPort != 0);
+    std::atomic<bool> stop{false};
+    std::thread ticking([&] {
+        while (!stop && torrent_tick(t) == 1) {
+        }
+    });
+    {
+        const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+        sockaddr_in from{}, to{};
+        from.sin_family = to.sin_family = AF_INET;
+        from.sin_addr.s_addr = to.sin_addr.s_addr = htonl(ip);
+        to.sin_port = htons(listenPort);
+        REQUIRE(bind(fd, reinterpret_cast<sockaddr*>(&from), sizeof(from)) == 0);
+        REQUIRE(connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0);
+        fx::Wire wire(fd);
+        std::string hello = fx::Wire::handshake(mi.info_hash, false);
+        hello[27] = 0x01;  // a DHT node
+        REQUIRE(wire.send(hello));
+        std::string theirs;
+        REQUIRE(wire.read(68, theirs));
+        CHECK((static_cast<uint8_t>(theirs[27]) & 0x01) == 0x01);
+        std::string message;
+        REQUIRE(wire.next(9, message));  // PORT: our node
+        REQUIRE(message.size() == 3);
+        CHECK(((static_cast<uint8_t>(message[1]) << 8) | static_cast<uint8_t>(message[2])) == DHT_SHARED_PORT);
+
+        const int before = announced.pings();
+        const uint16_t nodePort = ntohs(announced.address().sin_port);
+        REQUIRE(wire.sendMessage(std::string("\x09") + static_cast<char>(nodePort >> 8) +
+                                 static_cast<char>(nodePort & 0xFF)));
+        CHECK(waitFor([&] { return announced.pings() > before; }, 5000));
+    }
+    stop = true;
+    ticking.join();
+    torrent_destroy(t);
+    CHECK(dht_shared_running() == 0);
+    metainfo_free(&mi);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("dht: off, the handshake has no DHT bit and sends no PORT") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string file = fx::torrent(data, "nodht.bin", 16384, "");
+    metainfo_t mi{};
+    REQUIRE(metainfo_parse(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &mi));
+    const std::filesystem::path dir = fx::freshDir("eqnx_dht_off");
+    const std::string outDir = dir.string();
+    torrent_t* t = torrent_create_ex(&mi, 0, outDir.c_str(), nullptr);
+    REQUIRE(t != nullptr);
+    const uint16_t listenPort = torrent_listen_port(t);
+    REQUIRE(listenPort != 0);
+    std::atomic<bool> stop{false};
+    std::thread ticking([&] {
+        while (!stop && torrent_tick(t) == 1) {
+        }
+    });
+    {
+        fx::Wire wire(fx::Wire::dial(listenPort));
+        REQUIRE(wire.open());
+        std::string hello = fx::Wire::handshake(mi.info_hash, false);
+        hello[27] = 0x01;
+        REQUIRE(wire.send(hello));
+        std::string theirs;
+        REQUIRE(wire.read(68, theirs));
+        CHECK((static_cast<uint8_t>(theirs[27]) & 0x01) == 0);
+        std::string message;
+        CHECK_FALSE(wire.next(9, message, 1500));
+    }
+    stop = true;
+    ticking.join();
+    torrent_destroy(t);
+    metainfo_free(&mi);
+    std::filesystem::remove_all(dir);
+    torrent_debug_loopback_peers(0);
+}
