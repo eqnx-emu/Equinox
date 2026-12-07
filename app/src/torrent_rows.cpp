@@ -731,6 +731,9 @@ void watchInstalls() {
         if (install.state != InstallState::Done)
             return;
         HomeView::installedChanged();
+        // Sent from the browser: web_manager deletes its files and says so.
+        if (install.id.rfind("web-", 0) == 0)
+            return;
         // Installed as it came: its packages were never on the card.
         if (install.streamed) {
             Application::notify(brls::getStr("torrents/stream/done", install.name));

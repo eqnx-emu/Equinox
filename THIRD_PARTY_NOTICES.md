@@ -52,3 +52,13 @@ include (`ext.h`, `guard.h`). Copyright (c) 2025 XorTroll. MIT License, in
 
 Zstandard (BSD license) is not copied: the installer links the `zstd` package the build already
 uses.
+
+## picohttpparser
+
+Source: <https://github.com/h2o/picohttpparser>, commit
+`dd573d8fa9264c646a400e96ce9f07dea6f156e4`.
+
+`extern/picohttpparser/` holds `picohttpparser.c` and `picohttpparser.h` unchanged: the request
+parser of the browser manager (`app/src/web/`). Copyright (c) 2009-2014 Kazuho Oku, Tokuhiro
+Matsuno, Daisuke Murase, Shigeo Mitsunari. MIT License (or the Perl license), in the header of
+both files.

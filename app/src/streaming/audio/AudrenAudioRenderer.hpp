@@ -12,7 +12,7 @@
 class AudrenAudioRenderer : public IAudioRenderer {
   public:
     AudrenAudioRenderer(){};
-    ~AudrenAudioRenderer(){};
+    ~AudrenAudioRenderer() { cleanup(); }
 
     int init(int audio_configuration,
              const POPUS_MULTISTREAM_CONFIGURATION opus_config, void* context,

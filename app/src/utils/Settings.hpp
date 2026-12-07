@@ -168,6 +168,10 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool away_from_home() const { return m_away_from_home; }
     void set_away_from_home(bool on) { m_away_from_home = on; }
 
+    // The browser manager (web_manager.hpp): serves while on and the app is open.
+    [[nodiscard]] bool web_manager() const { return m_web_manager; }
+    void set_web_manager(bool on) { m_web_manager = on; }
+
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
     [[nodiscard]] const std::string& screenscraper_password() const { return m_screenscraper_password; }
@@ -421,6 +425,7 @@ class Settings : public Singleton<Settings> {
     bool m_warn_stream_pause = true;
     bool m_install_while_downloading = false;
     bool m_away_from_home = false;
+    bool m_web_manager = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;
