@@ -67,6 +67,7 @@ void LibraryGrid::drop(Cover& cover) {
 }
 
 void LibraryGrid::setCount(size_t count) {
+    cards.clear();
     total = count;
     at = count == 0 ? 0 : std::min(at, count - 1);
     goal = std::min(goal, lastScroll());
@@ -134,10 +135,19 @@ std::pair<size_t, size_t> LibraryGrid::nearby() const {
     return {std::min(first, total), std::min(total, (lastRow + kRowsAround) * kColumns)};
 }
 
-bool LibraryGrid::ready() const {
+LibraryGrid::Shown& LibraryGrid::shownAt(size_t index) {
+    const auto found = cards.find(index);
+    if (found != cards.end())
+        return found->second;
+    Shown& shown = cards[index];
+    shown.card = card(index);
+    return shown;
+}
+
+bool LibraryGrid::ready() {
     const auto [first, last] = nearby();
     for (size_t i = first; i < last && card; i++) {
-        const GridCard shown = card(i);
+        const GridCard& shown = shownAt(i).card;
         if (shown.cover.empty())
             continue;
         const auto found = covers.find(shown.key);
@@ -228,10 +238,14 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
 
     const look::Colors colors = look::colorsOf(look::current());
     const auto [first, last] = nearby();
+    // The cards scrolled far away are asked again if they come back.
+    for (auto it = cards.begin(); it != cards.end();)
+        it = it->first < first || it->first >= last ? cards.erase(it) : std::next(it);
     nvgSave(vg);
     nvgIntersectScissor(vg, x, y + kTop - kEdge, width, kBottom - kTop + kEdge);
     for (size_t i = first; i < last && card; i++) {
-        const GridCard shown = card(i);
+        Shown& words = shownAt(i);
+        const GridCard& shown = words.card;
         Cover& cover = covers[shown.key];
         cover.seen = frame;
         if (cover.path != shown.cover) {
@@ -246,6 +260,15 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
         if (cy + kRowHeight < y + kTop - kEdge || cy > y + kBottom)
             continue;
         const bool on = i == at;
+        if (!words.measured) {
+            words.measured = true;
+            words.title = look::elided(vg, shown.title, 16, look::textFont(), kCardWidth);
+            words.titleOn = look::elided(vg, shown.title, 16, look::boldFont(), kCardWidth);
+            if (!shown.badge.empty()) {
+                words.badge = look::elided(vg, shown.badge, 15, look::boldFont(), kCardWidth - 28);
+                words.badgeWidth = look::measure(vg, words.badge, 15, look::boldFont()) + 16;
+            }
+        }
         if (on)
             look::rect(vg, cx - 5, cy - 5, kCardWidth + 10, kCoverHeight + 10, a(colors.ink));
         else
@@ -255,22 +278,21 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
         } else {
             // No cover: a plain card with the title.
             look::rect(vg, cx, cy, kCardWidth, kCoverHeight, a(colors.letters));
-            const std::vector<std::string> lines =
-                look::wrapped(vg, shown.title, 24, look::titleFont(), kCardWidth - 24, 5);
+            if (words.lines.empty())
+                words.lines = look::wrapped(vg, shown.title, 24, look::titleFont(), kCardWidth - 24, 5);
+            const std::vector<std::string>& lines = words.lines;
             for (size_t line = 0; line < lines.size(); line++)
                 look::text(vg, lines[line], cx + 12, cy + kCoverHeight - 14 - (lines.size() - 1 - line) * 25, 24,
                            look::titleFont(), a(colors.ink));
         }
         if (shown.dim)
             look::rect(vg, cx, cy, kCardWidth, kCoverHeight, a(look::fade(colors.wall, 0.62f)));
-        if (!shown.badge.empty()) {
-            const std::string badge = look::elided(vg, shown.badge, 15, look::boldFont(), kCardWidth - 28);
-            const float w = look::measure(vg, badge, 15, look::boldFont()) + 16;
-            look::rect(vg, cx + 6, cy + 6, w, 24, a(colors.ink));
-            look::text(vg, badge, cx + 14, cy + 23, 15, look::boldFont(), a(colors.wall));
+        if (!words.badge.empty()) {
+            look::rect(vg, cx + 6, cy + 6, words.badgeWidth, 24, a(colors.ink));
+            look::text(vg, words.badge, cx + 14, cy + 23, 15, look::boldFont(), a(colors.wall));
         }
-        look::text(vg, look::elided(vg, shown.title, 16, on ? look::boldFont() : look::textFont(), kCardWidth),
-                   cx, cy + kCoverHeight + 22, 16, on ? look::boldFont() : look::textFont(),
+        look::text(vg, on ? words.titleOn : words.title, cx, cy + kCoverHeight + 22, 16,
+                   on ? look::boldFont() : look::textFont(),
                    a(look::fade(colors.ink, on ? 1 : 0.85f)));
     }
     nvgRestore(vg);

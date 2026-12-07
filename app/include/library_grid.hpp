@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 struct GridCard {
     std::string key;    // its texture stays with it when the order changes
@@ -53,7 +54,9 @@ class LibraryGrid : public brls::Box {
     // rows around it, which is a whole page of the library. [first, last).
     std::pair<size_t, size_t> nearby() const;
     // Every cover that has a file is decoded, or will not be.
-    bool ready() const;
+    bool ready();
+    // What `card` gives changed: the cards are asked again at the next frame.
+    void refresh() { cards.clear(); }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -66,6 +69,16 @@ class LibraryGrid : public brls::Box {
         int texture = 0, width = 0, height = 0;
         unsigned seen = 0;  // the frame it was last near the screen
     };
+    // A card as `card` gave it, and its words as drawn: they are measured once.
+    struct Shown {
+        GridCard card;
+        bool measured = false;
+        std::string title, titleOn, badge;
+        float badgeWidth = 0;
+        std::vector<std::string> lines;  // of the title, over a card without a cover
+    };
+    std::map<size_t, Shown> cards;  // by index, until refresh()
+
     size_t total = 0, at = 0;
     float scroll = 0, goal = 0, speed = 0;
     bool dragging = false;
@@ -83,4 +96,5 @@ class LibraryGrid : public brls::Box {
     void drag(const brls::PanGestureStatus& status);
     void read(const std::string& key, Cover& cover);
     void drop(Cover& cover);
+    Shown& shownAt(size_t index);
 };

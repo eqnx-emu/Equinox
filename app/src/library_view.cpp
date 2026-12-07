@@ -505,6 +505,7 @@ void LibraryView::load(bool refresh) {
         return;
     loading = true;
     updating = refresh;
+    linesStale = true;
     if (loaded.catalog.entries.empty())
         fill();
     const unsigned ticket = ++loadTicket;
@@ -625,6 +626,8 @@ void LibraryView::remark(bool force) {
                 acts[i] = act;
         }
     }
+    linesStale = true;
+    grid->refresh();
     if (changed) {
         if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly}))
             arrange();
@@ -940,8 +943,8 @@ void LibraryView::want(const std::string& url, long timeout) {
             if (found == images.end() || found->second.stop != stop)
                 return;
             found->second.state = here ? Image::Here : Image::Failed;
-            if (here && !gridShown)
-                menu->refresh();
+            if (here)
+                gridShown ? grid->refresh() : menu->refresh();
         });
     });
 }
@@ -1047,6 +1050,7 @@ void LibraryView::forgetImages() {
     images.clear();
     wanted.clear();
     waiting = false;
+    grid->refresh();
 }
 
 // MARK: Rows
@@ -1079,6 +1083,8 @@ void LibraryView::fill(bool reset) {
     const library::Place place = library::placeAfter(loaded.catalog, arranged, selectedId, perPage(), page, reset);
     page = place.page;
     shown = library::pageAt(arranged.order.size(), perPage(), page);
+    linesStale = true;
+    grid->refresh();
     if (any)
         selectedId = entries[arranged.order[place.position]].id;
 
@@ -1436,19 +1442,24 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         waitForCovers();
     Box::draw(vg, x, y, width, height, style, ctx);
 
+    if (linesStale || now - linesAt >= std::chrono::seconds(1)) {
+        linesStale = false;
+        linesAt = now;
+        const std::string top = topLine(), page = pageText();
+        topDrawn = top.empty() ? ""
+                               : look::elided(vg, top, 20, look::textFont(),
+                                              gridShown ? look::kWidth - 2 * kLeft : kListTopWidth);
+        const size_t at = loaded.catalog.entries.empty() ? std::string::npos : top.find(page);
+        pageLeft = at == std::string::npos ? 0 : look::measure(vg, top.substr(0, at), 20, look::textFont());
+        pageWidth = at == std::string::npos ? 0 : look::measure(vg, page, 20, look::textFont());
+        const std::string foot = footLine();
+        footDrawn = foot.empty() ? "" : look::elided(vg, foot, 16, look::textFont(), look::kWidth - 2 * kLeft);
+    }
     const NVGcolor ink = look::colorsOf(look::current()).ink;
-    const std::string top = topLine();
-    if (!top.empty())
-        look::text(vg, look::elided(vg, top, 20, look::textFont(), gridShown ? look::kWidth - 2 * kLeft : kListTopWidth),
-                   x + kLeft, y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
-    const std::string page = pageText();
-    const size_t at = loaded.catalog.entries.empty() ? std::string::npos : top.find(page);
-    pageLeft = at == std::string::npos ? 0 : look::measure(vg, top.substr(0, at), 20, look::textFont());
-    pageWidth = at == std::string::npos ? 0 : look::measure(vg, page, 20, look::textFont());
-    const std::string foot = footLine();
-    if (!foot.empty())
-        look::text(vg, look::elided(vg, foot, 16, look::textFont(), look::kWidth - 2 * kLeft), x + kLeft,
-                   y + kFootLine, 16, look::textFont(), a(look::fade(ink, 0.8f)));
+    if (!topDrawn.empty())
+        look::text(vg, topDrawn, x + kLeft, y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
+    if (!footDrawn.empty())
+        look::text(vg, footDrawn, x + kLeft, y + kFootLine, 16, look::textFont(), a(look::fade(ink, 0.8f)));
 }
 
 #endif // EQX_EMU_UI

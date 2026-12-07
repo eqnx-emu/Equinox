@@ -126,6 +126,10 @@ class LibraryView : public brls::Box {
     LibraryGrid* grid = nullptr;
     bool gridShown = false;
     float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
+    // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
+    std::string topDrawn, footDrawn;
+    bool linesStale = true;
+    Clock::time_point linesAt{};
 
     library::Store store;
     library::Loaded loaded;

@@ -176,6 +176,9 @@ bool RoomDetails::scrollBy(float by) {
 
 void RoomDetails::show(const RoomInfo& next, bool fresh) {
     const bool sameShots = next.shots == info.shots;
+    if (next.facts != info.facts || next.text != info.text || next.big != info.big || next.note != info.note ||
+        next.placeholder != info.placeholder || next.graph.empty() != info.graph.empty())
+        laid = {};
     info = next;
     if (fresh) {
         shownAt = getCPUTimeUsec();
@@ -223,11 +226,30 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
     nvgSave(vg);
     nvgTranslate(vg, x, y);
 
+    if (!laid.done) {
+        laid.done = true;
+        laid.facts = factLines(vg, info.facts);
+        if (!info.big.empty())
+            laid.bigSize = 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont()));
+        if (!info.note.empty())
+            laid.note = look::elided(vg, info.note, 20, look::textFont(), 480);
+        if (!info.text.empty()) {
+            nvgFontFaceId(vg, look::textFont());
+            nvgFontSize(vg, kTextSize);
+            nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
+            nvgTextLineHeight(vg, kLineHeight);
+            float bounds[4];
+            nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
+            laid.textHeight = bounds[3] - bounds[1];
+            nvgTextLineHeight(vg, 1);
+        }
+    }
+
     if (!info.big.empty()) {
         // With a graph the figure is smaller and higher.
         const bool graphed = !info.graph.empty();
         const float most = graphed ? 150 : 230, rise = graphed ? kGraphRise : 0;
-        const float size = std::min(most, 230 * 560 / std::max(1.0f, look::measure(vg, info.big, 230, look::titleFont())));
+        const float size = std::min(most, laid.bigSize);
         look::text(vg, info.big, kLeft + slide, kBottom - 60 - rise + (graphed ? 14 : 0), size, look::titleFont(),
                    ink(1), NVG_ALIGN_LEFT, most);
         if (info.progress >= 0) {
@@ -254,8 +276,11 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
             look::rect(vg, f.x, f.y, f.w, f.h, ink(1));
             const float size = hasShot ? 34 : 46;
-            const std::vector<std::string> lines =
-                look::wrapped(vg, info.placeholder, size, look::titleFont(), f.w - 36, 4);
+            if (laid.placeholderSize != size) {
+                laid.placeholderSize = size;
+                laid.placeholder = look::wrapped(vg, info.placeholder, size, look::titleFont(), f.w - 36, 4);
+            }
+            const std::vector<std::string>& lines = laid.placeholder;
             for (size_t i = 0; i < lines.size(); i++)
                 look::text(vg, lines[i], f.x + 18, f.y + f.h - 20 - (lines.size() - 1 - i) * size, size,
                            look::titleFont(), a(look::fade(c.wall, in)));
@@ -272,7 +297,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         }
     }
 
-    const std::vector<std::string> facts = factLines(vg, info.facts);
+    const std::vector<std::string>& facts = laid.facts;
     for (size_t i = 0; i < facts.size(); i++)
         look::text(vg, facts[i], kLeft, kFacts + i * 30, 24, look::boldFont(), still(1));
 
@@ -285,9 +310,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgFontSize(vg, kTextSize);
         nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
         nvgTextLineHeight(vg, kLineHeight);
-        float bounds[4];
-        nvgTextBoxBounds(vg, kLeft, 0, kRight - kLeft - 16, info.text.c_str(), nullptr, bounds);
-        hidden = std::max(0.0f, bounds[3] - bounds[1] - (textBottom - top));
+        hidden = std::max(0.0f, laid.textHeight - (textBottom - top));
         const float stick = Application::getControllerState().axes[RIGHT_Y];
         if (std::fabs(stick) > kStickDeadzone)
             scroll += stick * 480 * dt;
@@ -306,9 +329,8 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
         nvgTextLineHeight(vg, 1);
     }
 
-    if (!info.note.empty())
-        look::text(vg, look::elided(vg, info.note, 20, look::textFont(), 480), kRight, kNote, 20, look::textFont(),
-                   still(0.9f), NVG_ALIGN_RIGHT);
+    if (!laid.note.empty())
+        look::text(vg, laid.note, kRight, kNote, 20, look::textFont(), still(0.9f), NVG_ALIGN_RIGHT);
 
     nvgRestore(vg);
 }

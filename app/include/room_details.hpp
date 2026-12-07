@@ -61,6 +61,13 @@ class RoomDetails : public brls::View {
     size_t shotAt = 0;
     brls::Time shownAt = 0, shotSince = 0, lastFrame = 0;
     float scroll = 0, hidden = 0; // of the text: above its top, and what does not fit
+    // The words of `info` as laid out: again only when show() brings other words.
+    struct Laid {
+        bool done = false;
+        std::vector<std::string> facts, placeholder;
+        float placeholderSize = 0, textHeight = 0, bigSize = 0;
+        std::string note;
+    } laid;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(Picture& picture, const std::string& path, int flags, float width = 0,
