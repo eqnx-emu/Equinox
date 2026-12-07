@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include "SeedingPrefs.hpp"
 #include "web/HttpServer.hpp"
 #include "web/Multipart.hpp"
 #include "web/WebApi.hpp"
@@ -333,6 +334,51 @@ TEST_CASE("settings: every field has a group and a sane range") {
         if (f.kind == config::Kind::Int)
             CHECK(f.min < f.max);
     }
+}
+
+TEST_CASE("settings: seeding port and cache") {
+    config::Limits limits;
+    config::Values current, out;
+    std::string error;
+    const auto all = config::fields(limits);
+    REQUIRE(config::find(all, "live_seeding"));
+    REQUIRE(config::find(all, "listen_port"));
+    REQUIRE(config::find(all, "seed_cache"));
+    CHECK(config::find(all, "seeding_notice_ack") == nullptr);  // only the notice answers it
+
+    CHECK(config::validate(R"({"live_seeding":false,"listen_port":0,"seed_cache":64})", current, limits, out,
+                           error));
+    CHECK(!out["live_seeding"].on);
+    CHECK(out["listen_port"].number == 0);
+    CHECK(out["seed_cache"].number == 64);
+    CHECK(config::validate(R"({"listen_port":1024})", current, limits, out, error));
+    CHECK(config::validate(R"({"listen_port":65535})", current, limits, out, error));
+    CHECK(!config::validate(R"({"listen_port":80})", current, limits, out, error));
+    CHECK(error == "listen_port: reserved_port");
+    CHECK(out.empty());
+    CHECK(!config::validate(R"({"listen_port":65536})", current, limits, out, error));
+    CHECK(error == "listen_port: out_of_range");
+    CHECK(!config::validate(R"({"listen_port":null})", current, limits, out, error));
+    CHECK(error == "listen_port: not_integer");
+    CHECK(!config::validate(R"({"seed_cache":100})", current, limits, out, error));
+    CHECK(error == "seed_cache: not_a_choice");
+    CHECK(!config::validate(R"({"seeding_notice_ack":true})", current, limits, out, error));
+    CHECK(error == "seeding_notice_ack: unknown");
+}
+
+TEST_CASE("seeding: what settings.json may hold") {
+    CHECK(seeding::validPort(0));
+    CHECK(seeding::validPort(51413));
+    CHECK(!seeding::validPort(1023));
+    CHECK(!seeding::validPort(-1));
+    CHECK(!seeding::validPort(65536));
+    CHECK(seeding::cleanPort(443) == seeding::kDefaultPort);
+    CHECK(seeding::cleanPort(0) == 0);
+    CHECK(seeding::cleanCacheMb(128) == 128);
+    CHECK(seeding::cleanCacheMb(100) == 0);  // not offered: Auto
+    CHECK(seeding::cacheBytes(0) == 0);
+    CHECK(seeding::cacheBytes(32) == 32ull * 1024 * 1024);
+    CHECK(seeding::cacheIndex(256) == 4);
 }
 
 // MARK: - Zip

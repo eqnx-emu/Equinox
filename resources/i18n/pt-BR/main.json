@@ -440,7 +440,16 @@
         "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento.",
         "downloads": "Downloads",
         "install_while": "Instalar enquanto baixa",
-        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo."
+        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo.",
+        "live_seeding": "Compartilhar partes dos torrents",
+        "live_seeding_note": "Com um download completo, o Equinox envia as partes dele a outros jogadores enquanto o app estiver aberto. Para durante um jogo e quando outro download começa.",
+        "listen_port": "Porta dos torrents",
+        "listen_port_note": "A porta em que outros jogadores se conectam. 0 deixa o sistema escolher uma livre. Vale a partir do próximo torrent.",
+        "listen_port_auto": "Automática",
+        "listen_port_bad": "Use 0 ou uma porta de 1024 a 65535.",
+        "seed_cache": "Memória para compartilhar",
+        "seed_cache_note": "Quanto da memória guarda partes para enviar. Automático usa o que sobra depois do download.",
+        "seed_cache_auto": "Automático"
     },
     "streaming": {
         "intro_opening": "Abrindo {}…",
@@ -817,6 +826,13 @@
             "failed": "Falhou",
             "fetching": "Buscando informações",
             "choosing": "Escolha os arquivos"
+        },
+        "seeding": {
+            "notice": "Depois de baixar um torrent, o Equinox compartilha as partes dele com outros jogadores enquanto o app estiver aberto. Isso ajuda os downloads de todos e usa a sua conexão. Dá para mudar depois em Configurações → Downloads.",
+            "understood": "Entendi",
+            "turn_off": "Desligar compartilhamento",
+            "status": "Compartilhando",
+            "stats": "↑ {}  ·  Compartilhado {}"
         },
         "speed": "{}/s",
         "peers": "{} peers",
