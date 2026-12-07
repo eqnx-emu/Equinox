@@ -316,6 +316,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
     listPanel->onFocusGame = [this](std::optional<size_t> index) {
         onCurrent(index);
     };
+    listPanel->onTapAside = [this](Point point) { details->openPictureAt(point); };
     listPanel->onDownloadAll = [this] { downloadAll(); };
     listPanel->onRetry = [this] { retryStopped(); };
     listPanel->onCancel = [this] { cancelData(); };

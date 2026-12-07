@@ -42,6 +42,8 @@ class RoomList : public brls::Box {
     // A finger that moves beside the rows, by so many pixels: over the
     // details of a room. False: there is nothing to move there, the rows go.
     std::function<bool(float)> onAside;
+    // A tap beside the rows, where the room's details are (its cover opens large).
+    std::function<void(brls::Point)> onTapAside;
 
     // Keeps the place, or the last row when there are fewer now. Never calls
     // onMove.
