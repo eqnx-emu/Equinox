@@ -64,10 +64,11 @@
     .fine { margin-top: 22px; font-size: 15px; }
     .hero-mark { justify-self: end; width: min(320px, 100%); height: auto; box-shadow: 16px 16px 0 var(--f); }
 
-    .rooms, .ports, .away, .pair, .install, .perf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
+    .rooms, .ports, .pair, .install, .perf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
     ul.points { list-style: none; padding: 0; margin: 0; border-top: 3px solid var(--i); }
     ul.points li { padding: 14px 0; border-bottom: 1px solid var(--f); }
     .ports .sub, .away .sub { margin-bottom: 32px; }
+    .away .points { max-width: 760px; }
     figure { margin: 0; }
     .screen img { display: block; width: 100%; height: auto; box-shadow: 12px 12px 0 var(--f); }
     .screen figcaption { margin-top: 26px; }
@@ -116,7 +117,7 @@
     footer ul a { display: inline-flex; align-items: center; min-height: 44px; }
 
     @media (max-width: 900px) {
-      .hero .wrap, .rooms, .ports, .away, .perf, .pair, .install { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+      .hero .wrap, .rooms, .ports, .perf, .pair, .install { grid-template-columns: minmax(0, 1fr); gap: 40px; }
       .hero-mark { width: 150px; grid-row: 1; justify-self: start; box-shadow: 10px 10px 0 var(--f); }
       header.hero { padding-top: 40px; }
       section { padding: 72px 0; }
@@ -202,7 +203,7 @@
         </div>
         <div class="shots">
           <figure class="screen">
-            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: the favorite played last in a large picture, over a row of favorite games from the PC, the Switch and the emulators">
+            <img src="assets/home.webp" width="1280" height="720" alt="The Home screen: the favorite played last, Papercraft Galaxy, in a large picture over a row of favorites, each with a badge that says where it runs">
             <figcaption><b>Home</b>Your favorites from everywhere, the last one played first.</figcaption>
           </figure>
           <figure class="screen">
@@ -265,22 +266,17 @@
 
     <section id="away" aria-labelledby="away-title">
       <div class="wrap away">
-        <div>
-          <h2 id="away-title">Play away from home.</h2>
-          <p class="sub">Equinox signs the console in to <a href="https://tailscale.com">Tailscale</a> by itself. Sign in with the same
-            Tailscale account as your PC, and you can reach it wherever the Switch has internet.</p>
-          <ul class="points">
-            <li><b>One setting.</b> <span>Settings, Accounts and services, Network: Play away from home. It is off until you turn it on.</span></li>
-            <li><b>Sign in with your phone.</b> <span>Scan the code on the screen, or open the link on another device.</span></li>
-            <li><b>Home first.</b> <span>At home, Equinox still tries the PC's local address first. With Solstice, it learns the
-              PC's Tailscale address at home; with Sunshine, set it in Edit connection. The screen shows whether the path to the PC
-              is direct or through a relay.</span></li>
-            <li><b>Already use the tailscale-nx sysmodule?</b> <span>Equinox uses it and does not start its own.</span></li>
-          </ul>
-        </div>
-        <figure class="screen">
-          <img src="assets/tailscale.webp" width="1280" height="720" loading="lazy" alt="The Play away from home screen: Tailscale connected, with the path to the PC">
-        </figure>
+        <h2 id="away-title">Play away from home.</h2>
+        <p class="sub">Equinox signs the console in to <a href="https://tailscale.com">Tailscale</a> by itself. Sign in with the same
+          Tailscale account as your PC, and you can reach it wherever the Switch has internet.</p>
+        <ul class="points">
+          <li><b>One setting.</b> <span>Settings, Accounts and services, Network: Play away from home. It is off until you turn it on.</span></li>
+          <li><b>Sign in with your phone.</b> <span>Scan the code on the screen, or open the link on another device.</span></li>
+          <li><b>Home first.</b> <span>At home, Equinox still tries the PC's local address first. With Solstice, it learns the
+            PC's Tailscale address at home; with Sunshine, set it in Edit connection. The screen shows whether the path to the PC
+            is direct or through a relay.</span></li>
+          <li><b>Already use the tailscale-nx sysmodule?</b> <span>Equinox uses it and does not start its own.</span></li>
+        </ul>
       </div>
     </section>
 
