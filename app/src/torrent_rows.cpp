@@ -662,6 +662,9 @@ void watchInstalls() {
         if (install.state != InstallState::Done)
             return;
         HomeView::installedChanged();
+        // Sent from the browser: web_manager deletes its files and says so.
+        if (install.id.rfind("web-", 0) == 0)
+            return;
         if (install.alreadyInstalled) {
             say(brls::getStr("torrents/install/already_message", install.name));
             return;

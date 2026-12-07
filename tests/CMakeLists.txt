@@ -407,4 +407,24 @@ if(CURL_LIB)
     target_compile_definitions(test_ports PRIVATE APP_VERSION="test")
     target_link_libraries(test_ports PRIVATE
         ${ARCHIVE_LIB} ${CURL_LIB} ${JANSSON_LIB} ${MBEDCRYPTO_LIB} ${Z_LIB})
+
+    # The browser manager: server, PIN and sessions, settings check, zip,
+    # multipart and the routes, over a fake console. libarchive reads the zips.
+    add_executable(test_web test_web.cpp
+        "${MOONLIGHT_ROOT}/app/src/web/HttpServer.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/Multipart.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebApi.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebAuth.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/WebConfig.cpp"
+        "${MOONLIGHT_ROOT}/app/src/web/ZipStream.cpp"
+        "${MOONLIGHT_ROOT}/extern/picohttpparser/picohttpparser.c")
+    target_include_directories(test_web PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern"
+        "${MOONLIGHT_ROOT}/extern/picohttpparser")
+    target_link_libraries(test_web PRIVATE ${ARCHIVE_LIB} ${JANSSON_LIB} ${Z_LIB})
+    if(WIN32)
+        target_link_libraries(test_web PRIVATE ws2_32)
+    endif()
 endif()

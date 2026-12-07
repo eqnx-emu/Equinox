@@ -93,7 +93,10 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/torrent/core/*.c
     app/src/install/*.cpp
     app/src/utils/emu/*.cpp
-    extern/lzma/*.c)
+    app/src/web/*.cpp
+    extern/lzma/*.c
+    extern/picohttpparser/picohttpparser.c
+    extern/qrcodegen/qrcodegen.cpp)
 
 if (PLATFORM_SWITCH)
     list(REMOVE_ITEM MAIN_SRC ${CMAKE_CURRENT_SOURCE_DIR}/app/src/streaming/audio/SDLAudioRenderer.cpp)
@@ -180,6 +183,8 @@ target_include_directories(${PROJECT_NAME} PUBLIC
         app/src/utils
         extern/CImg
         extern/lzma
+        extern/picohttpparser
+        extern/qrcodegen
         ${MBEDTLS_INCLUDE_DIRS}
         ${APP_PLATFORM_INCLUDE})
 target_compile_options(${PROJECT_NAME} PRIVATE

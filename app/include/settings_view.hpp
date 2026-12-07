@@ -17,9 +17,7 @@
 #include <vector>
 
 class StreamingView;
-#ifdef EQX_TAILSCALE
 class QrView;
-#endif
 
 class SettingsView : public SettingsMenu {
   public:
@@ -38,13 +36,14 @@ class SettingsView : public SettingsMenu {
     StreamingView* stream;
     std::optional<Host> pc;
     MetricsPreview* preview = nullptr;
-#ifdef EQX_TAILSCALE
     QrView* qr = nullptr;
-    // Fills again when Tailscale's status changes.
+    // Fills again when Tailscale's or the browser manager's status changes.
     brls::RepeatingTimer watch;
     unsigned seen = 0;
+#ifdef EQX_TAILSCALE
     void away();
 #endif
+    void webManager();
 
     void build() override;
     void video();

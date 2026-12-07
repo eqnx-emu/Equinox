@@ -21,6 +21,7 @@
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
+#include "web_manager.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
@@ -210,6 +211,7 @@ int main(int argc, char* argv[]) {
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
 #endif
+    webmgr::init();
 #if defined(EQX_EMU_UI)
     watchInstalls();
     watchMagnets();
@@ -225,6 +227,7 @@ int main(int argc, char* argv[]) {
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
