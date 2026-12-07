@@ -86,6 +86,11 @@ class SourceFinder {
     // links are read there, off the UI thread. The page before is not asked
     // any more. An empty one asks nothing.
     void want(const std::string& file, std::vector<Entry> page);
+    // What another request learned of a game (the torrent's announce, when
+    // its tracker says complete/incomplete): kept as if a scrape had said it,
+    // and saved with the next round. One with no seeders (< 0) is ignored.
+    // Any thread; never throws.
+    void heard(const std::string& id, const Sources& sources) noexcept;
     // As kept, whatever its age; at == 0 when there is nothing.
     Sources get(const std::string& id) const;
     SourcesById all() const;

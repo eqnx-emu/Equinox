@@ -2299,6 +2299,31 @@ TEST_CASE("sources: a tracker that did not answer rests; the round says so in th
     CHECK(all.find("/announce") == std::string::npos);
 }
 
+TEST_CASE("sources: what an announce learned counts as the game's sources, and stops its \"loading\"") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-heard");
+    const library::Store store(dir.generic_string());
+    FakeTrackers trackers;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    const unsigned before = finder.version();
+    finder.heard(kHashA, {12, 3, -1, 0});
+    CHECK(finder.get(kHashA).seeders == 12);
+    CHECK(finder.get(kHashA).leechers == 3);
+    CHECK(finder.get(kHashA).at > 0);
+    CHECK(!finder.asking(kHashA));
+    CHECK(finder.version() != before);
+    // Nothing said, or not a hash: nothing kept.
+    finder.heard(kHashB, {-1, 4, -1, 0});
+    CHECK(finder.get(kHashB).at == 0);
+    finder.heard("not-a-hash", {5, 0, -1, 0});
+    CHECK(finder.get("not-a-hash").at == 0);
+    // Saved with the next round that asks anything.
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(hashOf(4), {kT1})});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(store.sources().at(kHashA).seeders == 12);
+}
+
 TEST_CASE("details: one state for the sources and the torrent's prefetch") {
     using F = library::FetchState;
     CHECK(library::combined(F::Busy, F::Ready) == F::Busy);

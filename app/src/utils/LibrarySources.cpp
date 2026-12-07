@@ -170,6 +170,19 @@ void SourceFinder::want(const std::string& file, std::vector<Entry> page) {
     wake_.notify_all();
 }
 
+void SourceFinder::heard(const std::string& id, const Sources& sources) noexcept {
+    if (sources.seeders < 0 || id.size() != 40) return;
+    try {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Sources kept = sources;
+        kept.at = std::time(nullptr);
+        kept_[id] = kept;
+    } catch (...) {
+        return;
+    }
+    version_++;
+}
+
 Sources SourceFinder::get(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = kept_.find(id);
