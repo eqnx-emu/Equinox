@@ -360,6 +360,7 @@
             "not_torrent": "此文件不是 Equinox 能读取的种子。",
             "no_tracker": "此种子没有 Tracker。Equinox 只通过 Tracker 寻找节点。",
             "pieces": "此种子的分块对主机内存来说太大。",
+            "pieces_size": "此种子的分块为 {}。主机最多接受 {} 的分块：请用更小的分块重新制作种子。",
             "too_many_files": "此种子的文件太多。",
             "no_files": "请至少选择一个文件。",
             "exists": "下载文件夹中已有同名下载。",

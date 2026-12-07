@@ -62,7 +62,8 @@ class TorrentRows {
 // "11,4 MB", in the unit that keeps the number short.
 std::string torrentSizeText(uint64_t bytes);
 // Why a torrent or a magnet link was not taken, in the user's language.
-std::string torrentRefusalText(TorrentRefusal refusal);
+// `pieceLength`: of the torrent, when it was refused for its pieces.
+std::string torrentRefusalText(TorrentRefusal refusal, uint64_t pieceLength = 0);
 // The files of a magnet link that waits for the choice: each row turns one
 // on or off, the first row queues the ones that are on.
 void chooseTorrentFiles(const std::string& id);

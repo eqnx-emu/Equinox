@@ -36,7 +36,7 @@ enum class TorrentRefusal {
     None,
     NotTorrent,      // unreadable, too large or not a torrent
     NoTracker,       // peers are only found through trackers
-    PiecesTooLarge,  // over kMaxPieceLength
+    PiecesTooLarge,  // over kMaxPieceLength: their buffers do not fit kPieceMemory
     TooManyFiles,    // over kMaxFiles
     NoFiles,         // nothing chosen, or a file that is not in it
     Exists,          // <destDir>/<name> is there already
@@ -67,6 +67,7 @@ struct TorrentStatus {
     std::string error;  // Failed, and Paused by a full card
     // Failed for one of these reasons: said in the user's language, not `error`.
     TorrentRefusal why = TorrentRefusal::None;
+    uint64_t pieceLength = 0;  // of a link refused as PiecesTooLarge: said with the reason
 };
 
 struct TorrentEvent {
@@ -84,6 +85,7 @@ struct TorrentInfo {
     std::string id;
     std::string name;
     uint64_t size = 0;
+    uint64_t pieceLength = 0;        // also of one refused as PiecesTooLarge
     std::vector<TorrentFile> files;  // one entry for a single-file torrent
 };
 
@@ -111,13 +113,27 @@ class TorrentService {
   public:
     // What bounds the engine's memory next to a stream. The peer cap is
     // MAX_PEERS in torrent/core/peer.h (16).
-    // Piece buffers alive at once: downloading or being hashed.
+    // Piece buffers alive at once, downloading or being hashed: no more than
+    // this, and fewer when kPieceMemory does not hold as many.
     static constexpr uint32_t kMaxInflightPieces = 2;
+    // Besides those the engine keeps two buffers of one piece: a recycled one
+    // (PIECE_BUF_POOL_MAX) and the one it verifies what is on the card with.
+    static constexpr uint32_t kSparePieceBuffers = 2;
+    // What every buffer of one piece may take together.
+    static constexpr int64_t kPieceMemory = 64 * 1024 * 1024;
+    static constexpr int64_t kMaxPieceLength = 16 * 1024 * 1024;
+    // The pieces in flight of a torrent with pieces of this length. 0: not
+    // even one fits, and the torrent is refused.
+    static constexpr uint32_t inflightPieces(int64_t pieceLength) {
+        if (pieceLength <= 0 || pieceLength > kMaxPieceLength) return 0;
+        const int64_t buffers = kPieceMemory / pieceLength;
+        if (buffers <= kSparePieceBuffers) return 0;
+        return buffers - kSparePieceBuffers < kMaxInflightPieces
+                   ? static_cast<uint32_t>(buffers - kSparePieceBuffers)
+                   : kMaxInflightPieces;
+    }
     // Block requests in flight per peer (16 KiB each).
     static constexpr uint32_t kRequestPipeline = 16;
-    // The engine holds up to kMaxInflightPieces + 2 buffers of one piece (a
-    // recycled one and the one it verifies with): 16 MiB at this size.
-    static constexpr int64_t kMaxPieceLength = 4 * 1024 * 1024;
     static constexpr size_t kMaxTorrentFileSize = 4 * 1024 * 1024;
     // Above this the engine stores files flat, outside the torrent's folder.
     static constexpr uint32_t kMaxFiles = 1024;

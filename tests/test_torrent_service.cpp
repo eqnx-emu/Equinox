@@ -16,6 +16,13 @@
 #include <chrono>
 #include <thread>
 
+#if defined(_WIN32)
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
+
 namespace fx = torrent_fixtures;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -23,6 +30,20 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 constexpr size_t kPiece = 32 * 1024;
+constexpr size_t kMiB = 1024 * 1024;
+
+// The most memory the process held so far, in MiB.
+double peakMemory() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS counters{};
+    K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
+    return counters.PeakWorkingSetSize / 1048576.0;
+#else
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    return usage.ru_maxrss / 1024.0;
+#endif
+}
 constexpr size_t kSize = 3 * kPiece + 5000;
 
 // Plays the UI thread until `done` holds.
@@ -153,6 +174,24 @@ TEST_CASE("suspend: counted, and `stopped` comes once nothing runs") {
     CHECK_FALSE(service.suspended());
 }
 
+TEST_CASE("pieces: as many in flight as the memory set aside for them holds") {
+    const auto inflight = [](int64_t length) { return TorrentService::inflightPieces(length); };
+    CHECK(inflight(16 * 1024) == 2);
+    CHECK(inflight(1 * kMiB) == 2);
+    CHECK(inflight(4 * kMiB) == 2);
+    CHECK(inflight(8 * kMiB) == 2);
+    CHECK(inflight(16 * kMiB) == 2);
+    CHECK(inflight(16 * kMiB + 1) == 0);
+    CHECK(inflight(32 * kMiB) == 0);
+    CHECK(inflight(0) == 0);
+    CHECK(inflight(-1) == 0);
+    // Every buffer the engine holds of one piece, at every length it takes.
+    for (int64_t length = 16 * 1024; length <= TorrentService::kMaxPieceLength; length *= 2) {
+        REQUIRE(inflight(length) >= 1);
+        CHECK((inflight(length) + TorrentService::kSparePieceBuffers) * length <= TorrentService::kPieceMemory);
+    }
+}
+
 TEST_CASE("submit: only a torrent the engine and the card can take") {
     const fs::path dir = fx::freshDir("equinox-torrent-submit");
     Started started(dir);
@@ -169,6 +208,18 @@ TEST_CASE("submit: only a torrent the engine and the card can take") {
     CHECK(submit(fx::torrent(data, "a.iso", kPiece, "")) == TorrentRefusal::NoTracker);
     const size_t large = static_cast<size_t>(TorrentService::kMaxPieceLength) * 2;
     CHECK(submit(fx::torrent(data, "a.iso", large)) == TorrentRefusal::PiecesTooLarge);
+    CHECK(submit(fx::torrent(data, "a.iso", TorrentService::kMaxPieceLength + 16384)) ==
+          TorrentRefusal::PiecesTooLarge);
+    // The refusal comes with the length, to be said with it.
+    TorrentInfo big;
+    CHECK(TorrentService::inspect(writeTorrent(dir, fx::torrent(data, "a.iso", large)), big) ==
+          TorrentRefusal::PiecesTooLarge);
+    CHECK(big.pieceLength == large);
+    for (const size_t mib : {4, 8, 16}) {
+        CHECK(TorrentService::inspect(writeTorrent(dir, fx::torrent(data, "a.iso", mib * kMiB)), big) ==
+              TorrentRefusal::None);
+        CHECK(big.pieceLength == mib * kMiB);
+    }
 
     const std::string multi = fx::multiTorrent(
         data, "set", {{"a.bin", kPiece}, {"sub/b.bin", kPiece}, {"c.bin", kPiece + 5000}}, kPiece);
@@ -805,4 +856,78 @@ TEST_CASE("magnet: the fetch obeys pause, cancel, suspend and a restart") {
         const std::vector<uint8_t> now = fx::readFile(dir / "state" / "queue.json");
         return std::string(now.begin(), now.end()).find(id) == std::string::npos;
     }, 5));
+}
+
+TEST_CASE("pieces of 8 and 16 MiB: downloaded whole") {
+    for (const size_t piece : {8 * kMiB, 16 * kMiB}) {
+        CAPTURE(piece);
+        const fs::path dir = fx::freshDir("equinox-torrent-large-pieces");
+        const size_t size = 3 * piece + 12345;
+        const std::vector<uint8_t> data = fx::payload(size);
+        fx::Swarm swarm(data, piece);
+        const std::string torrent =
+            writeTorrent(dir, fx::torrent(data, "large.iso", piece, swarm.announceUrl()));
+        TorrentService& service = TorrentService::instance();
+        const double before = peakMemory();
+        const auto start = Clock::now();
+        {
+            Started started(dir);
+            REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+            REQUIRE(pump([] { return state("large.iso") == TorrentState::Done; }, 180));
+            CHECK(status("large.iso").piecesTotal == 4);
+        }
+        const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
+        // The peak over what the test itself held before: the engine's buffers.
+        MESSAGE("pieces of " << piece / kMiB << " MiB: " << size / 1048576.0 << " MiB in " << seconds
+                             << " s, peak memory +" << peakMemory() - before << " MiB");
+        // Each piece was checked against its SHA-1 by the engine; the file is the payload.
+        const std::vector<uint8_t> got = fx::readFile(dir / "large.iso");
+        CHECK(got.size() == size);
+        CHECK(got == data);
+    }
+}
+
+TEST_CASE("pieces of 16 MiB on the card without a checkpoint are hashed, and the missing one is downloaded") {
+    const size_t piece = 16 * kMiB;
+    const fs::path dir = fx::freshDir("equinox-torrent-large-resume");
+    const size_t size = 2 * piece + 4321;
+    const std::vector<uint8_t> data = fx::payload(size);
+    fx::Swarm swarm(data, piece);
+    const std::string torrent = writeTorrent(dir, fx::torrent(data, "kept.iso", piece, swarm.announceUrl()));
+    // Piece 0 and the tail are there; piece 1 is zeros.
+    std::vector<uint8_t> disk(size, 0);
+    std::copy(data.begin(), data.begin() + piece, disk.begin());
+    std::copy(data.begin() + 2 * piece, data.end(), disk.begin() + 2 * piece);
+    fx::writeFile(dir / "kept.iso.part" / "kept.iso", disk.data(), disk.size());
+    disk = {};
+    Started started(dir);
+    REQUIRE(started.service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return state("kept.iso") == TorrentState::Done; }, 180));
+    CHECK(fx::readFile(dir / "kept.iso") == data);
+    // Only the missing piece came from the seed.
+    CHECK(swarm.bytesSent() >= piece);
+    CHECK(swarm.bytesSent() < piece + kMiB);
+}
+
+TEST_CASE("magnet: a file list with pieces too large fails with the reason and their length") {
+    const fs::path dir = fx::freshDir("equinox-magnet-pieces");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const size_t piece = 32 * kMiB;
+    const std::string info = fx::infoDict(data, "huge.bin", piece);
+    fx::Swarm swarm(data, piece);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    const std::string link = magnetOf(info, "&tr=" + swarm.announceUrl());
+    const std::string id = TorrentService::magnetId(link);
+    {
+        Started started(dir);
+        REQUIRE(started.service.submitMagnet(link, dir.generic_string(), "Huge") == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Failed; }));
+        CHECK(statusOf(id).why == TorrentRefusal::PiecesTooLarge);
+        CHECK(statusOf(id).pieceLength == piece);
+    }
+    // Kept with the queue.
+    Started started(dir);
+    CHECK(statusOf(id).why == TorrentRefusal::PiecesTooLarge);
+    CHECK(statusOf(id).pieceLength == piece);
+    CHECK_FALSE(fs::exists(dir / "huge.bin"));
 }

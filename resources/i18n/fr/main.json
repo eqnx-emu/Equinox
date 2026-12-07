@@ -361,6 +361,7 @@
             "not_torrent": "Ce fichier n'est pas un torrent qu'Equinox peut lire.",
             "no_tracker": "Ce torrent n'a pas de tracker. Equinox ne trouve des pairs que par les trackers.",
             "pieces": "Les pièces de ce torrent sont trop grandes pour la mémoire de la console.",
+            "pieces_size": "Les pièces de ce torrent font {}. La console accepte des pièces de {} au plus : recréez le torrent avec des pièces plus petites.",
             "too_many_files": "Ce torrent contient trop de fichiers.",
             "no_files": "Choisissez au moins un fichier.",
             "exists": "Un téléchargement portant ce nom existe déjà dans le dossier des téléchargements.",

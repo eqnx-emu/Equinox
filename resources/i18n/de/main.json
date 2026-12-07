@@ -361,6 +361,7 @@
             "not_torrent": "Diese Datei ist kein Torrent, den Equinox lesen kann.",
             "no_tracker": "Dieser Torrent hat keinen Tracker. Equinox findet Peers nur über Tracker.",
             "pieces": "Die Teile dieses Torrents sind zu groß für den Speicher der Konsole.",
+            "pieces_size": "Die Teile dieses Torrents sind {} groß. Die Konsole nimmt Teile bis {}: Erstelle den Torrent mit kleineren Teilen neu.",
             "too_many_files": "Dieser Torrent hat zu viele Dateien.",
             "no_files": "Wähle mindestens eine Datei.",
             "exists": "Im Download-Ordner gibt es bereits einen Download mit diesem Namen.",

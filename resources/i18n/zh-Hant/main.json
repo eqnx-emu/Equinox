@@ -360,6 +360,7 @@
             "not_torrent": "此檔案不是 Equinox 能讀取的種子。",
             "no_tracker": "此種子沒有 Tracker。Equinox 只透過 Tracker 尋找節點。",
             "pieces": "此種子的分塊對主機記憶體來說太大。",
+            "pieces_size": "此種子的分塊為 {}。主機最多接受 {} 的分塊：請用更小的分塊重新製作種子。",
             "too_many_files": "此種子的檔案太多。",
             "no_files": "請至少選擇一個檔案。",
             "exists": "下載資料夾中已有同名下載。",

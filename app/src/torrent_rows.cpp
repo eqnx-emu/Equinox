@@ -156,16 +156,27 @@ std::string rowState(const TorrentStatus& torrent, const InstallStatus* install)
     return line;
 }
 
-std::string refusalText(TorrentRefusal refusal) { return torrentRefusalText(refusal); }
+std::string refusalText(TorrentRefusal refusal, uint64_t pieceLength = 0) {
+    return torrentRefusalText(refusal, pieceLength);
+}
+
+// "16 MiB": the unit the pieces of a torrent are chosen in.
+std::string pieceText(uint64_t bytes) {
+    return bytes % (1024 * 1024) == 0 ? fmt::format("{} MiB", bytes / (1024 * 1024))
+                                      : fmt::format("{} KiB", bytes / 1024);
+}
 
 } // namespace
 
-std::string torrentRefusalText(TorrentRefusal refusal) {
+std::string torrentRefusalText(TorrentRefusal refusal, uint64_t pieceLength) {
     switch (refusal) {
     case TorrentRefusal::NoTracker:
         return "torrents/refused/no_tracker"_i18n;
     case TorrentRefusal::PiecesTooLarge:
-        return "torrents/refused/pieces"_i18n;
+        // A link that failed before the app kept the length has only the reason.
+        return pieceLength == 0 ? "torrents/refused/pieces"_i18n
+                                : brls::getStr("torrents/refused/pieces_size", pieceText(pieceLength),
+                                               pieceText(TorrentService::kMaxPieceLength));
     case TorrentRefusal::TooManyFiles:
         return "torrents/refused/too_many_files"_i18n;
     case TorrentRefusal::NoFiles:
@@ -247,7 +258,7 @@ void add(const std::string& path) {
     auto info = std::make_shared<TorrentInfo>();
     const TorrentRefusal refusal = TorrentService::inspect(path, *info);
     if (refusal != TorrentRefusal::None) {
-        say(refusalText(refusal));
+        say(refusalText(refusal, info->pieceLength));
         return;
     }
     const FilesChosen submit = [path, name = info->name](const std::vector<uint32_t>& files) {
@@ -571,7 +582,7 @@ RoomInfo TorrentRows::infoOf(const std::string& id) const {
         }
         info.facts = stateText(torrent.state);
         const std::string error =
-            torrent.why != TorrentRefusal::None ? refusalText(torrent.why) : torrent.error;
+            torrent.why != TorrentRefusal::None ? refusalText(torrent.why, torrent.pieceLength) : torrent.error;
         // A magnet link without its file list: no size, no pieces, no figure.
         if (listless(torrent.state) || torrent.bytesTotal == 0) {
             info.placeholder = torrent.name;

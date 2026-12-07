@@ -125,7 +125,7 @@ TorrentRefusal parse(const std::vector<uint8_t>& data, metainfo_t& mi, bool& par
     parsed = !data.empty() && metainfo_parse(data.data(), data.size(), &mi);
     if (!parsed) return TorrentRefusal::NotTorrent;
     if (mi.num_trackers == 0 && !direct) return TorrentRefusal::NoTracker;
-    if (mi.piece_length > TorrentService::kMaxPieceLength) return TorrentRefusal::PiecesTooLarge;
+    if (TorrentService::inflightPieces(mi.piece_length) == 0) return TorrentRefusal::PiecesTooLarge;
     if (mi.num_files == 0) return TorrentRefusal::NotTorrent;
     if (mi.num_files > TorrentService::kMaxFiles) return TorrentRefusal::TooManyFiles;
     // The name is one file or one folder: nothing above it.
@@ -378,7 +378,10 @@ TorrentRefusal TorrentService::inspect(const std::string& torrentPath, TorrentIn
             info.files.push_back(
                 {mi.files[i].path, static_cast<uint64_t>(std::max<int64_t>(mi.files[i].length, 0))});
     }
-    if (parsed) metainfo_free(&mi);
+    if (parsed) {
+        info.pieceLength = static_cast<uint64_t>(mi.piece_length);
+        metainfo_free(&mi);
+    }
     return refusal;
 }
 
@@ -566,6 +569,7 @@ void TorrentService::resume(const std::string& id) {
     status.pause = TorrentPause::None;
     status.error.clear();
     status.why = TorrentRefusal::None;
+    status.pieceLength = 0;
     dirty_ = true;
     post(TorrentEvent{status});
     wake_.notify_all();
@@ -697,7 +701,7 @@ void TorrentService::post(TorrentEvent event) {
 //    failed | done, "pause": user | disk, "error", "done": bytes,
 //    "files": [chosen indices], absent for all,
 //    "magnet": the link it came from, "name": shown before its file list,
-//    "why": a TorrentRefusal for a failed link}]}
+//    "why": a TorrentRefusal for a failed link, "piece": its piece length when that is why}]}
 // state is also fetching (a magnet link without its file list: it has no
 // .torrent copy yet) and choosing.
 // An entry that cannot be understood, or whose .torrent copy is gone, is
@@ -762,6 +766,9 @@ void TorrentService::load() {
         if (state == "failed" && json_is_integer(why) && json_integer_value(why) > 0 &&
             json_integer_value(why) <= static_cast<json_int_t>(TorrentRefusal::NoMetadata))
             status.why = static_cast<TorrentRefusal>(json_integer_value(why));
+        const json_t* piece = json_object_get(entry, "piece");
+        if (status.why == TorrentRefusal::PiecesTooLarge && json_is_integer(piece) && json_integer_value(piece) > 0)
+            status.pieceLength = static_cast<uint64_t>(json_integer_value(piece));
         if (state == "paused") {
             status.state = TorrentState::Paused;
             status.pause = text("pause") == "disk" ? TorrentPause::DiskFull : TorrentPause::User;
@@ -809,6 +816,8 @@ void TorrentService::save(std::unique_lock<std::mutex>& lock) {
         }
         if (status.state == TorrentState::Failed && status.why != TorrentRefusal::None)
             json_object_set_new(entry, "why", json_integer(static_cast<json_int_t>(status.why)));
+        if (status.state == TorrentState::Failed && status.pieceLength > 0)
+            json_object_set_new(entry, "piece", json_integer(static_cast<json_int_t>(status.pieceLength)));
         json_object_set_new(entry, "done", json_integer(static_cast<json_int_t>(status.bytesDone)));
         if (!task->files.empty()) {
             json_t* files = json_array();
@@ -856,7 +865,7 @@ bool TorrentService::openEngine(Task& task, std::string& error) {
 
     torrent_options_t options{};
     options.files = task.configs.data();
-    options.max_inflight_pieces = kMaxInflightPieces;
+    options.max_inflight_pieces = inflightPieces(task.mi.piece_length);
     options.request_pipeline_limit = kRequestPipeline;
     options.have_bitfield = bitfield.empty() ? nullptr : bitfield.data();
     options.have_bitfield_len = static_cast<uint32_t>(bitfield.size());
@@ -955,6 +964,13 @@ void TorrentService::fetched(std::unique_lock<std::mutex>& lock, FetchJob& job) 
         if (made && made->status.id != old->status.id) {
             made.reset();
             why = TorrentRefusal::NotTorrent;
+        }
+        // Said with the reason, so the torrent can be made again with smaller ones.
+        metainfo_t mi{};
+        if (why == TorrentRefusal::PiecesTooLarge &&
+            metainfo_parse(job.torrent.data(), job.torrent.size(), &mi)) {
+            old->status.pieceLength = static_cast<uint64_t>(mi.piece_length);
+            metainfo_free(&mi);
         }
     } else {
         why = job.result == METADATA_NO_PEERS ? TorrentRefusal::NoPeers : TorrentRefusal::NoMetadata;
