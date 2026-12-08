@@ -93,11 +93,17 @@ class StreamClock {
     bool active() const { return applied; }
 
   private:
+    // Only our own values go: the user may have changed them in the sys-clk
+    // overlay meanwhile. Unread, the marker stays for recover() to decide.
     void release() {
         if (!applied)
             return;
         applied = false;
-        backend.setOverride(0, 0);
+        std::optional<State> s = backend.read();
+        if (!s)
+            return;
+        if (s->cpuOverride == kCpuHz && s->gpuOverride == kGpuHz)
+            backend.setOverride(0, 0);
         unmark();
     }
 

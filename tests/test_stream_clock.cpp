@@ -151,6 +151,35 @@ TEST_CASE("turned off while away, coming back leaves the clocks alone") {
     CHECK(sysclk.state.cpuOverride == 0);
 }
 
+TEST_CASE("the end keeps an override the user changed during the stream") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+    sysclk.state.gpuOverride = 768000000;  // set in the sys-clk overlay
+    clock.end();
+    CHECK_FALSE(clock.active());
+    CHECK(sysclk.state.cpuOverride == 1785000000u);
+    CHECK(sysclk.state.gpuOverride == 768000000u);
+    CHECK(sysclk.calls.size() == 1);
+    CHECK_FALSE(marked());
+}
+
+TEST_CASE("an end that cannot reach sys-clk leaves the marker for the next start") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+    sysclk.installed = false;
+    clock.end();
+    CHECK(marked());
+    sysclk.installed = true;
+    StreamClock next(sysclk, kMarker);
+    next.recover();
+    CHECK(sysclk.state.cpuOverride == 0);
+    CHECK_FALSE(marked());
+}
+
 TEST_CASE("a profile for the running title keeps the user's clocks") {
     Clean clean;
     FakeSysClk sysclk;
