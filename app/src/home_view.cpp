@@ -9,6 +9,7 @@
 #include "favorites_wall.hpp"
 #include "look.hpp"
 #include "room_frame.hpp"
+#include "pc_saves_service.hpp"
 #include "settings_view.hpp"
 
 #if defined(EQX_EMU_UI)
@@ -107,7 +108,14 @@ HomeView::HomeView() {
             page->fill();
         if (favorites)
             favorites->pcsChanged();
+        // The PC outbox asks only the PCs that are on.
+        std::vector<Host> online;
+        for (const auto& link : pcs.all())
+            if (link->online())
+                online.push_back(link->getHost());
+        PcSavesService::instance().setOnlineHosts(std::move(online));
     };
+    PcSavesService::instance().setHomeShown([] { return HomeView::onTop(); });
     pcs.rebuild();
 
     const auto side = [this](ControllerButton button, int direction) {
@@ -169,8 +177,18 @@ HomeView::HomeView() {
 }
 
 HomeView::~HomeView() {
-    if (instance == this)
+    if (instance == this) {
         instance = nullptr;
+        PcSavesService::instance().setHomeShown(nullptr);
+        PcSavesService::instance().setOnlineHosts({});
+    }
+}
+
+bool HomeView::onTop() {
+    if (!instance)
+        return false;
+    const std::vector<Activity*>& stack = Application::getActivitiesStack();
+    return !stack.empty() && stack.back() == instance->getParentActivity();
 }
 
 View* HomeView::create() { return new HomeView(); }

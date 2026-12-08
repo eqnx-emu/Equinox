@@ -110,6 +110,16 @@ target_include_directories(test_pc_saves PRIVATE
     "${MOONLIGHT_ROOT}/extern")
 target_link_libraries(test_pc_saves PRIVATE ${MBEDCRYPTO_LIB})
 
+# Files a Solstice PC sends to the console, against a fake PC.
+add_executable(test_pc_outbox
+    test_pc_outbox.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/PcOutbox.cpp"
+    "${MOONLIGHT_ROOT}/app/src/utils/PcSaves.cpp")
+target_include_directories(test_pc_outbox PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_pc_outbox PRIVATE ${MBEDCRYPTO_LIB})
+
 add_executable(test_pc_games
     test_pc_games.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/PcGames.cpp"

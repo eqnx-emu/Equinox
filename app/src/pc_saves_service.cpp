@@ -8,7 +8,9 @@
 #include "Settings.hpp"
 #include "client.h"
 #include "emu/Console.hpp"
+#include "download_service.hpp"
 #include "errors.h"
+#include "pc_outbox_runner.hpp"
 
 #include <borealis.hpp>
 
@@ -19,8 +21,10 @@
 
 namespace {
 
-// Each request: a chunk of 1 MiB on a slow Wi-Fi still fits.
+// Each request: a chunk of 4 MiB on a slow Wi-Fi still fits.
 constexpr long kRequestTimeout = 60;
+// How often the PCs are asked for what they send.
+constexpr size_t kOutboxEvery = 60 * 1000;
 
 class HostLink : public pcsaves::Link {
   public:
@@ -89,7 +93,21 @@ std::vector<std::string> kindsNow() {
 
 int64_t now() { return (int64_t)std::time(nullptr); }
 
+brls::RepeatingTimer* outboxTimer = nullptr;
+
 }  // namespace
+
+std::unique_ptr<pcsaves::Link> PcSavesService::connect(const std::vector<std::string>& addresses,
+                                                       const std::atomic<bool>* cancel) {
+    for (const std::string& address : addresses) {
+        if (cancel && cancel->load())
+            return nullptr;
+        SERVER_DATA server;
+        if (gs_init(&server, address) == GS_OK && server.paired)
+            return std::make_unique<HostLink>(address, server.httpsPort, cancel);
+    }
+    return nullptr;
+}
 
 PcSavesService& PcSavesService::instance() {
     static PcSavesService service;
@@ -100,6 +118,24 @@ void PcSavesService::start() {
     if (thread_.joinable())
         return;
     thread_ = std::thread([this] { loop(); });
+    // What the user cancelled in Downloads is not taken again from the PC.
+    DownloadService::instance().subscribe([this](const DlEvent& event) {
+        if (event.result != emu::DlResult::Cancelled)
+            return;
+        const std::string id = pcoutbox::itemIdOf(event.id);
+        if (id.empty())
+            return;
+        pcoutbox::cancelled(id);
+        std::lock_guard<std::mutex> lock(mutex_);
+        cancelledFiles_.insert(id);
+    });
+    if (!outboxTimer) {
+        // One timer for the app's life: Home and a stream start and stop it.
+        outboxTimer = new brls::RepeatingTimer();
+        outboxTimer->setCallback([this] { checkOutbox(); });
+        outboxTimer->setPeriod(kOutboxEvery);
+    }
+    updateOutboxTimer();
     // A backup stopped last time (a stream, a game, the app closed) goes on.
     const pcsaves::Pending pending = pcsaves::readPending(pcsaves::pendingPath(emu::kDataRoot));
     if (pending.empty())
@@ -118,6 +154,11 @@ void PcSavesService::shutdown() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         quit_ = true;
+    }
+    if (outboxTimer) {
+        outboxTimer->stop();
+        delete outboxTimer;
+        outboxTimer = nullptr;
     }
     cancel_ = true;
     wake_.notify_all();
@@ -246,6 +287,139 @@ void PcSavesService::restore(Restore what, std::function<void(pcsaves::Outcome, 
     enqueue(std::move(job));
 }
 
+void PcSavesService::setHomeShown(std::function<bool()> shown) {
+    homeShown_ = std::move(shown);
+    updateOutboxTimer();
+}
+
+void PcSavesService::setOnlineHosts(std::vector<Host> hosts) {
+    const bool someCame = hosts.size() > onlineHosts_.size();
+    onlineHosts_ = std::move(hosts);
+    updateOutboxTimer();
+    if (someCame && suspended_ == 0)
+        checkOutbox();  // a PC just came on: no need to wait a minute
+}
+
+void PcSavesService::updateOutboxTimer() {
+    if (!outboxTimer)
+        return;
+    bool quit = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        quit = quit_;
+    }
+    const bool wanted = !quit && homeShown_ && suspended_ == 0 && !onlineHosts_.empty();
+    if (!wanted) {
+        outboxTimer->stop();
+        return;
+    }
+    if (outboxTimer->isRunning())
+        return;
+    outboxTimer->start();
+    if (now() - lastOutboxCheck_ >= (int64_t)(kOutboxEvery / 1000))
+        checkOutbox();
+}
+
+void PcSavesService::checkOutbox() {
+    if (suspended_ > 0 || !homeShown_ || !homeShown_())
+        return;
+    Job job;
+    job.kind = Job::Kind::Outbox;
+    const int64_t at = now();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const Host& host : onlineHosts_) {
+            const auto skip = outboxSkip_.find(host.preferred_address());
+            if (skip == outboxSkip_.end() || skip->second <= at)
+                job.hosts.push_back(host);
+        }
+    }
+    if (job.hosts.empty())
+        return;
+    lastOutboxCheck_ = at;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const Job& waiting : queue_)
+            if (waiting.kind == Job::Kind::Outbox)
+                return;
+        queue_.push_back(std::move(job));
+    }
+    wake_.notify_all();
+}
+
+void PcSavesService::runOutbox(const Job& job) {
+    const std::vector<pcoutbox::Target> targets = pcoutbox::targets();
+    const std::string consoles = pcoutbox::consolesBody(targets);
+    std::vector<emu::DlTask> tasks;
+    for (const Host& host : job.hosts) {
+        const std::vector<std::string> addresses = host.connection_addresses();
+        pcoutbox::Probe probe = pcoutbox::Probe::Offline;
+        for (size_t i = 0; i < addresses.size(); ++i) {
+            if (cancel_.load())
+                return;
+            SERVER_DATA server;
+            if (gs_init(&server, addresses[i]) != GS_OK || !server.paired)
+                continue;
+            if (cancel_.load())
+                return;
+            HostLink link(addresses[i], server.httpsPort, &cancel_);
+            pcsaves::Caps caps;
+            const pcsaves::Reply reply = link.get("files/caps", "");
+            const pcsaves::Outcome answered = pcsaves::outcomeOf(reply);
+            if (answered == pcsaves::Outcome::Done)
+                pcsaves::parseCaps(reply.body, caps);
+            if (!caps.outbox) {
+                // Busy streams now; any other answer is a PC without an outbox.
+                probe = answered == pcsaves::Outcome::Busy || answered == pcsaves::Outcome::Unreachable
+                            ? pcoutbox::Probe::Busy
+                            : pcoutbox::Probe::NoOutbox;
+                break;
+            }
+            probe = pcoutbox::Probe::Outbox;
+            link.post("outbox/consoles", "", consoles);
+            const pcsaves::Reply listed = link.get("outbox", "");
+            if (pcsaves::outcomeOf(listed) != pcsaves::Outcome::Done)
+                break;
+            // The address that answered first, then the others.
+            std::vector<std::string> order{addresses[i]};
+            for (size_t k = 0; k < addresses.size(); ++k)
+                if (k != i)
+                    order.push_back(addresses[k]);
+            for (const pcoutbox::Item& item : pcoutbox::parseItems(listed.body, targets)) {
+                if (cancel_.load())
+                    return;
+                bool dropped = false;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    dropped = cancelledFiles_.count(item.id) > 0;
+                }
+                if (!dropped) {
+                    tasks.push_back(pcoutbox::task(item, order));
+                    continue;
+                }
+                if (pcoutbox::report(link, item.id, false, "cancelled on the console") == pcsaves::Outcome::Done) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    cancelledFiles_.erase(item.id);
+                }
+            }
+            break;  // the same PC by its other address says the same
+        }
+        // A PC that is off or has no outbox is asked again later, not every minute.
+        const int64_t again = pcoutbox::askAgainAt(probe, now());
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (again > 0)
+            outboxSkip_[host.preferred_address()] = again;
+        else
+            outboxSkip_.erase(host.preferred_address());
+    }
+    if (cancel_.load())
+        return;
+    if (!tasks.empty()) {
+        brls::Logger::info("PC outbox: {} file(s) to bring", tasks.size());
+        DownloadService::instance().submitAll(std::move(tasks));
+    }
+}
+
 void PcSavesService::loop() {
     while (true) {
         Job job;
@@ -260,6 +434,8 @@ void PcSavesService::loop() {
         }
         if (job.kind == Job::Kind::Backup) {
             runBackup(job);
+        } else if (job.kind == Job::Kind::Outbox) {
+            runOutbox(job);
         } else {
             pcsaves::Caps caps;
             pcsaves::Outcome why = pcsaves::Outcome::Unreachable;
@@ -366,6 +542,7 @@ void PcSavesService::suspend(std::function<void()> stopped) {
     cancel_ = true;
     if (stopped)
         stopped_.push_back(std::move(stopped));
+    updateOutboxTimer();  // no outbox polls during a stream
     touch();
     stoppedIfIdle();
 }
@@ -381,6 +558,7 @@ void PcSavesService::resumeAll() {
         cancel_ = false;
         wake_.notify_all();
     }
+    updateOutboxTimer();
     touch();
 }
 
