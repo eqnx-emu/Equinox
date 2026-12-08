@@ -24,7 +24,10 @@ namespace library {
 constexpr size_t kMaxBytes = 64 * 1024 * 1024;  // of the JSON
 constexpr size_t kMaxEntries = 50000;
 constexpr int kMaxDepth = 16;  // of lists and objects inside one entry: a deeper one is left out
-constexpr size_t kMaxEntryBytes = 256 * 1024;  // of the JSON of one entry: a longer one is left out
+// Of an entry's "info_dict" once decoded: the torrent queue keeps no larger torrent.
+constexpr size_t kMaxInfoDict = 4 * 1024 * 1024;
+// Of the JSON of one entry: a longer one is left out. Room for an info_dict in base64.
+constexpr size_t kMaxEntryBytes = 256 * 1024 + (kMaxInfoDict + 2) / 3 * 4;
 constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
 constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept
 constexpr size_t kMaxTitle = 200;        // bytes of UTF-8, as the ones below
@@ -64,6 +67,11 @@ struct Details {
     std::vector<std::string> genre, interfaceLang, voiceLang;
     std::string developer, publisher, performance, description;
     std::vector<std::string> screenshots;  // http or https only
+    // "info_dict": the bencoded info dictionary of its torrent, in base64.
+    // Kept only when its SHA-1 is the magnet's info hash and it fits
+    // kMaxInfoDict: the file list without asking any peer.
+    std::vector<uint8_t> infoDict;
+    bool infoDictRefused = false;  // one was there and was not usable
 };
 
 struct Catalog {

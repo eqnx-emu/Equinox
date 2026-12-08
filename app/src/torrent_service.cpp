@@ -46,6 +46,10 @@ constexpr auto kSaveEvery = std::chrono::seconds(2);
 constexpr auto kDirectPeersEvery = std::chrono::seconds(30);
 // What a suspend gives a metadata fetch to stop before it goes on without it.
 constexpr auto kFetchStopWait = std::chrono::seconds(2);
+// Peers asked at once for a file list; fewer while a download runs, whose
+// engine has the connections.
+constexpr uint32_t kFetchSlots = METADATA_MAX_SLOTS;
+constexpr uint32_t kFetchSlotsDownloading = 4;
 constexpr const char* kPartSuffix = ".part";
 constexpr const char* kCheckpointFile = "bitfield";
 constexpr const char* kQueueFile = "queue.json";
@@ -125,16 +129,23 @@ std::vector<uint8_t> loadMeta(const std::string& stateDir, const std::string& id
     return data;
 }
 
-void saveMeta(const std::string& stateDir, const std::string& id, const std::vector<uint8_t>& data) {
-    if (!torrentOf(data, id)) return;
-    const fs::path folder = emu::fromUtf8(stateDir + "/meta");
+// True when kept; trimMeta then keeps the folder within its limits.
+bool saveMeta(const std::string& stateDir, const std::string& id, const std::vector<uint8_t>& data) {
+    if (!torrentOf(data, id)) return false;
     std::error_code ec;
-    fs::create_directories(folder, ec);
+    fs::create_directories(emu::fromUtf8(stateDir + "/meta"), ec);
     if (!writeFile(metaPath(stateDir, id), data.data(), data.size())) {
         brls::Logger::warning("TorrentService: could not keep the torrent of {}", id);
-        return;
+        return false;
     }
-    // The most recently used first; the rest past the limits go.
+    return true;
+}
+
+// The most recently used first; the rest past the limits go, but never one of
+// `keep` (the games of the page on the screen).
+void trimMeta(const std::string& stateDir, const std::vector<std::string>& keep) {
+    const fs::path folder = emu::fromUtf8(stateDir + "/meta");
+    std::error_code ec;
     struct Kept {
         fs::path path;
         fs::file_time_type at;
@@ -150,7 +161,9 @@ void saveMeta(const std::string& stateDir, const std::string& id, const std::vec
     uintmax_t bytes = 0;
     for (size_t i = 0; i < kept.size(); i++) {
         bytes += kept[i].size;
-        if (i >= TorrentService::kKeptTorrents || bytes > TorrentService::kKeptTorrentBytes) fs::remove(kept[i].path, ec);
+        if ((i >= TorrentService::kKeptTorrents || bytes > TorrentService::kKeptTorrentBytes) &&
+            std::find(keep.begin(), keep.end(), kept[i].path.stem().string()) == keep.end())
+            fs::remove(kept[i].path, ec);
     }
 }
 
@@ -447,6 +460,8 @@ void TorrentService::shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     started_ = false;
     tasks_.clear();
+    prefetchList_.clear();
+    prefetched_.clear();
 }
 
 void TorrentService::suspend(std::function<void()> stopped) {
@@ -559,6 +574,16 @@ struct TorrentService::FetchJob {
     bool done = false;
     bool cancelling = false;
     Clock::time_point giveUpAt{};
+    bool prefetch = false;  // asked by prefetch(), not by the queue
+    bool whole = false;     // with the whole time: the sheet's game, or a Download's
+    uint32_t slots = 0;     // peers asked at once
+    Clock::time_point began{};
+    metadata_stats_t stats{};  // the thread's until `done`
+    // A prefetch's time, from `began`, changed while it runs (retimeFetch);
+    // past it, the fetch stops as if it had run out.
+    std::atomic<Clock::rep> deadline{0};
+    std::atomic<bool> expired{false};
+    void setTime(uint32_t ms) { deadline = (began + std::chrono::milliseconds(ms)).time_since_epoch().count(); }
 };
 
 std::string TorrentService::magnetId(const std::string& magnet) {
@@ -569,9 +594,84 @@ std::string TorrentService::magnetId(const std::string& magnet) {
     return id;
 }
 
-void TorrentService::debugMetadataTimeout(uint32_t ms) {
+void TorrentService::prefetch(std::vector<PrefetchItem> items) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto listed = [](const std::vector<PrefetchItem>& list, const std::string& id) {
+        return std::any_of(list.begin(), list.end(), [&id](const PrefetchItem& item) { return item.id == id; });
+    };
+    // Off the list is forgotten, but the fetch running: coming back, a game is
+    // looked for on the card again, and asked again when it had failed.
+    const std::string running = fetch_ && fetch_->prefetch && !fetch_->cancelling ? fetch_->id : std::string();
+    for (auto it = prefetched_.begin(); it != prefetched_.end();) {
+        if (it->first != running && !listed(items, it->first)) {
+            it = prefetched_.erase(it);
+            prefetchVersion_++;
+        } else {
+            ++it;
+        }
+    }
+    for (const PrefetchItem& item : items) {
+        const auto [found, made] = prefetched_.try_emplace(item.id);
+        Prefetched& one = found->second;
+        if (made) prefetchVersion_++;
+        // Left over from the fetch that ran past its list: looked at again.
+        if (!made && one.state != PrefetchState::Busy && !listed(prefetchList_, item.id)) {
+            one = Prefetched{};
+            prefetchVersion_++;
+        }
+        // The sheet's, failed in the time of the page: again with the whole time.
+        if (one.state == PrefetchState::Failed && item.sheet && !one.triedWhole) {
+            one.state = PrefetchState::Busy;
+            prefetchVersion_++;
+        }
+    }
+    prefetchList_ = std::move(items);
+    prefetchStopped_ = false;
+    retimeFetch();
+    wake_.notify_all();
+}
+
+void TorrentService::stopPrefetch() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    prefetchList_.clear();
+    prefetched_.clear();
+    prefetchStopped_ = true;
+    prefetchVersion_++;
+    wake_.notify_all();
+}
+
+std::map<std::string, TorrentService::PrefetchState> TorrentService::prefetchStates() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::map<std::string, PrefetchState> states;
+    for (const auto& [id, one] : prefetched_) states.emplace(id, one.state);
+    return states;
+}
+
+void TorrentService::setPrefetched(const std::string& id, PrefetchState state) {
+    const auto found = prefetched_.find(id);
+    if (found == prefetched_.end() || found->second.state == state) return;
+    found->second.state = state;
+    prefetchVersion_++;
+}
+
+void TorrentService::setSwarms(std::function<void(const std::string&, int32_t, int32_t, int32_t)> swarms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    swarms_ = std::move(swarms);
+}
+
+void TorrentService::setNotes(std::function<void(const std::string&)> note) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    notes_ = std::move(note);
+}
+
+void TorrentService::note(const std::string& line) const {
+    if (notes_) notes_(line);
+}
+
+void TorrentService::debugMetadataTimeout(uint32_t ms, uint32_t pageMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     metadataTimeoutMs_ = ms ? ms : kMetadataTimeoutMs;
+    prefetchTimeoutMs_ = pageMs ? pageMs : kPrefetchTimeoutMs;
 }
 
 TorrentRefusal TorrentService::submitMagnet(const std::string& magnet, const std::string& destDir,
@@ -1088,21 +1188,80 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
         return task && !task->cancelled && !task->parsed &&
                task->status.state == TorrentState::FetchingInfo;
     };
+    // A prefetch goes on, also past its page, until it is stopped or a link of
+    // the queue waits for another file list.
+    const auto prefetchGoesOn = [&](const FetchJob& job) {
+        if (!job.prefetch || job.cancelling || prefetchStopped_) return false;
+        return std::none_of(tasks_.begin(), tasks_.end(), [&](const std::shared_ptr<Task>& task) {
+            return wants(task) && task->status.id != job.id;
+        });
+    };
     if (fetch_) {
         if (fetch_->done) {
             const std::shared_ptr<FetchJob> job = std::move(fetch_);
             fetch_.reset();
             const std::string stateDir = stateDir_;
+            const auto swarms = swarms_;
             lock.unlock();
             job->thread.join();
-            if (job->result == METADATA_OK) saveMeta(stateDir, job->id, job->torrent);
+            // Past its time (retimeFetch): it ran out, it was not cancelled.
+            if (job->result == METADATA_CANCELLED && job->expired && !job->cancel)
+                job->result = job->stats.peers_found ? METADATA_NO_ANSWER : METADATA_NO_PEERS;
+            const bool saved = job->result == METADATA_OK && saveMeta(stateDir, job->id, job->torrent);
+            const tracker_scrape_t& swarm = job->stats.swarm;
+            if (swarm.answered && swarms) {
+                // The list came: never "no peers", whoever sent it.
+                uint32_t peers = job->stats.tracker_peers;
+                if (job->result == METADATA_OK) peers = std::max({peers, job->stats.peers_connected, 1u});
+                swarms(job->id, swarm.found ? swarm.seeders : -1, swarm.found ? swarm.leechers : -1,
+                       static_cast<int32_t>(std::min<uint32_t>(peers, INT32_MAX)));
+            }
             lock.lock();
-            if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED) fetched(lock, *job);
+            metaTrimDue_ = metaTrimDue_ || saved;
+            if (const auto found = prefetched_.find(job->id);
+                found != prefetched_.end() && job->result != METADATA_CANCELLED) {
+                if (job->whole) found->second.triedWhole = true;
+                // The sheet's game, asked with the time of the page: again with the whole time.
+                const bool again = std::any_of(prefetchList_.begin(), prefetchList_.end(), [&](const PrefetchItem& item) {
+                    return item.id == job->id && item.sheet && !found->second.triedWhole;
+                });
+                if (job->result == METADATA_OK)
+                    setPrefetched(job->id, PrefetchState::Ready);
+                else if (!again)
+                    setPrefetched(job->id, PrefetchState::Failed);
+            }
+            if (job->prefetch) {
+                const long long ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - job->began).count();
+                const std::string head = "prefetch " + job->id.substr(0, 8) + ": ";
+                if (swarm.found)
+                    note(head + "the trackers say " + std::to_string(swarm.seeders) + " seeding, " +
+                         std::to_string(swarm.leechers) + " downloading");
+                if (job->result == METADATA_OK)
+                    note(head + "file list from peers in " + std::to_string(ms) + " ms");
+                else if (job->result != METADATA_CANCELLED)
+                    note(head + "no file list after " + std::to_string(ms) + " ms (" +
+                         (job->result == METADATA_NO_PEERS ? "no peers" : "no answer") + ")");
+            }
+            const metadata_stats_t& stats = job->stats;
+            note("metadata " + job->id.substr(0, 8) + ": " + std::to_string(job->slots) + " at once, " +
+                 std::to_string(stats.peers_tried) + " of " + std::to_string(stats.peers_found) + " peers tried, " +
+                 std::to_string(stats.peers_connected) + " connected, " + std::to_string(stats.peers_ut_metadata) +
+                 " with ut_metadata, first block " +
+                 (stats.first_block_ms ? std::to_string(stats.first_block_ms) + " ms" : std::string("none")) +
+                 ", " + std::to_string(stats.took_ms) + " ms in all");
+            // A prefetch without the list does not fail a Download that took it
+            // over late: that one asks the peers with its own time.
+            if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED &&
+                (!job->prefetch || job->result == METADATA_OK))
+                fetched(lock, *job);
             return true;
         }
-        if (allowed && wants(find(fetch_->id))) return false;
+        retimeFetch();
+        if (allowed && (wants(find(fetch_->id)) || prefetchGoesOn(*fetch_))) return false;
         const Clock::time_point now = Clock::now();
         if (!fetch_->cancelling) {
+            if (fetch_->prefetch) note("prefetch " + fetch_->id.substr(0, 8) + ": cancelled");
             fetch_->cancel = true;
             fetch_->cancelling = true;
             fetch_->giveUpAt = now + kFetchStopWait;
@@ -1137,27 +1296,153 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
         job->id = task->status.id;
         job->timeoutMs = metadataTimeoutMs_;
         if (!magnet_parse(task->magnet.c_str(), job->link.get())) continue;
-        fetch_ = job;
-        job->thread = std::thread([this, job] {
-            uint8_t peerId[20];
-            memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
-            for (int i = 8; i < 20; i++) peerId[i] = static_cast<uint8_t>('a' + rand() % 26);
-            uint8_t* out = nullptr;
-            size_t size = 0;
-            const metadata_result_t result = metadata_fetch(
-                job->link.get(), peerId, job->timeoutMs,
-                [](void* user) -> int { return static_cast<FetchJob*>(user)->cancel.load(); }, job.get(),
-                &out, &size, nullptr);
-            if (out) job->torrent.assign(out, out + size);
-            free(out);
-            std::lock_guard<std::mutex> guard(mutex_);
-            job->result = result;
-            job->done = true;
-            wake_.notify_all();
-        });
+        startFetch(job);
         return true;
     }
-    return false;
+    return stepPrefetch(lock);
+}
+
+// The prefetch, in the order of its list: the card and the catalog's info
+// dictionary of every game first, then the peers, one game at a time.
+bool TorrentService::stepPrefetch(std::unique_lock<std::mutex>& lock) {
+    const auto busy = [this](const PrefetchItem& item, bool looked) {
+        const auto found = prefetched_.find(item.id);
+        return found != prefetched_.end() && found->second.state == PrefetchState::Busy &&
+               found->second.looked == looked;
+    };
+    // A download's engine gets its step between two of these.
+    const bool downloading = std::any_of(tasks_.begin(), tasks_.end(),
+                                         [](const std::shared_ptr<Task>& task) { return running(task->status.state); });
+    const std::string stateDir = stateDir_;
+    auto next = std::find_if(prefetchList_.begin(), prefetchList_.end(),
+                             [&](const PrefetchItem& item) { return busy(item, false); });
+    if (next != prefetchList_.end()) {
+        const PrefetchItem item = *next;
+        lock.unlock();
+        const bool kept = !loadMeta(stateDir, item.id).empty();
+        bool read = false, fromCatalog = false;
+        std::string magnet;
+        if (!kept && item.details) {
+            std::vector<uint8_t> info;
+            read = item.details(magnet, info);
+            if (read && !info.empty()) {
+                static const char kHead[] = "d4:info", kTail[] = "e";
+                std::vector<uint8_t> torrent(kHead, kHead + sizeof kHead - 1);
+                torrent.insert(torrent.end(), info.begin(), info.end());
+                torrent.insert(torrent.end(), kTail, kTail + sizeof kTail - 1);
+                fromCatalog = saveMeta(stateDir, item.id, torrent);
+            }
+        }
+        lock.lock();
+        metaTrimDue_ = metaTrimDue_ || fromCatalog;
+        const auto found = prefetched_.find(item.id);
+        if (found == prefetched_.end() || found->second.state != PrefetchState::Busy) return !downloading;  // forgotten meanwhile
+        found->second.looked = true;
+        const std::string head = "prefetch " + item.id.substr(0, 8) + ": ";
+        if (kept || fromCatalog) {
+            note(head + (kept ? "file list already on the card" : "file list from the catalog's info_dict"));
+            setPrefetched(item.id, PrefetchState::Ready);
+        } else if (!read || magnetId(magnet) != item.id) {
+            note(head + "no magnet link of its own in the catalog");
+            found->second.triedWhole = true;
+            setPrefetched(item.id, PrefetchState::Failed);
+        } else {
+            found->second.magnet = magnet;
+        }
+        return !downloading;
+    }
+    if (metaTrimDue_) {
+        metaTrimDue_ = false;
+        const std::vector<std::string> keep = prefetchIds();
+        lock.unlock();
+        trimMeta(stateDir, keep);
+        lock.lock();
+        return !downloading;
+    }
+    next = std::find_if(prefetchList_.begin(), prefetchList_.end(),
+                        [&](const PrefetchItem& item) { return busy(item, true); });
+    if (next == prefetchList_.end()) return false;
+    const PrefetchItem& item = *next;
+    auto job = std::make_shared<FetchJob>();
+    job->id = item.id;
+    job->whole = item.sheet;
+    job->timeoutMs = metadataTimeoutMs_;  // the most it may get; its own time is its deadline
+    job->prefetch = true;
+    job->began = Clock::now();
+    job->setTime(item.sheet ? metadataTimeoutMs_ : std::min(prefetchTimeoutMs_, metadataTimeoutMs_));
+    Prefetched& one = prefetched_[item.id];
+    if (!magnet_parse(one.magnet.c_str(), job->link.get())) {
+        setPrefetched(item.id, PrefetchState::Failed);
+        return true;
+    }
+    note("prefetch " + item.id.substr(0, 8) + ": asking the peers" + (item.sheet ? " (the sheet's)" : ""));
+    startFetch(job);
+    return true;
+}
+
+// The sheet opened on the game being asked, or a Download of it: the whole
+// time, counted from when it began; the sheet closed: the time of the page.
+// Never cancelled for it: what the peers already said is not lost.
+void TorrentService::retimeFetch() {
+    // Already past its time: it ends as it is, and the sheet asks again with the whole time.
+    if (!fetch_ || !fetch_->prefetch || fetch_->cancelling || fetch_->done || fetch_->expired) return;
+    FetchJob& job = *fetch_;
+    const bool sheet = std::any_of(prefetchList_.begin(), prefetchList_.end(),
+                                   [&](const PrefetchItem& item) { return item.id == job.id && item.sheet; });
+    const std::shared_ptr<Task> task = find(job.id);
+    const bool download = task && !task->cancelled && !task->parsed && task->status.state == TorrentState::FetchingInfo;
+    if (sheet || download) {
+        if (job.whole) return;
+        job.whole = true;
+        job.setTime(metadataTimeoutMs_);
+        note("prefetch " + job.id.substr(0, 8) + ": " +
+             (download ? "taken over by the download, with the whole time" : "promoted to the sheet's, with the whole time"));
+    } else if (job.whole) {
+        job.whole = false;
+        job.setTime(std::min(prefetchTimeoutMs_, metadataTimeoutMs_));
+        note("prefetch " + job.id.substr(0, 8) + ": back to the time of the page");
+    }
+}
+
+std::vector<std::string> TorrentService::prefetchIds() const {
+    std::vector<std::string> ids;
+    for (const PrefetchItem& item : prefetchList_) ids.push_back(item.id);
+    return ids;
+}
+
+void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
+    fetch_ = job;
+    // Decided once, when it starts: a Download that starts later shares the
+    // network with at most these.
+    job->slots = std::any_of(tasks_.begin(), tasks_.end(),
+                             [](const std::shared_ptr<Task>& task) { return running(task->status.state); })
+                     ? kFetchSlotsDownloading
+                     : kFetchSlots;
+    job->thread = std::thread([this, job] {
+        uint8_t peerId[20];
+        memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
+        for (int i = 8; i < 20; i++) peerId[i] = static_cast<uint8_t>('a' + rand() % 26);
+        uint8_t* out = nullptr;
+        size_t size = 0;
+        const metadata_result_t result = metadata_fetch(
+            job->link.get(), peerId, job->timeoutMs, job->slots,
+            [](void* user) -> int {
+                FetchJob& fetching = *static_cast<FetchJob*>(user);
+                if (fetching.cancel.load()) return 1;
+                const Clock::rep deadline = fetching.deadline.load();
+                if (deadline == 0 || Clock::now().time_since_epoch().count() < deadline) return 0;
+                fetching.expired = true;
+                return 1;
+            },
+            job.get(),
+            &out, &size, &job->stats);
+        if (out) job->torrent.assign(out, out + size);
+        free(out);
+        std::lock_guard<std::mutex> guard(mutex_);
+        job->result = result;
+        job->done = true;
+        wake_.notify_all();
+    });
 }
 
 // The file list came, or did not. The entry becomes a torrent like the ones

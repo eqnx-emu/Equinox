@@ -2199,19 +2199,41 @@ TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
     Ran slow, fast;
     library::ImageQueue queue(2);  // one worker for anything, one only for Now
     // Covers that hang: the worker for anything takes one, the others wait.
-    REQUIRE(queue.push("cover1", P::Page, slow.job("cover1")));
+    std::atomic<int> coverOnReserved{-1}, shotOnReserved{-1};
+    REQUIRE(queue.push("cover1", P::Page, [&](P at) {
+        coverOnReserved = queue.onReserved() ? 1 : 0;
+        slow.job("cover1")(at);
+    }));
     REQUIRE(slow.waitStarted(1));
+    CHECK(coverOnReserved == 0);
     CHECK(queue.push("cover2", P::Page, slow.job("cover2")));
     CHECK(queue.push("ahead1", P::Ahead, slow.job("ahead1")));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     // The worker for Now took none of them.
     CHECK(queue.waiting() == 2);
-    CHECK(queue.push("shot1", P::Now, fast.quick("shot1")));
+    CHECK(queue.push("shot1", P::Now, [&](P at) {
+        shotOnReserved = queue.onReserved() ? 1 : 0;
+        fast.quick("shot1")(at);
+    }));
     REQUIRE(fast.waitRan(1));
     CHECK(fast.ran() == std::vector<std::string>{"shot1"});
+    // The log can tell: it ran on the worker kept for Now.
+    CHECK(shotOnReserved == 1);
+    CHECK(!queue.onReserved());  // not a worker at all
     CHECK(queue.waiting() == 2);
     slow.release();
     REQUIRE(slow.waitRan(3));
+}
+
+TEST_CASE("pictures: a queue of one worker and none kept for Now takes anything") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue cards(1, 0);  // as the card's queue
+    CHECK(cards.push("ahead", P::Ahead, ran.quick("ahead")));
+    REQUIRE(ran.waitRan(1));
+    CHECK(cards.push("page", P::Page, ran.quick("page")));
+    REQUIRE(ran.waitRan(2));
+    CHECK(ran.ran() == std::vector<std::string>{"ahead", "page"});
 }
 
 TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {
@@ -2869,4 +2891,79 @@ TEST_CASE("stats: an older copy stands in a week at most; a copy dated later tha
     // What a cut download left goes before the next one.
     got = library::loadStats(store, true, fetch, now + 60);
     CHECK(!fs::exists(fs::u8path(store.statsCacheFile() + ".7.part")));
+}
+
+// MARK: info_dict
+
+namespace {
+
+std::string toBase64(const std::string& data) {
+    static const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const size_t left = data.size() - i;
+        uint32_t group = static_cast<uint8_t>(data[i]) << 16;
+        if (left > 1) group |= static_cast<uint8_t>(data[i + 1]) << 8;
+        if (left > 2) group |= static_cast<uint8_t>(data[i + 2]);
+        out += kDigits[group >> 18 & 63];
+        out += kDigits[group >> 12 & 63];
+        out += left > 1 ? kDigits[group >> 6 & 63] : '=';
+        out += left > 2 ? kDigits[group & 63] : '=';
+    }
+    return out;
+}
+
+std::string hashHex(const std::string& data) {
+    uint8_t hash[20];
+    sha1(data.data(), data.size(), hash);
+    char hex[41];
+    for (int i = 0; i < 20; i++) snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    return hex;
+}
+
+}  // namespace
+
+TEST_CASE("catalog: an info_dict is kept when it is the magnet's; anything else is refused, the entry stays") {
+    const std::string info = fx::infoDict(fx::payload(70000), "listed.bin", 32 * 1024);
+    const std::string other = fx::infoDict(fx::payload(70001), "other.bin", 32 * 1024);
+    const std::string id = hashHex(info);
+    const auto details = [&](const std::string& field) {
+        library::Catalog catalog;
+        const std::string text = "[" + entry("Listed", id, field) + "]";
+        REQUIRE(library::parse(text, catalog) == library::Problem::None);
+        REQUIRE(catalog.entries.size() == 1);
+        return more(text, catalog.entries[0]);
+    };
+
+    const library::Details right = details(", \"info_dict\": \"" + toBase64(info) + "\"");
+    CHECK(std::string(right.infoDict.begin(), right.infoDict.end()) == info);
+    CHECK_FALSE(right.infoDictRefused);
+
+    const library::Details none = details("");
+    CHECK(none.infoDict.empty());
+    CHECK_FALSE(none.infoDictRefused);
+
+    for (const std::string& wrong : {
+             ", \"info_dict\": \"" + toBase64(other) + "\"",                  // another torrent's
+             ", \"info_dict\": \"" + toBase64(info).substr(1) + "\"",         // not base64
+             ", \"info_dict\": \"" + toBase64(info) + "!!!!\"",               // not base64
+             ", \"info_dict\": \"" + toBase64(info).insert(8, "=") + "===\"", // padding inside
+             std::string(", \"info_dict\": 5"),                                 // not text
+             std::string(", \"info_dict\": \"\"")}) {
+        const library::Details refused = details(wrong);
+        CHECK(refused.infoDict.empty());
+        CHECK(refused.infoDictRefused);
+    }
+}
+
+TEST_CASE("catalog: an info_dict over the cap is refused; the entry stays") {
+    // Past kMaxInfoDict once decoded: never decoded, never hashed.
+    const std::string big(library::kMaxInfoDict + 3, 'x');
+    library::Catalog catalog;
+    const std::string text = "[" + entry("Big", kHashA, ", \"info_dict\": \"" + toBase64(big) + "\"") + "]";
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 1);
+    const library::Details d = more(text, catalog.entries[0]);
+    CHECK(d.infoDict.empty());
+    CHECK(d.infoDictRefused);
 }

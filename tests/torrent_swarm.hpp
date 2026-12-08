@@ -3,10 +3,12 @@
 #pragma once
 
 extern "C" {
+#include "torrent/core/bencode.h"
 #include "torrent/core/net.h"
 }
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -66,15 +68,14 @@ class Swarm {
         metadata_ = std::move(info);
     }
     int metadataRequests() const { return metadataRequests_; }
+    // When each connection to the seed came, in steady-clock milliseconds.
+    std::vector<int64_t> seedConnections() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return seedConnections_;
+    }
 
-  private:
-    struct Peer {
-        socket_t fd;
-        bool tracker;
-        bool shaken = false;
-        std::string in;
-    };
-
+    // A socket listening on 127.0.0.1. Never accepted, it is a mute peer: the
+    // connection is made and nothing ever comes.
     static socket_t listener(uint16_t& port) {
         const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
         sockaddr_in addr{};
@@ -85,6 +86,14 @@ class Swarm {
         port = net_local_port(fd);
         return fd;
     }
+
+  private:
+    struct Peer {
+        socket_t fd;
+        bool tracker;
+        bool shaken = false;
+        std::string in;
+    };
 
     static bool sendAll(socket_t fd, const void* data, size_t size) {
         const char* p = static_cast<const char*>(data);
@@ -108,7 +117,14 @@ class Swarm {
             for (size_t i = 0; i < 2; i++) {
                 if (!(fds[i].revents & POLLIN)) continue;
                 const socket_t fd = static_cast<socket_t>(accept(fds[i].fd, nullptr, nullptr));
-                if (fd != INVALID_SOCK) peers_.push_back({fd, i == 0});
+                if (fd == INVALID_SOCK) continue;
+                peers_.push_back({fd, i == 0});
+                if (i == 1) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    seedConnections_.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count());
+                }
             }
             for (size_t i = known; i-- > 0;) {
                 if (!fds[i + 2].revents) continue;
@@ -158,7 +174,7 @@ class Swarm {
         if (line.find("/scrape?") != std::string::npos) {
             body = scrapeBody(line);
         } else {
-            body = "d8:intervali1800e5:peers6:";
+            body = "d8:completei3e10:incompletei4e8:intervali1800e5:peers6:";
             body += std::string("\x7f\x00\x00\x01", 4);
             body += static_cast<char>(seedPort_ >> 8);
             body += static_cast<char>(seedPort_ & 0xFF);
@@ -232,9 +248,17 @@ class Swarm {
                     info = metadata_;
                 }
                 metadataRequests_++;
+                // As libtorrent: a body that is not one whole dictionary
+                // ends the connection.
                 const std::string body = in.substr(6, length - 2);
-                const size_t at = body.find("5:piecei");
-                const size_t piece = at == std::string::npos ? 0 : std::stoul(body.substr(at + 8));
+                const char* cursor = body.data();
+                be_node_t dict, index;
+                if (!be_decode(&cursor, body.data() + body.size(), &dict) || dict.type != BE_DICT ||
+                    dict.raw_len != body.size() ||
+                    !be_dict_get(dict.buf, dict.buf + dict.raw_len, "piece", 5, &index) || index.type != BE_INT ||
+                    index.ival < 0)
+                    return false;
+                const size_t piece = static_cast<size_t>(index.ival);
                 if (mode == Metadata::Serve && piece * 16384 < info.size()) {
                     const std::string head = "d8:msg_typei1e5:piecei" + std::to_string(piece) +
                                              "e10:total_sizei" + std::to_string(info.size()) + "ee";
@@ -274,6 +298,7 @@ class Swarm {
     std::atomic<int64_t> corruptAt_{-1};
     mutable std::mutex mutex_;
     std::vector<std::string> announces_;
+    std::vector<int64_t> seedConnections_;
     Metadata metadataMode_ = Metadata::None;
     std::string metadata_;
     std::atomic<int> metadataRequests_{0};

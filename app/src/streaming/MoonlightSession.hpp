@@ -26,6 +26,9 @@ class MoonlightSession {
     ~MoonlightSession();
 
     static MoonlightSession* activeSession();
+    // Deletes the session, or, while a start runs on its behalf, ends that
+    // start and lets its last callback delete it. Never waits.
+    static void release(MoonlightSession* session);
 
     void start(ServerCallback<bool> callback, bool is_sunshine);
     void stop(int terminate_app);
@@ -151,6 +154,14 @@ class MoonlightSession {
     bool m_is_terminated = false;
     bool m_stop_requested = false;
     std::atomic<bool> m_interrupted{false};
+    // Callbacks of a start still to come back on the UI thread; they use the
+    // session, so it lives until the last one.
+    int m_pending = 0;
+    bool m_released = false;
+    bool m_restart_due = false;  // the decoder asked while a start ran
+    // One callback came back: true when the session was released and the
+    // callback must not go on (the session may be deleted).
+    bool settle();
     bool m_has_shown = false;
     bool m_launched = false;
     std::shared_ptr<DownloadHold> m_download_hold;
