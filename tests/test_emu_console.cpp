@@ -48,7 +48,7 @@ TEST_CASE("console lookup") {
     CHECK(gbc->repo == "eqnx-emu/equinox-gambatte");
     const emu::Console* nes = emu::findConsole("nes");
     REQUIRE(nes != nullptr);
-    CHECK(nes->name == "Nintendo Entertainment System");
+    CHECK(nes->name == "NES");
     CHECK(nes->extensions == std::vector<std::string>{".nes", ".zip", ".7z"});
     CHECK(nes->libretroSystem == "Nintendo - Nintendo Entertainment System");
     CHECK(nes->repo == "eqnx-emu/equinox-fceumm");

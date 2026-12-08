@@ -87,7 +87,7 @@ Equinox can also run games on the console itself:
 | Super Nintendo | `snes` | `.sfc`, `.smc`, `.zip`, `.7z` | [snes9x](https://github.com/eqnx-emu/equinox-snes9x) |
 | Game Boy Advance | `gba` | `.gba`, `.zip`, `.7z` | [mGBA](https://github.com/eqnx-emu/equinox-mgba) |
 | Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
-| Nintendo Entertainment System | `nes` | `.nes`, `.zip`, `.7z` | [FCEUmm](https://github.com/eqnx-emu/equinox-fceumm) |
+| NES (Nintendo Entertainment System) | `nes` | `.nes`, `.zip`, `.7z` | [FCEUmm](https://github.com/eqnx-emu/equinox-fceumm) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
 1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the

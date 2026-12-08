@@ -45,7 +45,7 @@ const std::vector<Console>& consoles() {
          0x7fd6c4},
         // .fds is left out: Famicom Disk System games need the disks swapped by hand.
         {"nes",
-         "Nintendo Entertainment System",
+         "NES",
          {".nes", ".zip", ".7z"},
          "Nintendo - Nintendo Entertainment System",
          "eqnx-emu/equinox-fceumm",
