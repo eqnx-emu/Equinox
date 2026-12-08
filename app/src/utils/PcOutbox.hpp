@@ -87,6 +87,18 @@ Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std
             const std::string& part, const std::atomic<bool>* cancel,
             const std::function<void(uint64_t)>& progress = nullptr, uint64_t* bytes = nullptr);
 
+// The bytes of a package still to install when an earlier run installed
+// `installed` of its `size`: what the card needs free.
+uint64_t leftToInstall(uint64_t size, uint64_t installed);
+
+// How a PC answered the check for what it sends, and when it is asked again
+// (`now` in seconds): an old Solstice or a plain Sunshine has no outbox and an
+// offline PC does not answer, so neither is asked every minute.
+enum class Probe { Outbox, NoOutbox, Offline, Busy };
+constexpr int64_t kNoOutboxWait = 30 * 60;
+constexpr int64_t kOfflineWait = 5 * 60;
+int64_t askAgainAt(Probe probe, int64_t now);
+
 // POST outbox/done: the item leaves our queue on the PC.
 pcsaves::Outcome report(pcsaves::Link& link, const std::string& id, bool ok, const std::string& message);
 

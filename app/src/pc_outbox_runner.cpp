@@ -200,8 +200,12 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
 
     std::shared_ptr<pkg::StreamBuffer> buffer = session(item.id);
     if (!buffer) {
+        // After a restart an earlier run may have installed part of it: only
+        // the rest needs room.
         uint64_t free = 0;
-        if (installs.freeSpace(InstallTarget::SdCard, free) && free < item.size) {
+        const uint64_t left = leftToInstall(item.size, installs.installedBytes(installId));
+        if (installs.freeSpace(InstallTarget::SdCard, free) && free < left) {
+            installs.remove(installId);  // and what the Interrupted one left
             report(link, item.id, false, "not enough free space on the console's SD card");
             return emu::DlResult::Invalid;
         }

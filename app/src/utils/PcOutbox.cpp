@@ -194,6 +194,19 @@ Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std
     return Fetch::Done;
 }
 
+int64_t askAgainAt(Probe probe, int64_t now) {
+    switch (probe) {
+    case Probe::NoOutbox:
+        return now + kNoOutboxWait;
+    case Probe::Offline:
+        return now + kOfflineWait;
+    default:
+        return 0;  // at the next check
+    }
+}
+
+uint64_t leftToInstall(uint64_t size, uint64_t installed) { return installed >= size ? 0 : size - installed; }
+
 pcsaves::Outcome report(pcsaves::Link& link, const std::string& id, bool ok, const std::string& message) {
     std::string query = "id=" + id + "&result=" + (ok ? "ok" : "failed");
     if (!message.empty())
