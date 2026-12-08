@@ -49,6 +49,15 @@ TEST_CASE("ssSystemId maps the known consoles") {
     Console ps1;
     ps1.slug = "ps1";
     CHECK(ssSystemId(ps1) == 57);
+    Console md;
+    md.slug = "md";
+    CHECK(ssSystemId(md) == 1);
+    Console sms;
+    sms.slug = "sms";
+    CHECK(ssSystemId(sms) == 2);
+    Console gg;
+    gg.slug = "gg";
+    CHECK(ssSystemId(gg) == 21);
     Console other;
     other.slug = "famicom";
     CHECK(ssSystemId(other) == 0);
