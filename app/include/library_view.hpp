@@ -20,6 +20,7 @@
 #include "library_grid.hpp"
 #include "library_shots.hpp"
 #include "room_menu.hpp"
+#include "torrent_service.hpp"
 
 #include <borealis.hpp>
 
@@ -99,6 +100,9 @@ class LibraryView : public brls::Box {
         Image state = Image::Asked;
         std::string path;  // where it is kept
         std::shared_ptr<std::atomic<bool>> stop;  // still waiting, and no longer wanted
+        // The ImagePriority asked last: what it goes to the network at, once the card had not got it.
+        // -1: no longer wanted while the card was looked at; it does not go to the network.
+        std::shared_ptr<std::atomic<int>> priority;
     };
 
     RoomMenu* menu = nullptr;
@@ -148,12 +152,17 @@ class LibraryView : public brls::Box {
     bool waiting = false;
     Clock::time_point waitSince{};
     library::ImageQueue fetcher{4};  // pictures downloaded at once, the game focused first
+    // Looked for on the card first, on a thread of its own: a picture kept there never waits for a
+    // download. After `fetcher`: it is stopped first, as its jobs hand pictures to `fetcher`.
+    library::ImageQueue cards{1, 0};
     bool aheadHeld = false;          // the next page's covers wait: a sheet is open
     std::vector<std::string> focused;  // the pictures of the game focused or open
     std::string focusedId;
     unsigned focusTicket = 0;
     std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
     unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
+    unsigned prefetchSeen = 0;           // TorrentService::prefetchVersion() as drawn
+    std::map<std::string, TorrentService::PrefetchState> fileLists;  // read when it changes
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     static std::vector<LibraryView*> views;  // the ones alive, for urlChanged()
@@ -201,6 +210,11 @@ class LibraryView : public brls::Box {
     // The file of a picture once it is on the card, or empty.
     std::string imageFile(const std::string& url) const;
     void want(const std::string& url, long timeout, library::ImagePriority priority);
+    // A picture asked for and not here yet, to `priority`: only up, or (`exact`) up or down; on the
+    // card's queue or the network's, wherever it waits.
+    void reprioritize(const std::string& url, library::ImagePriority priority, bool exact);
+    // Out of both queues before it runs. False when it was not waiting.
+    bool dropImage(const std::string& url);
     // The game the user stays on, or opened: its cover and every screenshot,
     // first. The game focused before is no longer first.
     void focus(const library::Entry& entry);
@@ -236,6 +250,8 @@ class LibraryView : public brls::Box {
     void download(size_t index);
     void play(const library::Entry& entry);
     void openDetails();
+    // The file lists of the games on the screen, asked before Download.
+    void wantTorrents();
     // The screenshots of the selected game, full screen.
     void openShots();
     void openOptions();

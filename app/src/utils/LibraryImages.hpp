@@ -60,6 +60,10 @@ class ImageQueue {
     // The Ahead jobs wait while held; the others go on. Not nested.
     void holdAhead(bool held);
 
+    // Inside a job: whether the worker running it is one of the `forNow`, for
+    // the log. False on any other thread.
+    bool onReserved() const;
+
     // For the tests.
     size_t waiting() const;
     size_t waiting(ImagePriority priority) const;
@@ -76,6 +80,9 @@ class ImageQueue {
     std::deque<Item> queues_[3];  // by ImagePriority
     bool stop_ = false, aheadHeld_ = false;
     std::vector<std::thread> workers_;
+    // Of the workers kept for Now: set in the constructor, before any job, and never
+    // changed after (join() changes a std::thread, not this).
+    std::vector<std::thread::id> reserved_;
 
     void run(bool nowOnly);
     // The queue and place of a waiting key, under the lock. False when absent.

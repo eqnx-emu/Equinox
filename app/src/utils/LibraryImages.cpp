@@ -24,6 +24,7 @@ ImageQueue::ImageQueue(size_t workers, size_t forNow) {
     if (forNow >= workers) forNow = workers - 1;
     workers_.reserve(workers);
     for (size_t i = 0; i < workers; i++) workers_.emplace_back([this, nowOnly = i < forNow] { run(nowOnly); });
+    for (size_t i = 0; i < forNow; i++) reserved_.push_back(workers_[i].get_id());
 }
 
 ImageQueue::~ImageQueue() {
@@ -111,6 +112,15 @@ void ImageQueue::holdAhead(bool held) {
         aheadHeld_ = held;
     }
     if (!held) wake_.notify_all();
+}
+
+// reserved_ is complete before any job runs (a job runs only after a push,
+// and push() needs the queue built) and never changes: read without the lock.
+bool ImageQueue::onReserved() const {
+    const std::thread::id me = std::this_thread::get_id();
+    for (const std::thread::id& id : reserved_)
+        if (id == me) return true;
+    return false;
 }
 
 size_t ImageQueue::waiting() const {

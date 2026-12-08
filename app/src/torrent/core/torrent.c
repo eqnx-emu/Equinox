@@ -1135,7 +1135,7 @@ static void *announce_worker(void *arg) {
     announce_job_t *job = (announce_job_t*)arg;
     job->count = tracker_announce_stats(
         &job->mi, job->peer_id, job->listen_port, job->downloaded, job->left,
-        job->uploaded, job->compact, 200, job->event, announce_cancelled, job);
+        job->uploaded, job->compact, 200, job->event, announce_cancelled, job, NULL);
     atomic_store(&job->done, 1);
     return NULL;
 }

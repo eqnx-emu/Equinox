@@ -40,6 +40,13 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_decoded_cache
+    test_decoded_cache.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/DecodedCache.cpp")
+target_include_directories(test_decoded_cache PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_debug_log
     test_debug_log.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/DebugLog.cpp")
