@@ -80,6 +80,7 @@
    announce that brought no peer (tracker down or empty) retries after 60 s. */
 #define TRACKER_STARVED_REANNOUNCE_MS  300000ULL
 #define TRACKER_EMPTY_REANNOUNCE_MS     60000ULL
+/* Short of peers: fewer active than this, or than a quarter of max_peers. */
 #define TRACKER_STARVED_ACTIVE_PEERS  5
 #define PEER_TIMEOUT_MS       60000
 #define REQUEST_TIMEOUT_MS    15000
@@ -332,7 +333,8 @@ struct torrent {
     uint64_t last_stranded_ms;
 
     uint64_t last_tracker_ms;
-    uint32_t last_tracker_count; /* peers in the last announce reply */
+    uint32_t last_tracker_count;   /* peers in the last announce reply */
+    uint64_t tracker_interval_ms;  /* what the tracker asked for; 0 none */
     uint64_t last_connect_ms;
 
     socket_t listen_fd;
@@ -535,7 +537,7 @@ static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
                         int no_mse, int use_utp, uint8_t origin) {
     if (!torrent_peer_allowed(ip, port))
         return 0;
-    if (t->qsize >= MAX_PEER_QUEUE) return 0;
+    if (t->qsize >= MAX_PEER_QUEUE && !front) return 0;
     /* Dedup: skip if already queued or connected */
     if (queue_hash_contains(t, ip, port))
         return 0;
@@ -545,6 +547,12 @@ static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
     }
     if (blocklist_blocked(t, ip, port, now_ms()))
         return 0;
+    if (t->qsize >= MAX_PEER_QUEUE) {
+        /* Full: one for the front drops the last, the one that waited least. */
+        t->qtail = (t->qtail + MAX_PEER_QUEUE - 1) % MAX_PEER_QUEUE;
+        queue_hash_remove(t, t->queue[t->qtail].ip, t->queue[t->qtail].port);
+        t->qsize--;
+    }
     int index;
     if (front) {
         t->qhead = (t->qhead + MAX_PEER_QUEUE - 1) % MAX_PEER_QUEUE;
@@ -2119,17 +2127,38 @@ typedef struct announce_job {
     int         event;
     uint8_t     compact[200*6];
     uint32_t    count;
+    tracker_scrape_t swarm;  /* what the trackers said: the interval */
     struct announce_job *next;
 } announce_job_t;
 
 static pthread_mutex_t g_orphans_mutex = PTHREAD_MUTEX_INITIALIZER;
 static announce_job_t *g_orphans;
 
+/* In front: a fresh tracker list would otherwise wait behind a long queue
+   of older DHT and PEX peers (1000 queued at 1.5 dials/s: 11 min). */
 static void announce_push_results(torrent_t *t, const uint8_t *compact,
                                   uint32_t n) {
     for (uint32_t i = 0; i < n; i++)
-        queue_push(t, *(uint32_t*)(compact+i*6), *(uint16_t*)(compact+i*6+4),
-                   PEER_FROM_TRACKER);
+        queue_insert(t, *(uint32_t*)(compact+i*6), *(uint16_t*)(compact+i*6+4),
+                     1, 0, 0, PEER_FROM_TRACKER);
+}
+
+/* The regular re-announce: the tracker's interval, kept within 5 to 30 min. */
+static uint64_t tracker_reannounce_ms(const torrent_t *t) {
+    uint64_t ms = t->tracker_interval_ms ? t->tracker_interval_ms
+                                         : TRACKER_REANNOUNCE_MS;
+    if (ms > TRACKER_REANNOUNCE_MS) ms = TRACKER_REANNOUNCE_MS;
+    if (ms < TRACKER_STARVED_REANNOUNCE_MS) ms = TRACKER_STARVED_REANNOUNCE_MS;
+    return ms;
+}
+
+/* Short of peers: fewer active than 5; or than a quarter of max_peers while
+   the queue is short too (a long queue has peers enough to dial). */
+static int tracker_few_peers(const torrent_t *t) {
+    int few = t->max_peers / 4;
+    if (few <= TRACKER_STARVED_ACTIVE_PEERS || t->qsize >= few)
+        return TRACKER_STARVED_ACTIVE_PEERS;
+    return few;
 }
 
 static int announce_cancelled(void *user) {
@@ -2140,7 +2169,8 @@ static void *announce_worker(void *arg) {
     announce_job_t *job = (announce_job_t*)arg;
     job->count = tracker_announce_stats(
         &job->mi, job->peer_id, job->listen_port, job->downloaded, job->left,
-        job->uploaded, job->compact, 200, job->event, announce_cancelled, job, NULL);
+        job->uploaded, job->compact, 200, job->event, announce_cancelled, job,
+        &job->swarm);
     atomic_store(&job->done, 1);
     return NULL;
 }
@@ -2259,12 +2289,15 @@ static void announce_collect(torrent_t *t) {
     int queued = t->qsize;
     announce_push_results(t, job->compact, job->count);
     t->last_tracker_count = job->count;
+    if (job->swarm.interval > 0)
+        t->tracker_interval_ms = (uint64_t)job->swarm.interval * 1000u;
     log_msg("[torrent] announce: %u peers, %d new in the queue (%d queued), "
-            "next in %llu s or %llu s while short of peers\n", job->count,
+            "next in %llu s or %llu s while under %d active\n", job->count,
             t->qsize - queued, t->qsize,
-            (unsigned long long)(TRACKER_REANNOUNCE_MS / 1000),
+            (unsigned long long)(tracker_reannounce_ms(t) / 1000),
             (unsigned long long)((job->count ? TRACKER_STARVED_REANNOUNCE_MS
-                                             : TRACKER_EMPTY_REANNOUNCE_MS) / 1000));
+                                             : TRACKER_EMPTY_REANNOUNCE_MS) / 1000),
+            tracker_few_peers(t));
     free(job);
 }
 
@@ -2682,26 +2715,26 @@ int torrent_tick(torrent_t *t) {
         uint64_t since = now - t->last_tracker_ms;
         /* After a reset: at once, then every SOCKET_REOPEN_MS while the
            announce cannot start, not every tick. */
-        int due = since >= TRACKER_REANNOUNCE_MS ||
+        int due = since >= tracker_reannounce_ms(t) ||
                   (t->reannounce_now && since >= SOCKET_REOPEN_MS);
-        /* Not yet due on the normal 30-min interval, but past the starved
+        /* Not yet due on the tracker's interval, but past the starved
            window: re-announce early if we are short on active peers. The
            starved-window gate both rate-limits the tracker and keeps this
            active-peer count off the per-tick hot path. */
         if (!due && since >= (t->last_tracker_count
                                   ? TRACKER_STARVED_REANNOUNCE_MS
                                   : TRACKER_EMPTY_REANNOUNCE_MS)) {
+            const int few = tracker_few_peers(t);
             int active = 0;
             for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
                 peer_t *p = t->peers[i];
-                if (p && p->state == PS_ACTIVE &&
-                    ++active >= TRACKER_STARVED_ACTIVE_PEERS)
+                if (p && p->state == PS_ACTIVE && ++active >= few)
                     break;
             }
-            if (active < TRACKER_STARVED_ACTIVE_PEERS) {
+            if (active < few) {
                 due = 1;
-                log_msg("[torrent] peer-starved (active=%d), re-announcing "
-                        "early\n", active);
+                log_msg("[torrent] peer-starved (active=%d of %d), "
+                        "re-announcing early\n", active, few);
             }
         }
         if (due) {

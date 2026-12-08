@@ -639,6 +639,22 @@ TEST_CASE("metadata: the announce again after the pause, with no peer twice") {
     torrent_debug_loopback_peers(0);
 }
 
+TEST_CASE("tracker: an announce says the interval the tracker asked for") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()));
+    REQUIRE(parsed.ok);
+    uint8_t peerId[20] = {};
+    uint8_t compact[200 * 6];
+    tracker_scrape_t said{};
+    const uint32_t n = tracker_announce_stats(&parsed.mi, peerId, 6881, 0, kSize, 0, compact,
+                                              200, TRACKER_EVENT_STARTED, nullptr, nullptr,
+                                              &said);
+    CHECK(n == 1);
+    CHECK(said.answered);
+    CHECK(said.interval == 1800);  // what the fake tracker asks for
+}
+
 TEST_CASE("scrape: one request for many torrents, over HTTP and over UDP") {
     uint8_t hashes[3][20];
     for (int i = 0; i < 3; i++) memset(hashes[i], 0x20 + i * 0x31, 20);  // '%' among them, and bytes past ASCII
