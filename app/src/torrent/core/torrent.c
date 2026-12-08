@@ -2301,11 +2301,18 @@ uint32_t torrent_copy_have_bitfield(torrent_t *t, uint8_t *out,
        caller saves it. A flush alone left them in the OS cache, so a crash
        or power loss kept the saved bit over bytes that never landed (piece 0
        failed its final hash on a resume). No sync, no snapshot. */
+    /* The sync holds every engine of the worker while it lasts: a slow one
+       is logged. */
+    uint64_t sync_at = now_ms();
     if (t->store && !storage_sync(t->store)) {
         log_msg("[torrent] checkpoint skipped: the files could not be synced (%s)\n",
                 strerror(errno));
         return 0;
     }
+    uint64_t sync_ms = now_ms() - sync_at;
+    if (sync_ms > 100)
+        log_msg("[torrent] checkpoint sync took %llu ms\n",
+                (unsigned long long)sync_ms);
     memcpy(out, t->pm->have_bf, need);
     return need;
 }
