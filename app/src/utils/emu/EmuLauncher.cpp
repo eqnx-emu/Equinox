@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "Settings.hpp"
+#include "SwitchGames.hpp"
 #include "emu/CoverName.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/VideoDefaults.hpp"
@@ -95,7 +96,7 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
         showError("emu/cannot_launch"_i18n);
         return false;
     }
-    Settings::instance().set_last_played(console.slug, rom.fileName, (int64_t)std::time(nullptr));
+    Settings::instance().set_last_played(console.slug, rom.fileName, switchgames::consoleTime());
     Settings::instance().save();
 
     romfsExit();

@@ -8,9 +8,12 @@
 #if defined(PLATFORM_SWITCH)
 #include <switch.h>
 
+#include <borealis.hpp>
+#include <ctime>
 #include <memory>
 #else
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #endif
@@ -170,7 +173,9 @@ std::optional<std::vector<FocusEvent>> focusSince(int64_t since) {
     for (s32 end = last + 1; end > first && last + 1 - end < kMost;) {
         const s32 start = std::max(first, end - kChunk);
         s32 got = 0;
-        if (R_FAILED(pdmqryQueryPlayEvent(start, chunk.get(), end - start, &got)) || got <= 0)
+        // Only the newest index may be missing (the range's end may be past it).
+        const s32 want = end - start - (end == last + 1 ? 1 : 0);
+        if (R_FAILED(pdmqryQueryPlayEvent(start, chunk.get(), end - start, &got)) || got < want || got <= 0)
             return std::nullopt;
         for (s32 i = std::min(got, end - start) - 1; i >= 0; i--) {
             const PdmPlayEvent& event = chunk[i];
@@ -179,6 +184,13 @@ std::optional<std::vector<FocusEvent>> focusSince(int64_t since) {
                 std::reverse(events.begin(), events.end());
                 return events;
             }
+            // Until the device says what sleep logs: type, value, applet event and id.
+            brls::Logger::info("pdm: type {} value {} applet {} event {} ours {} at {}", event.play_event_type,
+                               event.event_data.power_state_change.value, event.event_data.applet.applet_id,
+                               event.event_data.applet.event_type,
+                               (((u64)event.event_data.applet.program_id[0] << 32) |
+                                event.event_data.applet.program_id[1]) == self,
+                               when);
             if (event.play_event_type == PdmPlayEventType_PowerStateChange) {
                 events.push_back({FocusEvent::Power, when});
                 continue;
@@ -197,6 +209,11 @@ std::optional<std::vector<FocusEvent>> focusSince(int64_t since) {
         end = start;
     }
     return std::nullopt; // the log does not reach back that far
+}
+
+int64_t consoleTime() {
+    u64 now = 0;
+    return R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock, &now)) ? (int64_t)now : (int64_t)std::time(nullptr);
 }
 
 bool isHere(uint64_t id) {
@@ -255,6 +272,8 @@ int64_t playSeconds(uint64_t id) {
 }
 
 std::optional<std::vector<FocusEvent>> focusSince(int64_t) { return std::nullopt; }
+
+int64_t consoleTime() { return (int64_t)std::time(nullptr); }
 
 bool isHere(uint64_t id) { return id % 5 != 3; }
 

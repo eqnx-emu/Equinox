@@ -35,6 +35,9 @@ int64_t playSeconds(uint64_t id);
 // oldest first. None when it could not be read, or the program was opened or
 // closed in between.
 std::optional<std::vector<FocusEvent>> focusSince(int64_t since);
+// Now, on the user's clock, as pdm stamps its events: std::time() drifts from
+// it when Equinox stays open across a sleep or a clock change.
+int64_t consoleTime();
 // True when the console took the request: it closes Equinox.
 bool open(uint64_t id);
 

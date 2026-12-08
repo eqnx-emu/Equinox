@@ -73,13 +73,11 @@ int64_t activeSeconds(const std::vector<FocusEvent>& events, int64_t opened, int
             total += event.when - last;
         last = event.when;
         if (event.kind == FocusEvent::Power)
-            awake = !awake;
+            awake = false;
         else
-            focused = event.kind == FocusEvent::In;
+            focused = awake = event.kind == FocusEvent::In;
     }
-    if (!awake)
-        return 0;
-    if (focused)
+    if (focused && awake)
         total += now - last;
     return total <= kLongestRun ? total : 0;
 }

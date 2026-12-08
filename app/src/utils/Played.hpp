@@ -53,10 +53,10 @@ struct FocusEvent {
 };
 
 // A console game's time, from its opening to now, oldest events first: it
-// stops while Equinox is out of focus or the console sleeps (power events come
-// in pairs). None when the events do not fit (out of order, after now, a
-// sleep without its wake) or it adds up to more than a day: missing time is
-// better than wrong time.
+// stops while Equinox is out of focus, and from any power event (the console
+// slept or woke, however many it logs) until Equinox is in focus again. None
+// when the events do not fit (out of order, after now) or it adds up to more
+// than a day: missing time is better than wrong time.
 int64_t activeSeconds(const std::vector<FocusEvent>& events, int64_t opened, int64_t now);
 
 // {"snes": {"<rom file>": 123}}, as settings.json keeps "local_played" and

@@ -37,7 +37,6 @@
 #include "Played.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
-#include <ctime>
 #endif
 
 #include "MoonlightSession.hpp"
@@ -200,7 +199,7 @@ int main(int argc, char* argv[]) {
                 // opened, less what the console logged out of focus or asleep.
                 const int64_t opened = settings.last_played(token->console, token->romFile);
                 const auto events = switchgames::focusSince(opened);
-                const int64_t seconds = events ? activeSeconds(*events, opened, (int64_t)std::time(nullptr)) : 0;
+                const int64_t seconds = events ? activeSeconds(*events, opened, switchgames::consoleTime()) : 0;
                 if (seconds > 0) {
                     settings.add_play_seconds(token->console, token->romFile, seconds);
                     settings.save();
