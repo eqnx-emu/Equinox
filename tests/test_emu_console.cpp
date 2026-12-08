@@ -35,7 +35,7 @@ TEST_CASE("console lookup") {
     CHECK(snes->cardColorBottom == 0x1b1828);
     CHECK(snes->shortName == "SNES");
     CHECK(snes->cardAccent == 0xb5a8e0);
-    CHECK(emu::findConsole("nes") == nullptr);
+    CHECK(emu::findConsole("famicom") == nullptr);
     const emu::Console* gba = emu::findConsole("gba");
     REQUIRE(gba != nullptr);
     CHECK(gba->extensions == std::vector<std::string>{".gba", ".zip", ".7z"});
@@ -46,6 +46,19 @@ TEST_CASE("console lookup") {
     CHECK(gbc->extensions == std::vector<std::string>{".gbc", ".zip", ".7z"});
     CHECK(gbc->libretroSystem == "Nintendo - Game Boy Color");
     CHECK(gbc->repo == "eqnx-emu/equinox-gambatte");
+    const emu::Console* nes = emu::findConsole("nes");
+    REQUIRE(nes != nullptr);
+    CHECK(nes->name == "Nintendo Entertainment System");
+    CHECK(nes->extensions == std::vector<std::string>{".nes", ".zip", ".7z"});
+    CHECK(nes->libretroSystem == "Nintendo - Nintendo Entertainment System");
+    CHECK(nes->repo == "eqnx-emu/equinox-fceumm");
+    CHECK(nes->protocol == 1);
+    CHECK(nes->shortName == "NES");
+    CHECK(emu::hashesRoms(*nes));
+    const emu::ConsolePaths np = emu::pathsFor(*nes, "sdmc:/equinox");
+    CHECK(np.saves == "sdmc:/equinox/saves/nes");
+    CHECK(np.states == "sdmc:/equinox/states/nes");
+    CHECK(np.runner == "sdmc:/equinox/emulators/nes/runner.bin");
     const emu::Console* ps1 = emu::findConsole("ps1");
     REQUIRE(ps1 != nullptr);
     CHECK(ps1->name == "PlayStation");
@@ -54,7 +67,7 @@ TEST_CASE("console lookup") {
     CHECK(ps1->repo == "eqnx-emu/equinox-pcsx-rearmed");
     CHECK(ps1->protocol == 1);
     CHECK(ps1->shortName == "PS1");
-    CHECK(emu::consoles().size() == 4);
+    CHECK(emu::consoles().size() == 5);
 }
 
 TEST_CASE("ensureFolders creates everything and is idempotent") {

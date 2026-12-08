@@ -53,7 +53,7 @@ changed the stream's bitrate to fit the network; `msg` "old > new kbps"), `runne
 A runner's own `info` line has `core`, `version` (the runner's), `game` (title) and `debug_version`.
 
 ### `r`: a sample from a runner (emulator), once per second
-`core` (snes9x, mgba, gambatte, pcsx-rearmed), `game_fps`, `frame_ms`, `frame_ms_max`, `speed` (1, 2, 3),
+`core` (snes9x, mgba, gambatte, fceumm, pcsx-rearmed), `game_fps`, `frame_ms`, `frame_ms_max`, `speed` (1, 2, 3),
 `audio_underruns`, `audio_overruns`, `cpu` (% of the runner's core), `bat_pct`. Above 1x speed no audio is played, so
 the two audio counts are left out.
 
