@@ -312,13 +312,21 @@ void StreamingView::countPlay() {
     playClock.count(!playKey.empty() && !terminated && focused && windowFocused, getCPUTimeUsec() / 1000);
 }
 
-void StreamingView::savePlay() {
+// Kept on each trip to the HOME Menu or sleep too, so a crash or a flat
+// battery there loses nothing.
+void StreamingView::savePlay(bool done) {
     if (playKey.empty())
         return;
     countPlay();
-    Settings::instance().add_play_seconds("pc", playKey, playClock.seconds(getCPUTimeUsec() / 1000));
-    Settings::instance().save();
-    playKey.clear();
+    const int64_t seconds = playClock.seconds(getCPUTimeUsec() / 1000);
+    playClock = PlayClock();
+    countPlay();
+    if (seconds > 0) {
+        Settings::instance().add_play_seconds("pc", playKey, seconds);
+        Settings::instance().save();
+    }
+    if (done)
+        playKey.clear();
 }
 
 void StreamingView::onFocusGained() {
@@ -374,7 +382,10 @@ void StreamingView::onWindowFocusChanged(bool focused) {
         return;
 
     windowFocused = focused;
-    countPlay();
+    if (focused)
+        countPlay();
+    else
+        savePlay(false);
     Logger::info("StreamingView: window focus {}", focused ? "gained" : "lost");
 
     if (!focused) {
@@ -691,7 +702,7 @@ void StreamingView::terminate(bool terminateApp) {
     if (terminated)
         return;
     terminated = true;
-    savePlay();
+    savePlay(true);
 
     session->stop(terminateApp);
 
@@ -977,7 +988,7 @@ StreamingView::~StreamingView() {
         ->getKeyboardKeyStateChanged()
         ->unsubscribe(keysSubscription);
     terminated = true;
-    savePlay();
+    savePlay(true);
     session->stop(false);
     MoonlightSession::release(session);
 }

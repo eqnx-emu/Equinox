@@ -66,7 +66,7 @@ class StreamingView : public brls::Box {
 
     void onWindowFocusChanged(bool focused);
     void countPlay();
-    void savePlay();
+    void savePlay(bool done);
 
     std::string buildStatsText();
     void drawMetrics(NVGcontext* vg, float width);
