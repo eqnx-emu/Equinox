@@ -144,13 +144,59 @@ Game read(uint64_t id) {
     return game;
 }
 
-int64_t playSeconds(uint64_t id) {
-    // Kept open: the system closes it with the app.
+// Kept open: the system closes it with the app.
+static bool pdmReady() {
     static const bool ready = R_SUCCEEDED(pdmqryInitialize());
+    return ready;
+}
+
+int64_t playSeconds(uint64_t id) {
     PdmPlayStatistics stats{};
-    if (!ready || R_FAILED(pdmqryQueryPlayStatisticsByApplicationId(id, false, &stats)))
+    if (!pdmReady() || R_FAILED(pdmqryQueryPlayStatisticsByApplicationId(id, false, &stats)))
         return 0;
     return (int64_t)(stats.playtime / 1000000000ull);
+}
+
+std::optional<std::vector<FocusEvent>> focusSince(int64_t since) {
+    u64 self = 0;
+    s32 total = 0, first = 0, last = 0;
+    if (!pdmReady() || R_FAILED(svcGetInfo(&self, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) ||
+        R_FAILED(pdmqryGetAvailablePlayEventRange(&total, &first, &last)))
+        return std::nullopt;
+    constexpr s32 kChunk = 64, kMost = 2048;
+    auto chunk = std::make_unique<PdmPlayEvent[]>(kChunk);
+    std::vector<FocusEvent> events;
+    // From the newest back to the first one before `since`.
+    for (s32 end = last + 1; end > first && last + 1 - end < kMost;) {
+        const s32 start = std::max(first, end - kChunk);
+        s32 got = 0;
+        if (R_FAILED(pdmqryQueryPlayEvent(start, chunk.get(), end - start, &got)) || got <= 0)
+            return std::nullopt;
+        for (s32 i = std::min(got, end - start) - 1; i >= 0; i--) {
+            const PdmPlayEvent& event = chunk[i];
+            const int64_t when = (int64_t)event.timestamp_user;
+            if (when < since) {
+                std::reverse(events.begin(), events.end());
+                return events;
+            }
+            if (event.play_event_type == PdmPlayEventType_PowerStateChange) {
+                events.push_back({FocusEvent::Power, when});
+                continue;
+            }
+            const auto& applet = event.event_data.applet;
+            if (event.play_event_type != PdmPlayEventType_Applet ||
+                (((u64)applet.program_id[0] << 32) | applet.program_id[1]) != self)
+                continue;
+            switch (applet.event_type) {
+                case PdmAppletEventType_InFocus: events.push_back({FocusEvent::In, when}); break;
+                case PdmAppletEventType_OutOfFocus:
+                case PdmAppletEventType_OutOfFocus4: events.push_back({FocusEvent::Out, when}); break;
+                default: return std::nullopt; // opened or closed: not the run that began then
+            }
+        }
+        end = start;
+    }
+    return std::nullopt; // the log does not reach back that far
 }
 
 bool isHere(uint64_t id) {
@@ -207,6 +253,8 @@ int64_t playSeconds(uint64_t id) {
     const int64_t made_up[] = {0, 25 * 60, 12 * 60 * 60 + 600, 3 * 60 * 60};
     return made_up[id % std::size(made_up)];
 }
+
+std::optional<std::vector<FocusEvent>> focusSince(int64_t) { return std::nullopt; }
 
 bool isHere(uint64_t id) { return id % 5 != 3; }
 

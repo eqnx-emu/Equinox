@@ -44,11 +44,20 @@ class PlayClock {
     int64_t total = 0, since = -1;
 };
 
-// A console game's time, as the runner measured it (paused in its menu, the
-// HOME Menu and sleep) and passed back after --played. None when the runner
-// did not pass it (an older one) or it is not a number up to a day: missing
-// time is better than wrong time.
-int64_t runnerSeconds(const std::optional<std::string>& played);
+// What the console logged of Equinox while a game ran in it: Equinox lost or
+// got back the focus (the HOME Menu), or the console slept or woke. Seconds
+// since the epoch, on the user's clock.
+struct FocusEvent {
+    enum Kind { In, Out, Power } kind;
+    int64_t when;
+};
+
+// A console game's time, from its opening to now, oldest events first: it
+// stops while Equinox is out of focus or the console sleeps (power events come
+// in pairs). None when the events do not fit (out of order, after now, a
+// sleep without its wake) or it adds up to more than a day: missing time is
+// better than wrong time.
+int64_t activeSeconds(const std::vector<FocusEvent>& events, int64_t opened, int64_t now);
 
 // {"snes": {"<rom file>": 123}}, as settings.json keeps "local_played" and
 // "local_play_seconds". What is not a number is left out.

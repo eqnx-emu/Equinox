@@ -68,10 +68,6 @@ std::optional<std::string> resumeArg(int argc, const char* const* argv, const ch
 
 // What a shortcut on the HOME Menu passes to Equinox to play the game.
 inline constexpr const char* kPlayFlag = "--play";
-
-// What the runner passes back with --resume: the seconds the game ran, without
-// its pause menu, the HOME Menu or sleep. Older runners do not pass it.
-inline constexpr const char* kPlayedFlag = "--played";
 std::string shortcutArgs(const Console& console, const RomEntry& rom);
 
 }  // namespace emu

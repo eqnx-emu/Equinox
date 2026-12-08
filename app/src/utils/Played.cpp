@@ -3,7 +3,6 @@
 #include <jansson.h>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <ctime>
 #include <numeric>
@@ -62,13 +61,27 @@ int64_t PlayClock::seconds(int64_t nowMs) const {
     return (total + (since >= 0 ? std::max<int64_t>(0, nowMs - since) : 0)) / 1000;
 }
 
-int64_t runnerSeconds(const std::optional<std::string>& played) {
-    if (!played)
+int64_t activeSeconds(const std::vector<FocusEvent>& events, int64_t opened, int64_t now) {
+    if (opened <= 0 || now < opened)
         return 0;
-    int64_t seconds = 0;
-    const char* end = played->data() + played->size();
-    const auto [ptr, ec] = std::from_chars(played->data(), end, seconds);
-    return ec == std::errc() && ptr == end && seconds > 0 && seconds <= kLongestRun ? seconds : 0;
+    bool focused = true, awake = true;
+    int64_t total = 0, last = opened;
+    for (const FocusEvent& event : events) {
+        if (event.when < last || event.when > now)
+            return 0;
+        if (focused && awake)
+            total += event.when - last;
+        last = event.when;
+        if (event.kind == FocusEvent::Power)
+            awake = !awake;
+        else
+            focused = event.kind == FocusEvent::In;
+    }
+    if (!awake)
+        return 0;
+    if (focused)
+        total += now - last;
+    return total <= kLongestRun ? total : 0;
 }
 
 void readPlayMap(const json_t* object, PlayMap& into) {

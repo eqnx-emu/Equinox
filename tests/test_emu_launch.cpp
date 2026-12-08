@@ -153,15 +153,6 @@ TEST_CASE("resumeArg") {
     CHECK(resumeArg(6, e) == std::string("1|snes|shelf|-1|a b c.sfc"));
 }
 
-TEST_CASE("the runner's played time comes after the token and does not join it") {
-    const char* a[] = {"Equinox.nro", "--resume", "1|snes|shelf|-1|a b.sfc", "--played", "2700"};
-    CHECK(resumeArg(5, a) == std::string("1|snes|shelf|-1|a b.sfc"));
-    CHECK(resumeArg(5, a, kPlayedFlag) == std::string("2700"));
-    CHECK(!resumeArg(5, a, kPlayFlag)); // "--played" is not "--play"
-    const char* older[] = {"Equinox.nro", "--resume", "1|snes|shelf|-1|a.sfc"};
-    CHECK(!resumeArg(3, older, kPlayedFlag));
-}
-
 // As libnx makes argv from the line.
 static std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> out;

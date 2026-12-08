@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "Played.hpp"
+
 namespace switchgames {
 
 struct Game {
@@ -29,6 +31,10 @@ bool isPlayable(uint64_t id);
 std::string icon(uint64_t id);
 // Played, in seconds, by the console's statistics (pdm). 0 when unknown.
 int64_t playSeconds(uint64_t id);
+// What the console logged (pdm) of the program running Equinox since then,
+// oldest first. None when it could not be read, or the program was opened or
+// closed in between.
+std::optional<std::vector<FocusEvent>> focusSince(int64_t since);
 // True when the console took the request: it closes Equinox.
 bool open(uint64_t id);
 

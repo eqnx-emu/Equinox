@@ -74,16 +74,35 @@ TEST_CASE("the stream's clock counts only while on") {
     CHECK(clock.seconds(990000) == 90);
 }
 
-TEST_CASE("a console game counts what the runner measured, and nothing without it") {
-    CHECK(runnerSeconds(std::string("2700")) == 2700);
-    CHECK(runnerSeconds(std::nullopt) == 0); // an older runner: no time rather than wrong time
-    CHECK(runnerSeconds(std::string("0")) == 0);
-    CHECK(runnerSeconds(std::string("-5")) == 0);
-    CHECK(runnerSeconds(std::string("12abc")) == 0);
-    CHECK(runnerSeconds(std::string("")) == 0);
-    CHECK(runnerSeconds(std::string("86400")) == 86400);
-    CHECK(runnerSeconds(std::string("86401")) == 0);
-    CHECK(runnerSeconds(std::string("99999999999999999999")) == 0);
+TEST_CASE("a console game counts from its opening to now while in focus and awake") {
+    using E = FocusEvent;
+    const int64_t t = 1700000000;
+    CHECK(activeSeconds({}, t, t + 2700) == 2700);
+    // The HOME Menu for 10 minutes, then back.
+    CHECK(activeSeconds({{E::Out, t + 600}, {E::In, t + 1200}}, t, t + 2700) == 2100);
+    // Asleep for 8 hours, with or without the focus events around it.
+    CHECK(activeSeconds({{E::Power, t + 600}, {E::Power, t + 600 + 8 * 3600}}, t, t + 1200 + 8 * 3600) == 1200);
+    CHECK(activeSeconds({{E::Out, t + 600}, {E::Power, t + 601}, {E::Power, t + 9000}, {E::In, t + 9001}}, t,
+                        t + 9601) == 1200);
+    // Out of focus when it slept, still out after the wake: only the start counts.
+    CHECK(activeSeconds({{E::Out, t + 600}, {E::Power, t + 700}, {E::Power, t + 800}}, t, t + 5000) == 600);
+    // Out of focus to the end (left from the HOME Menu): nothing after it counts.
+    CHECK(activeSeconds({{E::Out, t + 600}}, t, t + 5000) == 600);
+    CHECK(activeSeconds({{E::In, t + 600}}, t, t + 1000) == 1000); // already in focus
+}
+
+TEST_CASE("a console game's time is none when the console's log does not fit") {
+    using E = FocusEvent;
+    const int64_t t = 1700000000;
+    CHECK(activeSeconds({}, 0, t) == 0);     // never opened from here
+    CHECK(activeSeconds({}, t, t - 1) == 0); // the clock went back
+    CHECK(activeSeconds({{E::Power, t + 600}}, t, t + 900) == 0); // a sleep without its wake
+    CHECK(activeSeconds({{E::Out, t + 600}, {E::In, t + 500}}, t, t + 900) == 0); // out of order
+    CHECK(activeSeconds({{E::Out, t - 5}}, t, t + 900) == 0);   // before the opening
+    CHECK(activeSeconds({{E::Out, t + 901}}, t, t + 900) == 0); // after now
+    CHECK(activeSeconds({}, t, t + 24 * 3600) == 24 * 3600);
+    CHECK(activeSeconds({}, t, t + 24 * 3600 + 1) == 0); // more than a day in the game
+    CHECK(activeSeconds({{E::Power, t + 3600}, {E::Power, t + 40 * 3600}}, t, t + 41 * 3600) == 2 * 3600);
 }
 
 TEST_CASE("a settings file from before time played keeps its dates") {
