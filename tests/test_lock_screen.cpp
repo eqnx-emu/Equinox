@@ -210,7 +210,7 @@ TEST_CASE("dimmer: down while wanted, back to the exact value, auto-brightness t
     {
         Dimmer dimmer(light);
         CHECK(dimmer.update(true) == Change::Dimmed);
-        CHECK(light.value == kLowBrightness);
+        CHECK(light.value == doctest::Approx(kLowBrightness));
         CHECK_FALSE(light.autoOn);
         CHECK(dimmer.saved().brightness == doctest::Approx(0.62f));
         CHECK(dimmer.update(true) == Change::None);
@@ -268,6 +268,30 @@ TEST_CASE("after a crash: what to put back is kept, and put back only if untouch
     CHECK_FALSE(parseSaved("0.5 7", back));
     CHECK_FALSE(parseSaved("nan 1", back));
 
-    CHECK(shouldRecover(kLowBrightness));
-    CHECK_FALSE(shouldRecover(0.4f));
+    Saved bright;
+    bright.brightness = 0.8f;
+    CHECK(shouldRecover(kLowBrightness, bright));
+    CHECK_FALSE(shouldRecover(0.4f, bright));
+    Saved dim;
+    dim.brightness = 0.1f;
+    CHECK(shouldRecover(0.1f, dim));
+    CHECK_FALSE(shouldRecover(kLowBrightness, dim));
+}
+
+TEST_CASE("dimmer: about a fifth of the light, never above what the user had") {
+    CHECK(kLowBrightness >= 0.2f);
+    CHECK(kLowBrightness <= 0.25f);
+    CHECK(lockedBrightness(1.0f) == doctest::Approx(kLowBrightness));
+    CHECK(lockedBrightness(0.1f) == doctest::Approx(0.1f));
+    CHECK(lockedBrightness(0.0f) == doctest::Approx(0.0f));
+
+    FakeBacklight light;
+    light.value = 0.12f;
+    light.autoOn = false;
+    {
+        Dimmer dimmer(light);
+        CHECK(dimmer.update(true) == Change::Dimmed);
+        CHECK(light.value == doctest::Approx(0.12f));  // theirs, already lower
+    }
+    CHECK(light.value == doctest::Approx(0.12f));
 }

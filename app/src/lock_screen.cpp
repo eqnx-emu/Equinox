@@ -206,7 +206,8 @@ class LockView : public Box {
         const int64_t step = (now / kShiftEveryMs) % 9;
         const float dx = float(step % 3 - 1) * 8, dy = float(step / 3 - 1) * 8;
         const float cx = x + width / 2 + dx, top = y + dy;
-        const NVGcolor ink = nvgRGB(110, 110, 110), faint = nvgRGB(60, 60, 60);
+        // Light on black: readable at the lock's low backlight.
+        const NVGcolor ink = nvgRGB(225, 225, 225), faint = nvgRGB(160, 160, 160);
 
         look::text(vg, look::elided(vg, name, 40, look::boldFont(), width - 240), cx, top + height * 0.24f, 40,
                    look::boldFont(), ink, NVG_ALIGN_CENTER);
@@ -216,17 +217,38 @@ class LockView : public Box {
         if (!others.empty())
             look::text(vg, others, cx, top + height * 0.79f, 28, look::textFont(), faint, NVG_ALIGN_CENTER);
 
-        const std::string hint = "lock/hold"_i18n;
-        look::text(vg, hint, cx, top + height - 96, 28, look::textFont(), faint, NVG_ALIGN_CENTER);
-        const float progress = hold.progress(now);
-        if (progress > 0) {
-            const float bar = 320;
-            look::rect(vg, cx - bar / 2, top + height - 76, bar, 4, faint);
-            look::rect(vg, cx - bar / 2, top + height - 76, bar * progress, 4, ink);
-        }
+        drawHint(vg, x + width / 2, y + height, now);
     }
 
   private:
+    // How to unlock: always shown, in the same place (centred at the bottom,
+    // not moved with the rest), with the + button drawn before it. While +
+    // is held, the bar under it fills in the 2 s.
+    void drawHint(NVGcontext* vg, float cx, float bottom, int64_t now) {
+        const NVGcolor light = nvgRGB(240, 240, 240), track = nvgRGB(90, 90, 90);
+        const std::string hint = "lock/hold"_i18n;
+        const float size = 40, baseline = bottom - 72, radius = 24, gap = 16;
+        const float textWidth = look::measure(vg, hint, size, look::boldFont());
+        const float left = cx - (radius * 2 + gap + textWidth) / 2;
+        const float iconX = left + radius, iconY = baseline - size * 0.35f;
+        nvgBeginPath(vg);
+        nvgCircle(vg, iconX, iconY, radius);
+        nvgStrokeColor(vg, light);
+        nvgStrokeWidth(vg, 3);
+        nvgStroke(vg);
+        look::rect(vg, iconX - 11, iconY - 2, 22, 4, light);
+        look::rect(vg, iconX - 2, iconY - 11, 4, 22, light);
+        look::text(vg, hint, left + radius * 2 + gap, baseline, size, look::boldFont(), light, NVG_ALIGN_LEFT);
+
+        const float progress = hold.progress(now);
+        if (progress > 0) {
+            const float bar = 480, barY = bottom - 44;
+            look::rect(vg, cx - bar / 2, barY, bar, 10, track);
+            look::rect(vg, cx - bar / 2, barY, bar * progress, 10, light);
+        }
+    }
+
+
     int64_t shownAt = -1;
     std::string name, percent, rate, eta, others;
 
@@ -334,7 +356,8 @@ void recover() {
     removeMarker();
     Saved saved;
     float current = 1;
-    if (!parseSaved(std::string(text, got), saved) || !backlight.brightness(current) || !shouldRecover(current))
+    if (!parseSaved(std::string(text, got), saved) || !backlight.brightness(current) ||
+        !shouldRecover(current, saved))
         return;
     backlight.setBrightness(saved.brightness);
     if (saved.autoOn) backlight.setAutoBrightness(true);

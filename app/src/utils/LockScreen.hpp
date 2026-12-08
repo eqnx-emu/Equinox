@@ -24,10 +24,14 @@ namespace lockscreen {
 
 constexpr int64_t kHoldMs = 2000;     // + held this long unlocks
 constexpr int64_t kRefreshMs = 1000;  // what the screen says, at most this often
-// The setting of the backlight while locked: its lowest, still readable in a
-// dark room. The backlight is never switched off: should the app die while
-// locked, the screen stays readable.
-constexpr float kLowBrightness = 0.0f;
+// The setting of the backlight while locked: low, but the hint and the
+// progress stay readable (0 was too dark on the console). Never above what
+// the user had: a lower setting of theirs is kept. The backlight is never
+// switched off: should the app die while locked, the screen stays readable.
+constexpr float kLowBrightness = 0.22f;
+
+// What the lock sets, from what the user had.
+inline float lockedBrightness(float before) { return before < kLowBrightness ? before : kLowBrightness; }
 
 // The setting's choices, in minutes; 0 is off.
 constexpr int kDelays[] = {0, 1, 5};
@@ -232,7 +236,7 @@ class Dimmer {
         if (!backlight_.autoBrightness(before.autoOn)) before.autoOn = false;
         // With it on, the sensor would raise the light again.
         if (before.autoOn) backlight_.setAutoBrightness(false);
-        if (!backlight_.setBrightness(kLowBrightness)) {
+        if (!backlight_.setBrightness(lockedBrightness(before.brightness))) {
             if (before.autoOn) backlight_.setAutoBrightness(true);
             return fail();
         }
@@ -291,6 +295,8 @@ inline bool parseSaved(const std::string& text, Saved& saved) {
 
 // Only while the light is still the one the lock set: a light the user has
 // moved since is theirs.
-inline bool shouldRecover(float current) { return std::fabs(current - kLowBrightness) < 0.01f; }
+inline bool shouldRecover(float current, const Saved& saved) {
+    return std::fabs(current - lockedBrightness(saved.brightness)) < 0.01f;
+}
 
 }  // namespace lockscreen
