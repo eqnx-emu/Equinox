@@ -1051,6 +1051,14 @@ bool logged(const std::string& text) {
                        [&](const std::string& line) { return line.find(text) != std::string::npos; });
 }
 
+// All that was logged, for the report of a failed check.
+std::string logText() {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    std::string all;
+    for (const std::string& line : g_log) all += line;
+    return all;
+}
+
 // Set for one test, undone even when a REQUIRE ends it early.
 struct LoopbackPeers {
     LoopbackPeers() { torrent_debug_loopback_peers(1); }
@@ -1067,24 +1075,45 @@ struct CapturedLog {
     ~CapturedLog() { log_set_sink(nullptr); }
 };
 
+bool udpFree(uint16_t port) {
+    const socket_t fd = net_udp_socket(port);
+    if (fd == INVALID_SOCK) return false;
+    net_close(fd);
+    return true;
+}
+
 // A TCP port that is bound and does not listen: an engine cannot listen on
-// it, and a dial to it is refused.
+// it, and a dial to it is refused. UDP is free on the same number, which a
+// free TCP port does not promise (Windows CI runners hold some).
 socket_t reserveTcpPort(uint16_t& port) {
-    const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+    for (int attempt = 0; attempt < 64; attempt++) {
+        const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
 #ifdef _WIN32
-    // Else the engine's SO_REUSEADDR binds the port anyway.
-    const int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof(one));
+        // Else the engine's SO_REUSEADDR binds the port anyway.
+        const int one = 1;
+        setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof(one));
 #endif
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            net_close(fd);
+            return INVALID_SOCK;
+        }
+        port = net_local_port(fd);
+        if (udpFree(port)) return fd;
         net_close(fd);
-        return INVALID_SOCK;
     }
-    port = net_local_port(fd);
-    return fd;
+    return INVALID_SOCK;
+}
+
+// A port free for both TCP and UDP, for an engine to take.
+uint16_t freePort() {
+    uint16_t port = 0;
+    const socket_t fd = reserveTcpPort(port);
+    if (fd == INVALID_SOCK) return 0;
+    net_close(fd);
+    return port;
 }
 
 // One remote peer over uTP, in the clear: a libutp context and a UDP socket
@@ -1221,6 +1250,7 @@ TEST_CASE("utp: a seed TCP cannot reach is dialed over uTP, in MSE both ways") {
             torrent_tick(seed.t);
             r = torrent_tick(engine.t);
         }
+        INFO(logText());
         CHECK(r == 0);
         CHECK(logged("via=utp-mse incoming=0"));  // the downloader dialed
         CHECK(logged("via=utp-mse incoming=1"));  // the seed took it
@@ -1260,8 +1290,13 @@ TEST_CASE("utp: peers that dial in over uTP count against the same cap as TCP") 
     fx::writeFile(dir / "game.iso", data.data(), data.size());
     torrent_options_t options{};
     options.max_peers = 1;
-    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, options, true);
-    REQUIRE(engine.port() != 0);
+    CapturedLog log;
+    const uint16_t port = freePort();
+    REQUIRE(port != 0);
+    // TCP and UDP on the same port: a uTP peer dials the port TCP listens on.
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, options, true, port);
+    REQUIRE(engine.port() == port);
+    INFO(logText());
     auto tcp = std::make_unique<fx::Wire>(fx::Wire::dial(engine.port()));
     REQUIRE(tcp->open());
     {
