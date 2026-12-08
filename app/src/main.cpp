@@ -247,11 +247,11 @@ int main(int argc, char* argv[]) {
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
-    keepawake::shutdown();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
+    keepawake::shutdown();
     library::SourceFinder::shutdownInstance();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();

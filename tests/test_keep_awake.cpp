@@ -19,9 +19,10 @@ TorrentStatus torrent(TorrentState state, bool seeding = false) {
     return status;
 }
 
-InstallStatus install(InstallState state) {
+InstallStatus install(InstallState state, bool streamed = false) {
     InstallStatus status;
     status.state = state;
+    status.streamed = streamed;
     return status;
 }
 
@@ -37,14 +38,16 @@ bool wanted(const std::vector<emu::DlGroup>& groups, const std::vector<TorrentSt
             const std::vector<InstallStatus>& installs, bool suspended = false) {
     emu::DlOverview overview;
     overview.groups = groups;
-    return keepawake::wanted(streamwarn::activeTransfers(overview, torrents, installs), suspended);
+    return keepawake::wanted(keepawake::active(overview, torrents, installs), suspended);
 }
 
 // Plays the console: what auto-sleep is, and every call made.
 struct FakeApplet : keepawake::Applet {
     bool disabled = false;
     bool failRead = false, failSet = false;
-    int reads = 0, sets = 0, reports = 0;
+    bool failBoost = false;
+    bool boost = false;
+    int reads = 0, sets = 0, reports = 0, boosts = 0;
     std::vector<bool> setTo;
 
     bool autoSleepDisabled(bool& out) override {
@@ -64,6 +67,13 @@ struct FakeApplet : keepawake::Applet {
     }
     bool reportUserActive() override {
         reports++;
+        return true;
+    }
+    bool setCpuBoost(bool on) override {
+        boosts++;
+        if (failBoost)
+            return false;
+        boost = on;
         return true;
     }
 };
@@ -90,7 +100,26 @@ TEST_CASE("keep awake: which states keep the console awake") {
         {"a torrent failed", {}, {torrent(TorrentState::Failed)}, {}, false, false},
         {"a torrent waits for a choice", {}, {torrent(TorrentState::Choosing)}, {}, false, false},
         {"an install runs", {}, {}, {install(InstallState::Running)}, false, true},
-        {"an install is next", {}, {}, {install(InstallState::Queued)}, false, true},
+        {"an install from the card is next", {}, {}, {install(InstallState::Queued)}, false, true},
+        {"a stream install waits for its torrent",
+         {},
+         {torrent(TorrentState::Running)},
+         {install(InstallState::Queued, true)},
+         false,
+         true},
+        {"a stream install parked: its torrent paused",
+         {},
+         {torrent(TorrentState::Paused)},
+         {install(InstallState::Queued, true)},
+         false,
+         false},
+        {"a stream install parked: its torrent failed",
+         {},
+         {torrent(TorrentState::Failed)},
+         {install(InstallState::Queued, true)},
+         false,
+         false},
+        {"a stream install runs", {}, {}, {install(InstallState::Running, true)}, false, true},
         {"an install is done", {}, {}, {install(InstallState::Done)}, false, false},
         {"an install failed", {}, {}, {install(InstallState::Failed)}, false, false},
         {"an install was interrupted", {}, {}, {install(InstallState::Interrupted)}, false, false},
@@ -169,15 +198,18 @@ TEST_CASE("keep awake: a call that fails changes nothing and is tried again") {
     keepawake::Guard guard(applet);
 
     applet.failRead = true;
-    CHECK(guard.update(true, 0) == Change::None);
+    CHECK(guard.update(true, 0) == Change::Unavailable);
     CHECK_FALSE(guard.held());
     CHECK(applet.sets == 0);  // what was there is unknown: not touched
-    CHECK(applet.reports == 0);
+    CHECK(applet.reports == 1);  // the screen is kept on all the same
+    CHECK(guard.update(true, 500) == Change::None);  // said once
     applet.failRead = false;
 
     applet.failSet = true;
     CHECK(guard.update(true, 1000) == Change::None);
     CHECK_FALSE(guard.held());
+    CHECK(guard.update(false, 1100) == Change::None);
+    CHECK(guard.update(true, 1200) == Change::Unavailable);  // wanted again: said again
     applet.failSet = false;
 
     CHECK(guard.update(true, 2000) == Change::On);
@@ -189,4 +221,62 @@ TEST_CASE("keep awake: a call that fails changes nothing and is tried again") {
     applet.failSet = false;
     CHECK(guard.update(false, 3000) == Change::Off);
     CHECK_FALSE(applet.disabled);
+}
+
+TEST_CASE("keep awake: the processor is boosted only while an install runs") {
+    struct Row {
+        const char* what;
+        std::vector<InstallStatus> installs;
+        bool suspended;
+        bool boost;
+    };
+    const std::vector<Row> rows = {
+        {"nothing", {}, false, false},
+        {"an install runs", {install(InstallState::Running)}, false, true},
+        {"an install is next", {install(InstallState::Queued)}, false, false},
+        {"an install is done", {install(InstallState::Done)}, false, false},
+        {"an install failed", {install(InstallState::Failed)}, false, false},
+        {"an install was interrupted", {install(InstallState::Interrupted)}, false, false},
+        {"one done, one runs", {install(InstallState::Done), install(InstallState::Running)}, false, true},
+        {"a stream or a game has the console", {install(InstallState::Running)}, true, false},
+    };
+    for (const Row& row : rows) {
+        CAPTURE(std::string(row.what));
+        CHECK(keepawake::boostWanted(row.installs, row.suspended) == row.boost);
+    }
+    // A download, or sharing, alone: no install in the list, no boost.
+    CHECK_FALSE(keepawake::boostWanted({}, false));
+}
+
+TEST_CASE("keep awake: the boost goes on, off, and off at the exit") {
+    FakeApplet applet;
+    {
+        keepawake::Guard guard(applet);
+        CHECK(guard.boost(false) == Change::None);
+        CHECK(applet.boosts == 0);
+        CHECK(guard.boost(true) == Change::On);
+        CHECK(applet.boost);
+        CHECK(guard.boost(true) == Change::None);
+        CHECK(applet.boosts == 1);
+        CHECK(guard.boost(false) == Change::Off);
+        CHECK_FALSE(applet.boost);
+
+        // A failed call: nothing changes, tried again.
+        applet.failBoost = true;
+        CHECK(guard.boost(true) == Change::None);
+        CHECK_FALSE(guard.boosted());
+        applet.failBoost = false;
+        CHECK(guard.boost(true) == Change::On);
+        applet.failBoost = true;
+        CHECK(guard.releaseBoost() == Change::None);
+        CHECK(guard.boosted());
+        applet.failBoost = false;
+        // The boost and auto-sleep are apart.
+        CHECK(guard.update(true, 0) == Change::On);
+        CHECK(guard.update(false, 1) == Change::Off);
+        CHECK(guard.boosted());
+        CHECK(applet.boost);
+    }
+    // Gone while boosted, as at the exit: back to normal.
+    CHECK_FALSE(applet.boost);
 }

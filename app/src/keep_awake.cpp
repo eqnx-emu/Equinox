@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <vector>
 
 #if defined(PLATFORM_SWITCH)
 #include <switch.h>
@@ -31,6 +32,9 @@ class ConsoleApplet : public Applet {
     bool autoSleepDisabled(bool& disabled) override { return R_SUCCEEDED(appletIsAutoSleepDisabled(&disabled)); }
     bool setAutoSleepDisabled(bool disabled) override { return R_SUCCEEDED(appletSetAutoSleepDisabled(disabled)); }
     bool reportUserActive() override { return R_SUCCEEDED(appletReportUserIsActive()); }
+    bool setCpuBoost(bool on) override {
+        return R_SUCCEEDED(appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal));
+    }
 };
 #else
 // Nothing sleeps on a PC; the lines still go to the log.
@@ -42,6 +46,7 @@ class ConsoleApplet : public Applet {
     }
     bool setAutoSleepDisabled(bool) override { return true; }
     bool reportUserActive() override { return true; }
+    bool setCpuBoost(bool) override { return true; }
 };
 #endif
 
@@ -63,6 +68,15 @@ void say(Change change, const streamwarn::Active& active) {
         emu::liblog::note("keep-awake on: downloads={} install={}", active.downloads, active.install ? 1 : 0);
     else if (change == Change::Off)
         emu::liblog::write("keep-awake off: auto-sleep as before");
+    else if (change == Change::Unavailable)
+        emu::liblog::write("keep-awake unavailable: auto-sleep stays; the screen is kept on");
+}
+
+void sayBoost(Change change) {
+    if (change == Change::On)
+        emu::liblog::write("cpu-boost on: an install runs");
+    else if (change == Change::Off)
+        emu::liblog::write("cpu-boost off");
 }
 
 }  // namespace
@@ -74,14 +88,18 @@ void frame() {
     lastLookMs = now;
     const bool suspended = transfers::suspended();
     streamwarn::Active active;
-    if (!suspended)
-        active = streamwarn::activeTransfers(DownloadService::instance().overview(),
-                                             TorrentService::instance().snapshot(),
-                                             InstallService::instance().snapshot());
+    std::vector<InstallStatus> installs;
+    if (!suspended) {
+        installs = InstallService::instance().snapshot();
+        active = keepawake::active(DownloadService::instance().overview(), TorrentService::instance().snapshot(),
+                                   installs);
+    }
     say(guard.update(wanted(active, suspended), now), active);
+    sayBoost(guard.boost(boostWanted(installs, suspended)));
 }
 
 void shutdown() {
+    sayBoost(guard.releaseBoost());
     say(guard.release(), {});
 }
 
