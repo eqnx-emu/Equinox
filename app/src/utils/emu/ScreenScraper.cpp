@@ -20,6 +20,7 @@ int ssSystemId(const Console& console) {
     if (console.slug == "gba") return 12;
     if (console.slug == "gbc") return 10;
     if (console.slug == "nes") return 3;
+    if (console.slug == "gb") return 9;
     if (console.slug == "ps1") return 57;
     if (console.slug == "md") return 1;
     if (console.slug == "sms") return 2;

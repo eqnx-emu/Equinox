@@ -46,6 +46,7 @@ TEST_CASE("ssSystemId maps the known consoles") {
     Console nes;
     nes.slug = "nes";
     CHECK(ssSystemId(nes) == 3);
+    CHECK(ssSystemId(gameBoy()) == 9);
     Console ps1;
     ps1.slug = "ps1";
     CHECK(ssSystemId(ps1) == 57);
