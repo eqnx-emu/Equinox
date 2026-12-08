@@ -438,22 +438,11 @@
         "pc_own": "Ajustes próprios",
         "warn_stream_pause": "Aviso antes do streaming",
         "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento.",
+        "lock_screen": "Bloquear tela durante download",
+        "lock_screen_note": "Com a tela de downloads aberta e um download ou instalação em andamento, a tela fica preta e o brilho baixa depois desse tempo sem uso. Segure + para desbloquear.",
         "downloads": "Downloads",
         "install_while": "Instalar enquanto baixa",
-        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo.",
-        "lock_screen": "Bloquear tela durante download",
-        "lock_screen_note": "Com a tela de downloads aberta e um download ou instalação em andamento, a tela fica preta e o brilho baixa depois desse tempo sem uso. Segure + para desbloquear."
-    },
-    "lock": {
-        "action": "Bloquear tela",
-        "hold": "Segure + para desbloquear",
-        "downloading": "Baixando",
-        "installing": "Instalando",
-        "eta": "Faltam {}",
-        "hours": "{} h {} min",
-        "minutes": "{} min",
-        "seconds": "{} s",
-        "others": "+{} outros"
+        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo."
     },
     "streaming": {
         "intro_opening": "Abrindo {}…",
@@ -482,6 +471,17 @@
             "continue": "Continuar",
             "never": "Não avisar de novo"
         }
+    },
+    "lock": {
+        "action": "Bloquear tela",
+        "hold": "Segure + para desbloquear",
+        "downloading": "Baixando",
+        "installing": "Instalando",
+        "eta": "Faltam {}",
+        "hours": "{} h {} min",
+        "minutes": "{} min",
+        "seconds": "{} s",
+        "others": "+{} outros"
     },
     "tabs": {
         "favorites": "Favoritos",
