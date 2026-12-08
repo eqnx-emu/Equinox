@@ -302,8 +302,14 @@ static atomic_int  g_reset_req;       /* dht_engine_network_reset() */
 static atomic_int  g_debug_gap;       /* tests: the next turn sees a sleep */
 
 /* No turn of the loop waits this long (poll 250 ms, DNS 5 s, naps 50 ms):
-   a longer gap between two turns is the console sleeping. */
+   a longer gap between two turns is the console sleeping. The DNS wait is
+   configurable, so the limit grows with it. */
 #define DHT_SLEEP_GAP_MS 10000
+
+static uint64_t dht_sleep_gap_ms(void) {
+    uint64_t dns = (uint64_t)g_resolve_timeout_ms + 2000u;
+    return dns > DHT_SLEEP_GAP_MS ? dns : DHT_SLEEP_GAP_MS;
+}
 
 void dht_engine_set_idle_grace_ms(int ms) {
     if (ms < 0)
@@ -551,17 +557,29 @@ static void *dht_thread_main(void *arg) {
     int idle_wakes = 0;      /* poll returned at once with nothing to read */
     int reset = 0;           /* a network reset: bootstrap right after */
     uint64_t last_turn = now_ms();
+    time_t last_wall = time(NULL);
     while (!atomic_load(&g_dht.stop)) {
         atomic_fetch_add(&g_loops, 1);
 
         /* Equinox: the engine sees a console sleep on its own, as the
-           torrent's sockets do (torrent.c), with no caller needed. */
+           torrent's sockets do (torrent.c), with no caller needed. Two
+           clocks: the monotonic tick may stop while the console sleeps,
+           the wall clock keeps going (a jump back is ignored). */
+        uint64_t limit = dht_sleep_gap_ms();
         uint64_t turn = now_ms();
         uint64_t gap = turn - last_turn;
         last_turn = turn;
+        time_t wall = time(NULL);
+        if (wall != (time_t)-1 && last_wall != (time_t)-1 && wall > last_wall) {
+            uint64_t wall_gap = (uint64_t)(wall - last_wall) * 1000u;
+            /* Whole seconds: one more second so a 9.9 s turn is no sleep. */
+            if (wall_gap > limit + 1000u && wall_gap > gap)
+                gap = wall_gap;
+        }
+        last_wall = wall;
         if (atomic_exchange(&g_debug_gap, 0))
-            gap = DHT_SLEEP_GAP_MS + 1;
-        if (gap > DHT_SLEEP_GAP_MS) {
+            gap = limit + 1;
+        if (gap > limit) {
             log_msg("[dht] %u ms between two turns: the console slept\n",
                     (unsigned)gap);
             atomic_store(&g_reset_req, 1);
