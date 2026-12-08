@@ -23,6 +23,8 @@ TEST_CASE("loadFiles puts several databases in one") {
     CHECK(db.find(0xa0000001)->name == "Tetris (World) (Rev 1)");
     REQUIRE(db.find(0xb0000002) != nullptr);
     CHECK(db.find(0xb0000002)->name == "Color Game (USA)");
+    CHECK(db.find(0xa0000001)->system == "equinox_gamedb_gb");  // the file's name: gb.tsv gives "gb"
+    CHECK(db.find(0xb0000002)->system == "equinox_gamedb_gbc");
 
     const std::string none = (dir / "equinox_gamedb_none.tsv").string();
     CHECK(db.loadFiles({gbc, none}) == std::vector<std::string>{none});

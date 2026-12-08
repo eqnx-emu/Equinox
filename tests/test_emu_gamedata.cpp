@@ -407,6 +407,33 @@ TEST_CASE("a .gb gets its images and synopsis under the Game Boy") {
     CHECK_FALSE(f.net.asked("/Nintendo%20-%20Game%20Boy%20Color/"));
 }
 
+TEST_CASE("a Game Boy Color game saved as .gb keeps the Game Boy Color's images and synopsis") {
+    Fixture f("equinox_gamedata_gb_dual", "Test Game", "gbc", ".gb");
+    f.db.loadText("#equinox-gamedb\t1\tabc\ncbf43926\tTest Game (USA)\tPuzzle\t1\tDev\tPub\t1994\t\n", "gbc");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+
+    const DataOutcome out = f.run();
+    CHECK(out.meta.identified);
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK(f.net.asked("systemeid=10&"));
+    CHECK_FALSE(f.net.asked("/Nintendo%20-%20Game%20Boy/"));
+}
+
+TEST_CASE("a Game Boy game found in gb.tsv is the Game Boy's, whatever its extension") {
+    Fixture f("equinox_gamedata_gb_in_gbc", "Test Game", "gbc", ".gbc");
+    f.db.loadText("#equinox-gamedb\t1\tabc\ncbf43926\tTest Game (USA)\tPuzzle\t1\tDev\tPub\t1994\t\n", "gb");
+    for (ThumbKind kind : Fixture::kKinds) {
+        f.net.files[thumbUrl(gameBoy(), kind, knownThumb(gameBoy()))] = {FetchResult::Ok, kPng};
+        f.net.files[thumbUrl(gameBoy(), kind, "Test Game (USA)")] = {FetchResult::Ok, kPng};
+    }
+
+    const DataOutcome out = f.run();
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(f.net.asked("systemeid=9&"));
+}
+
 TEST_CASE("a .gbc keeps the Game Boy Color's images and synopsis") {
     Fixture f("equinox_gamedata_gbc", "Test Game", "gbc", ".gbc");
     f.serve(ThumbKind::Snap, "Test Game (USA)");

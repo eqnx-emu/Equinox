@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -48,7 +49,7 @@ int parseInt(const std::string& s) {
 
 }  // namespace
 
-bool GameDb::loadText(const std::string& text) {
+bool GameDb::loadText(const std::string& text, const std::string& system) {
     games_.clear();
     std::istringstream in(text);
     std::string line;
@@ -72,6 +73,7 @@ bool GameDb::loadText(const std::string& text) {
         g.publisher = f[5];
         g.year = parseInt(f[6]);
         g.franchise = f[7];
+        g.system = system;
         games_.push_back(std::move(g));
     }
     if (first) return false;
@@ -88,7 +90,7 @@ bool GameDb::loadFile(const std::string& path) {
     }
     std::ostringstream ss;
     ss << f.rdbuf();
-    return loadText(ss.str());
+    return loadText(ss.str(), std::filesystem::path(path).stem().string());
 }
 
 std::vector<std::string> GameDb::loadFiles(const std::vector<std::string>& paths) {

@@ -115,7 +115,12 @@ DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
         }
     }
 
-    const Console& system = systemOf(*req.console, romName);
+    // An identified game is under the database it was found in, whatever its
+    // extension; the extension only decides for the others.
+    const GameInfo* found = meta.identified && req.db ? req.db->find(meta.crc) : nullptr;
+    const Console& system = !found || found->system.empty() ? systemOf(*req.console, romName)
+                            : found->system == gameBoy().slug ? gameBoy()
+                                                              : *req.console;
 
     if (!enter(DataStep::Snap)) return out;
     if (meta.snap == PartState::Unknown)
