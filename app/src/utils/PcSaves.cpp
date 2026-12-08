@@ -205,7 +205,6 @@ bool parseCaps(const std::string& body, Caps& caps) {
         caps.maxFile = std::min(most, kMaxFile);
     caps.versions = (int)number(field(body, "versions"));
     caps.outbox = field(body, "outbox") == "1";
-    caps.outboxChunk = number(field(body, "outbox_chunk"));
     return caps.saves;
 }
 

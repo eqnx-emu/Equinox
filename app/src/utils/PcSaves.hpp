@@ -54,9 +54,8 @@ struct Caps {
     uint64_t maxChunk = kChunk;
     uint64_t maxFile = kMaxFile;
     int versions = 0;
-    // The PC has files to send (PcOutbox.hpp), read in parts of outboxChunk.
+    // The PC has files to send (PcOutbox.hpp).
     bool outbox = false;
-    uint64_t outboxChunk = 0;
 };
 
 // One answer of the host. status: the HTTP status, 0 when it was not reached.
