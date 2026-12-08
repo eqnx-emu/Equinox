@@ -97,7 +97,7 @@ function ask(text, items) {
 // MARK: - Login
 
 // The room of each tab, as on the console: its colours paint the page.
-const rooms = { games: 'pc', install: 'hosts', saves: 'hosts', settings: 'settings' };
+const rooms = { games: 'pc', install: 'hosts', saves: 'hosts', library: 'library', settings: 'settings' };
 function enter(room) { document.documentElement.dataset.room = room; }
 
 function showLogin(message) {
@@ -134,6 +134,7 @@ function show(tab) {
   for (const s of document.querySelectorAll('.tab')) s.hidden = s.id !== tab;
   if (tab === 'games') loadGames();
   if (tab === 'install') { loadSpace(); pollQueue(); }
+  if (tab === 'library') loadLibrary();
   if (tab === 'settings') loadSettings();
 }
 
@@ -455,6 +456,62 @@ async function saveSettings() {
   }
 }
 
+// MARK: - Library
+
+// The two addresses as the console has them: what Save compares with.
+let library = null;
+const libraryFields = { url: 'library-url', stats_url: 'library-stats-url', hide_few: 'library-hide-few' };
+const libraryTitles = { url: 'library_url', stats_url: 'library_stats_url', hide_few: 'library_hide_few' };
+
+// The limit goes as a number: what is not a whole one goes as typed, and the console refuses it.
+function libraryValue(key) {
+  const text = $(libraryFields[key]).value.trim();
+  if (key !== 'hide_few') return text;
+  return /^\d+$/.test(text) ? Number(text) : text;
+}
+
+function libraryChanges() {
+  const out = {};
+  if (!library) return out;
+  for (const key of Object.keys(libraryFields)) {
+    const value = libraryValue(key);
+    $(libraryFields[key]).closest('.field').classList.toggle('changed', value !== library[key]);
+    if (value !== library[key]) out[key] = value;
+  }
+  return out;
+}
+
+async function loadLibrary() {
+  const state = $('library-state');
+  put(state, t('loading'));
+  $('library-save').disabled = true;
+  try { library = await api('GET', '/api/library'); } catch (e) { library = null; put(state, problem(e)); return; }
+  put(state, '');
+  for (const [key, id] of Object.entries(libraryFields)) {
+    $(id).value = library[key];
+    if (key !== 'hide_few') $(id).maxLength = library.max;
+  }
+  $('library-hide-few').max = library.hide_few_max;
+  libraryChanges();
+}
+
+async function saveLibrary(event) {
+  event.preventDefault();
+  const changes = libraryChanges();
+  const keys = Object.keys(changes);
+  if (!keys.length) { toast(t('no_changes')); return; }
+  if (!await ask(t('confirm_save'), keys.map((k) => t(libraryTitles[k])))) return;
+  put($('library-state'), '');
+  try {
+    await api('PUT', '/api/library', { values: changes, confirm: true });
+    toast(t('saved'));
+    loadLibrary();
+  } catch (e) {
+    const field = e.body && e.body.field;
+    put($('library-state'), libraryTitles[field] ? t('invalid', { field: t(libraryTitles[field]) }) : problem(e));
+  }
+}
+
 // MARK: - Start
 
 async function boot() {
@@ -470,6 +527,8 @@ async function boot() {
   $('games-refresh').addEventListener('click', loadGames);
   $('saves-all').addEventListener('click', backupAll);
   $('settings-save').addEventListener('click', saveSettings);
+  $('library-form').addEventListener('submit', saveLibrary);
+  for (const id of Object.values(libraryFields)) $(id).addEventListener('input', () => { $('library-save').disabled = !Object.keys(libraryChanges()).length; });
   $('send').addEventListener('click', send);
   $('clear').addEventListener('click', clearChosen);
   $('files').addEventListener('change', (e) => { choose(e.target.files); e.target.value = ''; });
