@@ -14,6 +14,7 @@
 #include "DebugMode.hpp"
 #include "InputManager.hpp"
 #include "PcGames.hpp"
+#include "StreamClock.hpp"
 #include "click_gesture_recognizer.hpp"
 #include "helper.hpp"
 #include "ingame_overlay_view.hpp"
@@ -94,6 +95,8 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
     addView(keyboardHolder);
 
     session = new MoonlightSession(host.preferred_address(), app.app_id);
+    if (streamclock::instance().begin(Settings::instance().sysclk_stream()))
+        brls::Logger::info("sys-clk: CPU and GPU raised for the stream");
     open();
 
     // Subscribed once here, not in onFocusGained, which runs again every time
@@ -674,6 +677,7 @@ void StreamingView::terminate(bool terminateApp) {
     terminated = true;
 
     session->stop(terminateApp);
+    streamclock::instance().end();
 
     int controllersCount = Application::getPlatform()->getInputManager()->getControllersConnectedCount();
     for (int i = 0; i < controllersCount; i++)
@@ -958,4 +962,5 @@ StreamingView::~StreamingView() {
         ->unsubscribe(keysSubscription);
     session->stop(false);
     MoonlightSession::release(session);
+    streamclock::instance().end();
 }
