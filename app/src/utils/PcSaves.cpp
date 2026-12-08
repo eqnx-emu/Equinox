@@ -90,6 +90,26 @@ std::string unescape(std::string_view text) {
     return out;
 }
 
+uint64_t number(const std::string& text) { return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10); }
+
+int64_t mtimeOf(const fs::path& file) {
+    std::error_code ec;
+    const auto when = fs::last_write_time(file, ec);
+    if (ec)
+        return 0;
+    // file_time_type's clock has no portable epoch: go through now().
+    const auto sys = std::chrono::system_clock::now() +
+                     std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                         when - fs::file_time_type::clock::now());
+    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
+bool cancelled(const std::atomic<bool>* cancel) { return cancel && cancel->load(); }
+
+}  // namespace
+
+// MARK: - Words of the protocol
+
 // The text of each <tag>...</tag> inside `body`, in order.
 std::vector<std::string_view> blocks(std::string_view body, std::string_view tag) {
     std::vector<std::string_view> out;
@@ -110,26 +130,6 @@ std::string field(std::string_view block, std::string_view tag) {
     const auto found = blocks(block, tag);
     return found.empty() ? std::string() : unescape(found.front());
 }
-
-uint64_t number(const std::string& text) { return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10); }
-
-int64_t mtimeOf(const fs::path& file) {
-    std::error_code ec;
-    const auto when = fs::last_write_time(file, ec);
-    if (ec)
-        return 0;
-    // file_time_type's clock has no portable epoch: go through now().
-    const auto sys = std::chrono::system_clock::now() +
-                     std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                         when - fs::file_time_type::clock::now());
-    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
-}
-
-bool cancelled(const std::atomic<bool>* cancel) { return cancel && cancel->load(); }
-
-}  // namespace
-
-// MARK: - Words of the protocol
 
 std::string encode(const std::string& text) {
     static const char* hex = "0123456789ABCDEF";
@@ -204,6 +204,8 @@ bool parseCaps(const std::string& body, Caps& caps) {
     if (const uint64_t most = number(field(body, "max_file")))
         caps.maxFile = std::min(most, kMaxFile);
     caps.versions = (int)number(field(body, "versions"));
+    caps.outbox = field(body, "outbox") == "1";
+    caps.outboxChunk = number(field(body, "outbox_chunk"));
     return caps.saves;
 }
 

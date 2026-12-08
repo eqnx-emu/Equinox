@@ -39,13 +39,17 @@ const char* kindKey(emu::DlKind kind) {
         return "media";
     case emu::DlKind::Port:
         return "port";
+    case emu::DlKind::PcFile:
+        return "pc_file";
     }
     return "media";
 }
 
-// One task at a time: progress is its percent, not a count.
+// One task at a time: progress is its percent, not a count. A file from the
+// PC can be gigabytes: its own percent says more than a count of files.
 bool singleTask(emu::DlKind kind) {
-    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate || kind == emu::DlKind::Port;
+    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate || kind == emu::DlKind::Port ||
+           kind == emu::DlKind::PcFile;
 }
 
 std::string groupKey(const emu::DlGroup& group) {
@@ -63,6 +67,9 @@ std::string sectionName(const emu::DlGroup& group) {
     if (const ports::Port* port = ports::find(group.group))
         return port->title;
     const emu::Console* console = emu::findConsole(group.group);
+    // A package from the PC is the console's own, not an emulated one's.
+    if (!console && group.kind == emu::DlKind::PcFile)
+        return "downloads/switch"_i18n;
     return console ? console->name : group.group;
 }
 

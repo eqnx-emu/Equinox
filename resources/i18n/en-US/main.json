@@ -781,6 +781,9 @@
         }
     },
     "downloads": {
+        "switch": "Nintendo Switch",
+        "pc_received": "{} arrived from the PC",
+        "pc_installed": "{} from the PC is installed",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -788,7 +791,8 @@
             "game_data": "Game data",
             "runner": "Emulator",
             "app_update": "Equinox update",
-            "media": "Media"
+            "media": "Media",
+            "pc_file": "From the PC"
         },
         "unit": {
             "cover": "covers",
@@ -796,7 +800,9 @@
             "game_data": "games",
             "game_data_one": "game",
             "media": "items",
-            "media_one": "item"
+            "media_one": "item",
+            "pc_file": "files",
+            "pc_file_one": "file"
         },
         "state": {
             "running": "Downloading",

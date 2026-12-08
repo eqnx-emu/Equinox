@@ -18,6 +18,7 @@
 #include "emu/ResumeState.hpp"
 #include "emu/SsCredentials.hpp"
 #include "emu/SteamGridDb.hpp"
+#include "pc_outbox_runner.hpp"
 
 #include <borealis.hpp>
 #include <curl/curl.h>
@@ -219,6 +220,9 @@ void DownloadService::start() {
     };
     runners_[emu::DlKind::Port] = [this](const emu::DlTask& task, DlContext& context) {
         return runPort(task, context);
+    };
+    runners_[emu::DlKind::PcFile] = [](const emu::DlTask& task, DlContext& context) {
+        return pcoutbox::run(task, context);
     };
     started_ = true;
     thread_ = std::thread([this] { worker(); });

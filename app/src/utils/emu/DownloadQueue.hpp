@@ -10,7 +10,8 @@
 
 namespace emu {
 
-enum class DlKind { Cover, GameData, Runner, AppUpdate, Media, Port };
+// PcFile: a game or package a paired Solstice PC sends (pc_outbox_runner.hpp).
+enum class DlKind { Cover, GameData, Runner, AppUpdate, Media, Port, PcFile };
 // Highest priority first: a lower enumerator runs before a higher one.
 enum class DlPriority { Interactive, Visible, Batch, Background, Large };
 enum class DlState { Queued, Running, Paused, Failed, Done };

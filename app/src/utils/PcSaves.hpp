@@ -18,6 +18,7 @@
 #include <ctime>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pcsaves {
@@ -53,6 +54,9 @@ struct Caps {
     uint64_t maxChunk = kChunk;
     uint64_t maxFile = kMaxFile;
     int versions = 0;
+    // The PC has files to send (PcOutbox.hpp), read in parts of outboxChunk.
+    bool outbox = false;
+    uint64_t outboxChunk = 0;
 };
 
 // One answer of the host. status: the HTTP status, 0 when it was not reached.
@@ -97,6 +101,10 @@ std::string query(const std::string& kind, const std::string& console, const std
 // The same names the host accepts.
 bool validPath(const std::string& path);
 bool validConsole(const std::string& console);
+// The text of each <tag>...</tag> inside `body`, in order, and the first one's
+// with its entities undone ("" when there is none).
+std::vector<std::string_view> blocks(std::string_view body, std::string_view tag);
+std::string field(std::string_view block, std::string_view tag);
 // status_code of a GameStream XML reply, 0 when there is none.
 long xmlStatus(const std::string& body);
 bool parseCaps(const std::string& body, Caps& caps);
