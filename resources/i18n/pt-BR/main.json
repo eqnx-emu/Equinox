@@ -209,7 +209,8 @@
                 "backup_all": "backup de todos os saves",
                 "remove": "jogo apagado",
                 "remove_content": "atualização ou DLC apagada",
-                "install": "instalação enviada"
+                "install": "instalação enviada",
+                "library": "endereços da Biblioteca salvos"
             }
         },
         "away": {
@@ -941,7 +942,9 @@
             "one": "1 fonte",
             "many": "{} fontes",
             "leechers": "{} baixando",
-            "loading": "Procurando…"
+            "loading": "Procurando…",
+            "peers": "{}+ pares",
+            "no_peers": "0 pares"
         },
         "shots": {
             "see": "Ver imagens",
@@ -975,6 +978,8 @@
         "url_hint": "Um endereço que começa com http:// ou https://",
         "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
         "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
+        "stats_url": "URL das estatísticas",
+        "stats_url_hint": "Um endereço http:// ou https:// com as fontes de cada jogo por topic_id. Vazio: usa o library_stats.json ao lado do library.json, se houver.",
         "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
         "clear_images": "Limpar o cache de imagens",
         "clear_images_sub": "Capas e capturas, até {}",
@@ -1140,6 +1145,12 @@
         "takes_later": "Estas valem a partir do próximo jogo.",
         "confirm": "Confirmar",
         "cancel_button": "Voltar",
-        "http_note": "Sem HTTPS: use esta página só na sua rede."
+        "http_note": "Sem HTTPS: use esta página só na sua rede.",
+        "library_title": "Biblioteca",
+        "library_text": "Os endereços que a Biblioteca do console usa. Deixe vazio para não usar. A Biblioteca recarrega se estiver aberta.",
+        "library_url": "URL do catálogo",
+        "library_stats_url": "URL das estatísticas",
+        "library_url_info": "http:// ou https://. Sem endereço, o console lê o library.json do cartão.",
+        "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver."
     }
 }

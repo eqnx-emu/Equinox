@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "LibraryUrl.hpp"
+
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -22,7 +24,10 @@ namespace library {
 constexpr size_t kMaxBytes = 64 * 1024 * 1024;  // of the JSON
 constexpr size_t kMaxEntries = 50000;
 constexpr int kMaxDepth = 16;  // of lists and objects inside one entry: a deeper one is left out
-constexpr size_t kMaxEntryBytes = 256 * 1024;  // of the JSON of one entry: a longer one is left out
+// Of an entry's "info_dict" once decoded: the torrent queue keeps no larger torrent.
+constexpr size_t kMaxInfoDict = 4 * 1024 * 1024;
+// Of the JSON of one entry: a longer one is left out. Room for an info_dict in base64.
+constexpr size_t kMaxEntryBytes = 256 * 1024 + (kMaxInfoDict + 2) / 3 * 4;
 constexpr size_t kMaxImageBytes = 2 * 1024 * 1024;  // of one cover or screenshot
 constexpr uint64_t kMaxImageCache = 200ull * 1024 * 1024;  // of all the pictures kept
 constexpr size_t kMaxTitle = 200;        // bytes of UTF-8, as the ones below
@@ -30,7 +35,6 @@ constexpr size_t kMaxField = 200;
 constexpr size_t kMaxDescription = 4000;
 constexpr size_t kMaxListItems = 16;     // genres, languages
 constexpr size_t kMaxScreenshots = 8;
-constexpr size_t kMaxUrl = 1024;
 
 // What stays in memory of every game: what the lists, the search, the orders
 // and the badges read. The rest is in the file, where `offset` says.
@@ -48,6 +52,13 @@ struct Entry {
     uint32_t rank = 0;     // its place in title order; equal titles share one
     uint64_t offset = 0;   // of its JSON in the file it was read from
     uint32_t length = 0;
+    // What the catalog says of its swarm, -1 when it says nothing: shown at
+    // once, and no tracker is asked for it. "seeders" (or "seeds"; "peers" or
+    // "peer_count" when only that is given) and "leechers" (or "leeches").
+    int32_t seeders = -1, leechers = -1;
+    // "topic_id": the game's number where the catalog comes from, which the
+    // statistics are kept by (LibraryStats.hpp). 0 without one.
+    uint64_t topic = 0;
 };
 
 // The rest of an entry, read from the file when the game is on the screen.
@@ -56,6 +67,11 @@ struct Details {
     std::vector<std::string> genre, interfaceLang, voiceLang;
     std::string developer, publisher, performance, description;
     std::vector<std::string> screenshots;  // http or https only
+    // "info_dict": the bencoded info dictionary of its torrent, in base64.
+    // Kept only when its SHA-1 is the magnet's info hash and it fits
+    // kMaxInfoDict: the file list without asking any peer.
+    std::vector<uint8_t> infoDict;
+    bool infoDictRefused = false;  // one was there and was not usable
 };
 
 struct Catalog {
@@ -131,6 +147,9 @@ struct Sources {
     int leechers = -1;
     int downloads = -1;
     std::time_t at = 0;  // when they were asked; 0: never
+    // Peers a tracker gave in an announce, when it says no counts: at least
+    // that many in the swarm, seeds or not. -1: none known.
+    int peers = -1;
 };
 using SourcesById = std::unordered_map<std::string, Sources>;
 constexpr size_t kMaxSources = 5000;  // kept: the ones asked last
@@ -139,9 +158,6 @@ constexpr size_t kMaxSources = 5000;  // kept: the ones asked last
 std::string folder();        // <data>/library
 std::string userFile();      // <folder>/library.json: the user's, never written
 std::string settingsFile();  // <folder>/settings.json: the URL and how the room is shown
-
-// http:// or https://, at most kMaxUrl, no spaces or control characters.
-bool validUrl(const std::string& url);
 
 // The body of `url` into the file `path`, stopping past kMaxBytes: None,
 // Network or TooLarge.
@@ -166,6 +182,11 @@ class Store {
     // Empty forgets it. False when it is not a valid URL or cannot be saved.
     // Another address than before: the copy kept of the old one is deleted.
     bool setUrl(const std::string& url);
+
+    // The address of the statistics (LibraryStats.hpp), as url() and setUrl()
+    // do: another one than before deletes the copy kept of the old one.
+    std::string statsUrl() const;
+    bool setStatsUrl(const std::string& url);
 
     Prefs prefs() const;
     bool setPrefs(const Prefs& prefs);
@@ -193,6 +214,11 @@ class Store {
     bool setSources(const SourcesById& all) const;
 
     std::string userFile() const { return folder_ + "/library.json"; }
+    // The statistics on the card, beside library.json: the user's, never written.
+    std::string userStatsFile() const { return folder_ + "/library_stats.json"; }
+    // The copy kept of the statistics of the address, and that address.
+    std::string statsCacheFile() const { return folder_ + "/cache/stats.json"; }
+    std::string statsCacheUrlFile() const { return folder_ + "/cache/stats.url"; }
 
   private:
     std::string folder_;

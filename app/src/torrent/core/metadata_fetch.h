@@ -10,6 +10,7 @@
 #pragma once
 
 #include "magnet.h"
+#include "tracker.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -34,6 +35,8 @@ typedef struct {
     uint32_t peers_connected;   /* past the BitTorrent handshake */
     uint32_t peers_no_metadata; /* no extension protocol, or no ut_metadata */
     uint32_t hash_mismatches;   /* sent a dictionary of another hash */
+    tracker_scrape_t swarm;     /* what the trackers' announces said of the swarm */
+    uint32_t tracker_peers;     /* the peers the trackers gave, each once, not known before */
 } metadata_stats_t;
 
 /* Polled at least every 100 ms: non-zero gives up. */

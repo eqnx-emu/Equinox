@@ -209,7 +209,8 @@
                 "backup_all": "every save backed up",
                 "remove": "game deleted",
                 "remove_content": "update or DLC deleted",
-                "install": "install sent"
+                "install": "install sent",
+                "library": "library addresses saved"
             }
         },
         "away": {
@@ -941,7 +942,9 @@
             "one": "1 source",
             "many": "{} sources",
             "leechers": "{} downloading",
-            "loading": "Looking…"
+            "loading": "Looking…",
+            "peers": "{}+ peers",
+            "no_peers": "0 peers"
         },
         "shots": {
             "see": "See pictures",
@@ -975,6 +978,8 @@
         "url_hint": "An address that starts with http:// or https://",
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
+        "stats_url": "Statistics URL",
+        "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",
         "clear_images_sub": "Covers and screenshots, up to {}",
@@ -1140,6 +1145,12 @@
         "takes_later": "These take effect in the next game.",
         "confirm": "Confirm",
         "cancel_button": "Back",
-        "http_note": "No HTTPS: use this page only on your own network."
+        "http_note": "No HTTPS: use this page only on your own network.",
+        "library_title": "Library",
+        "library_text": "The addresses the console's Library uses. Leave one empty to use none. An open Library reads again.",
+        "library_url": "Catalog URL",
+        "library_stats_url": "Statistics URL",
+        "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
+        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one."
     }
 }

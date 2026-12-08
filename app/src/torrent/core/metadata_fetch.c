@@ -325,8 +325,10 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
             /* left is unknown before the metadata: any non-zero value. */
             const uint32_t n = tracker_announce_stats(mi, peer_id, 6881, 0, 1, 0, found,
                                                       MAX_KNOWN_PEERS, TRACKER_EVENT_NONE,
-                                                      tracker_stop, &f);
+                                                      tracker_stop, &f, &stats->swarm);
+            const uint32_t before = count;
             count = add_peers(known, count, found, n);
+            stats->tracker_peers += count - before; /* new ones, each once */
         }
         stats->peers_found = count;
 
