@@ -184,7 +184,10 @@ Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std
                 progress(offset);
         }
     }
-    if (pcsaves::sha256File(part) != sha256) {
+    const std::string got = pcsaves::sha256File(part, cancel);
+    if (cancelled(cancel))
+        return Fetch::Cancelled;  // the whole part stays: checked again next time
+    if (got != sha256) {
         fs::remove(path, ec);
         return Fetch::Failed;
     }

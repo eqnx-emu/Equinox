@@ -80,7 +80,8 @@ Next nextAfter(Fetch fetch, int failures);
 Fetch read(pcsaves::Link& link, const std::string& id, uint64_t offset, uint64_t size, std::string& out);
 
 // Brings item `id` into `part`, going on from what `part` already holds, then
-// checks it against `sha256`. A part that does not match is removed.
+// checks it against `sha256`. A part that does not match is removed. The
+// check stops with `cancel` too (Cancelled; the part stays).
 // progress(done) after each read. *bytes: what this call read from the PC.
 Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std::string& sha256,
             const std::string& part, const std::atomic<bool>* cancel,

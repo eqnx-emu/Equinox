@@ -115,10 +115,12 @@ emu::DlResult runRom(const Item& item, int failures, pcsaves::Link& link, DlCont
     const fs::path target = emu::fromUtf8(paths.roms + "/" + item.name);
     std::error_code ec;
     // Sent again after its answer was lost: it is here already.
-    if (fs::exists(target, ec) && pcsaves::sha256File(emu::toUtf8(target)) == item.sha256) {
+    if (fs::exists(target, ec) && pcsaves::sha256File(emu::toUtf8(target), context.stop.get()) == item.sha256) {
         report(link, item.id, true, "");
         return emu::DlResult::Done;
     }
+    if (context.stop->load())
+        return emu::DlResult::Cancelled;
 
     const std::string part = partPath(paths.roms, item.name, item.id);
     const auto started = std::chrono::steady_clock::now();
