@@ -142,6 +142,9 @@ void say(Change change) {
     } else if (change == Change::Unavailable) {
         emu::liblog::write("lock-screen backlight unavailable: only the black screen");
     }
+    // The lock lines go to the card at once: few, and missed most after an
+    // exit that did not end cleanly.
+    if (change != Change::None) emu::liblog::flushSoon();
 }
 
 // The light as it should be now: down only while locked, on the console's
@@ -279,6 +282,7 @@ void lockNow(const char* by) {
     dimmer.newLock();
     isLocked = true;
     emu::liblog::note("lock-screen on: by={} tv={}", by, onTv() ? 1 : 0);
+    emu::liblog::flushSoon();
     apply();
 }
 
@@ -297,6 +301,7 @@ void unlock(const char* why) {
     }
     idle.reset(nowMs());
     emu::liblog::note("lock-screen off: by={}", why);
+    emu::liblog::flushSoon();
 }
 
 void tick() {
@@ -362,6 +367,7 @@ void recover() {
     backlight.setBrightness(saved.brightness);
     if (saved.autoOn) backlight.setAutoBrightness(true);
     emu::liblog::note("lock-screen backlight recovered: {:.2f}", saved.brightness);
+    emu::liblog::flushSoon();
 }
 
 }  // namespace

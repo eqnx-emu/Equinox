@@ -347,3 +347,18 @@ TEST_CASE("keep awake: the boost goes on once and off once, not at every pause")
     CHECK(guard.releaseBoost() == Change::Off);
     CHECK_FALSE(applet.boost);
 }
+
+// frame() writes the log to the card when one fewer task is under way.
+TEST_CASE("keep awake: the tasks under way, for the log at the end of each") {
+    streamwarn::Active active;
+    CHECK(keepawake::tasks(active, {}) == 0);
+    active.downloads = 2;
+    CHECK(keepawake::tasks(active, {}) == 2);
+    const std::vector<InstallStatus> installs = {install(InstallState::Running), install(InstallState::Queued),
+                                                 install(InstallState::Done), install(InstallState::Failed),
+                                                 install(InstallState::Interrupted)};
+    CHECK(keepawake::tasks(active, installs) == 4);
+    // The download ends, its install goes on: one fewer.
+    active.downloads = 1;
+    CHECK(keepawake::tasks(active, installs) == 3);
+}
