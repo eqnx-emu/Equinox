@@ -285,6 +285,65 @@ TEST_CASE("resume: a saved bitfield is trusted, the disk scan and the final pass
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("resume: a saved bit is not trusted over bytes that are gone") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-resume-gone");
+    const std::string outdir = dir.generic_string();
+    const uint8_t saved[1] = {0xF0};  // claims every piece
+
+    SUBCASE("the file was deleted: nothing is trusted, all of it downloads again") {
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 0);
+        CHECK(pm->have_bf[0] == 0x00);
+        for (uint32_t i = 0; i < 4; i++)
+            feedPiece(pm, data, i);
+        piece_mgr_hash_flush(pm);
+        CHECK(pm->num_done == 4);
+        CHECK(storage_sync(store) == 1);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+        CHECK(fx::readFile(dir / "game.iso") == data);
+    }
+
+    SUBCASE("the file was cut short: only the pieces it still holds are trusted") {
+        fx::writeFile(dir / "game.iso", data.data(), 2 * kPiece + 100);
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 2);
+        CHECK(pm->have_bf[0] == 0xC0);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+    }
+
+    SUBCASE("piece 0 holds other bytes: the final pass resets it and it downloads again") {
+        std::vector<uint8_t> disk = data;
+        std::fill(disk.begin(), disk.begin() + kPiece, 0);
+        fx::writeFile(dir / "game.iso", disk.data(), disk.size());
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 4);
+        CHECK(piece_mgr_verify_piece(pm, 0) == 0);
+        CHECK_FALSE(bf_has(pm->have_bf, 0));
+        CHECK(pm->num_done == 3);
+        feedPiece(pm, data, 0);
+        piece_mgr_hash_flush(pm);
+        CHECK(piece_mgr_verify_all(pm) == 1);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+        CHECK(fx::readFile(dir / "game.iso") == data);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 // MARK: - Magnet links
 
 namespace {

@@ -16,6 +16,7 @@
 #include "storage.h"
 #include "seed_cache.h"
 #include <stdatomic.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -45,8 +46,12 @@
 #define TRACKER_REANNOUNCE_MS (30*60*1000ULL)  /* 30 min */
 /* When the swarm is peer-starved, don't wait the full interval — re-announce
    early to pull in a fresh peer set (PERF_PLAN 1.6). Rate-limited so we never
-   hammer the tracker more than once per this window. */
-#define TRACKER_STARVED_REANNOUNCE_MS 15000ULL
+   hammer the tracker more than once per this window.
+   Equinox: 5 min, libtorrent's min_announce_interval. Every 15 s the tracker
+   answered the same 30 peers ("0 new") while 800 waited in the queue. An
+   announce that brought no peer (tracker down or empty) retries after 60 s. */
+#define TRACKER_STARVED_REANNOUNCE_MS  300000ULL
+#define TRACKER_EMPTY_REANNOUNCE_MS     60000ULL
 #define TRACKER_STARVED_ACTIVE_PEERS  5
 #define PEER_TIMEOUT_MS       60000
 #define REQUEST_TIMEOUT_MS    15000
@@ -290,6 +295,7 @@ struct torrent {
     uint64_t last_stranded_ms;
 
     uint64_t last_tracker_ms;
+    uint32_t last_tracker_count; /* peers in the last announce reply */
     uint64_t last_connect_ms;
 
     socket_t listen_fd;
@@ -1651,11 +1657,13 @@ static void announce_collect(torrent_t *t) {
     t->announce = NULL;
     int queued = t->qsize;
     announce_push_results(t, job->compact, job->count);
+    t->last_tracker_count = job->count;
     log_msg("[torrent] announce: %u peers, %d new in the queue (%d queued), "
             "next in %llu s or %llu s while short of peers\n", job->count,
             t->qsize - queued, t->qsize,
             (unsigned long long)(TRACKER_REANNOUNCE_MS / 1000),
-            (unsigned long long)(TRACKER_STARVED_REANNOUNCE_MS / 1000));
+            (unsigned long long)((job->count ? TRACKER_STARVED_REANNOUNCE_MS
+                                             : TRACKER_EMPTY_REANNOUNCE_MS) / 1000));
     free(job);
 }
 
@@ -2036,7 +2044,9 @@ int torrent_tick(torrent_t *t) {
            window: re-announce early if we are short on active peers. The
            starved-window gate both rate-limits the tracker and keeps this
            active-peer count off the per-tick hot path. */
-        if (!due && since >= TRACKER_STARVED_REANNOUNCE_MS) {
+        if (!due && since >= (t->last_tracker_count
+                                  ? TRACKER_STARVED_REANNOUNCE_MS
+                                  : TRACKER_EMPTY_REANNOUNCE_MS)) {
             int active = 0;
             for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
                 peer_t *p = t->peers[i];
@@ -2282,16 +2292,20 @@ uint32_t torrent_copy_have_bitfield(torrent_t *t, uint8_t *out,
     piece_mgr_hash_flush(t->pm);
     if (t->startup_verifying)
         return 0;
-    /* Best-effort durability for the pieces the bitfield claims we have.
-       Not an fsync — enough that a pause+resume in the same session does not
-       rediscover missing bytes that were still sitting in stdio buffers. */
-    if (t->store)
-        storage_flush(t->store);
     uint32_t need = (t->pm->num_pieces + 7) / 8;
     if (!out)
         return need;
     if (out_len < need)
         return 0;
+    /* Equinox: the pieces the bitfield claims must be on disk before the
+       caller saves it. A flush alone left them in the OS cache, so a crash
+       or power loss kept the saved bit over bytes that never landed (piece 0
+       failed its final hash on a resume). No sync, no snapshot. */
+    if (t->store && !storage_sync(t->store)) {
+        log_msg("[torrent] checkpoint skipped: the files could not be synced (%s)\n",
+                strerror(errno));
+        return 0;
+    }
     memcpy(out, t->pm->have_bf, need);
     return need;
 }
