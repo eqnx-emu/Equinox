@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "LibraryUrl.hpp"
+
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -33,7 +35,6 @@ constexpr size_t kMaxField = 200;
 constexpr size_t kMaxDescription = 4000;
 constexpr size_t kMaxListItems = 16;     // genres, languages
 constexpr size_t kMaxScreenshots = 8;
-constexpr size_t kMaxUrl = 1024;
 
 // What stays in memory of every game: what the lists, the search, the orders
 // and the badges read. The rest is in the file, where `offset` says.
@@ -55,6 +56,9 @@ struct Entry {
     // once, and no tracker is asked for it. "seeders" (or "seeds"; "peers" or
     // "peer_count" when only that is given) and "leechers" (or "leeches").
     int32_t seeders = -1, leechers = -1;
+    // "topic_id": the game's number where the catalog comes from, which the
+    // statistics are kept by (LibraryStats.hpp). 0 without one.
+    uint64_t topic = 0;
 };
 
 // The rest of an entry, read from the file when the game is on the screen.
@@ -155,9 +159,6 @@ std::string folder();        // <data>/library
 std::string userFile();      // <folder>/library.json: the user's, never written
 std::string settingsFile();  // <folder>/settings.json: the URL and how the room is shown
 
-// http:// or https://, at most kMaxUrl, no spaces or control characters.
-bool validUrl(const std::string& url);
-
 // The body of `url` into the file `path`, stopping past kMaxBytes: None,
 // Network or TooLarge.
 using Fetch = std::function<Problem(const std::string& url, const std::string& path)>;
@@ -181,6 +182,11 @@ class Store {
     // Empty forgets it. False when it is not a valid URL or cannot be saved.
     // Another address than before: the copy kept of the old one is deleted.
     bool setUrl(const std::string& url);
+
+    // The address of the statistics (LibraryStats.hpp), as url() and setUrl()
+    // do: another one than before deletes the copy kept of the old one.
+    std::string statsUrl() const;
+    bool setStatsUrl(const std::string& url);
 
     Prefs prefs() const;
     bool setPrefs(const Prefs& prefs);
@@ -208,6 +214,11 @@ class Store {
     bool setSources(const SourcesById& all) const;
 
     std::string userFile() const { return folder_ + "/library.json"; }
+    // The statistics on the card, beside library.json: the user's, never written.
+    std::string userStatsFile() const { return folder_ + "/library_stats.json"; }
+    // The copy kept of the statistics of the address, and that address.
+    std::string statsCacheFile() const { return folder_ + "/cache/stats.json"; }
+    std::string statsCacheUrlFile() const { return folder_ + "/cache/stats.url"; }
 
   private:
     std::string folder_;

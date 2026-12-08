@@ -12,6 +12,7 @@
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
+#include "LibraryStats.hpp"
 #include "emu/LibraryLog.hpp"
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
@@ -330,7 +331,28 @@ void LibrarySheet::draw(NVGcontext* vg, float x, float y, float width, float hei
 
 // MARK: - LibraryView
 
+std::vector<LibraryView*> LibraryView::views;
+
+void LibraryView::urlChanged(bool catalog) {
+    for (LibraryView* view : std::vector<LibraryView*>(views)) {
+        // Not under a sheet or a keyboard: the catalog would go, and the grid
+        // cell the focus goes back to with it.
+        if (isInside(Application::getCurrentFocus(), view))
+            view->applyUrl(catalog);
+        else
+            view->urlPending = std::max(view->urlPending, catalog ? 1 : 0);
+    }
+}
+
+void LibraryView::applyUrl(bool catalog) {
+    if (catalog)
+        catalogChanged();
+    else
+        load(false);  // the catalog again, from its copy: the new statistics come with it
+}
+
 LibraryView::LibraryView() {
+    views.push_back(this);
     prefs = store.prefs();
     // What the trackers do, for the tests on the console. Hosts only.
     library::SourceFinder::instance().setLog([](const std::string& line) {
@@ -440,6 +462,7 @@ LibraryView::LibraryView() {
 }
 
 LibraryView::~LibraryView() {
+    views.erase(std::remove(views.begin(), views.end(), this), views.end());
     *alive = false;
     library::SourceFinder::instance().want("", {});
     if (stopLoad)
@@ -489,6 +512,32 @@ void LibraryView::load(bool refresh) {
             return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;
         };
         auto result = std::make_shared<library::Loaded>(disk.load(refresh, fetch));
+        // The sources of each game, from the user's statistics, when there are: before the catalog is shown.
+        if (!result->catalog.entries.empty()) {
+            const library::Fetch fetchStats = [stop](const std::string& url, const std::string& path) {
+                std::string error;
+                bool tooLarge = false;
+                const Progress cap = [&tooLarge, &stop](uint64_t done, uint64_t total) {
+                    tooLarge = done > library::kMaxStatsBytes || total > library::kMaxStatsBytes;
+                    return !tooLarge && !stop->load();
+                };
+                const bool ok = httpGetToFile(url, path, kCatalogTimeout, cap, error);
+                return tooLarge ? library::Problem::TooLarge : ok ? library::Problem::None : library::Problem::Network;
+            };
+            try {
+                const int64_t start = emu::liblog::nowUs();
+                const library::LoadedStats stats = library::loadStats(disk, refresh, fetchStats);
+                const size_t given = library::applyStats(stats.stats, result->catalog.entries);
+                if (stats.source != library::Source::None)
+                    emu::liblog::note("Stats: {} of {} games from {}{}, {} in the file, problem {}, {} ms", given,
+                                      result->catalog.entries.size(),
+                                      stats.source == library::Source::Url ? "the address" : "the card",
+                                      stats.stale ? " (older copy)" : "", stats.stats.size(),
+                                      static_cast<int>(stats.problem), (emu::liblog::nowUs() - start) / 1000);
+            } catch (...) {
+                // Out of memory for them: the catalog is shown without, as before.
+            }
+        }
         // No more than kMaxImageCache of pictures kept, the oldest going first.
         if (result->problem == library::Problem::None && !result->catalog.entries.empty())
             disk.trimImages();
@@ -1664,6 +1713,9 @@ void LibraryView::openOptions() {
                      updating});
     const std::string url = store.url();
     items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
+    const std::string statsUrl = store.statsUrl();
+    items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
+                     statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
     items.push_back({"catalog/clear_images"_i18n,
                      [this] {
                          std::shared_ptr<bool> token = alive;
@@ -1717,8 +1769,8 @@ void LibraryView::askUrl() {
         [this, token](const std::string& text) {
             if (!*token)
                 return;
-            const std::string url = trimmed(text);
-            if (!url.empty() && !library::validUrl(url)) {
+            std::string url;
+            if (!library::typedUrl(text, url)) {
                 say("catalog/url_invalid"_i18n);
                 return;
             }
@@ -1726,18 +1778,42 @@ void LibraryView::askUrl() {
                 say("catalog/url_not_saved"_i18n);
                 return;
             }
-            // Another address, or none: what was shown is not its catalog.
-            // With no copy of the new one, this is its first load.
-            loaded = {};
-            marker = {};
-            arranged = {};
-            byId.clear();
-            selectedId.clear();
-            page = 0;
-            fill();
-            load(false);
+            catalogChanged();
         },
         "catalog/url"_i18n, "catalog/url_hint"_i18n, library::kMaxUrl, store.url(), 0);
+}
+
+void LibraryView::catalogChanged() {
+    // With no copy of the new one, this is its first load.
+    loaded = {};
+    marker = {};
+    arranged = {};
+    byId.clear();
+    selectedId.clear();
+    page = 0;
+    fill();
+    load(false);
+}
+
+void LibraryView::askStatsUrl() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token)
+                return;
+            std::string url;
+            if (!library::typedUrl(text, url)) {
+                say("catalog/url_invalid"_i18n);
+                return;
+            }
+            if (!store.setStatsUrl(url)) {
+                say("catalog/url_not_saved"_i18n);
+                return;
+            }
+            // The catalog again, from its copy: the new statistics come with it.
+            load(false);
+        },
+        "catalog/stats_url"_i18n, "catalog/stats_url_hint"_i18n, library::kMaxUrl, store.statsUrl(), 0);
 }
 
 void LibraryView::toggleView() {
@@ -1758,6 +1834,22 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
                        FrameContext* ctx) {
     const perflog::Scope timed(PERF_LIBRARY_DRAW);
     const Clock::time_point now = Clock::now();
+    // An address saved from the browser while a sheet was open: the focus is
+    // back in the room. After this frame, not in the middle of drawing it.
+    if (urlPending >= 0 && isInside(Application::getCurrentFocus(), this)) {
+        const bool catalog = urlPending == 1;
+        urlPending = -1;
+        std::shared_ptr<bool> token = alive;
+        brls::sync([this, token, catalog] {
+            if (!*token)
+                return;
+            // A sheet opened in the frame between: pending again.
+            if (isInside(Application::getCurrentFocus(), this))
+                applyUrl(catalog);
+            else
+                urlPending = std::max(urlPending, catalog ? 1 : 0);
+        });
+    }
     if (consoleStale && now - lastConsole >= kConsoleEvery)
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
