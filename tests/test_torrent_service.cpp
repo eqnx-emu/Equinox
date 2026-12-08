@@ -1646,12 +1646,71 @@ TEST_CASE("seeding: a Done torrent uploads; suspend closes it, resume opens it, 
         CHECK(fs::remove(dir / "game.iso", ec));
         CHECK_FALSE(ec);
     }
-    SUBCASE("seeding turned off: closed, the torrent stays Done") {
+    SUBCASE("seeding turned off: closed, the torrent stays Done; on again, it seeds again") {
         service.setLiveSeeding(false);
         CHECK(pump([] { return !status("game.iso").seeding; }, 5));
         CHECK_FALSE(listening());
         CHECK(state("game.iso") == TorrentState::Done);
+
+        service.setLiveSeeding(true);
+        REQUIRE(pump(seeding));
+        CHECK(leech());
     }
+}
+
+TEST_CASE("seeding: a Done torrent from the saved queue seeds; one whose files went does not") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seed-restored");
+    uint16_t port = 0;
+    net_close(fx::Swarm::listener(port));
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::vector<uint8_t> gone = fx::payload(kSize + 1);
+    fx::writeFile(dir / "game.iso.part" / "game.iso", data.data(), data.size());
+    fx::writeFile(dir / "gone.iso.part" / "gone.iso", gone.data(), gone.size());
+    const std::string info = fx::infoDict(data, "game.iso", kPiece);
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    {
+        // Finished with seeding off: nothing seeds, the queue keeps both.
+        Started started(dir);
+        TorrentService& service = started.service;
+        REQUIRE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(data, "game.iso", kPiece)),
+                                          dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(gone, "gone.iso", kPiece)),
+                                          dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([] {
+            return state("game.iso") == TorrentState::Done && state("gone.iso") == TorrentState::Done;
+        }));
+        CHECK_FALSE(status("game.iso").seeding);
+        CHECK_FALSE(status("gone.iso").seeding);
+    }
+    // The last one finished, its file deleted outside the app.
+    std::error_code ec;
+    REQUIRE(fs::remove(dir / "gone.iso", ec));
+
+    TorrentService& service = TorrentService::instance();
+    service.setLiveSeeding(true);
+    service.setListenPort(port);
+    service.start((dir / "state").generic_string());
+    REQUIRE(pump([] { return status("game.iso").seeding; }));
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK(state("gone.iso") == TorrentState::Done);
+    CHECK_FALSE(status("gone.iso").seeding);
+    {
+        fx::Wire wire(fx::Wire::dial(port));
+        std::string theirs, message;
+        CHECK((wire.open() && wire.send(fx::Wire::handshake(hash, false)) && wire.read(68, theirs) &&
+               wire.next(5, message) && wire.sendMessage("") && wire.next(1, message) &&
+               wire.request(0, 0, 16384) && wire.next(7, message) && message.size() == 9 + 16384 &&
+               memcmp(message.data() + 9, data.data(), 16384) == 0));
+    }
+    // The refused one is not tried again and again: game.iso keeps seeding.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(status("game.iso").seeding);
+    CHECK_FALSE(status("gone.iso").seeding);
+    service.shutdown();
+    brls::runSync();
+    service.setLiveSeeding(false);
+    service.setListenPort(0);
 }
 
 TEST_CASE("seeding: a download that ends seeds at once, and a new one closes the seed") {
