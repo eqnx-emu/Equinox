@@ -354,6 +354,8 @@ struct torrent {
     uint64_t     gap_from_ms;       /* the last tick before the gap */
     uint64_t     last_reset_ms;
     uint64_t     no_peers_since_ms; /* queued, none connected, since */
+    int          no_peers_resets;   /* in a row, for the wait */
+    int          resetting;         /* resume_reset is closing the peers */
     int          reannounce_now;
     /* Equinox: TCP sockets allowed at once, 0 for no limit. Set where the
        Switch socket pool ran out (ENOBUFS), raised by one every
@@ -1097,7 +1099,9 @@ static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
     t->peers[i] = NULL;
     t->num_peers--;
     const char *next_step = "blocked";
-    if (retry_plain && queue_insert(t, ip, port, 1, 1, use_utp, origin))
+    if (t->resetting)
+        next_step = "reset";
+    else if (retry_plain && queue_insert(t, ip, port, 1, 1, use_utp, origin))
         next_step = "plain";
     /* MSE stays on: uTP with MSE is what gets past a network that resets
        BitTorrent over TCP. */
@@ -1538,13 +1542,17 @@ static void utp_drain_socket(torrent_t *t) {
 /* Equinox: after the console slept, the peers, the sockets and the last
    tracker reply are stale, and the peers that failed meanwhile failed
    because of the network. Every peer is closed and queued again in front,
-   without a block; blocks set since RESET_WINDOW_MS before the gap are
-   lifted; the sockets are opened again and the tracker is asked at once.
-   The pieces and the queue stay. Without this, the download sat at 0 peers
-   after the wake until it was paused and resumed. why: NET_RESET_*. */
+   over the transport it had, without a block; blocks set since
+   RESET_WINDOW_MS before the gap are lifted, those peers queued at the
+   back; the sockets are opened again and the tracker is asked at once. The
+   pieces and the queue stay. Without this, the download sat at 0 peers
+   after the wake until it was paused and resumed. NET_RESET_NO_PEERS only
+   lifts the blocks: the network is not known to be gone then, and the
+   tracker has its own starved interval. why: NET_RESET_*. */
 static void resume_reset(torrent_t *t, uint64_t now, int why) {
     static const char *const names[] = {"?", "resume", "tick gap", "no peers",
                                         "poll failed"};
+    int full = why != NET_RESET_NO_PEERS;
     uint64_t from = t->gap_from_ms && t->gap_from_ms < now ? t->gap_from_ms
                                                            : now;
     from = from > RESET_WINDOW_MS ? from - RESET_WINDOW_MS : 0;
@@ -1554,8 +1562,13 @@ static void resume_reset(torrent_t *t, uint64_t now, int why) {
         uint16_t port;
         uint8_t  use_utp, origin;
     } back[MAX_ACTIVE_PEERS];
+    struct {
+        uint32_t ip;
+        uint16_t port;
+    } lifted[PEER_BLOCKLIST_SIZE];
     int nback = 0, closed = 0, unblocked = 0, queued = t->qsize;
-    for (int i = 0; i < MAX_ACTIVE_PEERS; ++i) {
+    t->resetting = 1; /* drop_peer neither queues nor blocks */
+    for (int i = 0; full && i < MAX_ACTIVE_PEERS; ++i) {
         peer_t *p = t->peers[i];
         if (!p)
             continue;
@@ -1569,39 +1582,52 @@ static void resume_reset(torrent_t *t, uint64_t now, int why) {
         drop_peer(t, i, now, "network reset");
         closed++;
     }
+    t->resetting = 0;
     for (uint32_t i = 0; i < PEER_BLOCKLIST_SIZE; ++i) {
         uint64_t until = t->blocklist[i].until_ms;
         if (!until || until < from + g_blocklist_ms)
             continue;
         t->blocklist[i].until_ms = 0;
+        lifted[unblocked].ip = t->blocklist[i].ip;
+        lifted[unblocked].port = t->blocklist[i].port;
         unblocked++;
-        int k = known_find(t, t->blocklist[i].ip, t->blocklist[i].port);
-        if (k >= 0)
-            queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0, 0,
-                         t->known[k].origin);
     }
     while (nback-- > 0)
         queue_insert(t, back[nback].ip, back[nback].port, 1, 0,
                      back[nback].use_utp, back[nback].origin);
-    t->utp_broken |= t->utp != NULL;
-    t->listen_broken |= t->listen_port != 0;
-    t->last_reopen_ms = 0;
-    t->reannounce_now = 1;
-    t->last_connect_ms = 0;
+    for (int i = 0; i < unblocked; ++i) {
+        int k = known_find(t, lifted[i].ip, lifted[i].port);
+        if (k >= 0)
+            queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0, 0,
+                         t->known[k].origin);
+    }
     t->last_reset_ms = now;
     t->no_peers_since_ms = 0;
+    if (full) {
+        t->utp_broken |= t->utp != NULL;
+        t->listen_broken |= t->listen_port != 0;
+        t->last_reopen_ms = 0;
+        t->reannounce_now = 1;
+        t->last_connect_ms = 0;
+    }
     log_msg("[net] resume reset (%s): %d peers closed, %d unblocked, "
-            "%d queued (%d before); sockets and tracker next\n",
+            "%d queued (%d before)%s\n",
             names[why >= 0 && why <= NET_RESET_POLL ? why : 0], closed,
-            unblocked, t->qsize, queued);
+            unblocked, t->qsize, queued,
+            full ? "; sockets and tracker next" : "");
 }
 
-/* Once a second: peers queued and none connected for g_no_peers_reset_ms,
-   whatever the cause, is reset as after a sleep, at most that often. */
+/* Once a second, while downloading: peers queued and none connected for
+   g_no_peers_reset_ms lifts the recent blocks (NET_RESET_NO_PEERS). Each
+   time without a peer in between waits twice as long, up to 5 times. */
 static void no_peers_check(torrent_t *t, uint64_t now) {
+    if (t->upload_only || t->pm->num_done == t->pm->num_pieces)
+        return;
     int active = 0;
     for (int i = 0; i < MAX_ACTIVE_PEERS && !active; i++)
         active = t->peers[i] && t->peers[i]->state == PS_ACTIVE;
+    if (active)
+        t->no_peers_resets = 0;
     if (active || !t->qsize) {
         t->no_peers_since_ms = 0;
         return;
@@ -1610,9 +1636,14 @@ static void no_peers_check(torrent_t *t, uint64_t now) {
         t->no_peers_since_ms = now;
         return;
     }
-    if (now - t->no_peers_since_ms < g_no_peers_reset_ms ||
-        (t->last_reset_ms && now - t->last_reset_ms < g_no_peers_reset_ms))
+    uint64_t wait = g_no_peers_reset_ms << (t->no_peers_resets < 2
+                                                ? t->no_peers_resets : 2);
+    if (wait > 5 * g_no_peers_reset_ms)
+        wait = 5 * g_no_peers_reset_ms;
+    if (now - t->no_peers_since_ms < wait ||
+        (t->last_reset_ms && now - t->last_reset_ms < wait))
         return;
+    t->no_peers_resets += t->no_peers_resets < 3;
     log_msg("[net] %d peers queued and none connected for %llu s\n",
             t->qsize, (unsigned long long)((now - t->no_peers_since_ms) / 1000));
     atomic_store(&t->network_reset, NET_RESET_NO_PEERS);
@@ -2562,7 +2593,8 @@ int torrent_tick(torrent_t *t) {
         gap = (uint64_t)(wall - t->last_tick_wall) * 1000;
     t->last_tick_wall = wall;
     if (gap >= TICK_GAP_MS) {
-        log_msg("[net] no tick for %llu s (the console slept?)\n",
+        log_msg("[net] no tick for %llu s (the console slept, or the "
+                "engine was not ticked)\n",
                 (unsigned long long)(gap / 1000));
         t->gap_from_ms = t->last_tick_ms;
         atomic_store(&t->network_reset, NET_RESET_GAP);
@@ -2673,7 +2705,9 @@ int torrent_tick(torrent_t *t) {
             torrent_announce_totals(t, &downloaded, &left);
             announce_start(t, downloaded, left, TRACKER_EVENT_NONE);
             t->last_tracker_ms = now;
-            t->reannounce_now = 0;
+            /* Not started (too many lookups busy): the next tick asks. */
+            if (t->announce)
+                t->reannounce_now = 0;
         }
     }
 

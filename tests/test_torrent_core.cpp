@@ -1590,10 +1590,12 @@ TEST_CASE("sleep: the resume closes the peers and the dead sockets, and dials th
     CHECK(logged("sockets opened again: uTP UDP " + std::to_string(listen) + " ok, TCP " +
                  std::to_string(listen) + " ok"));
     CHECK(engine.port() == listen);
+    CHECK(logged("next=reset"));
     CHECK_FALSE(logged("next=blocked"));
+    CHECK_FALSE(logged("next=plain"));  // queued again as it was, with MSE
 }
 
-TEST_CASE("sleep: peers queued and none connected for a while reset the network") {
+TEST_CASE("sleep: peers queued and none connected for a while lift the recent blocks") {
     LoopbackPeers loopback;
     NoPeersResetMs soon(1000);
     const std::vector<uint8_t> data = fx::payload(kSize);
@@ -1617,7 +1619,10 @@ TEST_CASE("sleep: peers queued and none connected for a while reset the network"
         engine.run(4000, [](int) { return logged("[net] resume reset (no peers)"); });
         INFO(logText());
         CHECK(logged("queued and none connected for"));
-        CHECK(logged("[net] resume reset (no peers)"));
+        CHECK(logged("[net] resume reset (no peers): 0 peers closed"));
+        // Not the network's fault for sure: dials, sockets and tracker stay.
+        CHECK_FALSE(logged("next=reset"));
+        CHECK_FALSE(logged("sockets opened again"));
     }
     for (socket_t fd : held) net_close(fd);
 }
