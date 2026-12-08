@@ -562,6 +562,9 @@ void Settings::load() {
                 m_decoder_clock_max = json_typeof(clock_max) == JSON_TRUE;
             }
 
+            if (json_t* sysclk = json_object_get(settings, "sysclk_stream"))
+                m_sysclk_stream = json_typeof(sysclk) == JSON_TRUE;
+
             if (json_t* show_metrics = json_object_get(settings, "show_metrics")) {
                 m_show_metrics = json_typeof(show_metrics) == JSON_TRUE;
             }
@@ -833,6 +836,7 @@ void Settings::save() {
             json_object_set_new(settings, "single_profile", json_true());
             json_object_set_new(settings, "decoder_threads", json_integer(m_decoder_threads));
             json_object_set_new(settings, "decoder_clock_max", m_decoder_clock_max ? json_true() : json_false());
+            json_object_set_new(settings, "sysclk_stream", m_sysclk_stream ? json_true() : json_false());
             json_object_set_new(settings, "frames_queue_size", json_integer(m_frames_queue_size));
             json_object_set_new(settings, "enable_hdr", m_enable_hdr ? json_true() : json_false());
             json_object_set_new(settings, "enable_upscaling", upscaling() ? json_true() : json_false());
