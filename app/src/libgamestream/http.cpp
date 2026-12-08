@@ -25,6 +25,7 @@
 
 #include <curl/curl.h>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <map>
@@ -319,6 +320,79 @@ int http_post_lines(const std::string& url, const std::string& body, long timeou
     curl_slist_free_all(headers);
     freeCurl(curl);
     return result;
+}
+
+static size_t _header_total(char* line, size_t size, size_t nmemb, void* userp) {
+    const size_t n = size * nmemb;
+    static const std::string key = "x-solstice-size:";
+    if (n > key.size()) {
+        std::string name(line, key.size());
+        for (char& c : name)
+            c = (char)std::tolower((unsigned char)c);
+        if (name == key)
+            *static_cast<uint64_t*>(userp) = std::strtoull(std::string(line + key.size(), n - key.size()).c_str(), nullptr, 10);
+    }
+    return n;
+}
+
+int http_exchange(const std::string& url, const std::string* body, long timeout_s, long* status,
+                  std::string* reply, uint64_t* total, const std::atomic<bool>* cancel) {
+    // Its own kept connection per host ("files+" keeps it apart from the
+    // status polls'), so the chunks of one file share one TLS handshake.
+    KeptHandle* handle = kept_handle("files+" + url);
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    CURL*& curl = handle->curl;
+    if (!curl) {
+        curl = makeCurl();
+        if (!curl)
+            return GS_FAILED;
+        curl_easy_setopt(curl, CURLOPT_VERBOSE, 0L);
+        curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+        curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 0L);
+    }
+    *status = 0;
+    reply->clear();
+    if (total)
+        *total = 0;
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_string);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, reply);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, total ? _header_total : nullptr);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void*)total);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_slist* headers = nullptr;
+    if (body) {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body->data());
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body->size());
+        headers = curl_slist_append(nullptr, "Content-Type: application/octet-stream");
+        headers = curl_slist_append(headers, "Expect:");
+    } else {
+        curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+    }
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min<long>(timeout_s, HTTPConnectTimeout));
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, cancel ? 0L : 1L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancel ? _xferinfo_cancel : nullptr);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void*)cancel);
+
+    const CURLcode res = curl_easy_perform(curl);
+
+    // Nothing here may point at the caller's memory after it returns.
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, nullptr);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, nullptr);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, nullptr);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, nullptr);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, nullptr);
+    curl_slist_free_all(headers);
+    if (res != CURLE_OK) {
+        gs_set_error(curl_easy_strerror(res));
+        return GS_IO_ERROR;
+    }
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status);
+    return GS_OK;
 }
 
 namespace {

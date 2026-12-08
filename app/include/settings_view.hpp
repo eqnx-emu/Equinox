@@ -48,6 +48,9 @@ class SettingsView : public SettingsMenu {
     void away();
 #endif
     void webManager();
+    // Saves backup on a Solstice PC, and their restore.
+    void pcBackup();
+    void restoreFrom(const std::string& console);
 
     void build() override;
     void video();
