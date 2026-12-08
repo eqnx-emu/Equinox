@@ -151,7 +151,7 @@ TEST_CASE("turned off while away, coming back leaves the clocks alone") {
     CHECK(sysclk.state.cpuOverride == 0);
 }
 
-TEST_CASE("the end keeps an override the user changed during the stream") {
+TEST_CASE("the end returns our CPU and keeps the GPU the user changed during the stream") {
     Clean clean;
     FakeSysClk sysclk;
     StreamClock clock(sysclk, kMarker);
@@ -159,10 +159,23 @@ TEST_CASE("the end keeps an override the user changed during the stream") {
     sysclk.state.gpuOverride = 768000000;  // set in the sys-clk overlay
     clock.end();
     CHECK_FALSE(clock.active());
-    CHECK(sysclk.state.cpuOverride == 1785000000u);
+    CHECK(sysclk.state.cpuOverride == 0);
     CHECK(sysclk.state.gpuOverride == 768000000u);
-    CHECK(sysclk.calls.size() == 1);
+    CHECK(sysclk.calls.size() == 2);
     CHECK_FALSE(marked());
+}
+
+TEST_CASE("the end leaves both modules alone when the user changed both") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+    sysclk.state.cpuOverride = 1224000000;
+    sysclk.state.gpuOverride = 768000000;
+    clock.end();
+    CHECK(sysclk.calls.size() == 1);
+    CHECK(sysclk.state.cpuOverride == 1224000000u);
+    CHECK(sysclk.state.gpuOverride == 768000000u);
 }
 
 TEST_CASE("an end that cannot reach sys-clk leaves the marker for the next start") {
@@ -226,7 +239,7 @@ TEST_CASE("after a crash, the next start removes the override it left") {
     CHECK_FALSE(marked());
 }
 
-TEST_CASE("after a crash, an override the user set since then is kept") {
+TEST_CASE("after a crash, a module the user set since then is kept") {
     Clean clean;
     FakeSysClk sysclk;
     {
@@ -238,8 +251,9 @@ TEST_CASE("after a crash, an override the user set since then is kept") {
 
     StreamClock next(sysclk, kMarker);
     next.recover();
-    CHECK(sysclk.calls.empty());
+    CHECK(sysclk.calls.size() == 1);
     CHECK(sysclk.state.cpuOverride == 1020000000u);
+    CHECK(sysclk.state.gpuOverride == 0);  // ours goes
     CHECK_FALSE(marked());
 }
 

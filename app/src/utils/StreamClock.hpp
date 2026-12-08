@@ -38,14 +38,12 @@ class StreamClock {
 
     bool available() { return backend.read().has_value(); }
 
-    // At app start: an override is ours only while sys-clk still holds our
-    // values; the user may have set another one since.
+    // At app start: removes what a crash left of our override.
     void recover() {
         if (!marked())
             return;
-        std::optional<State> s = backend.read();
-        if (s && s->cpuOverride == kCpuHz && s->gpuOverride == kGpuHz)
-            backend.setOverride(0, 0);
+        if (std::optional<State> s = backend.read())
+            giveBack(*s);
         unmark();
     }
 
@@ -93,8 +91,7 @@ class StreamClock {
     bool active() const { return applied; }
 
   private:
-    // Only our own values go: the user may have changed them in the sys-clk
-    // overlay meanwhile. Unread, the marker stays for recover() to decide.
+    // Unread, the marker stays for recover() to decide.
     void release() {
         if (!applied)
             return;
@@ -102,9 +99,17 @@ class StreamClock {
         std::optional<State> s = backend.read();
         if (!s)
             return;
-        if (s->cpuOverride == kCpuHz && s->gpuOverride == kGpuHz)
-            backend.setOverride(0, 0);
+        giveBack(*s);
         unmark();
+    }
+
+    // Each module whose override is still ours goes back to 0; one the user
+    // changed in the sys-clk overlay meanwhile keeps the user's value.
+    void giveBack(const State& s) {
+        const uint32_t cpu = s.cpuOverride == kCpuHz ? 0 : s.cpuOverride;
+        const uint32_t gpu = s.gpuOverride == kGpuHz ? 0 : s.gpuOverride;
+        if (cpu != s.cpuOverride || gpu != s.gpuOverride)
+            backend.setOverride(cpu, gpu);
     }
 
     bool marked() const {
