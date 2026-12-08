@@ -223,8 +223,15 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
     uint64_t bytes = 0, offset = 0;
     uint32_t opened = UINT32_MAX;
     std::string data;
-    auto fail = [&](const std::string& message, emu::DlResult result) {
+    // Stopped (a stream, a pause, an error): the installer parks at its journal,
+    // and what memory holds goes; the next run asks for it again from there.
+    auto release = [&] {
         buffer->park(true);
+        buffer->dropHeld();
+        std::string().swap(data);
+    };
+    auto fail = [&](const std::string& message, emu::DlResult result) {
+        release();
         logSpeed(item, bytes, started);
         if (result == emu::DlResult::Invalid || result == emu::DlResult::Gone) {
             installs.remove(installId);
@@ -241,7 +248,7 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
                 fail("cancelled on the console", emu::DlResult::Invalid);
                 return emu::DlResult::Cancelled;
             }
-            buffer->park(true);
+            release();
             logSpeed(item, bytes, started);
             return emu::DlResult::Cancelled;
         }
