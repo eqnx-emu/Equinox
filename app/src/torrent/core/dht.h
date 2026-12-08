@@ -64,6 +64,16 @@ int dht_session_poll(dht_session_t *s, uint8_t (*out)[6], int max);
 void dht_engine_hold(int hold);
 
 /*
+ * Equinox. The network came back (resume from a console sleep): the engine
+ * closes its UDP socket and opens a new one now, with no backoff, keeps the
+ * node ID and the routing table's good nodes (pinged from the new socket)
+ * and bootstraps again at once. Returns at once, from any thread, even the
+ * UI's; the engine does it on its next turn. Nothing to do when stopped or
+ * held: the next start opens a new socket anyway.
+ */
+void dht_engine_network_reset(void);
+
+/*
  * Equinox. A peer's PORT message (BEP 5): ping its DHT node, which enters the
  * routing table if it answers. ip and port in network order. Does nothing
  * while the engine is stopped or held, or starting or stopping (the ping is

@@ -660,3 +660,31 @@ TEST_CASE("dht: the engine gives the bootstrap DNS up at its limit and keeps goi
     dht_detach(s);
     CHECK(stopsSoon());
 }
+
+TEST_CASE("dht: a network reset makes a new socket at once and keeps the nodes") {
+    NEED_NETWORK(ip);
+    FakeNode node(ip);
+    Engine engine(node);
+    uint8_t hash[20];
+    for (int i = 0; i < 20; i++) hash[i] = static_cast<uint8_t>(0xD0 + i);
+    dht_session_t* s = dht_attach(hash, 0);
+    REQUIRE(s != nullptr);
+    REQUIRE(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    const dht_engine_debug_stats_t before = stats();
+    const int pingsBefore = node.pings();
+    const auto start = Clock::now();
+    dht_engine_network_reset();
+    const auto callMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    CHECK(callMs < 50);  // never waits for the engine
+    CHECK(waitFor([&] { return stats().recreated > before.recreated; }, 1000));  // no backoff
+    // The known node, pinged from the new socket, and the bootstrap router.
+    CHECK(waitFor([&] { return node.pings() > pingsBefore; }, 3000));
+    CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    dht_detach(s);
+    CHECK(stopsSoon());
+    dht_engine_network_reset();  // stopped: nothing to do
+    CHECK(dht_shared_running() == 0);
+    CHECK(portFree(DHT_SHARED_PORT));
+}

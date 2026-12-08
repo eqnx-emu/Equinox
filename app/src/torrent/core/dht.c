@@ -286,6 +286,7 @@ static atomic_uint g_loops;
 static atomic_uint g_recreated;
 static atomic_uint g_resolve_timeouts;
 static atomic_int  g_debug_break;
+static atomic_int  g_reset_req;       /* dht_engine_network_reset() */
 
 void dht_engine_set_idle_grace_ms(int ms) {
     if (ms < 0)
@@ -531,8 +532,18 @@ static void *dht_thread_main(void *arg) {
     int dead_streak = 0;     /* recreations without a datagram since */
     uint64_t retry_at = 0;
     int idle_wakes = 0;      /* poll returned at once with nothing to read */
+    int reset = 0;           /* a network reset: bootstrap right after */
     while (!atomic_load(&g_dht.stop)) {
         atomic_fetch_add(&g_loops, 1);
+
+        if (atomic_exchange(&g_reset_req, 0)) {
+            /* The console woke up: a new socket now, no backoff. */
+            log_msg("[dht] network reset\n");
+            dead = 1;
+            dead_streak = 0;
+            retry_at = 0;
+            reset = 1;
+        }
 
         if (atomic_exchange(&g_debug_break, 0) && !g_dht.fd_closed) {
             /* Tests: the socket dies under the engine, as after a sleep. */
@@ -550,6 +561,11 @@ static void *dht_thread_main(void *arg) {
                 dead = 0;
                 idle_wakes = 0;
                 tosleep = 0;
+                if (reset) {
+                    /* Known nodes pinged and DNS bootstrap at once. */
+                    g_dht.bootstrapped = 0;
+                    reset = 0;
+                }
             } else {
                 dead_streak++;
                 long wait = 500L << (dead_streak < 6 ? dead_streak : 6);
@@ -750,6 +766,7 @@ static int dht_engine_start(void) {
     pthread_mutex_unlock(&g_dht.jech_mu);
     g_dht.fd_closed = 0;
     atomic_store(&g_send_fatal, 0);
+    atomic_store(&g_reset_req, 0); /* a fresh socket already */
 
     /* Ping cached nodes instead of inserting them: live ones reply and enter
        the routing table with their true ID (jech marks ping replies as
@@ -1055,6 +1072,12 @@ void dht_shared_nodes(int *good, int *dubious) {
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
     *good = g;
     *dubious = d;
+}
+
+void dht_engine_network_reset(void) {
+    /* Never blocks: the engine thread does the work on its next turn
+       (<= 250 ms). Stopped or held, the next start makes a new socket. */
+    atomic_store(&g_reset_req, 1);
 }
 
 void dht_engine_debug_break_socket(void) {
