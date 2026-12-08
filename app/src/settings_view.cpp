@@ -7,6 +7,7 @@
 #include "DebugMode.hpp"
 
 #include "Settings.hpp"
+#include "StreamClock.hpp"
 #include "AVFrameHolder.hpp"
 #include "StreamCapacity.hpp"
 #include "Updater.hpp"
@@ -424,6 +425,9 @@ void SettingsView::videoAdvanced() {
 #if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
     toggle("decoder_clock", "settings/decoder_clock_max"_i18n, s.decoder_clock_max(),
            [](bool on) { Settings::instance().set_decoder_clock_max(on); }, about("decoder_clock_max"));
+    if (streamclock::instance().available())
+        toggle("sysclk", "settings/sysclk_stream"_i18n, s.sysclk_stream(),
+               [](bool on) { Settings::instance().set_sysclk_stream(on); }, about("sysclk_stream"));
 #endif
 
     toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
