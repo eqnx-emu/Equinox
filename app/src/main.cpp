@@ -236,13 +236,13 @@ int main(int argc, char* argv[]) {
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    streamclock::instance().end();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();
-    streamclock::instance().end();
 #ifdef EQX_TAILSCALE
     tailscale::stop();
 #endif
