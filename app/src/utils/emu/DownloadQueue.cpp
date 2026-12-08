@@ -175,11 +175,15 @@ std::vector<std::string> DownloadQueue::finish(const std::string& id, DlResult r
         case DlResult::Cancelled:
             cancel(id);
             break;
-        case DlResult::Transient: {
+        case DlResult::Transient:
+        case DlResult::Later: {
             Backoff& wait = backoff_[host];
             wait.until = now + kBackoffSeconds[std::min(wait.failures, 2)];
             ++wait.failures;
-            task->state = ++task->failures >= kMaxFailures ? DlState::Failed : DlState::Queued;
+            if (result == DlResult::Later)
+                task->state = DlState::Queued;
+            else
+                task->state = ++task->failures >= kMaxFailures ? DlState::Failed : DlState::Queued;
             break;
         }
         case DlResult::BadLogin:

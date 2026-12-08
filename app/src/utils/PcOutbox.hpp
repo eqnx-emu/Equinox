@@ -67,12 +67,14 @@ enum class Fetch {
 Fetch fetchOf(const pcsaves::Reply& reply);
 
 // What a run does after a fetch. Only Disk pauses the downloads (the card is
-// full or broken); the PC's errors are tried again, and after kTries runs in a
-// row the item fails and the PC hears of it. 412 (Changed) is final for that
-// id: the PC queues the file again under a new id.
+// full or broken). A PC that is away or busy (503, no answer) is waited for
+// (Wait) without limit; the PC's errors are tried again (Retry), and after
+// kTries of those the item fails and the PC hears of it. 412 (Changed) is
+// final for that id: the PC queues the file again under a new id.
 constexpr int kTries = 3;
-enum class Next { Go, Retry, GiveUp, Pause, Drop, Stop };
-// `failures`: the runs of this task that already ended in Retry.
+enum class Next { Go, Wait, Retry, GiveUp, Pause, Drop, Stop };
+// `failures`: the runs of this task that already ended in Retry (the runner
+// returns DlResult::Transient for Retry only, DlResult::Later for Wait).
 Next nextAfter(Fetch fetch, int failures);
 
 // Up to `kChunk` bytes of item `id` from `offset`. `out` is the data; a 200

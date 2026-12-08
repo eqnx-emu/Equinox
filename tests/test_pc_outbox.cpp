@@ -266,8 +266,21 @@ TEST_CASE("item 1: a PC error is not the card, and ends after a few tries") {
     CHECK(nextAfter(Fetch::Disk, 9) == Next::Pause);
     CHECK(nextAfter(Fetch::Changed, 0) == Next::GiveUp);  // 412 is for good, for that id
     CHECK(nextAfter(Fetch::Gone, 0) == Next::Drop);
-    CHECK(nextAfter(Fetch::Busy, 9) == Next::Retry);
-    CHECK(nextAfter(Fetch::Unreachable, 9) == Next::Retry);
+    CHECK(nextAfter(Fetch::Busy, 0) == Next::Wait);  // asleep or streaming: not a try
+    CHECK(nextAfter(Fetch::Busy, 9) == Next::Wait);
+    CHECK(nextAfter(Fetch::Unreachable, 9) == Next::Wait);
+
+    // Re-review: the PC sleeps twice, then one 500: still a first try. The
+    // runner turns Wait into DlResult::Later, which does not count, so
+    // `failures` holds only the Retry runs.
+    int failures = 0;
+    for (Fetch got : {Fetch::Unreachable, Fetch::Busy, Fetch::Failed}) {
+        const Next next = nextAfter(got, failures);
+        if (next == Next::Retry)
+            ++failures;
+        CHECK(next != Next::GiveUp);
+    }
+    CHECK(failures == 1);
     CHECK(nextAfter(Fetch::Cancelled, 0) == Next::Stop);
 }
 

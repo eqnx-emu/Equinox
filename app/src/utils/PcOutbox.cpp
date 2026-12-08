@@ -132,7 +132,7 @@ Next nextAfter(Fetch fetch, int failures) {
         return Next::GiveUp;
     case Fetch::Busy:
     case Fetch::Unreachable:
-        return Next::Retry;  // the PC streams or is away: no blame on the item
+        return Next::Wait;  // the PC streams or is away: no blame on the item
     case Fetch::Failed:
         break;
     }

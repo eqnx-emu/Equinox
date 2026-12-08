@@ -144,6 +144,8 @@ emu::DlResult runRom(const Item& item, int failures, pcsaves::Link& link, DlCont
         return emu::DlResult::Gone;
     case Next::Pause:
         return emu::DlResult::Disk;  // only the card pauses the downloads
+    case Next::Wait:
+        return emu::DlResult::Later;  // the PC is away or busy: not a try
     case Next::Retry:
         // The PC's error: again later, from what the part holds.
         brls::Logger::warning("PC outbox: {}: try {} of {} failed", item.name, failures + 1, kTries);
@@ -213,7 +215,7 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
                                                      kStreamLimit);
         if (!installs.submitStream(installId, item.name, {installId + "/" + item.name}, {item.size},
                                    InstallTarget::SdCard, buffer))
-            return emu::DlResult::Transient;  // an install of it is not over yet
+            return emu::DlResult::Later;  // an install of it is not over yet
         std::lock_guard<std::mutex> lock(sessionsMutex);
         sessions[item.id] = buffer;
     }
@@ -290,8 +292,11 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
             return fail("", emu::DlResult::Gone);
         case Next::GiveUp:
             return fail(why(got), emu::DlResult::Invalid);
+        case Next::Retry:
+            brls::Logger::warning("PC outbox: {}: try {} of {} failed", item.name, failures + 1, kTries);
+            return fail("", emu::DlResult::Transient);  // the PC erred: a try, later from here
         default:
-            return fail("", emu::DlResult::Transient);  // the PC went, is busy or erred: later, from here
+            return fail("", emu::DlResult::Later);  // the PC went or is busy: later, from here
         }
         if (!buffer->put(0, offset, (const uint8_t*)data.data(), data.size()))
             continue;  // its error is seen above
@@ -375,7 +380,7 @@ emu::DlResult run(const emu::DlTask& task, DlContext& context) {
         return emu::DlResult::Invalid;
     std::unique_ptr<pcsaves::Link> link = PcSavesService::connect(params.addresses, context.stop.get());
     if (!link)
-        return context.stop->load() ? emu::DlResult::Cancelled : emu::DlResult::Transient;
+        return context.stop->load() ? emu::DlResult::Cancelled : emu::DlResult::Later;  // the PC is off
     return params.item.package() ? runPackage(params.item, task.failures, *link, context)
                                  : runRom(params.item, task.failures, *link, context);
 }
