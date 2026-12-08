@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -69,8 +70,14 @@ class PcSavesService {
     void resumeAll();
     bool suspended() const { return suspended_ > 0; }
 
-    // Asks the paired PCs for what they send now (also once a minute by itself).
+    // Asks the paired PCs that are on for what they send now. Once a minute by
+    // itself while Home shows and nothing streams; a PC without an outbox, or
+    // that did not answer, is left alone for a while (PcOutbox.hpp).
     void checkOutbox();
+    // Home tells how to know it is the screen on top (a screen pushed over it
+    // gets no event), and which paired PCs are on. UI thread.
+    void setHomeShown(std::function<bool()> shown);
+    void setOnlineHosts(std::vector<Host> hosts);
     // A link to the paired PC at the first of `addresses` that answers as one.
     // Null when none does, or once `cancel` is set. Any thread.
     static std::unique_ptr<pcsaves::Link> connect(const std::vector<std::string>& addresses,
@@ -107,6 +114,7 @@ class PcSavesService {
     void runOutbox(const Job& job);
     void touch() { changes_++; }
     void stoppedIfIdle();
+    void updateOutboxTimer();
 
     std::thread thread_;
     mutable std::mutex mutex_;
@@ -123,4 +131,9 @@ class PcSavesService {
     // Files from the PC the user cancelled in Downloads: the PC hears of it
     // at the next check instead of sending them again.
     std::set<std::string> cancelledFiles_;
+    std::function<bool()> homeShown_;   // UI thread
+    std::vector<Host> onlineHosts_;     // UI thread
+    int64_t lastOutboxCheck_ = 0;       // UI thread
+    // PCs not asked again before a time (pcoutbox::askAgainAt), by address.
+    std::map<std::string, int64_t> outboxSkip_;  // mutex_
 };
