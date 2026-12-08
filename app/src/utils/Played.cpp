@@ -3,6 +3,7 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <ctime>
 #include <numeric>
@@ -61,9 +62,13 @@ int64_t PlayClock::seconds(int64_t nowMs) const {
     return (total + (since >= 0 ? std::max<int64_t>(0, nowMs - since) : 0)) / 1000;
 }
 
-int64_t runnerSeconds(int64_t opened, int64_t now) {
-    const int64_t took = now - opened;
-    return opened > 0 && took > 0 && took <= kLongestRun ? took : 0;
+int64_t runnerSeconds(const std::optional<std::string>& played) {
+    if (!played)
+        return 0;
+    int64_t seconds = 0;
+    const char* end = played->data() + played->size();
+    const auto [ptr, ec] = std::from_chars(played->data(), end, seconds);
+    return ec == std::errc() && ptr == end && seconds > 0 && seconds <= kLongestRun ? seconds : 0;
 }
 
 void readPlayMap(const json_t* object, PlayMap& into) {

@@ -74,13 +74,16 @@ TEST_CASE("the stream's clock counts only while on") {
     CHECK(clock.seconds(990000) == 90);
 }
 
-TEST_CASE("a console game counts from its opening to the runner's return") {
-    CHECK(runnerSeconds(1000, 1000 + 45 * 60) == 45 * 60);
-    CHECK(runnerSeconds(0, 5000) == 0);              // never opened from here
-    CHECK(runnerSeconds(5000, 4000) == 0);           // the clock went back
-    CHECK(runnerSeconds(1000, 1000) == 0);
-    CHECK(runnerSeconds(1000, 1000 + 24 * 60 * 60) == 24 * 60 * 60);
-    CHECK(runnerSeconds(1000, 1001 + 24 * 60 * 60) == 0); // the console slept
+TEST_CASE("a console game counts what the runner measured, and nothing without it") {
+    CHECK(runnerSeconds(std::string("2700")) == 2700);
+    CHECK(runnerSeconds(std::nullopt) == 0); // an older runner: no time rather than wrong time
+    CHECK(runnerSeconds(std::string("0")) == 0);
+    CHECK(runnerSeconds(std::string("-5")) == 0);
+    CHECK(runnerSeconds(std::string("12abc")) == 0);
+    CHECK(runnerSeconds(std::string("")) == 0);
+    CHECK(runnerSeconds(std::string("86400")) == 86400);
+    CHECK(runnerSeconds(std::string("86401")) == 0);
+    CHECK(runnerSeconds(std::string("99999999999999999999")) == 0);
 }
 
 TEST_CASE("a settings file from before time played keeps its dates") {

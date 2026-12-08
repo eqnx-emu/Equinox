@@ -44,9 +44,11 @@ class PlayClock {
     int64_t total = 0, since = -1;
 };
 
-// A console game, from its opening to the runner's return to Equinox. None
-// when the clock went back or it took more than a day: the console slept.
-int64_t runnerSeconds(int64_t opened, int64_t now);
+// A console game's time, as the runner measured it (paused in its menu, the
+// HOME Menu and sleep) and passed back after --played. None when the runner
+// did not pass it (an older one) or it is not a number up to a day: missing
+// time is better than wrong time.
+int64_t runnerSeconds(const std::optional<std::string>& played);
 
 // {"snes": {"<rom file>": 123}}, as settings.json keeps "local_played" and
 // "local_play_seconds". What is not a number is left out.
