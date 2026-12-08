@@ -1379,3 +1379,111 @@ TEST_CASE("utp: peers that dial in over uTP count against the same cap as TCP") 
     REQUIRE(dialer.pump(3000, [&] { return dialer.received().size() >= 68; }, engine.t));
     CHECK(memcmp(dialer.received().data() + 28, engine.hash(), 20) == 0);
 }
+
+// --- After a console sleep ---
+
+namespace {
+
+// A peer gets in to the seed on `port`, over TCP and over uTP.
+void peersGetIn(Engine& engine, uint16_t port) {
+    REQUIRE(engine.port() == port);
+    auto tcp = std::make_unique<fx::Wire>(fx::Wire::dial(port));
+    REQUIRE(tcp->open());
+    {
+        Ticking ticking(engine);
+        REQUIRE(tcp->send(fx::Wire::handshake(engine.hash(), false, 't')));
+        std::string theirs;
+        REQUIRE(tcp->read(68, theirs));
+        CHECK(memcmp(theirs.data() + 28, engine.hash(), 20) == 0);
+        ticking.finish();
+    }
+    UtpPeer dialer(port);
+    CHECK(dialer.pump(5000, [&] { return dialer.connected(); }, engine.t));
+}
+
+}  // namespace
+
+TEST_CASE("sleep: a tick gap opens the sockets again on the same port, and peers get in") {
+    LoopbackPeers loopback;
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-gap");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    CapturedLog log;
+    const uint16_t port = freePort();
+    REQUIRE(port != 0);
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, {}, true, port);
+    engine.run(50, [](int) { return false; });
+    torrent_debug_tick_gap(engine.t, 20000);
+    engine.run(50, [](int) { return false; });
+    INFO(logText());
+    CHECK(logged("no tick for 20 s"));
+    const std::string ports = "uTP UDP " + std::to_string(port) + " ok, TCP " + std::to_string(port) + " ok";
+    CHECK(logged("sockets opened again: " + ports));
+    peersGetIn(engine, port);
+}
+
+TEST_CASE("sleep: sockets that died under the engine are opened again, with no busy loop") {
+    LoopbackPeers loopback;
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-dead");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    CapturedLog log;
+    const uint16_t port = freePort();
+    REQUIRE(port != 0);
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, {}, true, port);
+    engine.run(50, [](int) { return false; });
+    torrent_debug_break_sockets(engine.t);
+    // Each tick waits up to 10 ms in poll; on a dead socket poll returns at
+    // once, and a loop that does not drop it turns thousands of times.
+    int ticks = 0;
+    engine.run(300, [&](int) {
+        ticks++;
+        return false;
+    });
+    INFO(logText());
+    CHECK(ticks < 200);
+    CHECK(logged("sockets opened again: uTP UDP " + std::to_string(port) + " ok"));
+    peersGetIn(engine, port);
+}
+
+TEST_CASE("sleep: uTP dials that hang do not keep a TCP seed waiting") {
+    LoopbackPeers loopback;
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string torrent = fx::torrent(data, "game.iso", kPiece, kNoTracker);
+    const fs::path seedDir = fx::freshDir("equinox-torrent-sleep-seed");
+    fx::writeFile(seedDir / "game.iso", data.data(), data.size());
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-out");
+    CapturedLog log;
+    std::vector<socket_t> held;
+    {
+        Engine seed(torrent, seedDir, {}, true);
+        REQUIRE(seed.port() != 0);
+        Engine engine(torrent, dir);
+        // Twelve peers that refuse TCP and take uTP SYNs without an answer:
+        // each turns into a uTP dial that hangs for 9.5 s, as after the sleep.
+        for (int i = 0; i < 12; i++) {
+            uint16_t port = 0;
+            const socket_t tcp = reserveTcpPort(port);
+            REQUIRE(tcp != INVALID_SOCK);
+            held.push_back(tcp);
+            const socket_t udp = net_udp_socket(port);
+            REQUIRE(udp != INVALID_SOCK);
+            held.push_back(udp);
+            REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+        }
+        engine.run(2500, [](int) { return false; });
+        REQUIRE(logged("next=utp"));
+        REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(seed.port())) == 1);
+        // Well inside the 9.5 s the uTP dials hang.
+        const uint64_t deadline = now_ms() + 5000;
+        int r = 1;
+        while (r == 1 && now_ms() < deadline) {
+            torrent_tick(seed.t);
+            r = torrent_tick(engine.t);
+        }
+        INFO(logText());
+        CHECK(r == 0);
+    }
+    for (socket_t fd : held) net_close(fd);
+    CHECK(fx::readFile(dir / "game.iso") == data);
+}

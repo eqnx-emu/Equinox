@@ -36,8 +36,23 @@
 #define HANDSHAKE_TIMEOUT_MS 4000
 /* Keep this many sockets mid-connect at once (PERF: dial in bursts instead of
    one peer per CONNECT_INTERVAL_MS) so the reachable TCP peers in a large
-   announce are found in ~one pass rather than dribbled out over seconds. */
-#define CONNECT_IN_FLIGHT   8
+   announce are found in ~one pass rather than dribbled out over seconds.
+   Equinox: 16, as PiPEnx. TCP dials also stay under the socket-pool
+   ceiling (tcp_ceiling), uTP dials under UTP_DIALS_IN_FLIGHT. */
+#define CONNECT_IN_FLIGHT   16
+/* uTP dials hang up to UTP_CONNECT_TIMEOUT_MS: at most this many at once, so
+   a queue of unreachable uTP peers cannot hold every dial slot. */
+#define UTP_DIALS_IN_FLIGHT 4
+/* Queue entries a dial looks through for one its transport has room for. */
+#define DIAL_SCAN           64
+/* After ENOBUFS, TCP sockets stay at the count that hit it (never below
+   this), one more allowed every TCP_CEILING_RAISE_MS. */
+#define TCP_CEILING_FLOOR    4
+#define TCP_CEILING_RAISE_MS 30000ULL
+/* A tick this late means the process stood still (the console slept). */
+#define TICK_GAP_MS          10000ULL
+/* A broken listening socket is opened again at most this often. */
+#define SOCKET_REOPEN_MS     5000ULL
 /* Evict an ACTIVE peer that keeps us choked with no piece for this long: it is
    dead weight holding a slot a productive peer could use. 60s, not 20s:
    stock BitTorrent optimistic-unchokes every 30s, so a 20s give-up evicts
@@ -315,6 +330,20 @@ struct torrent {
     utp_context *utp;
     socket_t     utp_fd;
     uint64_t     last_utp_ms;
+    uint16_t     utp_port; /* the UDP port, to open again on */
+    /* Equinox: after the console slept, the sockets returned EPIPE on every
+       send and a poll on them came back at once. A broken listening socket
+       is closed at once and opened again on the same port, at most every
+       SOCKET_REOPEN_MS; torrent_network_reset asks for it from any thread. */
+    int          utp_broken, listen_broken;
+    atomic_int   network_reset;
+    uint64_t     last_reopen_ms;
+    uint64_t     last_tick_ms;
+    /* Equinox: TCP sockets allowed at once, 0 for no limit. Set where the
+       Switch socket pool ran out (ENOBUFS), raised by one every
+       TCP_CEILING_RAISE_MS without it. */
+    int          tcp_ceiling;
+    uint64_t     tcp_ceiling_ms;
 
     /* The announce in flight, or NULL. See announce_job_t. */
     struct announce_job *announce;
@@ -1236,6 +1265,29 @@ static int count_utp_peers(const torrent_t *t) {
     return n;
 }
 
+/* TCP sockets the peers hold, a dead one too until the sweep closes it. */
+static int count_tcp_sockets(const torrent_t *t) {
+    int n = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        const peer_t *p = t->peers[i];
+        if (p && p->transport == TRANSPORT_TCP)
+            n++;
+    }
+    return n;
+}
+
+/* uTP dials of ours that have not connected yet. */
+static int count_utp_dials(const torrent_t *t) {
+    int n = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        const peer_t *p = t->peers[i];
+        if (p && p->transport == TRANSPORT_UTP && !p->incoming &&
+            p->state == PS_CONNECTING)
+            n++;
+    }
+    return n;
+}
+
 static int count_unchoked_tcp(const torrent_t *t) {
     int n = 0;
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
@@ -1249,9 +1301,11 @@ static int count_unchoked_tcp(const torrent_t *t) {
 
 static uint64 utp_cb_sendto(utp_callback_arguments *a) {
     torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
-    if (t && t->utp_fd != INVALID_SOCK)
+    if (t && t->utp_fd != INVALID_SOCK &&
         sendto(t->utp_fd, (const char*)a->buf, (int)a->len, 0, a->address,
-               a->address_len);
+               a->address_len) < 0 &&
+        net_socket_broken(net_last_error()))
+        t->utp_broken = 1; /* the tick opens a new one */
     return 0;
 }
 
@@ -1329,15 +1383,17 @@ static uint64 utp_cb_on_error(utp_callback_arguments *a) {
 /* A peer dialing in over uTP: 1 refuses it. The same cap as TCP. */
 static uint64 utp_cb_on_firewall(utp_callback_arguments *a) {
     torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
-    if (!t || !a->address || a->address->sa_family != AF_INET ||
-        t->num_peers >= t->max_peers)
+    if (!t)
         return 1;
     const struct sockaddr_in *addr = (const struct sockaddr_in*)a->address;
-    if (blocklist_blocked(t, addr->sin_addr.s_addr, addr->sin_port, now_ms()) ||
-        peer_slot_taken(t, addr->sin_addr.s_addr, addr->sin_port))
+    if (!a->address || a->address->sa_family != AF_INET ||
+        t->num_peers >= t->max_peers ||
+        blocklist_blocked(t, addr->sin_addr.s_addr, addr->sin_port, now_ms()) ||
+        peer_slot_taken(t, addr->sin_addr.s_addr, addr->sin_port) ||
+        (!t->upload_only && count_utp_peers(t) >= MAX_UTP_PEERS)) {
+        t->accept_refused++; /* counted as on TCP */
         return 1;
-    if (!t->upload_only && count_utp_peers(t) >= MAX_UTP_PEERS)
-        return 1;
+    }
     return 0;
 }
 
@@ -1346,9 +1402,18 @@ static uint64 utp_cb_on_accept(utp_callback_arguments *a) {
     struct sockaddr_in addr;
     socklen_t size = sizeof(addr);
     memset(&addr, 0, sizeof(addr));
-    if (!t || t->num_peers >= t->max_peers ||
+    if (!t) {
+        utp_close(a->socket);
+        return 0;
+    }
+    /* The firewall callback checked the same, for the SYN; this is the
+       connection libutp made of it. */
+    if (t->num_peers >= t->max_peers ||
         utp_getpeername(a->socket, (struct sockaddr*)&addr, &size) != 0 ||
-        addr.sin_family != AF_INET) {
+        addr.sin_family != AF_INET ||
+        blocklist_blocked(t, addr.sin_addr.s_addr, addr.sin_port, now_ms()) ||
+        peer_slot_taken(t, addr.sin_addr.s_addr, addr.sin_port)) {
+        t->accept_refused++;
         utp_close(a->socket);
         return 0;
     }
@@ -1421,7 +1486,8 @@ static void utp_setup(torrent_t *t, uint16_t port) {
     utp_set_callback(t->utp, UTP_GET_MILLISECONDS,     utp_cb_get_milliseconds);
     utp_set_callback(t->utp, UTP_GET_MICROSECONDS,     utp_cb_get_microseconds);
     utp_set_callback(t->utp, UTP_GET_RANDOM,           utp_cb_get_random);
-    log_msg("[utp] listening on UDP %u\n", (unsigned)net_local_port(t->utp_fd));
+    t->utp_port = net_local_port(t->utp_fd);
+    log_msg("[utp] listening on UDP %u\n", (unsigned)t->utp_port);
 }
 
 /* Feed what arrived on the UDP socket to libutp, which runs the callbacks. */
@@ -1436,6 +1502,10 @@ static void utp_drain_socket(torrent_t *t) {
                               (struct sockaddr*)&from, &flen);
         if (n < 0) {
             if (net_would_block()) break;
+            if (net_socket_broken(net_last_error())) {
+                t->utp_broken = 1;
+                break;
+            }
             continue;
         }
         utp_process_udp(t->utp, buf, (size_t)n, (struct sockaddr*)&from, flen);
@@ -1444,6 +1514,42 @@ static void utp_drain_socket(torrent_t *t) {
 }
 
 
+/* Equinox: close the listening sockets that broke and open them again on
+   their ports. libutp keeps its connections: they are addresses, not the
+   socket. Without this, after the console slept, every uTP send failed with
+   EPIPE and only the service destroying the engine brought peers back. */
+static void sockets_check(torrent_t *t, uint64_t now) {
+    if (atomic_exchange(&t->network_reset, 0)) {
+        t->utp_broken |= t->utp != NULL;
+        t->listen_broken |= t->listen_port != 0;
+        t->last_reopen_ms = 0;
+    }
+    if (t->utp_broken && t->utp_fd != INVALID_SOCK) {
+        net_close(t->utp_fd);
+        t->utp_fd = INVALID_SOCK;
+    }
+    if (t->listen_broken && t->listen_fd != INVALID_SOCK) {
+        net_close(t->listen_fd);
+        t->listen_fd = INVALID_SOCK;
+    }
+    if (!t->utp_broken && !t->listen_broken)
+        return;
+    if (t->last_reopen_ms && now - t->last_reopen_ms < SOCKET_REOPEN_MS)
+        return;
+    t->last_reopen_ms = now;
+    if (t->utp_broken) {
+        t->utp_fd = net_udp_socket(t->utp_port);
+        t->utp_broken = t->utp_fd == INVALID_SOCK;
+    }
+    if (t->listen_broken) {
+        t->listen_fd = net_tcp_listen(t->listen_port, LISTEN_BACKLOG);
+        t->listen_broken = t->listen_fd == INVALID_SOCK;
+    }
+    log_msg("[net] sockets opened again: uTP UDP %u %s, TCP %u %s\n",
+            (unsigned)t->utp_port, t->utp_broken ? "failed" : "ok",
+            (unsigned)t->listen_port, t->listen_broken ? "failed" : "ok");
+}
+
 /* ---- connect next peer from queue ----
    Returns 1 if a queue entry was consumed (whether or not the connect
    succeeded), 0 when there is nothing to do (slots full or queue empty) so the
@@ -1451,13 +1557,21 @@ static void utp_drain_socket(torrent_t *t) {
 static int try_connect(torrent_t *t) {
     if (t->num_peers >= t->max_peers) return 0;
     struct peer_addr next;
-    /* uTP dials beyond MAX_UTP_PEERS wait at the back of the queue. */
-    for (int skipped = 0;; ) {
+    /* Equinox: the first entry its transport has room for; the others wait at
+       the back. After the console slept, a queue head of uTP retries held
+       every dial slot for 9.5 s each and no TCP peer was dialed for minutes. */
+    int tcp_room = !t->tcp_ceiling || count_tcp_sockets(t) < t->tcp_ceiling;
+    int utp_room = t->utp && t->utp_fd != INVALID_SOCK &&
+                   count_utp_peers(t) < MAX_UTP_PEERS &&
+                   count_utp_dials(t) < UTP_DIALS_IN_FLIGHT;
+    if (!tcp_room && !utp_room) return 0;
+    for (int scanned = 0;; ) {
         if (!queue_pop(t, &next)) return 0;
-        if (!next.use_utp || count_utp_peers(t) < MAX_UTP_PEERS)
+        if (next.use_utp ? utp_room : tcp_room)
             break;
-        queue_insert(t, next.ip, next.port, 0, next.no_mse, 1, next.origin);
-        if (++skipped >= MAX_UTP_PEERS) return 0;
+        queue_insert(t, next.ip, next.port, 0, next.no_mse, next.use_utp,
+                     next.origin);
+        if (++scanned >= DIAL_SCAN) return 0;
     }
     uint32_t ip = next.ip;
     uint16_t port = next.port;
@@ -1488,6 +1602,21 @@ static int try_connect(torrent_t *t) {
         socket_t fd = net_tcp_connect(&addr);
         if (fd == INVALID_SOCK) {
             int err = net_last_error();
+            if (net_no_buffers(err)) {
+                /* Equinox: the Switch socket pool is full (ENOBUFS at ~32
+                   TCP sockets), not the peer's fault. TCP stays at this
+                   count until it frees; the peer keeps its place. */
+                int tcp = count_tcp_sockets(t);
+                int ceiling = tcp > TCP_CEILING_FLOOR ? tcp : TCP_CEILING_FLOOR;
+                if (t->tcp_ceiling != ceiling)
+                    log_msg("[dial] socket pool full (err=%d) at %d TCP "
+                            "sockets: at most %d for now\n", err, tcp, ceiling);
+                t->tcp_ceiling = ceiling;
+                t->tcp_ceiling_ms = now_ms();
+                t->dial_fail[DIAL_NO_SOCKET]++;
+                queue_insert(t, ip, port, 0, next.no_mse, 0, next.origin);
+                return 0;
+            }
             int to_utp = t->utp && queue_insert(t, ip, port, 1, 0, 1, next.origin);
             if (!to_utp)
                 blocklist_add(t, ip, port, now_ms());
@@ -1510,7 +1639,7 @@ static int try_connect(torrent_t *t) {
     p->origin = next.origin;
     if (next.no_mse)
         p->mse_enabled = 0;
-    /* No per-dial log: the burst dialer fires up to 8 dials every 50 ms,
+    /* No per-dial log: the burst dialer fires up to 16 dials every 50 ms,
        and failures/timeouts are already logged. */
     slot_peer(t, p);
     return 1;
@@ -2321,6 +2450,14 @@ int torrent_tick(torrent_t *t) {
     }
 
     uint64_t now = now_ms();
+    if (t->last_tick_ms && now - t->last_tick_ms >= TICK_GAP_MS) {
+        log_msg("[net] no tick for %llu s (the console slept?): opening the "
+                "sockets again\n",
+                (unsigned long long)((now - t->last_tick_ms) / 1000));
+        atomic_store(&t->network_reset, 1);
+    }
+    t->last_tick_ms = now;
+    sockets_check(t, now);
 
     /* Speed update every 1 second */
     if (now - t->speed_time_ms >= 1000) {
@@ -2383,6 +2520,11 @@ int torrent_tick(torrent_t *t) {
         t->last_health_ms = now;
     }
     retry_unblocked(t, now);
+    if (t->tcp_ceiling && now - t->tcp_ceiling_ms >= TCP_CEILING_RAISE_MS) {
+        t->tcp_ceiling_ms = now;
+        if (++t->tcp_ceiling >= t->max_peers)
+            t->tcp_ceiling = 0;
+    }
     if (t->utp && now - t->last_utp_ms >= UTP_TIMEOUT_INTERVAL_MS) {
         utp_check_timeouts(t->utp);
         t->last_utp_ms = now;
@@ -2471,13 +2613,31 @@ int torrent_tick(torrent_t *t) {
     }
 
     int r = poll(pfds, npfd, 10);
-    if (r < 0) return 1;
+    if (r < 0) {
+        /* Equinox: a socket gone bad can fail the whole poll, at once, each
+           tick. Open the listening ones again rather than spin. */
+        if (!t->utp_broken && !t->listen_broken &&
+            (utp_pfd_idx >= 0 || listen_pfd_idx >= 0))
+            log_msg("[net] poll failed (%d)\n", net_last_error());
+        t->utp_broken |= t->utp_fd != INVALID_SOCK;
+        t->listen_broken |= t->listen_fd != INVALID_SOCK;
+        return 1;
+    }
 
-    if (listen_pfd_idx >= 0 && (pfds[listen_pfd_idx].revents & POLLIN))
-        try_accept(t);
-    if (utp_pfd_idx >= 0 &&
-        (pfds[utp_pfd_idx].revents & (POLLIN | POLLERR)))
-        utp_drain_socket(t);
+    if (listen_pfd_idx >= 0) {
+        short ev = pfds[listen_pfd_idx].revents;
+        if (ev & (POLLNVAL | POLLERR))
+            t->listen_broken = 1;
+        else if (ev & POLLIN)
+            try_accept(t);
+    }
+    if (utp_pfd_idx >= 0) {
+        short ev = pfds[utp_pfd_idx].revents;
+        if (ev & POLLNVAL)
+            t->utp_broken = 1;
+        else if (ev & (POLLIN | POLLERR))
+            utp_drain_socket(t);
+    }
 
     peer_ctx_t ctx; fill_ctx(t, &ctx);
 
@@ -2623,6 +2783,32 @@ void torrent_enter_upload_only(torrent_t *t) {
 
 uint16_t torrent_listen_port(const torrent_t *t) {
     return t && t->listen_fd != INVALID_SOCK ? t->listen_port : 0;
+}
+
+void torrent_network_reset(torrent_t *t) {
+    if (t)
+        atomic_store(&t->network_reset, 1);
+}
+
+void torrent_debug_tick_gap(torrent_t *t, uint32_t ms) {
+    if (t && t->last_tick_ms)
+        t->last_tick_ms = t->last_tick_ms > ms ? t->last_tick_ms - ms : 1;
+}
+
+void torrent_debug_break_sockets(torrent_t *t) {
+    if (!t)
+        return;
+    /* Closed under the engine, the numbers left behind: what a sleep does.
+       A number no socket can have, so nothing new takes it meanwhile. */
+    const socket_t gone = 0x7FFFFFF0;
+    if (t->utp_fd != INVALID_SOCK) {
+        net_close(t->utp_fd);
+        t->utp_fd = gone;
+    }
+    if (t->listen_fd != INVALID_SOCK) {
+        net_close(t->listen_fd);
+        t->listen_fd = gone;
+    }
 }
 
 int torrent_disk_full(const torrent_t *t) {

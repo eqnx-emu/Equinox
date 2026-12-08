@@ -78,6 +78,15 @@ int net_last_error(void);
 /* The error is a refused connection (an RST to the SYN). */
 int net_refused(int err);
 
+/* Equinox: the socket is gone for good (EPIPE on every send after the
+   console slept, the network went down): only a new socket helps. A refused
+   or reset datagram is not this. */
+int net_socket_broken(int err);
+
+/* Equinox: the socket buffer pool ran out (ENOBUFS): no new socket until
+   others close. On the Switch the pool is shared by every socket. */
+int net_no_buffers(int err);
+
 /* Portable send/recv wrappers (handle EINTR).
    net_send writes as much as the socket accepts without blocking:
    returns bytes sent (possibly 0 if the socket buffer is full),

@@ -61,6 +61,18 @@ int net_refused(int err) {
 #endif
 }
 
+int net_socket_broken(int err) {
+#ifdef _WIN32
+    return err == WSAENOTSOCK || err == WSAENETDOWN || err == WSAENETRESET ||
+           err == WSAESHUTDOWN || err == WSAEBADF;
+#else
+    return err == EPIPE || err == EBADF || err == ENOTSOCK ||
+           err == ENETDOWN || err == ENETRESET;
+#endif
+}
+
+int net_no_buffers(int err) { return err == NET_ENOBUFS; }
+
 int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out) {
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof(hints));
