@@ -8,13 +8,17 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryImages.hpp"
 #include "LibrarySources.hpp"
+#include "LibraryFetch.hpp"
 #include "torrent/core/tracker.h"
 
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
+#include <stdexcept>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -1864,6 +1868,285 @@ TEST_CASE("sources: kept and fresh, no request; old, one per tracker; no tracker
     }
 }
 
+TEST_CASE("catalog: the swarm a catalog says, in the names catalogs use; none, -1") {
+    const auto read = [](const std::string& fields) {
+        library::Catalog catalog;
+        const std::string text = "[{\"title\": \"Jogo\", \"magnet\": \"" + magnet(kHashA) + "\"" + fields + "}]";
+        REQUIRE(library::parse(text, catalog) == library::Problem::None);
+        REQUIRE(catalog.entries.size() == 1);
+        return std::make_pair(catalog.entries[0].seeders, catalog.entries[0].leechers);
+    };
+    CHECK(read("") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 12, \"leechers\": 3") == std::make_pair(12, 3));
+    CHECK(read(", \"seeds\": 5, \"leeches\": 0") == std::make_pair(5, 0));
+    CHECK(read(", \"seeders\": \"40\", \"leechers\": \"7\"") == std::make_pair(40, 7));
+    CHECK(read(", \"seeders\": 8.0") == std::make_pair(8, -1));
+    // Only a count of peers: taken as the sources.
+    CHECK(read(", \"peers\": 9") == std::make_pair(9, -1));
+    CHECK(read(", \"peer_count\": 4, \"leechers\": 1") == std::make_pair(4, 1));
+    // Seeders win over peers.
+    CHECK(read(", \"seeders\": 2, \"peers\": 30") == std::make_pair(2, -1));
+    // Leechers alone say nothing of the sources.
+    CHECK(read(", \"leechers\": 6") == std::make_pair(-1, -1));
+    // Not a count: as if absent.
+    CHECK(read(", \"seeders\": -3") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 1.5") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"many\"") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"\"") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": null") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": 99999999999") == std::make_pair(-1, -1));
+    CHECK(read(", \"seeders\": \"99999999999\"") == std::make_pair(-1, -1));
+}
+
+TEST_CASE("sources: a game whose catalog says its swarm is never asked, nor said to be asked") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-catalog");
+    const library::Store store(dir.generic_string());
+    std::vector<library::Entry> page =
+        catalogOf(dir / "library.json", {linkWith(kHashA, {kT1}), linkWith(kHashB, {kT1})});
+    page[0].seeders = 7;
+    page[0].leechers = 2;
+    FakeTrackers trackers;
+    trackers.seeders[kT1] = {{kHashA, 3}, {kHashB, 8}};
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    finder.want((dir / "library.json").generic_string(), page);
+    CHECK(!finder.asking(kHashA));
+    REQUIRE(settle(finder));
+    const auto asked = trackers.asked();
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0].ids == std::vector<std::string>{kHashB});
+    CHECK(finder.get(kHashA).at == 0);
+    CHECK(finder.get(kHashB).seeders == 8);
+}
+
+namespace {
+
+// A job that waits for its gate, and says it ran, in order.
+struct Ran {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<std::string> order;
+    bool open = false;
+    int started = 0;
+
+    library::ImageQueue::Job job(const std::string& name) {
+        return [this, name](library::ImagePriority) {
+            std::unique_lock<std::mutex> lock(mutex);
+            started++;
+            changed.notify_all();
+            changed.wait(lock, [this] { return open; });
+            order.push_back(name);
+            changed.notify_all();
+        };
+    }
+    library::ImageQueue::Job quick(const std::string& name) {
+        return [this, name](library::ImagePriority) {
+            std::lock_guard<std::mutex> lock(mutex);
+            order.push_back(name);
+            changed.notify_all();
+        };
+    }
+    bool waitStarted(int n) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(2), [&] { return started >= n; });
+    }
+    bool waitRan(size_t n) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(2), [&] { return order.size() >= n; });
+    }
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            open = true;
+        }
+        changed.notify_all();
+    }
+    std::vector<std::string> ran() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return order;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("pictures: the game focused first, then the page, then the page after it") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue queue(1);
+    // The one worker is busy: everything after this waits in the queue.
+    REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
+    REQUIRE(ran.waitStarted(1));
+    CHECK(queue.push("ahead1", P::Ahead, ran.quick("ahead1")));
+    CHECK(queue.push("page1", P::Page, ran.quick("page1")));
+    CHECK(queue.push("page2", P::Page, ran.quick("page2")));
+    CHECK(queue.push("now1", P::Now, ran.quick("now1")));
+    CHECK(queue.push("page3", P::Page, ran.quick("page3")));
+    CHECK(queue.waiting() == 5);
+
+    SUBCASE("in order of priority, and in the order asked within one") {
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page1", "page2", "page3", "ahead1"});
+    }
+    SUBCASE("asked again higher, it moves up; never down, and its job is the first one") {
+        CHECK(!queue.push("page2", P::Now, ran.quick("page2-again")));
+        CHECK(queue.isWaiting("page2", P::Now));
+        CHECK(!queue.push("now1", P::Ahead, ran.quick("now1-again")));
+        CHECK(queue.isWaiting("now1", P::Now));
+        CHECK(queue.raise("ahead1", P::Page));
+        CHECK(queue.raise("page1", P::Ahead));  // waiting: true, but never lower
+        CHECK(queue.isWaiting("page1", P::Page));
+        CHECK(!queue.raise("unknown", P::Now));
+        CHECK(queue.waiting() == 5);
+        ran.release();
+        REQUIRE(ran.waitRan(6));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page2", "page1", "page3", "ahead1"});
+    }
+    SUBCASE("the game left: back to its place, or out of the queue") {
+        CHECK(queue.prioritize("now1", P::Ahead));
+        CHECK(queue.isWaiting("now1", P::Ahead));
+        CHECK(queue.drop("page2"));
+        CHECK(!queue.drop("page2"));
+        CHECK(!queue.drop("busy"));  // running: not waiting
+        CHECK(!queue.prioritize("busy", P::Now));
+        ran.release();
+        REQUIRE(ran.waitRan(5));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "page1", "page3", "ahead1", "now1"});
+    }
+    SUBCASE("a sheet open: the page after waits; the rest goes on; then it comes") {
+        queue.holdAhead(true);
+        ran.release();
+        REQUIRE(ran.waitRan(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran() == std::vector<std::string>{"busy", "now1", "page1", "page2", "page3"});
+        CHECK(queue.waiting(P::Ahead) == 1);
+        // Something new for the game open still goes first.
+        CHECK(queue.push("now2", P::Now, ran.quick("now2")));
+        REQUIRE(ran.waitRan(6));
+        CHECK(queue.waiting(P::Ahead) == 1);
+        queue.holdAhead(false);
+        REQUIRE(ran.waitRan(7));
+        CHECK(ran.ran().back() == "ahead1");
+    }
+    SUBCASE("cleared: nothing that waited runs") {
+        queue.clear();
+        CHECK(queue.waiting() == 0);
+        ran.release();
+        REQUIRE(ran.waitRan(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(ran.ran() == std::vector<std::string>{"busy"});
+    }
+}
+
+TEST_CASE("pictures: a job is told the priority it ran at, for the log") {
+    using P = library::ImagePriority;
+    Ran ran;
+    std::mutex seenLock;
+    std::vector<std::pair<std::string, P>> seen;
+    const auto noted = [&](const std::string& name) -> library::ImageQueue::Job {
+        return [&, name](P at) {
+            {
+                std::lock_guard<std::mutex> lock(seenLock);
+                seen.push_back({name, at});
+            }
+            ran.quick(name)(at);
+        };
+    };
+    library::ImageQueue queue(1);
+    REQUIRE(queue.push("busy", P::Page, ran.job("busy")));
+    REQUIRE(ran.waitStarted(1));
+    CHECK(queue.push("cover", P::Page, noted("cover")));
+    CHECK(queue.push("next", P::Ahead, noted("next")));
+    CHECK(queue.push("shot", P::Page, noted("shot")));
+    // Raised for the game focused: it runs, and says it ran, as Now.
+    CHECK(queue.raise("shot", P::Now));
+    ran.release();
+    REQUIRE(ran.waitRan(4));
+    std::lock_guard<std::mutex> lock(seenLock);
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0] == std::make_pair(std::string("shot"), P::Now));
+    CHECK(seen[1] == std::make_pair(std::string("cover"), P::Page));
+    CHECK(seen[2] == std::make_pair(std::string("next"), P::Ahead));
+    CHECK(std::string(library::nameOf(P::Now)) == "now");
+    CHECK(std::string(library::nameOf(P::Page)) == "page");
+    CHECK(std::string(library::nameOf(P::Ahead)) == "ahead");
+}
+
+TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
+    using P = library::ImagePriority;
+    Ran slow, fast;
+    library::ImageQueue queue(2);  // one worker for anything, one only for Now
+    // Covers that hang: the worker for anything takes one, the others wait.
+    std::atomic<int> coverOnReserved{-1}, shotOnReserved{-1};
+    REQUIRE(queue.push("cover1", P::Page, [&](P at) {
+        coverOnReserved = queue.onReserved() ? 1 : 0;
+        slow.job("cover1")(at);
+    }));
+    REQUIRE(slow.waitStarted(1));
+    CHECK(coverOnReserved == 0);
+    CHECK(queue.push("cover2", P::Page, slow.job("cover2")));
+    CHECK(queue.push("ahead1", P::Ahead, slow.job("ahead1")));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // The worker for Now took none of them.
+    CHECK(queue.waiting() == 2);
+    CHECK(queue.push("shot1", P::Now, [&](P at) {
+        shotOnReserved = queue.onReserved() ? 1 : 0;
+        fast.quick("shot1")(at);
+    }));
+    REQUIRE(fast.waitRan(1));
+    CHECK(fast.ran() == std::vector<std::string>{"shot1"});
+    // The log can tell: it ran on the worker kept for Now.
+    CHECK(shotOnReserved == 1);
+    CHECK(!queue.onReserved());  // not a worker at all
+    CHECK(queue.waiting() == 2);
+    slow.release();
+    REQUIRE(slow.waitRan(3));
+}
+
+TEST_CASE("pictures: a queue of one worker and none kept for Now takes anything") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue cards(1, 0);  // as the card's queue
+    CHECK(cards.push("ahead", P::Ahead, ran.quick("ahead")));
+    REQUIRE(ran.waitRan(1));
+    CHECK(cards.push("page", P::Page, ran.quick("page")));
+    REQUIRE(ran.waitRan(2));
+    CHECK(ran.ran() == std::vector<std::string>{"ahead", "page"});
+}
+
+TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {
+    using P = library::ImagePriority;
+    Ran ran;
+    {
+        library::ImageQueue queue(2);
+        CHECK(queue.push("bad", P::Now, [](P) { throw std::runtime_error("made up"); }));
+        CHECK(queue.push("good", P::Now, ran.quick("good")));
+        REQUIRE(ran.waitRan(1));
+        CHECK(ran.ran() == std::vector<std::string>{"good"});
+        // Asked for again once done: a new job.
+        CHECK(queue.push("good", P::Page, ran.quick("good")));
+        REQUIRE(ran.waitRan(2));
+    }
+    std::atomic<int> runs{0};
+    {
+        library::ImageQueue queue(1);
+        Ran gate;
+        queue.push("busy", P::Now, gate.job("busy"));
+        REQUIRE(gate.waitStarted(1));
+        for (int i = 0; i < 20; i++) queue.push("later" + std::to_string(i), P::Page, [&runs](P) { runs++; });
+        std::thread opener([&gate] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            gate.release();
+        });
+        opener.join();
+        // The destructor drops the 20 before the worker is free again (or a
+        // few ran in between): it never hangs and never runs one after.
+    }
+    const int after = runs.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(runs.load() == after);
+}
+
 TEST_CASE("sources: asking while its tracker has not answered; then a value or \"—\"") {
     const fs::path dir = fx::freshDir("equinox-library-sources-asking");
     const library::Store store(dir.generic_string());
@@ -1912,6 +2195,302 @@ TEST_CASE("sources: asking while its tracker has not answered; then a value or \
     CHECK(!finder.asking(kHashB));
     // The round's end moves the version: what is drawn of the page is read again.
     CHECK(finder.version() != before);
+}
+
+TEST_CASE("sources: leaving ends the thread at once, with a request hanging or a pause going on") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-leave");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page =
+        catalogOf(dir / "library.json", {linkWith(kHashA, {kT1}), linkWith(kHashB, {kT2})});
+    std::atomic<bool> entered{false}, cancelled{false};
+    // A tracker that never answers: it only gives up when told to stop.
+    const library::SourceFinder::Scrape hang = [&](const std::string&, const std::vector<std::string>&,
+                                                    std::vector<library::Sources>&,
+                                                    const std::function<bool()>& stop) {
+        entered = true;
+        while (!stop()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        cancelled = true;
+        return false;
+    };
+    const auto waitFor = [](const std::atomic<bool>& flag) {
+        for (int i = 0; i < 400 && !flag.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return flag.load();
+    };
+
+    SUBCASE("shutdown, with a request hanging") {
+        library::SourceFinder finder(store, hang, std::chrono::milliseconds(0));
+        finder.want((dir / "library.json").generic_string(), page);
+        REQUIRE(waitFor(entered));
+        const auto from = std::chrono::steady_clock::now();
+        finder.shutdown();
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(cancelled.load());
+        CHECK(!finder.asking(kHashA));
+        finder.shutdown();  // again: nothing
+    }
+    SUBCASE("the destructor, with a request hanging") {
+        std::chrono::steady_clock::time_point from;
+        {
+            library::SourceFinder finder(store, hang, std::chrono::milliseconds(0));
+            finder.want((dir / "library.json").generic_string(), page);
+            REQUIRE(waitFor(entered));
+            from = std::chrono::steady_clock::now();
+        }
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(cancelled.load());
+    }
+    SUBCASE("shutdown, in the pause between two requests to one tracker") {
+        FakeTrackers trackers;
+        trackers.seeders[kT1] = {{kHashA, 1}, {kHashB, 1}};
+        // Two pages for one tracker, with a long gap: the second waits for it.
+        library::SourceFinder finder(store, trackers.scrape(), std::chrono::seconds(30));
+        finder.want((dir / "library.json").generic_string(), {page[0]});
+        REQUIRE(settle(finder));
+        const std::vector<library::Entry> other =
+            catalogOf(dir / "other.json", {linkWith(hashOf(11), {kT1})});
+        finder.want((dir / "other.json").generic_string(), other);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto from = std::chrono::steady_clock::now();
+        finder.shutdown();
+        CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
+        CHECK(trackers.asked().size() == 1);
+    }
+}
+
+TEST_CASE("sources: the trackers that know the most games first, udp before http; hosts for the log") {
+    std::map<std::string, std::vector<std::string>> requests;
+    requests["http://a.test/announce"] = {kHashA, kHashB};
+    requests["udp://b.test:80"] = {kHashA};
+    requests["udp://c.test:80"] = {kHashA, kHashB};
+    requests["http://d.test/announce"] = {kHashB};
+    const std::vector<library::Request> order = library::inOrder(requests);
+    REQUIRE(order.size() == 4);
+    CHECK(order[0].first == "udp://c.test:80");
+    CHECK(order[1].first == "http://a.test/announce");
+    CHECK(order[2].first == "udp://b.test:80");
+    CHECK(order[3].first == "http://d.test/announce");
+    CHECK(order[0].second == std::vector<std::string>{kHashA, kHashB});
+    CHECK(library::hostOf("udp://tracker.one.test:6969/announce") == "tracker.one.test");
+    CHECK(library::hostOf("http://tracker.two.test/announce?key=x") == "tracker.two.test");
+    CHECK(library::hostOf("tracker.three.test") == "tracker.three.test");
+    CHECK(library::hostOf("http://someone:secret@tracker.four.test/announce") == "tracker.four.test");
+    CHECK(library::hostOf("udp://[2001:db8::1]:6969/announce") == "2001:db8::1");
+    CHECK(library::hostOf("udp://[2001:db8::1") == "");
+}
+
+TEST_CASE("sources: a tracker that did not answer rests; the round says so in the log, hosts only") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-rest");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> one = catalogOf(dir / "one.json", {linkWith(kHashA, {kT1, kT2})});
+    const std::vector<library::Entry> two = catalogOf(dir / "two.json", {linkWith(kHashB, {kT1, kT2})});
+    FakeTrackers trackers;
+    trackers.silent.insert(kT2);
+    trackers.seeders[kT1][kHashA] = 3;
+    trackers.seeders[kT1][kHashB] = 5;
+    // Before the finder: it may still log while it is destroyed.
+    std::mutex linesLock;
+    std::vector<std::string> lines;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    finder.setLog([&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(linesLock);
+        lines.push_back(line);
+    });
+
+    finder.want((dir / "one.json").generic_string(), one);
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashA).seeders == 3);
+    finder.want((dir / "two.json").generic_string(), two);
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashB).seeders == 5);
+    // The silent one was asked once, then rested: only the one that answers, the second time.
+    size_t toSilent = 0;
+    for (const auto& call : trackers.asked()) toSilent += call.tracker == kT2 ? 1 : 0;
+    CHECK(toSilent == 1);
+    CHECK(trackers.asked().size() == 3);
+
+    std::lock_guard<std::mutex> lock(linesLock);
+    std::string all;
+    for (const std::string& line : lines) all += line + "|";
+    CHECK(all.find("tracker.two.test no answer") != std::string::npos);
+    CHECK(all.find("tracker.one.test answered") != std::string::npos);
+    CHECK(all.find("1 resting") != std::string::npos);
+    CHECK(all.find("round over") != std::string::npos);
+    // Hosts only: no scheme, port or path of any tracker.
+    CHECK(all.find("udp://") == std::string::npos);
+    CHECK(all.find("http://") == std::string::npos);
+    CHECK(all.find("/announce") == std::string::npos);
+}
+
+TEST_CASE("sources: what an announce learned counts as the game's sources, and stops its \"loading\"") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-heard");
+    const library::Store store(dir.generic_string());
+    FakeTrackers trackers;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    const unsigned before = finder.version();
+    finder.heard(kHashA, {12, 3, -1, 0});
+    CHECK(finder.get(kHashA).seeders == 12);
+    CHECK(finder.get(kHashA).leechers == 3);
+    CHECK(finder.get(kHashA).at > 0);
+    CHECK(!finder.asking(kHashA));
+    CHECK(finder.version() != before);
+    // Nothing said, or not a hash: nothing kept.
+    finder.heard(kHashB, {-1, 4, -1, 0});
+    CHECK(finder.get(kHashB).at == 0);
+    finder.heard("not-a-hash", {5, 0, -1, 0});
+    CHECK(finder.get("not-a-hash").at == 0);
+    // Saved with the next round that asks anything.
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(hashOf(4), {kT1})});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(store.sources().at(kHashA).seeders == 12);
+}
+
+TEST_CASE("sources: peers alone from an announce; kept with the counts, saved, and the counts still asked") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-peers");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    FakeTrackers trackers;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    REQUIRE(settle(finder));
+    library::Sources onlyPeers;
+    onlyPeers.peers = 20;
+    finder.heard(kHashA, onlyPeers);
+    CHECK(finder.get(kHashA).peers == 20);
+    CHECK(finder.get(kHashA).seeders == -1);
+    CHECK(!finder.asking(kHashA));
+    // Peers are not counts: the trackers are still asked, and their counts keep the peers.
+    CHECK(!library::fresh(finder.get(kHashA), std::time(nullptr)));
+    CHECK(finder.get(kHashA).at == 0);
+    trackers.seeders[kT1][kHashA] = 6;
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+    CHECK(finder.get(kHashA).seeders == 6);
+    CHECK(finder.get(kHashA).peers == 20);
+    // Saved with the five values, and read back.
+    CHECK(store.sources().at(kHashA).peers == 20);
+    CHECK(store.sources().at(kHashA).seeders == 6);
+    // Counted now: fresh for kSourcesFresh, peers or not; the next visit asks nothing.
+    finder.want((dir / "library.json").generic_string(), {});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+    // "0 peers" is a value too: a torrent that looks dead.
+    onlyPeers.peers = 0;
+    finder.heard(kHashB, onlyPeers);
+    CHECK(finder.get(kHashB).peers == 0);
+}
+
+TEST_CASE("sources: peers heard and trackers that know nothing: asked once in kSourcesFresh") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-peers-fresh");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    FakeTrackers trackers;  // answers, knows nothing
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    library::Sources onlyPeers;
+    onlyPeers.peers = 7;
+    finder.heard(kHashA, onlyPeers);
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+    CHECK(finder.get(kHashA).seeders == -1);
+    CHECK(finder.get(kHashA).peers == 7);
+    finder.want((dir / "library.json").generic_string(), {});
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(finder.requests() == 1);
+}
+
+TEST_CASE("sources: counts heard after one tracker answered and before the next are kept") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-between");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1, kT2})});
+    library::SourceFinder* self = nullptr;
+    int calls = 0;
+    const library::SourceFinder::Scrape scrape = [&](const std::string&, const std::vector<std::string>& ids,
+                                                      std::vector<library::Sources>& out,
+                                                      const std::function<bool()>&) {
+        out.assign(ids.size(), library::Sources{});
+        out[0].seeders = 3;
+        // After the first answer is kept, the announce says more.
+        if (++calls == 2 && self) self->heard(kHashA, {50, 1, -1, 0});
+        return true;
+    };
+    library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    self = &finder;
+    finder.want((dir / "library.json").generic_string(), page);
+    REQUIRE(settle(finder));
+    CHECK(calls == 2);
+    CHECK(finder.get(kHashA).seeders == 50);
+}
+
+TEST_CASE("sources: a file of four values (before the peers) is still read") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-four");
+    const library::Store store(dir.generic_string());
+    fs::create_directories(dir / "cache");
+    write(dir / "cache" / "sources.json", "{\"" + kHashA + "\": [3, 1, 0, 1700000000]}");
+    const library::SourcesById read = store.sources();
+    REQUIRE(read.count(kHashA));
+    CHECK(read.at(kHashA).seeders == 3);
+    CHECK(read.at(kHashA).peers == -1);
+}
+
+TEST_CASE("sources: counts heard while a round runs are not lost when its tracker knew nothing") {
+    const fs::path dir = fx::freshDir("equinox-library-sources-meanwhile");
+    const library::Store store(dir.generic_string());
+    const std::vector<library::Entry> page = catalogOf(dir / "library.json", {linkWith(kHashA, {kT1})});
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false, release = false;
+    const library::SourceFinder::Scrape scrape = [&](const std::string&, const std::vector<std::string>& ids,
+                                                      std::vector<library::Sources>& out,
+                                                      const std::function<bool()>&) {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return release; });
+        out.assign(ids.size(), library::Sources{});  // knew none
+        return true;
+    };
+    // Whatever happens below, the scrape lets go, so the finder can be destroyed.
+    struct Release {
+        std::mutex& mutex;
+        std::condition_variable& changed;
+        bool& release;
+        ~Release() {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                release = true;
+            }
+            changed.notify_all();
+        }
+    };
+    library::SourceFinder finder(store, scrape, std::chrono::milliseconds(0));
+    const Release letGo{mutex, changed, release};  // destroyed before the finder
+    finder.want((dir / "library.json").generic_string(), page);
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        REQUIRE(changed.wait_for(lock, std::chrono::seconds(2), [&] { return entered; }));
+    }
+    finder.heard(kHashA, {5, 2, -1, 0});
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    changed.notify_all();
+    REQUIRE(settle(finder));
+    CHECK(finder.get(kHashA).seeders == 5);
+}
+
+TEST_CASE("details: one state for the sources and the torrent's prefetch") {
+    using F = library::FetchState;
+    CHECK(library::combined(F::Busy, F::Ready) == F::Busy);
+    CHECK(library::combined(F::Failed, F::Busy) == F::Busy);
+    CHECK(library::combined(F::Ready, F::Failed) == F::Ready);
+    CHECK(library::combined(F::Unknown, F::Failed) == F::Failed);
+    CHECK(library::combined(F::Unknown, F::Unknown) == F::Unknown);
+    CHECK(library::combined(F::Ready, F::Unknown) == F::Ready);
 }
 
 TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes out") {

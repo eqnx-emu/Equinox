@@ -21,6 +21,7 @@
 #include "download_service.hpp"
 #include "install_service.hpp"
 #include "torrent_service.hpp"
+#include "LibrarySources.hpp"
 #include "web_manager.hpp"
 #include "perf_log.hpp"
 #include "main_activity.hpp"
@@ -238,6 +239,7 @@ int main(int argc, char* argv[]) {
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
+    library::SourceFinder::shutdownInstance();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();
 #ifdef EQX_TAILSCALE
