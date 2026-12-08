@@ -105,6 +105,10 @@ mse_status_t mse_server_feed(mse_client_t *c, const uint8_t *in, size_t in_len,
                              size_t *consumed, uint8_t *out, size_t out_cap,
                              size_t *produced);
 
+/* The step a handshake is at (or failed at, given the state before the
+   feed that failed), for the log. */
+const char *mse_step_name(int state);
+
 #ifdef __cplusplus
 }
 #endif

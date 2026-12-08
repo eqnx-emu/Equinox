@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 uint64_t now_ms(void) {
@@ -80,6 +81,34 @@ void hex20(char buf[41], const uint8_t hash[20]) {
         buf[i*2+1] = h[hash[i]&15];
     }
     buf[40] = 0;
+}
+
+void hash8(char buf[9], const uint8_t hash[20]) {
+    snprintf(buf, 9, "%02x%02x%02x%02x", hash[0], hash[1], hash[2], hash[3]);
+}
+
+/* FNV-1a of the address with a salt drawn once: not reversible by a table
+   of the addresses a tracker hands out. */
+void peer_tag(char buf[9], uint32_t ip, uint16_t port) {
+    static _Atomic uint32_t salt;
+    uint32_t s = atomic_load(&salt);
+    if (!s) {
+        uint32_t fresh = 0;
+        while (!fresh)
+            rand_bytes((uint8_t *)&fresh, sizeof(fresh));
+        uint32_t expected = 0;
+        s = atomic_compare_exchange_strong(&salt, &expected, fresh) ? fresh
+                                                                    : expected;
+    }
+    uint8_t bytes[6];
+    memcpy(bytes, &ip, 4);
+    memcpy(bytes + 4, &port, 2);
+    uint32_t h = 2166136261u ^ s;
+    for (int i = 0; i < 6; i++) {
+        h ^= bytes[i];
+        h *= 16777619u;
+    }
+    snprintf(buf, 9, "%08x", (unsigned)h);
 }
 
 void rand_bytes(uint8_t *buf, size_t n) {

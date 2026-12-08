@@ -171,7 +171,7 @@ int metainfo_parse(const uint8_t *data, size_t len, metainfo_t *mi) {
                 f->path[plen] = 0;
             }
             if (!metainfo_path_is_safe(f->path)) {
-                log_msg("[meta] unsafe file path '%s'\n", f->path);
+                log_msg("[meta] unsafe file path (file %u)\n", fi);
                 metainfo_free(mi);
                 return 0;
             }
@@ -218,8 +218,8 @@ int metainfo_parse(const uint8_t *data, size_t len, metainfo_t *mi) {
        but it is worth a log line when it actually happens. */
     for (uint32_t i = 0; i < mi->num_files; i++) {
         if (mi->files[i].length > (int64_t)4*1024*1024*1024LL - 1)
-            log_msg("[meta] file '%s' exceeds 4 GB; on FAT32 it will be "
-                    "stored as a split folder\n", mi->files[i].path);
+            log_msg("[meta] file %u exceeds 4 GB; on FAT32 it will be "
+                    "stored as a split folder\n", i);
     }
 
     /* ---- trackers ---- */
@@ -281,8 +281,8 @@ int metainfo_parse(const uint8_t *data, size_t len, metainfo_t *mi) {
 
     char ih_hex[41];
     hex20(ih_hex, mi->info_hash);
-    log_msg("[meta] name='%s' hash=%s pieces=%u piece_len=%lld total=%lld files=%u trackers=%u webseeds=%u\n",
-            mi->name, ih_hex, mi->num_pieces, (long long)mi->piece_length,
+    log_msg("[meta] hash=%s pieces=%u piece_len=%lld total=%lld files=%u trackers=%u webseeds=%u\n",
+            ih_hex, mi->num_pieces, (long long)mi->piece_length,
             (long long)mi->total_length, mi->num_files, mi->num_trackers,
             mi->num_web_seeds);
     return 1;
@@ -296,7 +296,7 @@ void metainfo_free(metainfo_t *mi) {
 
 int metainfo_load(const char *path, metainfo_t *mi) {
     FILE *f = fopen(path, "rb");
-    if (!f) { log_msg("[meta] cannot open '%s'\n", path); return 0; }
+    if (!f) { log_msg("[meta] cannot open the .torrent\n"); return 0; }
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     rewind(f);

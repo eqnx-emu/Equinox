@@ -62,9 +62,45 @@ typedef enum {
     PEER_FAILED,
 } peer_result_t;
 
+/* How a peer's turn ended, for the log: the engine's [dial] names where
+   they mean the same. */
+typedef enum {
+    MF_NONE = 0,
+    MF_CONNECT_TIMEOUT,
+    MF_REFUSED,
+    MF_CONNECT_ERROR,
+    MF_NO_SOCKET,
+    MF_BT_BAD,
+    MF_BT_CLOSED,
+    MF_BT_TIMEOUT,
+    MF_WRONG_HASH,
+    MF_NO_EXT,
+    MF_NO_UT_METADATA,
+    MF_EXT_CLOSED,
+    MF_EXT_TIMEOUT,
+    MF_REJECTED,
+    MF_BLOCK_CLOSED,
+    MF_BLOCK_TIMEOUT,
+    MF_BAD_DICT,
+    MF_OTHER,
+    MF_STOPPED,
+    MF_GOT_IT,
+    MF_REASONS
+} mf_reason_t;
+
+static const char *const g_mf_names[MF_REASONS] = {
+    "-",          "connect_timeout", "refused",     "connect_error",
+    "no_socket",  "bt_bad",          "bt_closed",   "bt_timeout",
+    "wrong_hash", "no_ext",          "no_ut_metadata", "ext_closed",
+    "ext_timeout", "rejected",       "block_closed", "block_timeout",
+    "bad_dict",   "other",           "stopped",     "got_it"};
+
 typedef struct {
     slot_state_t state;
     socket_t fd;
+    uint64_t opened; /* for the log */
+    int why, err;    /* mf_reason_t when known; the socket error */
+    char tag[9];     /* the peer, for the log */
     uint32_t peer;   /* in the known list */
     uint64_t budget; /* the end of its PEER_BUDGET_MS */
     uint64_t until;  /* the end of the step it is in */
@@ -89,6 +125,8 @@ typedef struct {
     uint32_t fetching; /* slots in SLOT_PIECES */
     uint8_t *info;     /* the dictionary that came */
     size_t info_len;
+    char hash[9];      /* for the log */
+    uint32_t reasons[MF_REASONS];
 } run_t;
 
 static uint32_t be32(const uint8_t *p) {
@@ -130,6 +168,43 @@ static void slot_close(run_t *r, slot_t *s) {
     free(s->have);
     memset(s, 0, sizeof(*s));
     s->fd = INVALID_SOCK;
+}
+
+static const char *step_of(const slot_t *s) {
+    switch (s->state) {
+    case SLOT_CONNECT: return "connect";
+    case SLOT_HELLO:   return s->shaken ? "ext" : "bt";
+    case SLOT_EXT:     return "wait";
+    case SLOT_PIECES:  return "pieces";
+    default:           return "-";
+    }
+}
+
+/* A peer that closed or reset, or that ran out of time, at its step. */
+static int closed_reason(const slot_t *s) {
+    if (s->state == SLOT_HELLO) return s->shaken ? MF_EXT_CLOSED : MF_BT_CLOSED;
+    if (s->state == SLOT_PIECES) return MF_BLOCK_CLOSED;
+    return MF_OTHER;
+}
+
+static int timeout_reason(const slot_t *s) {
+    switch (s->state) {
+    case SLOT_CONNECT: return MF_CONNECT_TIMEOUT;
+    case SLOT_HELLO:   return s->shaken ? MF_EXT_TIMEOUT : MF_BT_TIMEOUT;
+    case SLOT_PIECES:  return MF_BLOCK_TIMEOUT;
+    default:           return MF_STOPPED;
+    }
+}
+
+/* Logs and counts how the peer's turn ended; the first reason set wins. */
+static void slot_end(run_t *r, slot_t *s, int why) {
+    if (!s->why) s->why = why ? why : MF_OTHER;
+    r->reasons[s->why]++;
+    const uint64_t now = now_ms();
+    log_msg("[metadata] hash=%s peer=%s result=%s step=%s ms=%llu err=%d try=%u\n",
+            r->hash, s->tag, g_mf_names[s->why], step_of(s),
+            (unsigned long long)(now > s->opened ? now - s->opened : 0), s->err,
+            r->tried ? (unsigned)r->tried[s->peer] : 0u);
 }
 
 /* What its failure was, from how far it got. */
@@ -185,8 +260,10 @@ static peer_result_t on_extended(run_t *r, slot_t *s, uint8_t id, const uint8_t 
         if (!be_decode(&cursor, end, &root) || root.type != BE_DICT ||
             !be_dict_get(root.buf, root.buf + root.raw_len, "m", 1, &map) || map.type != BE_DICT ||
             !dict_int(&map, "ut_metadata", &ext) || ext <= 0 || ext > 255 ||
-            !dict_int(&root, "metadata_size", &size) || size <= 0 || size > METADATA_MAX_SIZE)
+            !dict_int(&root, "metadata_size", &size) || size <= 0 || size > METADATA_MAX_SIZE) {
+            s->why = MF_NO_UT_METADATA;
             return PEER_NO_METADATA;
+        }
         s->ext = ext;
         s->size = size;
         s->state = SLOT_EXT;
@@ -200,7 +277,10 @@ static peer_result_t on_extended(run_t *r, slot_t *s, uint8_t id, const uint8_t 
     if (!be_decode(&cursor, end, &header) || header.type != BE_DICT || !dict_int(&header, "msg_type", &type) ||
         !dict_int(&header, "piece", &piece))
         return PEER_FAILED;
-    if (type == 2) return PEER_FAILED; /* rejected */
+    if (type == 2) { /* rejected */
+        s->why = MF_REJECTED;
+        return PEER_FAILED;
+    }
     if (type != 1 || piece < 0 || piece >= (int64_t)s->next || s->have[piece]) return PEER_GOING;
     const size_t offset = (size_t)piece * METADATA_BLOCK;
     const size_t expected = (size_t)s->size - offset < METADATA_BLOCK ? (size_t)s->size - offset : METADATA_BLOCK;
@@ -220,8 +300,10 @@ static peer_result_t on_extended(run_t *r, slot_t *s, uint8_t id, const uint8_t 
     be_node_t dict;
     if (memcmp(digest, r->magnet->info_hash, 20) != 0 ||
         !be_decode(&dict_at, (const char *)s->data + s->size, &dict) || dict.type != BE_DICT ||
-        dict.raw_len != (size_t)s->size)
+        dict.raw_len != (size_t)s->size) {
+        s->why = MF_BAD_DICT;
         return PEER_WRONG_HASH;
+    }
     r->info = s->data;
     r->info_len = (size_t)s->size;
     s->data = NULL;
@@ -239,6 +321,8 @@ static peer_result_t parse_in(run_t *r, slot_t *s) {
             if (left < 68) break;
             if (p[0] != 19 || memcmp(p + 1, "BitTorrent protocol", 19) != 0 ||
                 memcmp(p + 28, r->magnet->info_hash, 20) != 0) {
+                s->why = p[0] == 19 && memcmp(p + 1, "BitTorrent protocol", 19) == 0
+                       ? MF_WRONG_HASH : MF_BT_BAD;
                 result = PEER_UNREACHABLE;
                 break;
             }
@@ -246,6 +330,7 @@ static peer_result_t parse_in(run_t *r, slot_t *s) {
             at += 68;
             if (r->tried[s->peer] == 1) r->stats->peers_connected++;
             if (!(p[25] & 0x10)) {
+                s->why = MF_NO_EXT;
                 result = PEER_NO_METADATA;
                 break;
             }
@@ -291,23 +376,42 @@ static peer_result_t parse_in(run_t *r, slot_t *s) {
 static peer_result_t read_slot(run_t *r, slot_t *s) {
     for (;;) {
         const int n = net_recv(s->fd, s->in + s->in_len, IN_MAX - s->in_len);
-        if (n == 0) return failure_of(s);
-        if (n < 0) return net_would_block() ? PEER_GOING : failure_of(s);
+        if (n == 0) {
+            if (!s->why) s->why = closed_reason(s);
+            return failure_of(s);
+        }
+        if (n < 0) {
+            if (net_would_block()) return PEER_GOING;
+            if (!s->why) {
+                s->why = closed_reason(s);
+                s->err = net_last_error();
+            }
+            return failure_of(s);
+        }
         s->in_len += (size_t)n;
         const peer_result_t result = parse_in(r, s);
         if (result != PEER_GOING) return result;
     }
 }
 
-static void slot_open(slot_t *s, const uint8_t compact[6], uint32_t peer) {
+static void slot_open(run_t *r, slot_t *s, const uint8_t compact[6], uint32_t peer) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     memcpy(&addr.sin_addr.s_addr, compact, 4);
     memcpy(&addr.sin_port, compact + 4, 2);
+    peer_tag(s->tag, addr.sin_addr.s_addr, addr.sin_port);
+    s->peer = peer;
+    s->opened = now_ms();
     const socket_t fd = net_tcp_connect(&addr);
-    if (fd == INVALID_SOCK) return;
-    const uint64_t now = now_ms();
+    if (fd == INVALID_SOCK) {
+        s->err = net_last_error();
+        slot_end(r, s, MF_NO_SOCKET);
+        memset(s, 0, sizeof(*s));
+        s->fd = INVALID_SOCK;
+        return;
+    }
+    const uint64_t now = s->opened;
     s->fd = fd;
     s->peer = peer;
     s->state = SLOT_CONNECT;
@@ -317,7 +421,12 @@ static void slot_open(slot_t *s, const uint8_t compact[6], uint32_t peer) {
 
 /* Connected: our handshake goes. */
 static peer_result_t on_connected(run_t *r, slot_t *s) {
-    if (net_socket_error(s->fd) != 0) return PEER_UNREACHABLE;
+    const int err = net_socket_error(s->fd);
+    if (err != 0) {
+        s->why = net_refused(err) ? MF_REFUSED : MF_CONNECT_ERROR;
+        s->err = err;
+        return PEER_UNREACHABLE;
+    }
     uint8_t hs[68];
     memset(hs, 0, sizeof(hs));
     hs[0] = 19;
@@ -338,6 +447,7 @@ static void slot_done(run_t *r, slot_t *s, peer_result_t result, uint8_t *tried)
         r->stats->hash_mismatches++;
         tried[s->peer] = 2; /* not asked again */
     }
+    slot_end(r, s, MF_OTHER);
     slot_close(r, s);
 }
 
@@ -401,6 +511,7 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
     r.magnet = magnet;
     r.peer_id = peer_id;
     r.stats = stats;
+    hash8(r.hash, magnet->info_hash);
 
     net_init();
     metainfo_t *mi = calloc(1, sizeof(*mi)); /* for the announce: hash and trackers */
@@ -441,7 +552,7 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
                     if (tried[i] >= round || tried[i] >= 2) continue;
                     tried[i]++;
                     if (tried[i] == 1) stats->peers_tried++;
-                    slot_open(&slot[k], known + i * 6, i);
+                    slot_open(&r, &slot[k], known + i * 6, i);
                 }
             }
             uint32_t n = 0;
@@ -462,14 +573,27 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
                 const short ev = pfds[j].revents;
                 peer_result_t peer = PEER_GOING;
                 if (s->state == SLOT_CONNECT) {
-                    if (ev & (POLLOUT | POLLERR | POLLHUP))
-                        peer = (ev & POLLOUT) ? on_connected(&r, s) : PEER_UNREACHABLE;
+                    if (ev & POLLOUT) {
+                        peer = on_connected(&r, s);
+                    } else if (ev & (POLLERR | POLLHUP)) {
+                        s->err = net_socket_error(s->fd);
+                        s->why = net_refused(s->err) ? MF_REFUSED : MF_CONNECT_ERROR;
+                        peer = PEER_UNREACHABLE;
+                    }
                 } else if (ev & (POLLIN | POLLERR | POLLHUP)) {
                     peer = read_slot(&r, s);
                 }
-                if (peer == PEER_GOING && !flush_out(s)) peer = failure_of(s);
-                if (peer == PEER_GOING && now >= s->until) peer = failure_of(s);
+                if (peer == PEER_GOING && !flush_out(s)) {
+                    s->why = closed_reason(s);
+                    s->err = net_last_error();
+                    peer = failure_of(s);
+                }
+                if (peer == PEER_GOING && now >= s->until) {
+                    s->why = timeout_reason(s);
+                    peer = failure_of(s);
+                }
                 if (peer == PEER_GOT_IT) {
+                    slot_end(&r, s, MF_GOT_IT);
                     *torrent = metadata_build_torrent(magnet, r.info, r.info_len, torrent_len);
                     result = *torrent ? METADATA_OK : METADATA_NO_MEMORY;
                     goto out;
@@ -482,7 +606,10 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
                     slot_done(&r, &slot[k], PEER_FAILED, tried);
         }
         for (uint32_t k = 0; k < slots; k++)
-            if (slot[k].state != SLOT_FREE) slot_close(&r, &slot[k]);
+            if (slot[k].state != SLOT_FREE) {
+                slot_end(&r, &slot[k], MF_STOPPED);
+                slot_close(&r, &slot[k]);
+            }
 
         /* Nobody had it: a pause, then the sources again until the deadline. */
         const uint64_t pause = now_ms() + ROUND_PAUSE_MS;
@@ -503,8 +630,24 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
 out:
     if (slot)
         for (uint32_t k = 0; k < slots; k++)
-            if (slot[k].state != SLOT_FREE) slot_close(&r, &slot[k]);
+            if (slot[k].state != SLOT_FREE) {
+                if (!slot[k].why) slot_end(&r, &slot[k], MF_STOPPED);
+                slot_close(&r, &slot[k]);
+            }
     stats->took_ms = (uint32_t)(now_ms() - r.began);
+    {
+        char fails[512];
+        size_t at = 0;
+        fails[0] = 0;
+        for (int k = 1; k < MF_REASONS && at < sizeof(fails); k++)
+            if (r.reasons[k])
+                at += (size_t)snprintf(fails + at, sizeof(fails) - at, " %s=%u", g_mf_names[k],
+                                       r.reasons[k]);
+        log_msg("[metadata] summary hash=%s result=%d ms=%u found=%u tried=%u connected=%u "
+                "ut_metadata=%u |%s\n", r.hash, (int)result, stats->took_ms, stats->peers_found,
+                stats->peers_tried, stats->peers_connected, stats->peers_ut_metadata,
+                fails[0] ? fails : " none");
+    }
     free(r.info);
     free(mi);
     free(known);

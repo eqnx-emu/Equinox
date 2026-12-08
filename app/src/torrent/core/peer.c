@@ -412,11 +412,11 @@ static int process_handshake(peer_t *p, const peer_ctx_t *ctx) {
     if (p->rbuf_len - p->rbuf_head < BT_HANDSHAKE_LEN) return 0; /* wait */
     uint8_t *hs = p->rbuf + p->rbuf_head;
     if (hs[0] != 19 || memcmp(hs+1, "BitTorrent protocol", 19) != 0) {
-        log_msg("[peer] bad handshake\n");
+        p->fail = PEER_FAIL_HANDSHAKE;
         return -1;
     }
     if (memcmp(hs+28, ctx->info_hash, 20) != 0) {
-        log_msg("[peer] info_hash mismatch\n");
+        p->fail = PEER_FAIL_INFO_HASH;
         return -1;
     }
     p->supports_ext = (hs[25] & 0x10) != 0;
@@ -688,6 +688,7 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
     if (p->state == PS_MSE) {
         uint8_t out[256];
         size_t consumed = 0, produced = 0;
+        const int step = p->mse.state;
         mse_status_t s = p->incoming
             ? mse_server_feed(&p->mse, p->rbuf + p->rbuf_head,
                               p->rbuf_len - p->rbuf_head, &consumed, out,
@@ -699,7 +700,8 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
         if (produced && !peer_send_raw(p, out, (uint32_t)produced))
             return -1;
         if (s == MSE_FAIL) {
-            log_msg("[peer] mse handshake failed\n");
+            p->fail = PEER_FAIL_MSE;
+            p->fail_step = step;
             return -1;
         }
         if (s == MSE_DONE)
@@ -766,7 +768,8 @@ int peer_recv(peer_t *p, const peer_ctx_t *ctx,
     if (p->state == PS_CONNECTING) {
         int err = net_socket_error(p->fd);
         if (err) {
-            log_msg("[peer] connect failed (%d)\n", err);
+            p->fail = PEER_FAIL_CONNECT;
+            p->fail_err = err;
             return -1;
         }
         if (!peer_connected(p, ctx)) return -1;
@@ -791,9 +794,18 @@ int peer_recv(peer_t *p, const peer_ctx_t *ctx,
         }
         int n = net_recv(p->fd, p->rbuf + p->rbuf_len,
                          PEER_RECV_BUFFER_SIZE - p->rbuf_len);
-        if (n < 0)
-            return net_would_block() ? 0 : -1;
-        if (n == 0) return -1; /* EOF */
+        if (n < 0) {
+            if (net_would_block()) return 0;
+            if (!p->fail) {
+                p->fail = PEER_FAIL_RECV;
+                p->fail_err = net_last_error();
+            }
+            return -1;
+        }
+        if (n == 0) { /* EOF */
+            if (!p->fail) p->fail = PEER_FAIL_EOF;
+            return -1;
+        }
         /* Decrypt once, in place, before any parsing. Not during PS_MSE: the
            handshake does its own crypto. */
         if (p->mse_active)
