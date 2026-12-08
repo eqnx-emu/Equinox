@@ -44,7 +44,8 @@ TEST_CASE("console lookup") {
     CHECK(gba->repo == "eqnx-emu/equinox-mgba");
     const emu::Console* gbc = emu::findConsole("gbc");
     REQUIRE(gbc != nullptr);
-    CHECK(gbc->extensions == std::vector<std::string>{".gbc", ".zip", ".7z"});
+    CHECK(gbc->name == "Game Boy / Color");
+    CHECK(gbc->extensions == std::vector<std::string>{".gbc", ".gb", ".zip", ".7z"});
     CHECK(gbc->libretroSystem == "Nintendo - Game Boy Color");
     CHECK(gbc->repo == "eqnx-emu/equinox-gambatte");
     const emu::Console* nes = emu::findConsole("nes");
@@ -89,6 +90,18 @@ TEST_CASE("console lookup") {
     // A Mega Drive .bin must never show on the PlayStation screen.
     CHECK(std::find(ps1->extensions.begin(), ps1->extensions.end(), ".bin") == ps1->extensions.end());
     CHECK(emu::consoles().size() == 8);
+}
+
+TEST_CASE("a .gb on the Game Boy Color has the Game Boy's images and data") {
+    const emu::Console& gbc = *emu::findConsole("gbc");
+    CHECK(emu::systemOf(gbc, "Tetris (World) (Rev 1).gb").libretroSystem == "Nintendo - Game Boy");
+    CHECK(emu::systemOf(gbc, "TETRIS.GB").slug == "gb");
+    CHECK(&emu::systemOf(gbc, "Wario Land 3.gbc") == &gbc);
+    CHECK(&emu::systemOf(gbc, "Tetris.zip") == &gbc);
+    CHECK(&emu::systemOf(gbc, "Tetris") == &gbc);
+    const emu::Console& gba = *emu::findConsole("gba");
+    CHECK(&emu::systemOf(gba, "Tetris.gb") == &gba);
+    CHECK(emu::findConsole("gb") == nullptr);
 }
 
 TEST_CASE("ensureFolders creates everything and is idempotent") {

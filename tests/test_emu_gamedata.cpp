@@ -388,6 +388,61 @@ TEST_CASE("linkedThumb only follows a file name") {
 
 TEST_CASE("every console has an image to test its thumbnail servers with") {
     for (const Console& console : consoles()) CHECK_FALSE(knownThumb(console).empty());
+    CHECK_FALSE(knownThumb(gameBoy()).empty());
+}
+
+TEST_CASE("a .gb gets its images and synopsis under the Game Boy") {
+    Fixture f("equinox_gamedata_gb", "Test Game", "gbc", ".gb");
+    for (ThumbKind kind : Fixture::kKinds) {
+        f.net.files[thumbUrl(gameBoy(), kind, knownThumb(gameBoy()))] = {FetchResult::Ok, kPng};
+        f.net.files[thumbUrl(gameBoy(), kind, "Test Game (USA)")] = {FetchResult::Ok, kPng};
+    }
+
+    const DataOutcome out = f.run();
+    CHECK(out.stop == DataStop::None);
+    CHECK(out.meta.identified);
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK(f.net.asked("systemeid=9&"));
+    CHECK_FALSE(f.net.asked("/Nintendo%20-%20Game%20Boy%20Color/"));
+}
+
+TEST_CASE("a .gbc keeps the Game Boy Color's images and synopsis") {
+    Fixture f("equinox_gamedata_gbc", "Test Game", "gbc", ".gbc");
+    f.serve(ThumbKind::Snap, "Test Game (USA)");
+    f.serve(ThumbKind::Title, "Test Game (USA)");
+
+    const DataOutcome out = f.run();
+    CHECK(out.meta.snap == PartState::Ok);
+    CHECK(out.meta.title == PartState::Ok);
+    CHECK(f.net.asked("systemeid=10&"));
+    CHECK_FALSE(f.net.asked("/Nintendo%20-%20Game%20Boy/"));
+}
+
+TEST_CASE("a Game Boy Color cover libretro lacks is looked for under the Game Boy") {
+    Fixture f("equinox_cover_gb", "Test Game", "gbc", ".zip");
+    f.net.files[thumbUrl(gameBoy(), ThumbKind::Boxart, knownThumb(gameBoy()))] = {FetchResult::Ok, kPng};
+    f.net.files[thumbUrl(gameBoy(), ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Ok, kPng};
+
+    CHECK(f.cover() == FetchResult::Ok);
+    CHECK(f.exists(coverPath(f.req.paths, "Test Game")));
+    CHECK(f.net.asked("/Nintendo%20-%20Game%20Boy%20Color/Named_Boxarts/Test%20Game%20%28USA%29.png"));
+}
+
+TEST_CASE("a cover neither system has is still a miss") {
+    Fixture f("equinox_cover_none", "Test Game", "gbc", ".gbc");
+    f.net.files[thumbUrl(gameBoy(), ThumbKind::Boxart, knownThumb(gameBoy()))] = {FetchResult::Ok, kPng};
+
+    CHECK(f.cover() == FetchResult::NotFound);
+}
+
+TEST_CASE("a Game Boy server that does not answer leaves a .gbc miss a miss") {
+    Fixture f("equinox_cover_gb_down", "Test Game", "gbc", ".gbc");
+    f.net.files[thumbUrl(gameBoy(), ThumbKind::Boxart, knownThumb(gameBoy()))] = {FetchResult::Ok, kPng};
+    f.net.files[thumbUrl(gameBoy(), ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Transient};
+    f.net.files[mirrorUrl(gameBoy(), ThumbKind::Boxart, "Test Game (USA)")] = {FetchResult::Transient};
+
+    CHECK(f.cover() == FetchResult::NotFound);
 }
 
 TEST_CASE("with libretro empty, cover, snap and title come from the mirror") {
