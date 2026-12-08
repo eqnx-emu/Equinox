@@ -35,8 +35,8 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 - **Home.** Equinox opens on the last game you played. Press A to continue it. Your
   favorite games follow, from every PC, this Switch and every emulator.
   Press Y on a game to add it.
-- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
-  PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
+- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy, Game Boy Color
+  and PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
 
@@ -86,7 +86,7 @@ Equinox can also run games on the console itself:
 |---|---|---|---|
 | Super Nintendo | `snes` | `.sfc`, `.smc`, `.zip`, `.7z` | [snes9x](https://github.com/eqnx-emu/equinox-snes9x) |
 | Game Boy Advance | `gba` | `.gba`, `.zip`, `.7z` | [mGBA](https://github.com/eqnx-emu/equinox-mgba) |
-| Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
+| Game Boy / Color | `gbc` | `.gbc`, `.gb`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 
 1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the

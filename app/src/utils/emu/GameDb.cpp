@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace emu {
@@ -90,15 +91,31 @@ bool GameDb::loadFile(const std::string& path) {
     return loadText(ss.str());
 }
 
+std::vector<std::string> GameDb::loadFiles(const std::vector<std::string>& paths) {
+    std::vector<GameInfo> all;
+    std::vector<std::string> failed;
+    for (const std::string& path : paths) {
+        if (!loadFile(path)) failed.push_back(path);
+        all.insert(all.end(), std::make_move_iterator(games_.begin()),
+                   std::make_move_iterator(games_.end()));
+    }
+    std::stable_sort(all.begin(), all.end(),
+                     [](const GameInfo& a, const GameInfo& b) { return a.crc < b.crc; });
+    games_ = std::move(all);
+    return failed;
+}
+
 const GameInfo* GameDb::find(uint32_t crc) const {
     auto it = std::lower_bound(games_.begin(), games_.end(), crc,
                                [](const GameInfo& g, uint32_t c) { return g.crc < c; });
     return it != games_.end() && it->crc == crc ? &*it : nullptr;
 }
 
-std::string gameDbPath(const Console& console) {
+std::vector<std::string> gameDbPaths(const Console& console) {
 #ifdef BRLS_RESOURCES
-    return std::string(BRLS_RESOURCES) + "gamedb/" + console.slug + ".tsv";
+    const std::string dir = std::string(BRLS_RESOURCES) + "gamedb/";
+    if (console.slug == "gbc") return {dir + "gbc.tsv", dir + "gb.tsv"};
+    return {dir + console.slug + ".tsv"};
 #else
     (void)console;
     return {};

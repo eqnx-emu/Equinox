@@ -1,11 +1,35 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "emu/GameDb.hpp"
 
 using emu::GameDb;
+
+TEST_CASE("loadFiles puts several databases in one") {
+    const auto dir = std::filesystem::temp_directory_path();
+    const std::string gbc = (dir / "equinox_gamedb_gbc.tsv").string();
+    const std::string gb = (dir / "equinox_gamedb_gb.tsv").string();
+    std::ofstream(gbc) << "#equinox-gamedb\t1\tabc\n" "b0000002\tColor Game (USA)\t\t\t\t\t\t\n";
+    std::ofstream(gb) << "#equinox-gamedb\t1\tabc\n" "a0000001\tTetris (World) (Rev 1)\t\t\t\t\t\t\n";
+
+    GameDb db;
+    CHECK(db.loadFiles({gbc, gb}).empty());
+    CHECK(db.size() == 2);
+    REQUIRE(db.find(0xa0000001) != nullptr);
+    CHECK(db.find(0xa0000001)->name == "Tetris (World) (Rev 1)");
+    REQUIRE(db.find(0xb0000002) != nullptr);
+    CHECK(db.find(0xb0000002)->name == "Color Game (USA)");
+
+    const std::string none = (dir / "equinox_gamedb_none.tsv").string();
+    CHECK(db.loadFiles({gbc, none}) == std::vector<std::string>{none});
+    CHECK(db.size() == 1);
+    std::filesystem::remove(gbc);
+    std::filesystem::remove(gb);
+}
 
 namespace {
 const std::string kHeader = "#equinox-gamedb\t1\tabc123\n";

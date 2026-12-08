@@ -97,6 +97,7 @@ std::string knownThumb(const Console& console) {
     if (console.slug == "snes") return "Super Mario World (USA)";
     if (console.slug == "gba") return "Pokemon - Emerald Version (USA, Europe)";
     if (console.slug == "gbc") return "Wario Land 3 (World) (En,Ja)";
+    if (console.slug == "gb") return "Tetris (World) (Rev 1)";
     if (console.slug == "ps1") return "Crash Bandicoot (USA)";
     return {};
 }
@@ -117,6 +118,12 @@ FetchResult fetchThumbFile(const Console& console, ThumbKind kind,
     fs::create_directories(fromUtf8(dest).parent_path(), ec);
     const std::string part = dest + ".part";
     FetchResult result = fetchPart(console, kind, names, part, transport, sources);
+    // A Game Boy game whose ROM was not looked at (a cover asked for by its title).
+    // When the Game Boy servers do not answer, the miss stays a miss.
+    if (result == FetchResult::NotFound && console.slug == "gbc") {
+        const FetchResult gb = fetchPart(gameBoy(), kind, names, part, transport, sources);
+        if (gb != FetchResult::Transient) result = gb;
+    }
     if (result == FetchResult::Ok) {
         if (replaceFile(part, dest)) return result;
         result = FetchResult::Disk;

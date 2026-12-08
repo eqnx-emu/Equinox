@@ -1,5 +1,6 @@
 #include "emu/Console.hpp"
 
+#include <cctype>
 #include <filesystem>
 #include <system_error>
 
@@ -34,8 +35,8 @@ const std::vector<Console>& consoles() {
          "GBA",
          0xa6a8f0},
         {"gbc",
-         "Game Boy Color",
-         {".gbc", ".zip", ".7z"},
+         "Game Boy / Color",
+         {".gbc", ".gb", ".zip", ".7z"},
          "Nintendo - Game Boy Color",
          "eqnx-emu/equinox-gambatte",
          1,
@@ -69,6 +70,19 @@ const std::vector<Console>& consoles() {
 }
 
 bool hashesRoms(const Console& console) { return console.slug != "ps1"; }
+
+const Console& gameBoy() {
+    static const Console gb = {"gb", "Game Boy", {".gb"}, "Nintendo - Game Boy"};
+    return gb;
+}
+
+const Console& systemOf(const Console& console, const std::string& romName) {
+    const size_t dot = romName.rfind('.');
+    if (console.slug != "gbc" || dot == std::string::npos) return console;
+    std::string ext = romName.substr(dot);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".gb" ? gameBoy() : console;
+}
 
 const Console* findConsole(const std::string& slug) {
     for (const Console& c : consoles())
