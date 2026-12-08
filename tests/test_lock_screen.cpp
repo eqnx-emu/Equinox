@@ -72,6 +72,11 @@ TEST_CASE("busy: downloading, verifying or installing; finished (seeding) and a 
     CHECK(busy({torrent("a", TorrentState::Running)}, {}));
     CHECK(busy({torrent("a", TorrentState::Verifying)}, {}));
     CHECK(busy({torrent("a", TorrentState::FetchingInfo)}, {}));
+    // A queue: the first done, the next Queued while its engine opens.
+    CHECK(busy({torrent("a", TorrentState::Done), torrent("b", TorrentState::Queued)}, {}));
+    CHECK(busy({torrent("a", TorrentState::Queued)}, {}));
+    CHECK(pick({torrent("q", TorrentState::Queued), torrent("r", TorrentState::Running)}, {}).name == "Game r");
+    CHECK(pick({torrent("q", TorrentState::Queued), torrent("r", TorrentState::Running)}, {}).others == 1);
     CHECK_FALSE(busy({torrent("a", TorrentState::Done)}, {}));
     CHECK_FALSE(busy({torrent("a", TorrentState::Paused)}, {}));
     CHECK_FALSE(busy({torrent("a", TorrentState::Done)}, {}));

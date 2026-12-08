@@ -37,9 +37,11 @@ inline int64_t delayMs(int minutes) { return minutes > 0 ? int64_t(minutes) * 60
 
 // MARK: - What keeps it locked
 
+// Queued counts, as for the torrent service: the next of a queue is Queued
+// while its engine opens, between the end of one download and its own start.
 inline bool downloading(const TorrentStatus& torrent) {
     return torrent.state == TorrentState::Running || torrent.state == TorrentState::Verifying ||
-           torrent.state == TorrentState::FetchingInfo;
+           torrent.state == TorrentState::FetchingInfo || torrent.state == TorrentState::Queued;
 }
 
 // A streamed install parked without its torrent (Queued) waits for a download
@@ -100,7 +102,8 @@ inline Shown pick(const std::vector<TorrentStatus>& torrents, const std::vector<
     for (const TorrentStatus& t : torrents) {
         if (!downloading(t)) continue;
         count++;
-        if (!torrent) torrent = &t;
+        // One that moves before one that waits its turn.
+        if (!torrent || (torrent->state == TorrentState::Queued && t.state != TorrentState::Queued)) torrent = &t;
     }
     if (install) {
         shown.any = true;
