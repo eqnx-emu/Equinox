@@ -140,7 +140,17 @@ Game read(uint64_t id) {
         game.title = hex;
     }
     game.here = isHere(id);
+    game.seconds = playSeconds(id);
     return game;
+}
+
+int64_t playSeconds(uint64_t id) {
+    // Kept open: the system closes it with the app.
+    static const bool ready = R_SUCCEEDED(pdmqryInitialize());
+    PdmPlayStatistics stats{};
+    if (!ready || R_FAILED(pdmqryQueryPlayStatisticsByApplicationId(id, false, &stats)))
+        return 0;
+    return (int64_t)(stats.playtime / 1000000000ull);
 }
 
 bool isHere(uint64_t id) {
@@ -190,7 +200,12 @@ std::optional<std::vector<uint64_t>> list() {
 Game read(uint64_t id) {
     const size_t round = id / std::size(kNames);
     return {id, kNames[id % std::size(kNames)] + (round ? " " + std::to_string(round + 1) : ""), "Sample Studio",
-            "1.0." + std::to_string(id), isHere(id)};
+            "1.0." + std::to_string(id), isHere(id), playSeconds(id)};
+}
+
+int64_t playSeconds(uint64_t id) {
+    const int64_t made_up[] = {0, 25 * 60, 12 * 60 * 60 + 600, 3 * 60 * 60};
+    return made_up[id % std::size(made_up)];
 }
 
 bool isHere(uint64_t id) { return id % 5 != 3; }
