@@ -51,6 +51,16 @@ int net_socket_error(socket_t fd) {
     return err;
 }
 
+int net_last_error(void) { return last_error(); }
+
+int net_refused(int err) {
+#ifdef _WIN32
+    return err == WSAECONNREFUSED;
+#else
+    return err == ECONNREFUSED;
+#endif
+}
+
 int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out) {
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof(hints));

@@ -329,7 +329,7 @@ static int split_create(struct file_handle *fh, storage_t *s) {
         if (!ok)
             return 0;
     }
-    log_msg("[storage] split '%s' into %u parts\n", fh->path, fh->num_parts);
+    log_msg("[storage] split a file into %u parts\n", fh->num_parts);
     return 1;
 }
 
@@ -498,7 +498,7 @@ static int ensure_disk_file_open(struct file_handle *fh, storage_t *s) {
     if (!open_disk_file(fh, s))
         return 0;
 
-    log_msg("[storage] open failed, remapped to '%s'\n", fh->path);
+    log_msg("[storage] open failed, remapped to the fallback path\n");
     return 1;
 }
 
@@ -534,10 +534,9 @@ storage_t *storage_open_ex(const metainfo_t *mi, const char *outdir,
            exist before the first write (tests + split resume). */
         if (fh->config.force_split) {
             if (!ensure_disk_file_open(fh, s)) {
+                log_msg("[storage] cannot open file %u: %s\n", i, strerror(errno));
                 if (!s->error[0])
                     set_path_errno(s, fh->path, "cannot open output file");
-                log_msg("[storage] cannot open '%s': %s\n",
-                        fh->path, s->error[0] ? s->error : strerror(errno));
                 copy_open_error(s);
                 storage_close(s);
                 return NULL;
@@ -546,10 +545,9 @@ storage_t *storage_open_ex(const metainfo_t *mi, const char *outdir,
         }
         if (path_is_dir(fh->path)) {
             if (!ensure_disk_file_open(fh, s)) {
+                log_msg("[storage] cannot open file %u: %s\n", i, strerror(errno));
                 if (!s->error[0])
                     set_path_errno(s, fh->path, "cannot open output file");
-                log_msg("[storage] cannot open '%s': %s\n",
-                        fh->path, s->error[0] ? s->error : strerror(errno));
                 copy_open_error(s);
                 storage_close(s);
                 return NULL;
@@ -880,7 +878,7 @@ void storage_finalize(storage_t *s) {
         /* DBI archive trick: HOS then reads the whole folder as one file
            (concatenating 00..NN in name order). */
         Result rc = fsdevSetConcatenationFileAttribute(fh->path);
-        log_msg("[storage] concat attribute '%s': 0x%08x\n", fh->path, rc);
+        log_msg("[storage] concat attribute: 0x%08x\n", rc);
 #else
         (void)fh;
 #endif

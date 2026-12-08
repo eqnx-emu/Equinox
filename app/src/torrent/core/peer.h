@@ -178,7 +178,25 @@ typedef struct peer {
     int          mse_enabled;
     int          mse_active;
     mse_client_t mse;
+
+    /* Why it ended before PS_ACTIVE, as peer.c saw it (PEER_FAIL_*), for
+       the log. fail_err: the socket error; fail_step: the MSE state before
+       the feed that failed. */
+    int          fail;
+    int          fail_err;
+    int          fail_step;
 } peer_t;
+
+enum {
+    PEER_FAIL_NONE = 0,
+    PEER_FAIL_CONNECT,    /* the connect: fail_err says why */
+    PEER_FAIL_EOF,        /* the peer closed */
+    PEER_FAIL_RECV,       /* a receive error, a reset most often */
+    PEER_FAIL_MSE,        /* MSE did not frame */
+    PEER_FAIL_HANDSHAKE,  /* not a BitTorrent handshake */
+    PEER_FAIL_INFO_HASH,  /* the handshake of another torrent */
+    PEER_FAIL_COUNT
+};
 
 typedef struct {
     const uint8_t *info_hash;

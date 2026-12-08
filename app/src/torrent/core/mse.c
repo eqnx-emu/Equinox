@@ -293,6 +293,23 @@ enum {
     ST_S_READ_IALEN
 };
 
+const char *mse_step_name(int state) {
+    switch (state) {
+    case ST_READ_PUB:     return "read_pubB";
+    case ST_SYNC_VC:      return "sync_vc";
+    case ST_READ_SELECT:  return "read_select";
+    case ST_READ_PADD:    return "read_padD";
+    case ST_DONE:         return "done";
+    case ST_FAIL:         return "failed";
+    case ST_S_READ_PUB:   return "read_pubA";
+    case ST_S_SYNC_REQ1:  return "sync_req1";
+    case ST_S_READ_REQ:   return "read_req";
+    case ST_S_READ_PADC:  return "read_padC";
+    case ST_S_READ_IALEN: return "read_ia_len";
+    default:              return "?";
+    }
+}
+
 void mse_server_start(mse_client_t *c, const uint8_t info_hash[20],
                       const uint8_t priv[MSE_DH_LEN]) {
     memset(c, 0, sizeof(*c));

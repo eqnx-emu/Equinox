@@ -27,8 +27,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <system_error>
 
 #ifdef _WIN32
@@ -64,7 +66,93 @@ constexpr const char* kCheckpointFile = "bitfield";
 constexpr const char* kQueueFile = "queue.json";
 constexpr char kCheckpointMagic[8] = {'E', 'Q', 'T', 'O', 'R', '1', 0, 0};
 
-void logLine(const char* line) { brls::Logger::debug("Torrent: {}", line); }
+// The engine's lines also go to torrent.log, in the scheme of library.log:
+// stamped with the seconds since start, appended in batches, one older file
+// kept. No addresses or file names: the engine logs tags and indexes.
+#if defined(PLATFORM_SWITCH)
+constexpr const char* kTorrentLog = "sdmc:/equinox/torrent.log";
+#endif
+constexpr size_t kLogPendingMax = 64 * 1024;
+constexpr uintmax_t kLogFileMax = 2 * 1024 * 1024;
+constexpr auto kLogFlushEvery = std::chrono::seconds(2);
+
+std::mutex logLock;      // pending, logPath, lastFlush
+std::mutex logFileLock;  // the file; taken before logLock
+std::string logPending;
+unsigned logDropped = 0;  // lines lost to a full buffer, told in the next one
+fs::path logPath;
+std::chrono::steady_clock::time_point logStart = std::chrono::steady_clock::now();
+std::chrono::steady_clock::time_point logLastFlush = logStart;
+
+void setLogPath(const std::string& stateDir) {
+    std::lock_guard<std::mutex> guard(logLock);
+#if defined(PLATFORM_SWITCH)
+    (void)stateDir;
+    logPath = kTorrentLog;
+#else
+    logPath = emu::fromUtf8(stateDir + "/torrent.log");
+#endif
+}
+
+// Writes what is pending; unless `wait`, skipped while another thread writes.
+void flushLog(bool wait) {
+    std::unique_lock<std::mutex> file(logFileLock, std::defer_lock);
+    if (wait)
+        file.lock();
+    else if (!file.try_lock())
+        return;
+    std::string out;
+    fs::path path;
+    {
+        std::lock_guard<std::mutex> guard(logLock);
+        out.swap(logPending);
+        path = logPath;
+        logLastFlush = std::chrono::steady_clock::now();
+    }
+    if (out.empty() || path.empty()) return;
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(path, ec);
+    if (!ec && size > kLogFileMax) {
+        fs::path old = path;
+        old.replace_extension(".old.log");
+        fs::remove(old, ec);
+        fs::rename(path, old, ec);
+    }
+    std::ofstream file_out(path, std::ios::binary | std::ios::app);
+    if (file_out) file_out.write(out.data(), static_cast<std::streamsize>(out.size()));
+}
+
+void logLine(const char* line) {
+    // nxlink keeps debug: at info each line would cost the engine thread
+    // milliseconds there. The file below has every line.
+    brls::Logger::debug("Torrent: {}", line);
+    const auto now = std::chrono::steady_clock::now();
+    const long long ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - logStart).count();
+    char stamp[32];
+    std::snprintf(stamp, sizeof(stamp), "[%lld.%03lld] ", ms / 1000, ms % 1000);
+    bool flush = false;
+    {
+        std::lock_guard<std::mutex> guard(logLock);
+        if (logPending.size() + std::strlen(stamp) + std::strlen(line) + 1 > kLogPendingMax) {
+            logDropped++;
+        } else {
+            if (logDropped) {
+                char note[64];
+                std::snprintf(note, sizeof(note), "%s[log] dropped %u lines\n", stamp, logDropped);
+                logPending += note;
+                logDropped = 0;
+            }
+            logPending += stamp;
+            logPending += line;
+            if (logPending.empty() || logPending.back() != '\n') logPending += '\n';
+        }
+        // Summaries end a burst: written at once, so a crash keeps them.
+        flush = now - logLastFlush >= kLogFlushEvery || logPending.size() >= kLogPendingMax / 2 ||
+                std::strstr(line, "summary") != nullptr;
+    }
+    if (flush) flushLog(false);
+}
 
 bool running(TorrentState state) {
     return state == TorrentState::Queued || state == TorrentState::Verifying ||
@@ -485,6 +573,7 @@ TorrentService& TorrentService::instance() {
 
 void TorrentService::start(const std::string& stateDir) {
     curl_global_init(CURL_GLOBAL_ALL);
+    setLogPath(stateDir);
     log_set_sink(logLine);
     // The DHT's known nodes, for a warm start: with the app's other data.
     static const std::string dhtCache = std::string(emu::kDataRoot) + "/dht.cache";
@@ -511,6 +600,7 @@ void TorrentService::shutdown() {
     // holds it to quit); the release lets a later start() use it again, and
     // with no session attached it starts nothing.
     if (dht_engine_shutdown()) dht_engine_hold(0);
+    flushLog(true);
     std::lock_guard<std::mutex> lock(mutex_);
     started_ = false;
     tasks_.clear();
