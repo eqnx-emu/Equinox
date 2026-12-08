@@ -264,9 +264,6 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
  */
 int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len);
 
-/* Room left in rbuf once compacted: what libutp may hand us (uTP receive
-   window). */
-
 /*
  * Queue a block request.  Returns 0 if pipeline full.
  */

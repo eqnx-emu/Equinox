@@ -970,10 +970,21 @@ static void dial_no_socket(uint32_t ip, uint16_t port, uint8_t origin,
             next);
 }
 
+/* A uTP connect that libutp refused or gave up on, as socket errors. */
+#ifdef _WIN32
+#define UTP_REFUSED_ERR WSAECONNREFUSED
+#define UTP_TIMEDOUT_ERR WSAETIMEDOUT
+#else
+#define UTP_REFUSED_ERR ECONNREFUSED
+#define UTP_TIMEDOUT_ERR ETIMEDOUT
+#endif
+
 static int dial_reason(const peer_t *p, peer_state_t state, int timed_out) {
     switch (state) {
     case PS_CONNECTING:
-        if (timed_out) return DIAL_CONNECT_TIMEOUT;
+        if (timed_out || (p->fail == PEER_FAIL_CONNECT &&
+                          p->fail_err == UTP_TIMEDOUT_ERR))
+            return DIAL_CONNECT_TIMEOUT;
         if (p->fail == PEER_FAIL_CONNECT)
             return net_refused(p->fail_err) ? DIAL_REFUSED : DIAL_CONNECT_ERROR;
         return DIAL_OTHER;
@@ -1202,13 +1213,6 @@ static void peer_input_done(torrent_t *t, peer_t *p, peer_state_t before) {
  * hand over bytes. A socket's userdata is its peer_t, the context's is the
  * torrent. A peer that fails inside a callback is only marked PS_DEAD (libutp
  * still holds its socket) and leaves its slot in the tick's sweep. */
-/* A refused uTP connect, as the socket error net_refused() knows. */
-#ifdef _WIN32
-#define UTP_REFUSED_ERR WSAECONNREFUSED
-#else
-#define UTP_REFUSED_ERR ECONNREFUSED
-#endif
-
 static void utp_mark_dead(peer_t *p) {
     if (p->state != PS_DEAD) {
         p->dead_from = p->state;
@@ -1307,7 +1311,9 @@ static uint64 utp_cb_on_error(utp_callback_arguments *a) {
         log_msg("[utp] peer error: %s\n", utp_error_code_names[a->error_code]);
         if (!p->fail) {
             p->fail = p->state == PS_CONNECTING ? PEER_FAIL_CONNECT : PEER_FAIL_RECV;
-            p->fail_err = a->error_code == UTP_ECONNREFUSED ? UTP_REFUSED_ERR : 0;
+            p->fail_err = a->error_code == UTP_ECONNREFUSED ? UTP_REFUSED_ERR
+                        : a->error_code == UTP_ETIMEDOUT    ? UTP_TIMEDOUT_ERR
+                                                            : 0;
         }
         utp_mark_dead(p);
     }
