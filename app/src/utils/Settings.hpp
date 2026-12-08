@@ -161,6 +161,11 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
     void set_install_while_downloading(bool on) { m_install_while_downloading = on; }
 
+    // The downloads room locks the screen by itself after this many minutes
+    // without input while something downloads or installs; 0 never.
+    [[nodiscard]] int lock_screen_minutes() const { return m_lock_screen_minutes; }
+    void set_lock_screen_minutes(int minutes) { m_lock_screen_minutes = minutes; }
+
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
@@ -424,6 +429,7 @@ class Settings : public Singleton<Settings> {
     bool m_dark_rooms = false;
     bool m_warn_stream_pause = true;
     bool m_install_while_downloading = false;
+    int m_lock_screen_minutes = 1;
     bool m_away_from_home = false;
     bool m_web_manager = false;
     std::string m_screenscraper_user;

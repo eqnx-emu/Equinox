@@ -9,6 +9,7 @@
 
 #include "download_service.hpp"
 #include "emu/Console.hpp"
+#include "lock_screen.hpp"
 #include "emu/RunnerInstaller.hpp"
 
 #include <algorithm>
@@ -303,6 +304,12 @@ DownloadsView::DownloadsView() : refresher([this] { fill(); }), torrents([this] 
         }
         return true;
     });
+    // While something downloads or installs: the black screen, + held to
+    // come back.
+    registerAction("lock/action"_i18n, BUTTON_START, [](View*) {
+        lockscreen::lock();
+        return true;
+    });
     onMove = [this] { applyActions(); };
     refresher.now();
 }
@@ -315,6 +322,12 @@ void DownloadsView::reveal(const std::string& key) {
 void DownloadsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                          FrameContext* ctx) {
     refresher.tick();
+    // Locking by itself needs this room open and in front.
+    if (Activity* own = getParentActivity()) {
+        const std::vector<Activity*> stack = Application::getActivitiesStack();
+        if (!stack.empty() && stack.back() == own)
+            lockscreen::roomShown();
+    }
     RoomMenu::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -345,6 +358,7 @@ void DownloadsView::applyActions() {
     else
         updateActionHint(BUTTON_RT, "downloads/action/retry_one"_i18n);
     setActionAvailable(BUTTON_RT, group && group->failed > 0 && phaseOf(*group) != Phase::Failed);
+    setActionAvailable(BUTTON_START, lockscreen::busy());
 }
 
 void DownloadsView::fill() {

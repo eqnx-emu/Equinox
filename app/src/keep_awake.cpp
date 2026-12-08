@@ -4,6 +4,7 @@
 //
 
 #include "keep_awake.hpp"
+#include "lock_screen.hpp"
 
 #include "download_service.hpp"
 #include "install_service.hpp"
@@ -102,6 +103,8 @@ void frame() {
 }
 
 void shutdown() {
+    // The backlight of the lock mode, then the boost and auto-sleep.
+    lockscreen::shutdown();
     sayBoost(guard.releaseBoost());
     say(guard.release(), {});
 }
