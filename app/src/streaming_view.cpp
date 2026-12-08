@@ -957,5 +957,5 @@ StreamingView::~StreamingView() {
         ->getKeyboardKeyStateChanged()
         ->unsubscribe(keysSubscription);
     session->stop(false);
-    delete session;
+    MoonlightSession::release(session);
 }
