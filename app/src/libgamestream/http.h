@@ -53,6 +53,14 @@ int http_get_kept(const std::string& url, long timeout_s, std::string* reply,
 int http_post_lines(const std::string& url, const std::string& body, long timeout_s,
                     const std::atomic<bool>* cancel = nullptr);
 
+// One request of the PC file channel on a connection kept per host: POST
+// `*body` (raw bytes) or, when body is null, GET. Any HTTP status is a reply:
+// *status gets it (0 when no reply came), *reply the body and, when `total`
+// is given, *total the X-Solstice-Size header. GS_OK when a reply came,
+// GS_IO_ERROR when it did not or *cancel became true.
+int http_exchange(const std::string& url, const std::string* body, long timeout_s, long* status,
+                  std::string* reply, uint64_t* total, const std::atomic<bool>* cancel = nullptr);
+
 // GET `url` and measure the round trip (request sent -> response complete) in
 // milliseconds. A libcurl handle is kept and reused between calls, so only the
 // first call on a connection pays for the TCP/TLS handshake; callers should
