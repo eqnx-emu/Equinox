@@ -688,3 +688,24 @@ TEST_CASE("dht: a network reset makes a new socket at once and keeps the nodes")
     CHECK(dht_shared_running() == 0);
     CHECK(portFree(DHT_SHARED_PORT));
 }
+
+TEST_CASE("dht: after a console sleep the engine makes a new socket on its own") {
+    NEED_NETWORK(ip);
+    FakeNode node(ip);
+    Engine engine(node);
+    uint8_t hash[20];
+    for (int i = 0; i < 20; i++) hash[i] = static_cast<uint8_t>(0xE0 + i);
+    dht_session_t* s = dht_attach(hash, 0);
+    REQUIRE(s != nullptr);
+    REQUIRE(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    const dht_engine_debug_stats_t before = stats();
+    const int pingsBefore = node.pings();
+    dht_engine_debug_sleep_gap();
+    CHECK(waitFor([&] { return stats().recreated > before.recreated; }, 1000));  // no backoff
+    CHECK(waitFor([&] { return node.pings() > pingsBefore; }, 3000));
+    CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    dht_detach(s);
+    CHECK(stopsSoon());
+}

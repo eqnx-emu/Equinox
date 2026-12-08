@@ -299,6 +299,11 @@ static atomic_uint g_recreated;
 static atomic_uint g_resolve_timeouts;
 static atomic_int  g_debug_break;
 static atomic_int  g_reset_req;       /* dht_engine_network_reset() */
+static atomic_int  g_debug_gap;       /* tests: the next turn sees a sleep */
+
+/* No turn of the loop waits this long (poll 250 ms, DNS 5 s, naps 50 ms):
+   a longer gap between two turns is the console sleeping. */
+#define DHT_SLEEP_GAP_MS 10000
 
 void dht_engine_set_idle_grace_ms(int ms) {
     if (ms < 0)
@@ -545,8 +550,22 @@ static void *dht_thread_main(void *arg) {
     uint64_t retry_at = 0;
     int idle_wakes = 0;      /* poll returned at once with nothing to read */
     int reset = 0;           /* a network reset: bootstrap right after */
+    uint64_t last_turn = now_ms();
     while (!atomic_load(&g_dht.stop)) {
         atomic_fetch_add(&g_loops, 1);
+
+        /* Equinox: the engine sees a console sleep on its own, as the
+           torrent's sockets do (torrent.c), with no caller needed. */
+        uint64_t turn = now_ms();
+        uint64_t gap = turn - last_turn;
+        last_turn = turn;
+        if (atomic_exchange(&g_debug_gap, 0))
+            gap = DHT_SLEEP_GAP_MS + 1;
+        if (gap > DHT_SLEEP_GAP_MS) {
+            log_msg("[dht] %u ms between two turns: the console slept\n",
+                    (unsigned)gap);
+            atomic_store(&g_reset_req, 1);
+        }
 
         if (atomic_exchange(&g_reset_req, 0)) {
             /* The console woke up: a new socket now, no backoff. */
@@ -1101,6 +1120,10 @@ void dht_engine_network_reset(void) {
     /* Never blocks: the engine thread does the work on its next turn
        (<= 250 ms). Stopped or held, the next start makes a new socket. */
     atomic_store(&g_reset_req, 1);
+}
+
+void dht_engine_debug_sleep_gap(void) {
+    atomic_store(&g_debug_gap, 1);
 }
 
 void dht_engine_debug_break_socket(void) {

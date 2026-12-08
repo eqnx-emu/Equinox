@@ -69,7 +69,8 @@ void dht_engine_hold(int hold);
  * node ID and the routing table's good nodes (pinged from the new socket)
  * and bootstraps again at once. Returns at once, from any thread, even the
  * UI's; the engine does it on its next turn. Nothing to do when stopped or
- * held: the next start opens a new socket anyway.
+ * held: the next start opens a new socket anyway. The engine also does it
+ * on its own when more than 10 s pass between two turns of its loop.
  */
 void dht_engine_network_reset(void);
 
@@ -137,6 +138,8 @@ typedef struct {
 void dht_engine_debug_stats(dht_engine_debug_stats_t *out);
 /* The engine thread closes its socket under itself, as a console sleep does. */
 void dht_engine_debug_break_socket(void);
+/* The engine's next turn sees a gap longer than a console sleep's 10 s. */
+void dht_engine_debug_sleep_gap(void);
 
 /*
  * Cache file codec, exposed for tests. Format: "PXD1" magic, 20-byte node
