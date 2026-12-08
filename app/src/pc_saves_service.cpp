@@ -100,6 +100,18 @@ void PcSavesService::start() {
     if (thread_.joinable())
         return;
     thread_ = std::thread([this] { loop(); });
+    // A backup stopped last time (a stream, a game, the app closed) goes on.
+    const pcsaves::Pending pending = pcsaves::readPending(pcsaves::pendingPath(emu::kDataRoot));
+    if (pending.empty())
+        return;
+    Job job = makeJob();
+    if (job.kinds.empty() || job.hosts.empty())
+        return;  // nothing to send it to now: it keeps waiting in the file
+    brls::Logger::info("PC saves: a stopped backup goes on ({})",
+                       pending.all ? std::string("all") : std::to_string(pending.consoles.size()));
+    job.all = pending.all;
+    job.consoles = pending.consoles;
+    enqueue(std::move(job));
 }
 
 void PcSavesService::shutdown() {
@@ -316,12 +328,18 @@ void PcSavesService::runBackup(Job& job) {
                        total.skipped, total.failed, total.bytes, seconds,
                        seconds > 0 ? total.bytes / seconds / 1e6 : 0.0);
 
+    const pcsaves::Pending ran{job.all, job.consoles};
     if (total.outcome == pcsaves::Outcome::Cancelled) {
-        // Stopped for a stream or a game: it runs again afterwards.
+        // Stopped for a stream or a game: it runs again afterwards, and the
+        // file keeps it when the app closes first.
+        pcsaves::addPending(pcsaves::pendingPath(emu::kDataRoot), ran);
         std::lock_guard<std::mutex> lock(mutex_);
         if (!quit_)
             queue_.push_front(std::move(job));
-    } else if (job.all && (total.outcome == pcsaves::Outcome::Done || total.outcome == pcsaves::Outcome::Failed)) {
+    } else if (total.outcome == pcsaves::Outcome::Done || total.outcome == pcsaves::Outcome::Failed) {
+        pcsaves::clearPending(pcsaves::pendingPath(emu::kDataRoot), ran);
+    }
+    if (ran.all && (total.outcome == pcsaves::Outcome::Done || total.outcome == pcsaves::Outcome::Failed)) {
         const int64_t when = now();
         brls::sync([when] {
             Settings::instance().set_pc_backup_last(when);

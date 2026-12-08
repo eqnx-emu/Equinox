@@ -337,6 +337,75 @@ std::string stamp(std::time_t when) {
     return text;
 }
 
+namespace {
+
+bool writePending(const std::string& file, const Pending& p) {
+    std::error_code ec;
+    const fs::path where = emu::fromUtf8(file);
+    if (p.empty()) {
+        fs::remove(where, ec);
+        return !ec;
+    }
+    fs::create_directories(where.parent_path(), ec);
+    fs::path tmp = where;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (p.all)
+            out << "*\n";
+        for (const std::string& slug : p.consoles)
+            out << slug << "\n";
+        if (!out.flush())
+            return false;
+    }
+    fs::rename(tmp, where, ec);
+    return !ec;
+}
+
+}  // namespace
+
+std::string pendingPath(const std::string& root) { return root + "/.pc-backup-pending"; }
+
+Pending readPending(const std::string& file) {
+    Pending p;
+    std::ifstream in(emu::fromUtf8(file), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line == "*")
+            p.all = true;
+        else if (validConsole(line) &&
+                 std::find(p.consoles.begin(), p.consoles.end(), line) == p.consoles.end())
+            p.consoles.push_back(line);
+    }
+    if (p.all)
+        p.consoles.clear();
+    return p;
+}
+
+bool addPending(const std::string& file, const Pending& more) {
+    Pending p = readPending(file);
+    p.all = p.all || more.all;
+    for (const std::string& slug : more.consoles)
+        if (validConsole(slug) && std::find(p.consoles.begin(), p.consoles.end(), slug) == p.consoles.end())
+            p.consoles.push_back(slug);
+    if (p.all)
+        p.consoles.clear();
+    return writePending(file, p);
+}
+
+bool clearPending(const std::string& file, const Pending& ran) {
+    Pending p = readPending(file);
+    if (ran.all) {
+        p = {};
+    } else {
+        for (const std::string& slug : ran.consoles)
+            p.consoles.erase(std::remove(p.consoles.begin(), p.consoles.end(), slug), p.consoles.end());
+    }
+    return writePending(file, p);
+}
+
 std::string localPath(const std::string& root, const std::string& kind, const std::string& console,
                       const std::string& path) {
     return root + "/" + kind + "/" + console + "/" + path;

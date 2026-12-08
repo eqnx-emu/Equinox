@@ -410,3 +410,76 @@ TEST_CASE("a bad restore leaves the file as it was") {
     CHECK(restore(host, dir.str(), kSaves, "snes", "a.srm", "", "", "s5", nullptr) == Outcome::Busy);
     CHECK(dir.read("saves/snes/a.srm") == "mine");
 }
+
+TEST_CASE("restore: a file that looks like an error is still a file") {
+    Folder dir;
+    FakeHost host;
+    const Caps c = hostCaps(host);
+    const std::string odd = "<root status_code=\"503\"/>";
+    dir.write("saves/snes/odd.srm", odd);
+    backup(host, dir.str(), "snes", {kSaves}, c, nullptr);
+    fs::remove(dir.root / "saves/snes/odd.srm");
+    CHECK(restore(host, dir.str(), kSaves, "snes", "odd.srm", "", "", "s1", nullptr) == Outcome::Done);
+    CHECK(dir.read("saves/snes/odd.srm") == odd);
+
+    CHECK(statusOutcome({200, "<root status_code=\"404\"/>", 0}) == Outcome::Done);
+    CHECK(statusOutcome({404, "", 0}) == Outcome::NotSupported);
+    CHECK(statusOutcome({503, "", 0}) == Outcome::Busy);
+    CHECK(statusOutcome({500, "", 0}) == Outcome::Failed);
+    CHECK(statusOutcome({0, "", 0}) == Outcome::Unreachable);
+}
+
+TEST_CASE("a stop ends the hash, the scan and the backup at once") {
+    Folder dir;
+    dir.write("saves/snes/a.srm", std::string(300000, 'a'));
+    dir.write("saves/snes/b.srm", "b");
+    dir.write("saves/snes/c.srm.restore.part", "half");
+    std::atomic<bool> stop{true};
+    CHECK(sha256File(dir.str() + "/saves/snes/a.srm", &stop) == "");
+    CHECK(scan(dir.str() + "/saves/snes", kMaxFile, nullptr, &stop).empty());
+
+    std::atomic<bool> go{false};
+    const auto found = scan(dir.str() + "/saves/snes", kMaxFile, nullptr, &go);
+    CHECK(found.size() == 2);  // the .restore.part stays out
+
+    FakeHost host;
+    const Caps c = hostCaps(host);
+    const Result r = backup(host, dir.str(), "snes", {kSaves}, c, &stop);
+    CHECK(r.outcome == Outcome::Cancelled);
+    CHECK(host.puts == 0);
+
+    // A stopped restore: nothing changes here.
+    go = false;
+    backup(host, dir.str(), "snes", {kSaves}, c, &go);
+    std::vector<Entry> there;
+    REQUIRE(list(host, kSaves, "snes", there) == Outcome::Done);
+    CHECK(restore(host, dir.str(), kSaves, "snes", "b.srm", "", there[1].sha256, "s1", &stop) == Outcome::Cancelled);
+    CHECK(dir.read("saves/snes/b.srm") == "b");
+    CHECK_FALSE(fs::exists(dir.root / "saves/snes/b.srm.restore.part"));
+}
+
+TEST_CASE("a stopped backup waits in a file") {
+    Folder dir;
+    const std::string file = pendingPath(dir.str());
+    CHECK(readPending(file).empty());
+    CHECK(addPending(file, {false, {"snes"}}));
+    CHECK(addPending(file, {false, {"gba", "snes", "../bad"}}));
+    Pending p = readPending(file);
+    CHECK_FALSE(p.all);
+    CHECK(p.consoles == std::vector<std::string>{"snes", "gba"});
+
+    CHECK(clearPending(file, {false, {"snes"}}));
+    CHECK(readPending(file).consoles == std::vector<std::string>{"gba"});
+    CHECK(clearPending(file, {false, {"gba"}}));
+    CHECK_FALSE(fs::exists(fs::path(file)));
+
+    CHECK(addPending(file, {false, {"snes"}}));
+    CHECK(addPending(file, {true, {}}));
+    p = readPending(file);
+    CHECK(p.all);
+    CHECK(p.consoles.empty());
+    CHECK(clearPending(file, {false, {"snes"}}));
+    CHECK(readPending(file).all);  // one console does not finish "all"
+    CHECK(clearPending(file, {true, {}}));
+    CHECK(readPending(file).empty());
+}

@@ -123,6 +123,20 @@ std::vector<Entry> changed(const std::vector<Entry>& local, const std::vector<En
 bool due(int64_t last, int64_t now);
 // "20261208-143000", local time: the folder of one restore's copies.
 std::string stamp(std::time_t when);
+
+// A backup stopped half way (a stream, a game, the app closed) waits in a
+// file, so it runs again at the next chance, even after a restart.
+struct Pending {
+    bool all = false;
+    std::vector<std::string> consoles;
+    bool empty() const { return !all && consoles.empty(); }
+};
+std::string pendingPath(const std::string& root);
+Pending readPending(const std::string& file);
+// Adds to what already waits.
+bool addPending(const std::string& file, const Pending& more);
+// Takes out what just ran; the file goes when nothing is left.
+bool clearPending(const std::string& file, const Pending& ran);
 // <root>/<kind>/<console>/<path>
 std::string localPath(const std::string& root, const std::string& kind, const std::string& console,
                       const std::string& path);
