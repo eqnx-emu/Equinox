@@ -14,6 +14,12 @@
 
 namespace pkg {
 
+// One entry of the package's PFS0, as its header lists it.
+struct PackageEntryInfo {
+    std::string name;
+    uint64_t size = 0;
+};
+
 struct PackageCallbacks {
     std::function<bool(const std::string&, uint64_t)> beginFile;
     std::function<bool(uint64_t)> setFileSize;
@@ -24,6 +30,10 @@ struct PackageCallbacks {
     // consumed raw with no NCZ decode, AES, hashing or installer callbacks
     // (PERF_PLAN 3.4 — delta fragments of updates).
     std::function<bool(const std::string&)> skipFile;
+    // Optional. Called once with every PFS0 entry when the header has been
+    // read, before any entry is processed; returning false fails the stream
+    // (the space check of the whole package). Not called again on restore().
+    std::function<bool(const std::vector<PackageEntryInfo>&)> headerParsed;
 };
 
 // Parser state at a resumable safe point (IMPROVEMENT_PLAN F-B). A safe

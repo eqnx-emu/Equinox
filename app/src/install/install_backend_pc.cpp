@@ -182,6 +182,17 @@ public:
         return true;
     }
 
+    bool checkPackageSpace(const std::vector<PackageEntryInfo>& entries) override {
+        const uint64_t need =
+            packageContentNeed(entries, [](const std::string&) { return false; });
+        const uint64_t limit = room;
+        if (limit && (installed_ > limit || need > limit - installed_)) {
+            error_ = "not enough space on the console";
+            return false;
+        }
+        return true;
+    }
+
     bool setFileSize(uint64_t size) override {
         if (!file_ || expectedFile_ != 0) {
             error_ = "Invalid delayed file size.";
