@@ -24,6 +24,22 @@ enum class InstallStorageTarget {
 // Horizon OS panics or NCM allocation failures when partition space is low.
 inline constexpr uint64_t kNandSafetyMarginBytes = 512 * 1024 * 1024; // 512 MB
 
+// Bytes a new placeholder of `size` needs free on its storage: the content
+// plus, on NAND, the safety margin.
+inline uint64_t placeholderSpaceNeed(uint64_t size, bool nand) {
+    return size + (nand ? kNandSafetyMarginBytes : 0);
+}
+
+// Whether a new placeholder of `size` fits in `freeSpace`, as read from
+// ncmContentStorageGetFreeSpaceSize. That figure already leaves out the
+// placeholders made before in the same package: CreatePlaceHolder creates the
+// file at its full size (Atmosphère ncm: fs::CreateFile(path, size)), so
+// adding them again counts them twice.
+inline bool placeholderFits(int64_t freeSpace, uint64_t size, bool nand) {
+    return freeSpace >= 0 &&
+           static_cast<uint64_t>(freeSpace) >= placeholderSpaceNeed(size, nand);
+}
+
 class InstallBackend {
 public:
     virtual ~InstallBackend() = default;

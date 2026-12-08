@@ -432,6 +432,34 @@ std::shared_ptr<pkg::StreamBuffer> streamOf(const std::vector<const Package*>& p
     return std::make_shared<pkg::StreamBuffer>(std::move(list), limit);
 }
 
+TEST_CASE("space: placeholders made before are not counted again") {
+    // A real NAND install: 16.87 GB free, NCAs of 9.06 GB and 184 KB.
+    const int64_t freeAtStart = 16873865216;
+    const uint64_t first = 9060777984;
+    const uint64_t second = 184832;
+    CHECK(pkg::placeholderFits(freeAtStart, first, true));
+    // The console takes the first placeholder out of its free space on creation.
+    const int64_t freeAfterFirst = freeAtStart - static_cast<int64_t>(first);
+    CHECK(freeAfterFirst == 7813087232);
+    CHECK(pkg::placeholderFits(freeAfterFirst, second, true));
+    CHECK(pkg::placeholderFits(freeAfterFirst, second, false));
+}
+
+TEST_CASE("space: a content that does not fit still fails") {
+    const int64_t room = 7813087232;
+    const uint64_t margin = pkg::kNandSafetyMarginBytes;
+    // NAND keeps 512 MB free.
+    CHECK(pkg::placeholderSpaceNeed(1000, true) == 1000 + margin);
+    CHECK(pkg::placeholderFits(room, room - margin, true));
+    CHECK_FALSE(pkg::placeholderFits(room, room - margin + 1, true));
+    CHECK_FALSE(pkg::placeholderFits(room, 9060777984, true));
+    // The SD card has no margin.
+    CHECK(pkg::placeholderFits(room, room, false));
+    CHECK_FALSE(pkg::placeholderFits(room, room + 1, false));
+    CHECK_FALSE(pkg::placeholderFits(-1, 1, false));
+    CHECK_FALSE(pkg::placeholderFits(0, 1, false));
+}
+
 TEST_CASE("streamed: the pieces as they come, out of order, install byte for byte under the limit") {
     const fs::path dir = freshDir("install_streamed");
     const Package base = nsz(6 * 1024 * 1024 + 99, 16, 501), update = plainNsp(3 * 1024 * 1024 + 7, 511);
