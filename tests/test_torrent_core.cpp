@@ -1487,3 +1487,137 @@ TEST_CASE("sleep: uTP dials that hang do not keep a TCP seed waiting") {
     for (socket_t fd : held) net_close(fd);
     CHECK(fx::readFile(dir / "game.iso") == data);
 }
+
+namespace {
+
+// The engine's dials to `listener`: each is taken, and closed at once when
+// `close`; the count goes up by one each.
+struct Dialed {
+    socket_t listener;
+    bool close;
+    int count = 0;
+    std::vector<socket_t> held;
+    Dialed(uint16_t port, bool closeThem) : listener(net_tcp_listen(port, 8)), close(closeThem) {}
+    ~Dialed() {
+        for (socket_t fd : held) net_close(fd);
+        if (listener != INVALID_SOCK) net_close(listener);
+    }
+    bool take() {
+        sockaddr_in from{};
+        const socket_t fd = net_accept(listener, &from);
+        if (fd == INVALID_SOCK) return false;
+        count++;
+        if (close)
+            net_close(fd);
+        else
+            held.push_back(fd);
+        return true;
+    }
+};
+
+struct NoPeersResetMs {
+    explicit NoPeersResetMs(uint32_t ms) { torrent_debug_no_peers_reset_ms(ms); }
+    ~NoPeersResetMs() { torrent_debug_no_peers_reset_ms(0); }
+};
+
+}  // namespace
+
+TEST_CASE("sleep: after a tick gap, a peer blocked around the sleep is dialed again") {
+    LoopbackPeers loopback;
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-unblock");
+    CapturedLog log;
+    const uint16_t port = freePort();
+    REQUIRE(port != 0);
+    Dialed peer(port, true);
+    REQUIRE(peer.listener != INVALID_SOCK);
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir);
+    REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+    // Closed at once: the encrypted dial fails, then the one in the clear,
+    // and the peer is blocked, as when the network went down.
+    engine.run(5000, [&](int) {
+        peer.take();
+        return logged("next=blocked");
+    });
+    REQUIRE(logged("next=blocked"));
+    engine.run(500, [&](int) {
+        peer.take();
+        return false;
+    });
+    const int before = peer.count;
+    CHECK(before >= 1);
+    torrent_debug_tick_gap(engine.t, 20000);
+    engine.run(3000, [&](int) {
+        peer.take();
+        return peer.count > before;
+    });
+    INFO(logText());
+    CHECK(logged("no tick for 20 s"));
+    CHECK(logged("[net] resume reset (tick gap)"));
+    CHECK(logged("1 unblocked"));
+    CHECK(peer.count > before);
+}
+
+TEST_CASE("sleep: the resume closes the peers and the dead sockets, and dials the peers again") {
+    LoopbackPeers loopback;
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-resume");
+    CapturedLog log;
+    const uint16_t port = freePort();
+    REQUIRE(port != 0);
+    Dialed peer(port, false);
+    REQUIRE(peer.listener != INVALID_SOCK);
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir);
+    const uint16_t listen = engine.port();
+    REQUIRE(listen != 0);
+    REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+    // Taken and left without an answer: the dial waits on its handshake.
+    engine.run(3000, [&](int) {
+        peer.take();
+        return peer.count >= 1;
+    });
+    REQUIRE(peer.count == 1);
+    REQUIRE(engine.stat().num_peers == 1);
+    torrent_debug_break_sockets(engine.t);
+    torrent_network_reset(engine.t);
+    engine.run(3000, [&](int) {
+        peer.take();
+        return peer.count >= 2 && logged("sockets opened again");
+    });
+    INFO(logText());
+    CHECK(logged("[net] resume reset (resume): 1 peers closed"));
+    CHECK(peer.count >= 2);
+    CHECK(logged("sockets opened again: uTP UDP " + std::to_string(listen) + " ok, TCP " +
+                 std::to_string(listen) + " ok"));
+    CHECK(engine.port() == listen);
+    CHECK_FALSE(logged("next=blocked"));
+}
+
+TEST_CASE("sleep: peers queued and none connected for a while reset the network") {
+    LoopbackPeers loopback;
+    NoPeersResetMs soon(1000);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-sleep-watchdog");
+    CapturedLog log;
+    std::vector<socket_t> held;
+    {
+        Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir);
+        // Twelve peers that refuse TCP and take uTP SYNs without an answer:
+        // four uTP dials hang, the others wait in the queue.
+        for (int i = 0; i < 12; i++) {
+            uint16_t port = 0;
+            const socket_t tcp = reserveTcpPort(port);
+            REQUIRE(tcp != INVALID_SOCK);
+            held.push_back(tcp);
+            const socket_t udp = net_udp_socket(port);
+            REQUIRE(udp != INVALID_SOCK);
+            held.push_back(udp);
+            REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+        }
+        engine.run(4000, [](int) { return logged("[net] resume reset (no peers)"); });
+        INFO(logText());
+        CHECK(logged("queued and none connected for"));
+        CHECK(logged("[net] resume reset (no peers)"));
+    }
+    for (socket_t fd : held) net_close(fd);
+}

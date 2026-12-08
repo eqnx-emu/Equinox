@@ -53,6 +53,17 @@
 #define TICK_GAP_MS          10000ULL
 /* A broken listening socket is opened again at most this often. */
 #define SOCKET_REOPEN_MS     5000ULL
+/* Why the network is reset (network_reset): the console woke, a tick came
+   TICK_GAP_MS late, or peers were queued and none connected for
+   NO_PEERS_RESET_MS. */
+#define NET_RESET_RESUME     1
+#define NET_RESET_GAP        2
+#define NET_RESET_NO_PEERS   3
+#define NET_RESET_POLL       4
+#define NO_PEERS_RESET_MS    60000ULL
+/* Blocks set this long before the reset (before the gap, after a sleep)
+   are lifted by it: those peers failed because of the network. */
+#define RESET_WINDOW_MS      60000ULL
 /* Evict an ACTIVE peer that keeps us choked with no piece for this long: it is
    dead weight holding a slot a productive peer could use. 60s, not 20s:
    stock BitTorrent optimistic-unchokes every 30s, so a 20s give-up evicts
@@ -336,9 +347,14 @@ struct torrent {
        is closed at once and opened again on the same port, at most every
        SOCKET_REOPEN_MS; torrent_network_reset asks for it from any thread. */
     int          utp_broken, listen_broken;
-    atomic_int   network_reset;
+    atomic_int   network_reset; /* NET_RESET_*, 0 for none */
     uint64_t     last_reopen_ms;
     uint64_t     last_tick_ms;
+    int64_t      last_tick_wall;    /* time(NULL) then */
+    uint64_t     gap_from_ms;       /* the last tick before the gap */
+    uint64_t     last_reset_ms;
+    uint64_t     no_peers_since_ms; /* queued, none connected, since */
+    int          reannounce_now;
     /* Equinox: TCP sockets allowed at once, 0 for no limit. Set where the
        Switch socket pool ran out (ENOBUFS), raised by one every
        TCP_CEILING_RAISE_MS without it. */
@@ -372,6 +388,11 @@ static void broadcast_have(torrent_t *t, uint32_t idx);
 
 /* Test hook: how long a failed peer stays blocked. */
 static uint32_t g_blocklist_ms = PEER_BLOCKLIST_MS;
+static uint64_t g_no_peers_reset_ms = NO_PEERS_RESET_MS;
+
+void torrent_debug_no_peers_reset_ms(uint32_t ms) {
+    g_no_peers_reset_ms = ms ? ms : NO_PEERS_RESET_MS;
+}
 
 void torrent_debug_blocklist_ms(uint32_t ms) {
     g_blocklist_ms = ms ? ms : PEER_BLOCKLIST_MS;
@@ -1514,16 +1535,97 @@ static void utp_drain_socket(torrent_t *t) {
 }
 
 
+/* Equinox: after the console slept, the peers, the sockets and the last
+   tracker reply are stale, and the peers that failed meanwhile failed
+   because of the network. Every peer is closed and queued again in front,
+   without a block; blocks set since RESET_WINDOW_MS before the gap are
+   lifted; the sockets are opened again and the tracker is asked at once.
+   The pieces and the queue stay. Without this, the download sat at 0 peers
+   after the wake until it was paused and resumed. why: NET_RESET_*. */
+static void resume_reset(torrent_t *t, uint64_t now, int why) {
+    static const char *const names[] = {"?", "resume", "tick gap", "no peers",
+                                        "poll failed"};
+    uint64_t from = t->gap_from_ms && t->gap_from_ms < now ? t->gap_from_ms
+                                                           : now;
+    from = from > RESET_WINDOW_MS ? from - RESET_WINDOW_MS : 0;
+    t->gap_from_ms = 0;
+    struct {
+        uint32_t ip;
+        uint16_t port;
+        uint8_t  use_utp, origin;
+    } back[MAX_ACTIVE_PEERS];
+    int nback = 0, closed = 0, unblocked = 0, queued = t->qsize;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; ++i) {
+        peer_t *p = t->peers[i];
+        if (!p)
+            continue;
+        if (!p->incoming) {
+            back[nback].ip = p->addr.sin_addr.s_addr;
+            back[nback].port = p->addr.sin_port;
+            back[nback].use_utp = p->transport == TRANSPORT_UTP;
+            back[nback].origin = p->origin;
+            nback++;
+        }
+        drop_peer(t, i, now, "network reset");
+        closed++;
+    }
+    for (uint32_t i = 0; i < PEER_BLOCKLIST_SIZE; ++i) {
+        uint64_t until = t->blocklist[i].until_ms;
+        if (!until || until < from + g_blocklist_ms)
+            continue;
+        t->blocklist[i].until_ms = 0;
+        unblocked++;
+        int k = known_find(t, t->blocklist[i].ip, t->blocklist[i].port);
+        if (k >= 0)
+            queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0, 0,
+                         t->known[k].origin);
+    }
+    while (nback-- > 0)
+        queue_insert(t, back[nback].ip, back[nback].port, 1, 0,
+                     back[nback].use_utp, back[nback].origin);
+    t->utp_broken |= t->utp != NULL;
+    t->listen_broken |= t->listen_port != 0;
+    t->last_reopen_ms = 0;
+    t->reannounce_now = 1;
+    t->last_connect_ms = 0;
+    t->last_reset_ms = now;
+    t->no_peers_since_ms = 0;
+    log_msg("[net] resume reset (%s): %d peers closed, %d unblocked, "
+            "%d queued (%d before); sockets and tracker next\n",
+            names[why >= 0 && why <= NET_RESET_POLL ? why : 0], closed,
+            unblocked, t->qsize, queued);
+}
+
+/* Once a second: peers queued and none connected for g_no_peers_reset_ms,
+   whatever the cause, is reset as after a sleep, at most that often. */
+static void no_peers_check(torrent_t *t, uint64_t now) {
+    int active = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS && !active; i++)
+        active = t->peers[i] && t->peers[i]->state == PS_ACTIVE;
+    if (active || !t->qsize) {
+        t->no_peers_since_ms = 0;
+        return;
+    }
+    if (!t->no_peers_since_ms) {
+        t->no_peers_since_ms = now;
+        return;
+    }
+    if (now - t->no_peers_since_ms < g_no_peers_reset_ms ||
+        (t->last_reset_ms && now - t->last_reset_ms < g_no_peers_reset_ms))
+        return;
+    log_msg("[net] %d peers queued and none connected for %llu s\n",
+            t->qsize, (unsigned long long)((now - t->no_peers_since_ms) / 1000));
+    atomic_store(&t->network_reset, NET_RESET_NO_PEERS);
+}
+
 /* Equinox: close the listening sockets that broke and open them again on
    their ports. libutp keeps its connections: they are addresses, not the
    socket. Without this, after the console slept, every uTP send failed with
    EPIPE and only the service destroying the engine brought peers back. */
 static void sockets_check(torrent_t *t, uint64_t now) {
-    if (atomic_exchange(&t->network_reset, 0)) {
-        t->utp_broken |= t->utp != NULL;
-        t->listen_broken |= t->listen_port != 0;
-        t->last_reopen_ms = 0;
-    }
+    int why = atomic_exchange(&t->network_reset, 0);
+    if (why)
+        resume_reset(t, now, why);
     if (t->utp_broken && t->utp_fd != INVALID_SOCK) {
         net_close(t->utp_fd);
         t->utp_fd = INVALID_SOCK;
@@ -1605,7 +1707,8 @@ static int try_connect(torrent_t *t) {
             if (net_no_buffers(err)) {
                 /* Equinox: the Switch socket pool is full (ENOBUFS at ~32
                    TCP sockets), not the peer's fault. TCP stays at this
-                   count until it frees; the peer keeps its place. */
+                   count until it frees; the peer is dialed again later,
+                   from the back of the queue. */
                 int tcp = count_tcp_sockets(t);
                 int ceiling = tcp > TCP_CEILING_FLOOR ? tcp : TCP_CEILING_FLOOR;
                 if (t->tcp_ceiling != ceiling)
@@ -2450,11 +2553,19 @@ int torrent_tick(torrent_t *t) {
     }
 
     uint64_t now = now_ms();
-    if (t->last_tick_ms && now - t->last_tick_ms >= TICK_GAP_MS) {
-        log_msg("[net] no tick for %llu s (the console slept?): opening the "
-                "sockets again\n",
-                (unsigned long long)((now - t->last_tick_ms) / 1000));
-        atomic_store(&t->network_reset, 1);
+    /* The wall clock too: the monotonic one may stand still while the
+       console sleeps. */
+    int64_t wall = (int64_t)time(NULL);
+    uint64_t gap = t->last_tick_ms ? now - t->last_tick_ms : 0;
+    if (t->last_tick_ms && t->last_tick_wall && wall > t->last_tick_wall &&
+        (uint64_t)(wall - t->last_tick_wall) * 1000 > gap)
+        gap = (uint64_t)(wall - t->last_tick_wall) * 1000;
+    t->last_tick_wall = wall;
+    if (gap >= TICK_GAP_MS) {
+        log_msg("[net] no tick for %llu s (the console slept?)\n",
+                (unsigned long long)(gap / 1000));
+        t->gap_from_ms = t->last_tick_ms;
+        atomic_store(&t->network_reset, NET_RESET_GAP);
     }
     t->last_tick_ms = now;
     sockets_check(t, now);
@@ -2470,6 +2581,7 @@ int torrent_tick(torrent_t *t) {
         t->upload_bps = (t->uploaded - t->last_uploaded) * 1000 / (elapsed_ms + 1);
         t->last_uploaded = t->uploaded;
         count_available(t);
+        no_peers_check(t, now);
     }
     emit_telemetry(t, now);
     if (now - t->last_health_ms >= HEALTH_INTERVAL_MS) {
@@ -2535,7 +2647,7 @@ int torrent_tick(torrent_t *t) {
     announce_collect(t);
     if (!t->announce) {
         uint64_t since = now - t->last_tracker_ms;
-        int due = since >= TRACKER_REANNOUNCE_MS;
+        int due = since >= TRACKER_REANNOUNCE_MS || t->reannounce_now;
         /* Not yet due on the normal 30-min interval, but past the starved
            window: re-announce early if we are short on active peers. The
            starved-window gate both rate-limits the tracker and keeps this
@@ -2561,6 +2673,7 @@ int torrent_tick(torrent_t *t) {
             torrent_announce_totals(t, &downloaded, &left);
             announce_start(t, downloaded, left, TRACKER_EVENT_NONE);
             t->last_tracker_ms = now;
+            t->reannounce_now = 0;
         }
     }
 
@@ -2614,14 +2727,22 @@ int torrent_tick(torrent_t *t) {
 
     int r = poll(pfds, npfd, 10);
     if (r < 0) {
-        /* Equinox: a socket gone bad can fail the whole poll, at once, each
-           tick. Open the listening ones again rather than spin. */
-        if (!t->utp_broken && !t->listen_broken &&
-            (utp_pfd_idx >= 0 || listen_pfd_idx >= 0))
-            log_msg("[net] poll failed (%d)\n", net_last_error());
-        t->utp_broken |= t->utp_fd != INVALID_SOCK;
-        t->listen_broken |= t->listen_fd != INVALID_SOCK;
-        return 1;
+        /* Equinox: a socket gone bad, a peer's or a listener's, can fail the
+           whole poll at once, every tick (libnx fails it for one fd that is
+           not a socket). Reset the network, at most every SOCKET_REOPEN_MS,
+           wait the 10 ms poll did not, and go on to the timeouts with no
+           events, rather than spin. */
+        int err = net_last_error();
+        if (err != EINTR &&
+            (!t->last_reset_ms || now - t->last_reset_ms >= SOCKET_REOPEN_MS)) {
+            log_msg("[net] poll failed (%d)\n", err);
+            t->last_reset_ms = now;
+            atomic_store(&t->network_reset, NET_RESET_POLL);
+        }
+        for (int i = 0; i < npfd; i++)
+            pfds[i].revents = 0;
+        struct timespec nap = {0, 10 * 1000 * 1000};
+        nanosleep(&nap, NULL);
     }
 
     if (listen_pfd_idx >= 0) {
@@ -2787,7 +2908,7 @@ uint16_t torrent_listen_port(const torrent_t *t) {
 
 void torrent_network_reset(torrent_t *t) {
     if (t)
-        atomic_store(&t->network_reset, 1);
+        atomic_store(&t->network_reset, NET_RESET_RESUME);
 }
 
 void torrent_debug_tick_gap(torrent_t *t, uint32_t ms) {
