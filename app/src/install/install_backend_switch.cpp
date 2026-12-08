@@ -699,17 +699,13 @@ public:
                 errorResult("Unable to query free content space", rc);
                 return false;
             }
-            const uint64_t safetyMargin =
-                storageId_ == NcmStorageId_BuiltInUser
-                    ? kNandSafetyMarginBytes
-                    : 0;
-            if (freeSpace < 0 ||
-                static_cast<uint64_t>(freeSpace) <
-                    size + pendingPlaceholderBytes_ + safetyMargin) {
+            const bool nand = storageId_ == NcmStorageId_BuiltInUser;
+            const uint64_t safetyMargin = nand ? kNandSafetyMarginBytes : 0;
+            // The placeholders made before are already out of freeSpace.
+            if (!placeholderFits(freeSpace, size, nand)) {
                 char required[32];
                 char available[32];
-                const uint64_t totalNeed =
-                    size + pendingPlaceholderBytes_ + safetyMargin;
+                const uint64_t totalNeed = placeholderSpaceNeed(size, nand);
                 fmt_bytes(required, sizeof(required), totalNeed);
                 fmt_bytes(available, sizeof(available),
                           freeSpace > 0 ? static_cast<uint64_t>(freeSpace) : 0);
@@ -725,11 +721,9 @@ public:
                              available + ".";
                 }
                 log_msg("[install] insufficient space name='%s' need=%llu "
-                        "pending=%llu margin=%llu free=%lld\n",
+                        "margin=%llu free=%lld\n",
                         current_->name.c_str(),
                         static_cast<unsigned long long>(size),
-                        static_cast<unsigned long long>(
-                            pendingPlaceholderBytes_),
                         static_cast<unsigned long long>(safetyMargin),
                         static_cast<long long>(freeSpace));
                 return false;
@@ -750,7 +744,6 @@ public:
                 return false;
             }
             current_->allocated = size;
-            pendingPlaceholderBytes_ += size;
         } else {
             current_->allocated = size;
         }
@@ -1946,7 +1939,6 @@ private:
         expected_ = 0;
         installed_ = 0;
         ignoredRemaining_ = 0;
-        pendingPlaceholderBytes_ = 0;
         earlyMeta_ = ParsedMeta {};
         earlyMetaValid_ = false;
         skippedDeltaIds_.clear();
@@ -1984,7 +1976,6 @@ private:
     mutable std::vector<NcmContentId> skippedDeltaIds_;
     uint64_t auxiliaryExpected_ = 0;
     uint64_t ignoredRemaining_ = 0;
-    uint64_t pendingPlaceholderBytes_ = 0;
     uint64_t expected_ = 0;
     uint64_t installed_ = 0;
     uint64_t applicationId_ = 0;
