@@ -3,6 +3,7 @@
 #endif
 
 #include "Settings.hpp"
+#include "Played.hpp"
 #include "StreamProfile.hpp"
 #include <jansson.h>
 #include <algorithm>
@@ -274,6 +275,19 @@ void Settings::set_last_played(const std::string& source, const std::string& gam
     m_local_played[source][game] = when;
 }
 
+int64_t Settings::play_seconds(const std::string& source, const std::string& game) const {
+    auto it = m_play_seconds.find(source);
+    if (it == m_play_seconds.end())
+        return 0;
+    auto found = it->second.find(game);
+    return found == it->second.end() ? 0 : found->second;
+}
+
+void Settings::add_play_seconds(const std::string& source, const std::string& game, int64_t seconds) {
+    if (seconds > 0)
+        m_play_seconds[source][game] += seconds;
+}
+
 void Settings::load() {
     loadBaseLayouts();
 
@@ -368,22 +382,8 @@ void Settings::load() {
 #else
             merged = merge_stream_profiles(settings, false);
 #endif
-            if (json_t* played = json_object_get(settings, "local_played")) {
-                if (json_typeof(played) == JSON_OBJECT) {
-                    const char* console;
-                    json_t* games;
-                    json_object_foreach(played, console, games) {
-                        if (json_typeof(games) != JSON_OBJECT)
-                            continue;
-                        const char* file;
-                        json_t* when;
-                        json_object_foreach(games, file, when) {
-                            if (json_typeof(when) == JSON_INTEGER)
-                                m_local_played[console][file] = (int64_t)json_integer_value(when);
-                        }
-                    }
-                }
-            }
+            readPlayMap(json_object_get(settings, "local_played"), m_local_played);
+            readPlayMap(json_object_get(settings, "local_play_seconds"), m_play_seconds);
 
             if (json_t* resolution = json_object_get(settings, "resolution")) {
                 if (json_typeof(resolution) == JSON_INTEGER) {
@@ -907,17 +907,8 @@ void Settings::save() {
                 json_object_set_new(settings, "guide_key_buttons", guideKeyButtons);
             }
             
-            if (json_t* played = json_object()) {
-                for (const auto& console : m_local_played) {
-                    json_t* games = json_object();
-                    if (!games)
-                        continue;
-                    for (const auto& game : console.second)
-                        json_object_set_new(games, game.first.c_str(), json_integer((json_int_t)game.second));
-                    json_object_set_new(played, console.first.c_str(), games);
-                }
-                json_object_set_new(settings, "local_played", played);
-            }
+            json_object_set_new(settings, "local_played", writePlayMap(m_local_played));
+            json_object_set_new(settings, "local_play_seconds", writePlayMap(m_play_seconds));
 
             json_object_set_new(root, "settings", settings);
         }
