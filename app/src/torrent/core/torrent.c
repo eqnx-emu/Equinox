@@ -57,6 +57,8 @@
    traffic, so a swarm of them is slow. */
 #define MAX_UTP_PEERS           8
 #define UTP_TIMEOUT_INTERVAL_MS 500
+/* libutp sends the SYN again only after 3 s, and gives up after the third. */
+#define UTP_CONNECT_TIMEOUT_MS  9500
 #define TELEMETRY_INTERVAL_MS 5000
 #define MIN_REQUEST_PIPELINE  8
 /* Adaptive per-peer request pipeline (PERF_PLAN 5.2): size the in-flight window
@@ -933,8 +935,11 @@ static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
     peer_t *p = t->peers[i];
     uint32_t ip = p->addr.sin_addr.s_addr;
     uint16_t port = p->addr.sin_port;
-    int retry_plain = p->state == PS_MSE && !p->incoming;
     int use_utp = p->transport == TRANSPORT_UTP;
+    /* A uTP peer was marked dead by a callback: what it was doing then. */
+    peer_state_t state = use_utp && p->state == PS_DEAD ? p->dead_from
+                                                        : p->state;
+    int retry_plain = state == PS_MSE && !p->incoming;
     int retry_utp = t->utp && !use_utp && !p->incoming &&
                     p->state == PS_CONNECTING;
     uint8_t origin = p->origin;
@@ -1093,6 +1098,13 @@ static void peer_input_done(torrent_t *t, peer_t *p, peer_state_t before) {
  * hand over bytes. A socket's userdata is its peer_t, the context's is the
  * torrent. A peer that fails inside a callback is only marked PS_DEAD (libutp
  * still holds its socket) and leaves its slot in the tick's sweep. */
+static void utp_mark_dead(peer_t *p) {
+    if (p->state != PS_DEAD) {
+        p->dead_from = p->state;
+        p->state = PS_DEAD;
+    }
+}
+
 static int count_utp_peers(const torrent_t *t) {
     int n = 0;
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
@@ -1131,7 +1143,7 @@ static uint64 utp_cb_on_read(utp_callback_arguments *a) {
         if (peer_rbuf_append(p, a->buf, (uint32_t)a->len) < 0 ||
             peer_process(p, &ctx, cb_block, cb_have, t) < 0 ||
             !peer_flush(p)) {
-            p->state = PS_DEAD;
+            utp_mark_dead(p);
         } else {
             p->last_recv_ms = now_ms();
             peer_input_done(t, p, before);
@@ -1144,7 +1156,8 @@ static uint64 utp_cb_on_read(utp_callback_arguments *a) {
 
 static uint64 utp_cb_get_read_buffer_size(utp_callback_arguments *a) {
     peer_t *p = (peer_t*)utp_get_userdata(a->socket);
-    return p ? peer_rbuf_space(p) : PEER_RECV_BUFFER_SIZE;
+    /* What is buffered and not yet read: libutp takes it off its window. */
+    return p ? p->rbuf_len - p->rbuf_head : 0;
 }
 
 static uint64 utp_cb_on_state_change(utp_callback_arguments *a) {
@@ -1155,21 +1168,22 @@ static uint64 utp_cb_on_state_change(utp_callback_arguments *a) {
     case UTP_STATE_CONNECT: {
         if (p->state != PS_CONNECTING) break;
         peer_ctx_t ctx; fill_ctx(t, &ctx);
+        p->connect_time_ms = now_ms(); /* the handshake limit starts now */
         if (!peer_connected(p, &ctx))
-            p->state = PS_DEAD;
+            utp_mark_dead(p);
         break;
     }
     case UTP_STATE_WRITABLE:
         if (!peer_flush(p))
-            p->state = PS_DEAD;
+            utp_mark_dead(p);
         break;
     case UTP_STATE_EOF:
-        p->state = PS_DEAD;
+        utp_mark_dead(p);
         break;
     case UTP_STATE_DESTROYING:
         /* libutp frees the socket now: peer_destroy must not close it. */
         p->us = NULL;
-        p->state = PS_DEAD;
+        utp_mark_dead(p);
         break;
     }
     return 0;
@@ -1179,7 +1193,7 @@ static uint64 utp_cb_on_error(utp_callback_arguments *a) {
     peer_t *p = (peer_t*)utp_get_userdata(a->socket);
     if (p) {
         log_msg("[utp] peer error: %s\n", utp_error_code_names[a->error_code]);
-        p->state = PS_DEAD;
+        utp_mark_dead(p);
     }
     return 0;
 }
@@ -2334,8 +2348,10 @@ int torrent_tick(torrent_t *t) {
         /* Replace unreachable peers quickly so they do not occupy every slot. */
         if (p->state == PS_CONNECTING || p->state == PS_MSE ||
             p->state == PS_HANDSHAKE) {
-            uint64_t dial_limit = p->state == PS_CONNECTING
-                ? CONNECT_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS;
+            uint64_t dial_limit = p->state != PS_CONNECTING
+                ? HANDSHAKE_TIMEOUT_MS
+                : p->transport == TRANSPORT_UTP ? UTP_CONNECT_TIMEOUT_MS
+                                                : CONNECT_TIMEOUT_MS;
             if (p->connect_time_ms <= now2 &&
                 now2 - p->connect_time_ms > dial_limit) {
                 log_msg("[torrent] peer connect/handshake timeout\n");

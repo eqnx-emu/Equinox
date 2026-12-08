@@ -116,7 +116,9 @@ CASSERT(8 == sizeof(int64), sizeof_int64_is_8)
 typedef const char * cstr;
 typedef char * str;
 
-#ifndef __cplusplus
+// Equinox: not where bool already exists (stdbool.h, or C23, where it is a
+// keyword).
+#if !defined(__cplusplus) && !defined(bool) && !(defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
 typedef uint8 bool;
 #endif
 

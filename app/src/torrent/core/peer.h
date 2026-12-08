@@ -86,6 +86,7 @@ typedef struct peer {
     int              transport;  /* TRANSPORT_TCP or TRANSPORT_UTP */
     /* The libutp socket of a uTP peer. NULL once libutp has destroyed it. */
     struct UTPSocket *us;
+    peer_state_t dead_from; /* uTP: its state when a callback killed it */
 
     struct sockaddr_in addr;
 
@@ -247,7 +248,6 @@ int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len);
 
 /* Room left in rbuf once compacted: what libutp may hand us (uTP receive
    window). */
-uint32_t peer_rbuf_space(const peer_t *p);
 
 /*
  * Queue a block request.  Returns 0 if pipeline full.

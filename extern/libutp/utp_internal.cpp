@@ -3312,6 +3312,18 @@ void utp_check_timeouts(utp_context *ctx)
 	}
 }
 
+// Equinox: upstream frees a socket only from utp_check_timeouts, once it
+// reached CS_DESTROY, so a context destroyed with sockets still connected or
+// waiting on a FIN's ACK leaked them and their buffers.
+void utp_free_sockets(utp_context *ctx)
+{
+	utp_hash_iterator_t it;
+	UTPSocketKeyData* keyData;
+	while ((keyData = ctx->utp_sockets->Iterate(it))) {
+		delete keyData->socket;
+	}
+}
+
 int utp_getpeername(utp_socket *conn, struct sockaddr *addr, socklen_t *addrlen)
 {
 	assert(addr);

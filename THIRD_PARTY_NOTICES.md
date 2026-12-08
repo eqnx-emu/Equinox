@@ -46,9 +46,12 @@ Source: the copy in `vendor/libutp` of PiPEnx (<https://github.com/i3sey/pipensx
 `5f1bcae52635ab3fe1efc18167fb86e1d8d31659`), which is BitTorrent's libutp
 (<https://github.com/bittorrent/libutp>).
 
-`extern/libutp/` holds those sources unchanged: the uTP transport (BEP 29) of the torrent engine.
-Copyright (c) 2010-2013 BitTorrent, Inc. MIT License, in `extern/libutp/LICENSE`. Equinox
-added `CMakeLists.txt`.
+`extern/libutp/` holds those sources: the uTP transport (BEP 29) of the torrent engine.
+Copyright (c) 2010-2013 BitTorrent, Inc. MIT License, in `extern/libutp/LICENSE`.
+
+Changed by Equinox (December 2026): `CMakeLists.txt` was added; `utp_types.h` no longer defines
+`bool` where C already has it (C23); destroying a context frees the sockets still open
+(`utp_free_sockets`). Each change is marked "Equinox" in the source.
 
 ## libnx-ipcext
 

@@ -93,6 +93,7 @@ struct_utp_context::struct_utp_context()
 }
 
 struct_utp_context::~struct_utp_context() {
+	utp_free_sockets(this); // Equinox
 	delete this->utp_sockets;
 }
 

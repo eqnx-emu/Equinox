@@ -119,6 +119,7 @@ static peer_t *peer_alloc(struct sockaddr_in addr, const peer_ctx_t *ctx) {
     p->fd       = INVALID_SOCK;
     p->addr     = addr;
     p->state    = PS_CONNECTING;
+    p->dead_from = PS_DEAD;
     p->am_choked    = 1;
     p->peer_choked  = 1;
     p->bf_bytes = ctx->bf_bytes;
@@ -780,11 +781,6 @@ static void peer_rbuf_compact(peer_t *p) {
     memmove(p->rbuf, p->rbuf + p->rbuf_head, p->rbuf_len - p->rbuf_head);
     p->rbuf_len -= p->rbuf_head;
     p->rbuf_head = 0;
-}
-
-uint32_t peer_rbuf_space(const peer_t *p) {
-    /* rbuf[rbuf_head..rbuf_len) is unconsumed; compaction reclaims the rest. */
-    return (uint32_t)(PEER_RECV_BUFFER_SIZE - (p->rbuf_len - p->rbuf_head));
 }
 
 int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len) {

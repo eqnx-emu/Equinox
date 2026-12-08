@@ -138,4 +138,7 @@ struct struct_utp_context {
 	bool log_debug:1;	// log debugging events? (Must also compile with UTP_DEBUG_LOGGING defined)
 };
 
+// Equinox: deletes every socket left, for the context's destructor.
+void utp_free_sockets(utp_context *ctx);
+
 #endif //__UTP_INTERNAL_H__
