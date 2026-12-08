@@ -11,13 +11,13 @@ Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb
 
 `app/src/torrent/core/` is a port of the BitTorrent core of PiPEnx (`src/core` and
 `src/platform/storage.c`): `bencode`, `metainfo`, `sha1`, `piece`, `peer`, `tracker`, `net`,
-`util`, `storage` and `torrent`. Copyright the PiPEnx authors. Licensed under the GNU General
+`util`, `storage`, `torrent`, `mse` and `seed_cache`. Copyright the PiPEnx authors. Licensed under the GNU General
 Public License v3.0, the same license as Equinox.
 
-Changed by Equinox (December 2026): the DHT, uTP, MSE/RC4 encryption, peer exchange,
-holepunch, magnet links, web seeds, UPnP, seeding and uploading, the log file and the
-telemetry switch were removed; the peer and buffer limits were lowered; a Winsock branch and
-UTF-8 path handling were added for the desktop build. Each file names its origin in its first
+Changed by Equinox (December 2026): the DHT, uTP, holepunch, magnet links, web seeds, UPnP,
+the peer handoff, the log file and the telemetry switch were removed; the buffer limits were
+lowered; a Winsock branch and UTF-8 path handling were added for the desktop build; MSE uses
+mbedTLS on every target and gained the receiving side, for peers that dial in. Each file names its origin in its first
 comment.
 
 `sha1.c` contains, for platforms other than the Switch, a public domain SHA-1 implementation

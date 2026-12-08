@@ -302,15 +302,17 @@ std::vector<std::string> downloadedOf(const std::string& id) {
 // the folders they leave empty go too.
 void deleteDownloaded(const InstallStatus& install) {
     const fs::path top = fs::path(emu::fromUtf8(TorrentService::downloadsFolder())).lexically_normal();
+    const std::vector<std::string> paths = downloadedOf(install.id);
+    // Its seed has the files open: clear() returns once it closed them.
+    InstallService::instance().remove(install.id);
+    TorrentService::instance().clear(install.id);
     std::error_code ec;
-    for (const std::string& path : downloadedOf(install.id)) {
+    for (const std::string& path : paths) {
         fs::path at = fs::path(emu::fromUtf8(path)).lexically_normal();
         fs::remove_all(at, ec);
         for (at = at.parent_path(); at != top && at.has_relative_path() && fs::remove(at, ec);)
             at = at.parent_path();
     }
-    InstallService::instance().remove(install.id);
-    TorrentService::instance().clear(install.id);
 }
 
 void confirmDelete(const InstallStatus& install) {

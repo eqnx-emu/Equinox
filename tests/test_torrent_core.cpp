@@ -11,6 +11,7 @@
 #include "torrent/core/sha1.h"
 #include "torrent/core/torrent.h"
 #include "torrent/core/metainfo.h"
+#include "torrent/core/mse.h"
 #include "torrent/core/piece.h"
 #include "torrent/core/storage.h"
 #include "torrent/core/tracker.h"
@@ -18,8 +19,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
+#include <memory>
 
 namespace fx = torrent_fixtures;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -274,6 +278,65 @@ TEST_CASE("resume: a saved bitfield is trusted, the disk scan and the final pass
         feedPiece(pm, data, 2);
         piece_mgr_hash_flush(pm);
         CHECK(pm->num_done == 4);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+        CHECK(fx::readFile(dir / "game.iso") == data);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("resume: a saved bit is not trusted over bytes that are gone") {
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    Parsed parsed(fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(parsed.ok);
+    const std::filesystem::path dir = fx::freshDir("equinox-torrent-resume-gone");
+    const std::string outdir = dir.generic_string();
+    const uint8_t saved[1] = {0xF0};  // claims every piece
+
+    SUBCASE("the file was deleted: nothing is trusted, all of it downloads again") {
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 0);
+        CHECK(pm->have_bf[0] == 0x00);
+        for (uint32_t i = 0; i < 4; i++)
+            feedPiece(pm, data, i);
+        piece_mgr_hash_flush(pm);
+        CHECK(pm->num_done == 4);
+        CHECK(storage_sync(store) == 1);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+        CHECK(fx::readFile(dir / "game.iso") == data);
+    }
+
+    SUBCASE("the file was cut short: only the pieces it still holds are trusted") {
+        fx::writeFile(dir / "game.iso", data.data(), 2 * kPiece + 100);
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 2);
+        CHECK(pm->have_bf[0] == 0xC0);
+        piece_mgr_destroy(pm);
+        storage_close(store);
+    }
+
+    SUBCASE("piece 0 holds other bytes: the final pass resets it and it downloads again") {
+        std::vector<uint8_t> disk = data;
+        std::fill(disk.begin(), disk.begin() + kPiece, 0);
+        fx::writeFile(dir / "game.iso", disk.data(), disk.size());
+        storage_t* store = storage_open(&parsed.mi, outdir.c_str());
+        piece_mgr_t* pm = piece_mgr_create(&parsed.mi, store);
+        REQUIRE(pm);
+        piece_mgr_preset_have(pm, saved, sizeof(saved));
+        CHECK(pm->num_done == 4);
+        CHECK(piece_mgr_verify_piece(pm, 0) == 0);
+        CHECK_FALSE(bf_has(pm->have_bf, 0));
+        CHECK(pm->num_done == 3);
+        feedPiece(pm, data, 0);
+        piece_mgr_hash_flush(pm);
+        CHECK(piece_mgr_verify_all(pm) == 1);
         piece_mgr_destroy(pm);
         storage_close(store);
         CHECK(fx::readFile(dir / "game.iso") == data);
@@ -662,4 +725,366 @@ TEST_CASE("scrape: one request for many torrents, over HTTP and over UDP") {
         CHECK(now_ms() - before < 2000);
         CHECK(!out[0].found);
     }
+}
+
+// --- the swarm side: MSE, PEX, accept, upload ---
+
+namespace {
+
+// An engine for `data` in <dir>/<name>: a seed of what is on disk, or a
+// download. The test owns the thread that ticks it.
+struct Engine {
+    Parsed parsed;
+    std::string outdir;
+    torrent_t* t = nullptr;
+    // `seed`: every piece is on disk, it only uploads.
+    Engine(const std::string& torrent, const fs::path& dir, torrent_options_t options = {},
+           bool seed = false)
+        : parsed(torrent), outdir(dir.generic_string()) {
+        REQUIRE(parsed.ok);
+        const std::vector<uint8_t> all((parsed.mi.num_pieces + 7) / 8, 0xFF);
+        if (seed) {
+            options.have_bitfield = all.data();
+            options.have_bitfield_len = static_cast<uint32_t>(all.size());
+        }
+        t = torrent_create_ex(&parsed.mi, 0, outdir.c_str(), &options);
+        REQUIRE(t);
+        if (seed) {
+            torrent_set_upload_enabled(t, 1);
+            torrent_enter_upload_only(t);
+        }
+    }
+    ~Engine() {
+        if (t) torrent_destroy(t);
+    }
+    Engine(const Engine&) = delete;
+    const uint8_t* hash() const { return parsed.mi.info_hash; }
+    uint16_t port() const { return torrent_listen_port(t); }
+    // Ticks until `done` or `ms`; the last tick's result.
+    int run(int ms, const std::function<bool(int)>& done = [](int r) { return r != 1; }) {
+        const uint64_t deadline = now_ms() + static_cast<uint64_t>(ms);
+        int r = 1;
+        while (now_ms() < deadline) {
+            r = torrent_tick(t);
+            if (done(r)) break;
+        }
+        return r;
+    }
+    torrent_stat_t stat() const {
+        torrent_stat_t s{};
+        torrent_stat(t, &s);
+        return s;
+    }
+};
+
+// Ticks the engine on a thread of its own while the test talks to it; its
+// stats once stopped.
+struct Ticking {
+    Engine& engine;
+    std::atomic<bool> stop{false};
+    std::thread thread;
+    explicit Ticking(Engine& e) : engine(e), thread([this] {
+        while (!stop) torrent_tick(engine.t);
+    }) {}
+    ~Ticking() { finish(); }
+    torrent_stat_t finish() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+        return engine.stat();
+    }
+};
+
+// Handshake, interest, unchoke, then one block: what a leecher does.
+void leech(fx::Wire& wire, const uint8_t* hash, const std::vector<uint8_t>& data, uint32_t piece,
+           bool mse) {
+    const std::string hello = fx::Wire::handshake(hash, true);
+    if (mse) {
+        REQUIRE(wire.dialMse(hash, hello));
+    } else {
+        REQUIRE(wire.send(hello));
+    }
+    std::string theirs;
+    REQUIRE(wire.read(68, theirs));
+    CHECK(memcmp(theirs.data() + 28, hash, 20) == 0);
+    std::string message;
+    REQUIRE(wire.next(5, message));  // the bitfield: every piece
+    CHECK(static_cast<uint8_t>(message[1]) == 0xF0);
+    REQUIRE(wire.sendMessage("\x02"));  // interested
+    REQUIRE(wire.next(1, message));     // unchoke
+    REQUIRE(wire.request(piece, 0, 16384));
+    REQUIRE(wire.next(7, message));
+    REQUIRE(message.size() == 9 + 16384);
+    CHECK(fx::Wire::rd32(message, 1) == piece);
+    CHECK(fx::Wire::rd32(message, 5) == 0);
+    CHECK(memcmp(message.data() + 9, data.data() + piece * kPiece, 16384) == 0);
+}
+
+const std::string kNoTracker = "http://127.0.0.1:9/announce";
+
+}  // namespace
+
+TEST_CASE("mse: RC4 and the key exchange give the known answers") {
+    rc4_t rc4;
+    rc4_init(&rc4, reinterpret_cast<const uint8_t*>("Key"), 3);
+    uint8_t text[9];
+    memcpy(text, "Plaintext", 9);
+    rc4_crypt(&rc4, text, text, 9);
+    const uint8_t expected[9] = {0xBB, 0xF3, 0x16, 0xE8, 0xD9, 0x40, 0xAF, 0x0A, 0xD3};
+    CHECK(memcmp(text, expected, 9) == 0);
+
+    // 2^1 mod P is 2, and both sides reach one secret.
+    uint8_t one[MSE_DH_LEN] = {}, pub[MSE_DH_LEN];
+    one[MSE_DH_LEN - 1] = 1;
+    mse_dh_public(one, pub);
+    uint8_t two[MSE_DH_LEN] = {};
+    two[MSE_DH_LEN - 1] = 2;
+    CHECK(memcmp(pub, two, MSE_DH_LEN) == 0);
+    uint8_t a[MSE_DH_LEN], b[MSE_DH_LEN], pubA[MSE_DH_LEN], pubB[MSE_DH_LEN], sa[MSE_DH_LEN], sb[MSE_DH_LEN];
+    mse_dh_private(a);
+    mse_dh_private(b);
+    mse_dh_public(a, pubA);
+    mse_dh_public(b, pubB);
+    mse_dh_secret(a, pubB, sa);
+    mse_dh_secret(b, pubA, sb);
+    CHECK(memcmp(sa, sb, MSE_DH_LEN) == 0);
+    CHECK(memcmp(pubA, pubB, MSE_DH_LEN) != 0);
+}
+
+TEST_CASE("mse: the engine dials in RC4, and again in the clear to a peer without it") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    const std::string torrent = fx::torrent(data, "game.iso", kPiece, swarm.announceUrl());
+    const fs::path dir = fx::freshDir("equinox-torrent-mse-out");
+    Engine engine(torrent, dir);
+
+    SUBCASE("a seed that requires MSE") {
+        swarm.setEncryption(fx::Swarm::Encryption::Require, engine.hash());
+        CHECK(engine.run(10000) == 0);
+        CHECK(swarm.mseSessions() >= 1);
+        CHECK(swarm.seedConnections().size() == 1);
+    }
+    SUBCASE("a seed that takes either: MSE") {
+        swarm.setEncryption(fx::Swarm::Encryption::Accept, engine.hash());
+        CHECK(engine.run(10000) == 0);
+        CHECK(swarm.mseSessions() == 1);
+    }
+    SUBCASE("a seed without MSE: closed, then dialed in the clear at once") {
+        CHECK(engine.run(10000) == 0);
+        CHECK(swarm.mseSessions() == 0);
+        const std::vector<int64_t> connections = swarm.seedConnections();
+        REQUIRE(connections.size() == 2);
+        CHECK(connections[1] - connections[0] < 1000);  // not blocked for it
+    }
+    CHECK(fx::readFile(dir / "game.iso") == data);
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("accept: a peer that dials in RC4 or in the clear downloads from the seed's disk") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-accept");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, {}, true);
+    REQUIRE(engine.port() != 0);
+    for (const bool mse : {true, false}) {
+        CAPTURE(mse);
+        Ticking ticking(engine);
+        fx::Wire wire(fx::Wire::dial(engine.port()));
+        REQUIRE(wire.open());
+        leech(wire, engine.hash(), data, 2, mse);
+        CHECK(wire.encrypted() == mse);
+        const torrent_stat_t s = ticking.finish();
+        CHECK(s.uploaded >= 16384);
+        CHECK(s.available_pieces == 4);
+    }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("upload: four peers unchoked at a time; a slot that frees goes to the next") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-slots");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, {}, true);
+    Ticking ticking(engine);
+    std::vector<std::unique_ptr<fx::Wire>> wires;
+    for (int i = 0; i < 5; i++) {
+        wires.push_back(std::make_unique<fx::Wire>(fx::Wire::dial(engine.port())));
+        REQUIRE(wires.back()->open());
+        REQUIRE(wires.back()->send(fx::Wire::handshake(engine.hash(), false, static_cast<char>('a' + i))));
+        std::string message;
+        REQUIRE(wires.back()->read(68, message));  // its handshake, then the bitfield
+        REQUIRE(wires.back()->next(5, message));
+        REQUIRE(wires.back()->sendMessage("\x02"));
+        // One at a time: the first four come first.
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    std::vector<bool> unchoked(5, false);
+    for (int i = 0; i < 5; i++) {
+        std::string message;
+        unchoked[i] = wires[i]->next(1, message, 1500);
+    }
+    CHECK(std::count(unchoked.begin(), unchoked.end(), true) == 4);
+    const auto waiting = std::find(unchoked.begin(), unchoked.end(), false) - unchoked.begin();
+    REQUIRE(waiting < 5);
+    // One of the four loses interest: the one that waited gets its slot.
+    const size_t leaving = waiting == 0 ? 1 : 0;
+    REQUIRE(wires[leaving]->sendMessage("\x03"));
+    std::string message;
+    CHECK(wires[waiting]->next(1, message, 3000));
+    ticking.finish();
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("upload: a verified piece that never reaches the card is served from RAM") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    const fs::path dir = fx::freshDir("equinox-torrent-seed-cache");
+    storage_file_config_t sink{};
+    sink.mode = STORAGE_FILE_SINK;
+    sink.sink = [](void*, uint32_t, int64_t, const uint8_t*, size_t) { return 1; };
+    torrent_options_t options{};
+    options.files = &sink;
+    Engine engine(fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()), dir, options);
+    torrent_set_upload_enabled(engine.t, 1);
+    torrent_set_seed_cache_limit(engine.t, 8 * kPiece);
+    REQUIRE(engine.run(10000) == 0);
+    CHECK_FALSE(fs::exists(dir / "game.iso"));
+    CHECK(engine.stat().seed_cache_bytes == 4 * kPiece);
+
+    torrent_enter_upload_only(engine.t);
+    Ticking ticking(engine);
+    fx::Wire wire(fx::Wire::dial(engine.port()));
+    REQUIRE(wire.open());
+    leech(wire, engine.hash(), data, 1, false);
+    const torrent_stat_t s = ticking.finish();
+    CHECK(s.uploaded >= 16384);
+    CHECK(s.available_pieces == 4);
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("pex: the peers a peer names are dialed, and it is told of the others") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);  // its tracker is not in the torrent
+    const fs::path dir = fx::freshDir("equinox-torrent-pex");
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir);
+    uint16_t port = 0;
+    const socket_t listener = fx::Swarm::listener(port);
+    REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+    {
+        Ticking ticking(engine);
+        fx::Wire wire(fx::Wire::accept(listener, 3000));
+        REQUIRE(wire.open());
+        REQUIRE(wire.answer(engine.hash()));
+        CHECK(wire.encrypted());  // the engine dials in MSE first
+        std::string theirs;
+        REQUIRE(wire.read(68, theirs));
+        CHECK((theirs[25] & 0x10) != 0);
+        REQUIRE(wire.send(fx::Wire::handshake(engine.hash(), true)));
+        std::string message;
+        REQUIRE(wire.next(20, message));  // its extension handshake
+        CHECK(message.find("6:ut_pexi1e") != std::string::npos);
+        REQUIRE(wire.sendExtended(0, "d1:md6:ut_pexi7eee"));
+        const std::string seed = std::string("\x7f\x00\x00\x01", 4) +
+                                 static_cast<char>(swarm.seedPort() >> 8) +
+                                 static_cast<char>(swarm.seedPort() & 0xFF);
+        REQUIRE(wire.sendExtended(1, "d5:added6:" + seed + "7:added.f1:\x02" "e"));
+        // The seed it heard of is dialed, and this peer hears of it: only of it.
+        REQUIRE(wire.next(20, message, 10000));
+        CHECK(static_cast<uint8_t>(message[1]) == 7);
+        CHECK(message.substr(2) == "d5:added6:" + seed + "7:added.f1:" + std::string(1, '\0') + "e");
+        CHECK(swarm.seedConnections().size() >= 1);
+        ticking.finish();
+    }
+    net_close(listener);
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("retry: a peer that failed is dialed again once unblocked, three times at most") {
+    torrent_debug_loopback_peers(1);
+    torrent_debug_blocklist_ms(200);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-retry");
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir);
+    uint16_t port = 0;
+    const socket_t listener = fx::Swarm::listener(port);
+    REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+    int connections = 0;
+    {
+        Ticking ticking(engine);
+        // Each one is closed at once: in MSE, then in the clear, then blocked.
+        const uint64_t until = now_ms() + 6500;
+        while (now_ms() < until) {
+            fx::Wire wire(fx::Wire::accept(listener, 100));
+            if (!wire.open()) continue;
+            connections++;
+            std::string first;
+            CHECK(wire.read(1, first, 1000));  // MSE's pubA or the handshake
+        }
+        ticking.finish();
+    }
+    CHECK(connections == 2 * (1 + 3));
+    net_close(listener);
+    torrent_debug_blocklist_ms(0);
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("accept: peers that dial in count against the cap") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-cap");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    torrent_options_t options{};
+    options.max_peers = 2;
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, options, true);
+    Ticking ticking(engine);
+    std::vector<std::unique_ptr<fx::Wire>> wires;
+    std::vector<bool> answered;
+    for (int i = 0; i < 3; i++) {
+        wires.push_back(std::make_unique<fx::Wire>(fx::Wire::dial(engine.port())));
+        REQUIRE(wires.back()->open());
+        REQUIRE(wires.back()->send(fx::Wire::handshake(engine.hash(), false, static_cast<char>('a' + i))));
+        std::string theirs;
+        answered.push_back(wires.back()->read(68, theirs, 1500));
+    }
+    CHECK(answered == std::vector<bool>{true, true, false});
+    ticking.finish();
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("upload: asking for a piece that left the seed cache is refused, not punished") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::Swarm swarm(data, kPiece);
+    const fs::path dir = fx::freshDir("equinox-torrent-evicted");
+    storage_file_config_t sink{};
+    sink.mode = STORAGE_FILE_SINK;
+    sink.sink = [](void*, uint32_t, int64_t, const uint8_t*, size_t) { return 1; };
+    torrent_options_t options{};
+    options.files = &sink;
+    Engine engine(fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()), dir, options);
+    torrent_set_upload_enabled(engine.t, 1);
+    torrent_set_seed_cache_limit(engine.t, kPiece);  // one piece: the others were evicted
+    REQUIRE(engine.run(10000) == 0);
+    torrent_enter_upload_only(engine.t);
+    CHECK(engine.stat().available_pieces == 1);
+    Ticking ticking(engine);
+    fx::Wire wire(fx::Wire::dial(engine.port()));
+    REQUIRE(wire.open());
+    REQUIRE(wire.send(fx::Wire::handshake(engine.hash(), false)));
+    std::string message;
+    REQUIRE(wire.read(68, message));
+    REQUIRE(wire.next(5, message));
+    REQUIRE(wire.sendMessage("\x02"));
+    REQUIRE(wire.next(1, message));
+    // Five times each piece, twenty times past the cache; then the one kept.
+    for (int round = 0; round < 5; round++)
+        for (uint32_t piece = 0; piece < 4; piece++) REQUIRE(wire.request(piece, 0, 4096));
+    REQUIRE(wire.next(7, message));
+    CHECK(memcmp(message.data() + 9, data.data() + fx::Wire::rd32(message, 1) * kPiece, 4096) == 0);
+    ticking.finish();
+    torrent_debug_loopback_peers(0);
 }

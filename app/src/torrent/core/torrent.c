@@ -1,8 +1,10 @@
 /*
  * BitTorrent engine, ported from PiPEnx (https://github.com/i3sey/pipensx,
- * commit 5f1bcae, GPL-3.0). Cut down for Equinox: TCP peers and HTTP/UDP
- * trackers only. DHT, uTP, MSE, PEX, holepunch, magnet hand-off, web seeds,
- * UPnP and seeding were removed.
+ * commit 5f1bcae, GPL-3.0). Cut down for Equinox: TCP peers (MSE or plain),
+ * HTTP/UDP trackers, PEX, incoming connections and uploading. uTP,
+ * holepunch, magnet hand-off, web seeds and UPnP were removed. Equinox adds
+ * the peer cap of torrent_options_t, a second chance for blocked peers and
+ * a log of where each peer came from.
  */
 #include "torrent.h"
 #include "client_identity.h"
@@ -12,7 +14,9 @@
 #include "peer.h"
 #include "util.h"
 #include "storage.h"
+#include "seed_cache.h"
 #include <stdatomic.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -42,8 +46,12 @@
 #define TRACKER_REANNOUNCE_MS (30*60*1000ULL)  /* 30 min */
 /* When the swarm is peer-starved, don't wait the full interval — re-announce
    early to pull in a fresh peer set (PERF_PLAN 1.6). Rate-limited so we never
-   hammer the tracker more than once per this window. */
-#define TRACKER_STARVED_REANNOUNCE_MS 15000ULL
+   hammer the tracker more than once per this window.
+   Equinox: 5 min, libtorrent's min_announce_interval. Every 15 s the tracker
+   answered the same 30 peers ("0 new") while 800 waited in the queue. An
+   announce that brought no peer (tracker down or empty) retries after 60 s. */
+#define TRACKER_STARVED_REANNOUNCE_MS  300000ULL
+#define TRACKER_EMPTY_REANNOUNCE_MS     60000ULL
 #define TRACKER_STARVED_ACTIVE_PEERS  5
 #define PEER_TIMEOUT_MS       60000
 #define REQUEST_TIMEOUT_MS    15000
@@ -113,6 +121,19 @@
    full announces. */
 #define PEER_BLOCKLIST_SIZE   256
 #define PEER_BLOCKLIST_MS     60000
+/* Equinox: a tracker gives 20-30 peers an announce, so a peer that failed
+   is dialed again when its block ends, up to this many times. The addresses
+   queued are remembered for that, the oldest going first. */
+#define KNOWN_PEERS           MAX_PEER_QUEUE
+#define KNOWN_PEER_RETRIES    3
+#define PEX_INTERVAL_MS       60000
+#define PEX_SEND_MAX          32
+/* Peers we upload to at once, and how fast in all. */
+#define UPLOAD_SLOTS          4
+#define UPLOAD_BYTES_PER_SEC  (1024 * 1024)
+/* Upload-only: a peer that needs nothing from us goes after this. */
+#define SEED_PEER_GRACE_MS    5000
+#define HEALTH_INTERVAL_MS    30000
 /* Startup verification runs in time-budgeted batches per tick so the tick
    still reaches poll(): sockets stay serviced and dials/handshakes proceed
    while pieces are being checked. Request scheduling stays gated until the
@@ -125,7 +146,57 @@
 struct peer_addr {
     uint32_t ip;   /* network byte order */
     uint16_t port; /* network byte order */
+    uint8_t  no_mse; /* MSE was refused: dial in the clear */
+    uint8_t  origin; /* PEER_FROM_* */
 };
+
+/* Where a peer's address came from, for the log. */
+enum {
+    PEER_FROM_TRACKER = 0,
+    PEER_FROM_PEX,
+    PEER_FROM_DHT,
+    PEER_FROM_DIRECT,    /* x.pe of a magnet link */
+    PEER_FROM_INCOMING,  /* it dialed us */
+    PEER_FROM_COUNT
+};
+
+static const char *const g_origin_names[PEER_FROM_COUNT] = {
+    "tracker", "pex", "dht", "direct", "incoming"};
+
+static const char *peer_origin_name(const peer_t *p) {
+    return p->origin < PEER_FROM_COUNT ? g_origin_names[p->origin] : "?";
+}
+
+/* How a dial (or an accepted peer) ended before PS_ACTIVE: one line each in
+   the log, counted for the summary. The metadata fetch uses the same names. */
+enum {
+    DIAL_CONNECT_TIMEOUT = 0,
+    DIAL_REFUSED,        /* an RST to the SYN */
+    DIAL_CONNECT_ERROR,  /* another connect error: err= */
+    DIAL_NO_SOCKET,      /* the connect could not even start */
+    DIAL_MSE_FAILED,     /* MSE framing: mse_step= */
+    DIAL_MSE_CLOSED,     /* closed or reset during MSE */
+    DIAL_MSE_TIMEOUT,
+    DIAL_BT_BAD,         /* not a BitTorrent handshake */
+    DIAL_BT_CLOSED,      /* closed or reset before its handshake */
+    DIAL_BT_TIMEOUT,
+    DIAL_WRONG_HASH,     /* a handshake for another torrent */
+    DIAL_OTHER,
+    DIAL_REASONS
+};
+
+static const char *const g_dial_reason_names[DIAL_REASONS] = {
+    "connect_timeout", "refused", "connect_error", "no_socket", "mse_failed",
+    "mse_closed", "mse_timeout", "bt_bad", "bt_closed", "bt_timeout",
+    "wrong_hash", "other"};
+
+static const char *const g_peer_fail_names[PEER_FAIL_COUNT] = {
+    "-", "connect", "eof", "recv_error", "mse_framing", "bad_handshake",
+    "info_hash"};
+
+static const char *peer_transport_name(const peer_t *p) {
+    return p->mse_active ? "mse" : "plain";
+}
 
 static uint64_t ema_update(uint64_t previous, uint64_t sample) {
     if (sample >= previous)
@@ -162,16 +233,38 @@ struct torrent {
         uint64_t until_ms;
     } blocklist[PEER_BLOCKLIST_SIZE];
     uint32_t blocklist_next;
+    uint64_t last_unblock_ms;
+
+    struct {
+        uint32_t ip;
+        uint16_t port;
+        uint8_t  origin;
+        uint8_t  retries;
+    } known[KNOWN_PEERS];
+    uint32_t known_next, known_count;
 
     uint16_t listen_port;
+    int      max_peers;
 
     /* Stats */
     uint64_t downloaded;
-    uint64_t uploaded;
+    uint64_t uploaded, upload_bps, last_uploaded;
+    uint64_t upload_token_time;
+    uint32_t upload_tokens, upload_cursor;
+    int      upload_enabled, upload_only;
+    seed_cache_t *seed_cache;
+    uint32_t available_pieces; /* counted once a second */
+    uint64_t last_pex_ms;
+    uint64_t last_health_ms;
     uint64_t speed_bytes; /* accumulated since last speed update */
     uint64_t speed_bps;
     uint64_t speed_time_ms;
     uint64_t last_payload_ms;
+
+    /* For the [dial] lines and their summary, since the start. */
+    uint32_t dials, dials_ok, dials_retry_plain;
+    uint32_t dial_fail[DIAL_REASONS];
+    uint32_t accepted, accepted_ok, accepted_failed, accept_refused;
 
     char     telemetry_tag[48];
     uint32_t telemetry_generation;
@@ -202,6 +295,7 @@ struct torrent {
     uint64_t last_stranded_ms;
 
     uint64_t last_tracker_ms;
+    uint32_t last_tracker_count; /* peers in the last announce reply */
     uint64_t last_connect_ms;
 
     socket_t listen_fd;
@@ -231,12 +325,19 @@ struct torrent {
 
 static void broadcast_have(torrent_t *t, uint32_t idx);
 
+/* Test hook: how long a failed peer stays blocked. */
+static uint32_t g_blocklist_ms = PEER_BLOCKLIST_MS;
+
+void torrent_debug_blocklist_ms(uint32_t ms) {
+    g_blocklist_ms = ms ? ms : PEER_BLOCKLIST_MS;
+}
+
 static void blocklist_add(torrent_t *t, uint32_t ip, uint16_t port,
                           uint64_t now) {
     uint32_t index = t->blocklist_next++ % PEER_BLOCKLIST_SIZE;
     t->blocklist[index].ip = ip;
     t->blocklist[index].port = port;
-    t->blocklist[index].until_ms = now + PEER_BLOCKLIST_MS;
+    t->blocklist[index].until_ms = now + g_blocklist_ms;
 }
 
 static int blocklist_blocked(const torrent_t *t, uint32_t ip, uint16_t port,
@@ -340,7 +441,29 @@ int torrent_peer_allowed(uint32_t ip, uint16_t port) {
              first >= 224 || (first == 169 && second == 254));
 }
 
-static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
+static int known_find(const torrent_t *t, uint32_t ip, uint16_t port) {
+    for (uint32_t i = 0; i < t->known_count; i++)
+        if (t->known[i].ip == ip && t->known[i].port == port)
+            return (int)i;
+    return -1;
+}
+
+static void known_add(torrent_t *t, uint32_t ip, uint16_t port,
+                      uint8_t origin) {
+    if (known_find(t, ip, port) >= 0)
+        return;
+    uint32_t i = t->known_next++ % KNOWN_PEERS;
+    if (t->known_count < KNOWN_PEERS)
+        t->known_count++;
+    t->known[i].ip = ip;
+    t->known[i].port = port;
+    t->known[i].origin = origin;
+    t->known[i].retries = 0;
+}
+
+/* front: dialed next. no_mse: MSE was refused, dial in the clear. */
+static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
+                        int no_mse, uint8_t origin) {
     if (!torrent_peer_allowed(ip, port))
         return 0;
     if (t->qsize >= MAX_PEER_QUEUE) return 0;
@@ -353,26 +476,59 @@ static int queue_push(torrent_t *t, uint32_t ip, uint16_t port) {
     }
     if (blocklist_blocked(t, ip, port, now_ms()))
         return 0;
-    t->queue[t->qtail].ip   = ip;
-    t->queue[t->qtail].port = port;
-    t->qtail = (t->qtail + 1) % MAX_PEER_QUEUE;
+    int index;
+    if (front) {
+        t->qhead = (t->qhead + MAX_PEER_QUEUE - 1) % MAX_PEER_QUEUE;
+        index = t->qhead;
+    } else {
+        index = t->qtail;
+        t->qtail = (t->qtail + 1) % MAX_PEER_QUEUE;
+    }
+    t->queue[index].ip     = ip;
+    t->queue[index].port   = port;
+    t->queue[index].no_mse = (uint8_t)no_mse;
+    t->queue[index].origin = origin;
     t->qsize++;
     queue_hash_add(t, ip, port);
+    known_add(t, ip, port, origin);
     return 1;
+}
+
+static int queue_push(torrent_t *t, uint32_t ip, uint16_t port,
+                      uint8_t origin) {
+    return queue_insert(t, ip, port, 0, 0, origin);
 }
 
 int torrent_add_peer(torrent_t *t, uint32_t ip, uint16_t port) {
-    return queue_push(t, ip, port);
+    return queue_push(t, ip, port, PEER_FROM_DIRECT);
 }
 
-static int queue_pop(torrent_t *t, uint32_t *ip, uint16_t *port) {
+static int queue_pop(torrent_t *t, struct peer_addr *out) {
     if (t->qsize == 0) return 0;
-    *ip      = t->queue[t->qhead].ip;
-    *port    = t->queue[t->qhead].port;
+    *out     = t->queue[t->qhead];
     t->qhead = (t->qhead + 1) % MAX_PEER_QUEUE;
     t->qsize--;
-    queue_hash_remove(t, *ip, *port);
+    queue_hash_remove(t, out->ip, out->port);
     return 1;
+}
+
+/* Once a second: a known peer whose block ended is queued again, up to
+   KNOWN_PEER_RETRIES times. */
+static void retry_unblocked(torrent_t *t, uint64_t now) {
+    if (now - t->last_unblock_ms < 1000)
+        return;
+    t->last_unblock_ms = now;
+    for (uint32_t i = 0; i < PEER_BLOCKLIST_SIZE; ++i) {
+        if (!t->blocklist[i].until_ms || t->blocklist[i].until_ms > now)
+            continue;
+        t->blocklist[i].until_ms = 0;
+        int k = known_find(t, t->blocklist[i].ip, t->blocklist[i].port);
+        if (k < 0 || t->known[k].retries >= KNOWN_PEER_RETRIES)
+            continue;
+        if (queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0,
+                         t->known[k].origin))
+            t->known[k].retries++;
+    }
 }
 
 
@@ -598,9 +754,12 @@ static void emit_telemetry(torrent_t *t, uint64_t now) {
             uint64_t cooldown_ms = peer->request_cooldown_until_ms > now
                                  ? peer->request_cooldown_until_ms - now : 0;
             telemetry_log("peer", t->telemetry_tag,
+                "from=%s via=%s tx_bytes=%llu "
                 "rx_bps=%llu pipeline=%d unchoked=%d "
                 "expired=%u hedged=%u cancelled=%u released=%u strikes=%u "
                 "cooldown_ms=%llu last_piece_age_ms=%lld",
+                peer_origin_name(peer), peer_transport_name(peer),
+                (unsigned long long)peer->uploaded,
                 (unsigned long long)peer_rx_bps,
                 peer->pipeline_len, !peer->am_choked,
                 peer->telemetry_expired_requests,
@@ -617,6 +776,22 @@ static void emit_telemetry(torrent_t *t, uint64_t now) {
 
 static void cb_have(void *ud, uint32_t idx) {
     (void)ud; (void)idx;
+}
+
+static void cb_pex(void *user, peer_t *source, const uint8_t *compact,
+                   uint32_t count) {
+    torrent_t *t = (torrent_t*)user;
+    (void)source;
+    if (t->mi.is_private) return;
+    uint32_t queued = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t ip;
+        uint16_t port;
+        memcpy(&ip, compact + i * 6, 4);
+        memcpy(&port, compact + i * 6 + 4, 2);
+        queued += (uint32_t)queue_push(t, ip, port, PEER_FROM_PEX);
+    }
+    log_msg("[pex] received=%u queued=%u\n", count, queued);
 }
 
 static void clear_request(void *ud, const block_req_t *req) {
@@ -643,9 +818,16 @@ static void fill_ctx(torrent_t *t, peer_ctx_t *ctx) {
     ctx->num_pieces  = t->mi.num_pieces;
     ctx->bf_bytes    = (t->mi.num_pieces + 7) / 8;
     ctx->our_bf      = t->pm->available_bf;
+    ctx->have_bf     = t->pm->have_bf;
     ctx->listen_port = t->listen_port;
     ctx->piece_length = (uint32_t)t->mi.piece_length;
     ctx->total_length = (uint64_t)t->mi.total_length;
+    ctx->use_mse     = 1; /* MSE first, to reach peers that require it */
+    ctx->private_torrent = t->mi.is_private;
+    ctx->upload_only = t->upload_only;
+    ctx->uploaded_total = &t->uploaded;
+    ctx->on_pex      = cb_pex;
+    ctx->pex_user    = t;
 }
 
 static void broadcast_have(torrent_t *t, uint32_t idx) {
@@ -658,6 +840,94 @@ static void broadcast_have(torrent_t *t, uint32_t idx) {
 }
 
 
+/* A verified piece: kept in the seed cache when there is one, so a piece
+   that never reaches the card (installed as it downloads) can be uploaded.
+   The piece it evicts stops being offered unless it is on the card. */
+static void cache_verified(void *user, uint32_t index,
+                           const uint8_t *data, uint32_t len) {
+    torrent_t *t = (torrent_t*)user;
+    if (!t->seed_cache || !t->upload_enabled)
+        return;
+    uint32_t old = seed_cache_put(t->seed_cache, index, data, len);
+    if (old != UINT32_MAX &&
+        !storage_range_readable(t->store, (int64_t)old * t->mi.piece_length,
+                                (size_t)piece_len(t->pm, old)))
+        bf_clear(t->pm->available_bf, old);
+    bf_set(t->pm->available_bf, index);
+}
+
+static void count_available(torrent_t *t) {
+    t->available_pieces = 0;
+    for (uint32_t i = 0; i < t->pm->num_pieces; ++i)
+        t->available_pieces += bf_has(t->pm->available_bf, i) ? 1u : 0u;
+}
+
+static int read_upload(void *user, uint32_t index, uint32_t offset,
+                       uint8_t *out, uint32_t len) {
+    torrent_t *t = (torrent_t*)user;
+    const uint8_t *data = seed_cache_get(t->seed_cache, index);
+    if (data) { memcpy(out, data + offset, len); return 1; }
+    return storage_read(t->store, (int64_t)index * t->mi.piece_length + offset,
+                        out, len) == (int)len;
+}
+
+void torrent_set_seed_cache_limit(torrent_t *t, uint64_t bytes) {
+    if (!t || !t->pm || t->mi.piece_length <= 0) return;
+    uint64_t slots64 = bytes / (uint64_t)t->mi.piece_length;
+    uint32_t slots = slots64 < t->mi.num_pieces ? (uint32_t)slots64 : t->mi.num_pieces;
+    if (!slots && !t->seed_cache) return;
+    if (t->seed_cache && slots >= t->seed_cache->slots) return;
+    if (t->seed_cache) {
+        for (uint32_t i = 0; i < t->seed_cache->slots; ++i) {
+            uint32_t index = t->seed_cache->indices[i];
+            if (index != UINT32_MAX &&
+                !storage_range_readable(t->store, (int64_t)index * t->mi.piece_length,
+                                        (size_t)piece_len(t->pm, index)))
+                bf_clear(t->pm->available_bf, index);
+        }
+        seed_cache_destroy(t->seed_cache);
+        t->seed_cache = NULL;
+    }
+    if (slots)
+        t->seed_cache = seed_cache_create(slots, (uint32_t)t->mi.piece_length);
+    uint32_t allocated = t->seed_cache ? t->seed_cache->slots : 0;
+    log_msg("[seed] cache slots=%u bytes=%llu requested_bytes=%llu\n",
+            allocated, (unsigned long long)allocated * (uint64_t)t->mi.piece_length,
+            (unsigned long long)slots * (uint64_t)t->mi.piece_length);
+}
+
+void torrent_set_upload_enabled(torrent_t *t, int enabled) {
+    t->upload_enabled = !!enabled;
+    if (!enabled) torrent_set_seed_cache_limit(t, 0);
+}
+
+/* Choking: the first UPLOAD_SLOTS interested peers are unchoked, the rest
+   choked; then each sends at most one block, within UPLOAD_BYTES_PER_SEC. */
+static void upload_tick(torrent_t *t, uint64_t now) {
+    peer_ctx_t ctx; fill_ctx(t, &ctx);
+    uint64_t elapsed = now - t->upload_token_time;
+    uint64_t tokens = t->upload_tokens + elapsed * UPLOAD_BYTES_PER_SEC / 1000;
+    t->upload_tokens = (uint32_t)(tokens > 65536 ? 65536 : tokens);
+    t->upload_token_time = now;
+    uint32_t slots = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; ++i) {
+        peer_t *p = t->peers[i];
+        if (!p || p->state != PS_ACTIVE) continue;
+        int unchoke = t->upload_enabled && p->peer_interested &&
+                      slots < UPLOAD_SLOTS;
+        if (unchoke) ++slots;
+        if (!peer_set_choked(p, !unchoke)) p->state = PS_DEAD;
+    }
+    for (uint32_t j = 0; j < MAX_ACTIVE_PEERS; ++j) {
+        uint32_t i = (t->upload_cursor + j) % MAX_ACTIVE_PEERS;
+        peer_t *p = t->peers[i];
+        if (!p || p->state != PS_ACTIVE) continue;
+        if (!peer_upload(p, &ctx, read_upload, t, &t->upload_tokens))
+            p->state = PS_DEAD;
+    }
+    t->upload_cursor = (t->upload_cursor + 1) % MAX_ACTIVE_PEERS;
+}
+
 static int peer_slot_taken(const torrent_t *t, uint32_t ip, uint16_t port) {
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
         const peer_t *p = t->peers[i];
@@ -667,12 +937,150 @@ static int peer_slot_taken(const torrent_t *t, uint32_t ip, uint16_t port) {
     return 0;
 }
 
+static void slot_peer(torrent_t *t, peer_t *p) {
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        if (!t->peers[i]) {
+            t->peers[i] = p;
+            t->num_peers++;
+            return;
+        }
+    }
+    peer_destroy(p);
+}
+
+static int dial_reason(const peer_t *p, int timed_out) {
+    switch (p->state) {
+    case PS_CONNECTING:
+        if (timed_out) return DIAL_CONNECT_TIMEOUT;
+        if (p->fail == PEER_FAIL_CONNECT)
+            return net_refused(p->fail_err) ? DIAL_REFUSED : DIAL_CONNECT_ERROR;
+        return DIAL_OTHER;
+    case PS_MSE:
+        if (timed_out) return DIAL_MSE_TIMEOUT;
+        return p->fail == PEER_FAIL_MSE ? DIAL_MSE_FAILED : DIAL_MSE_CLOSED;
+    case PS_HANDSHAKE:
+        if (timed_out) return DIAL_BT_TIMEOUT;
+        if (p->fail == PEER_FAIL_HANDSHAKE) return DIAL_BT_BAD;
+        if (p->fail == PEER_FAIL_INFO_HASH) return DIAL_WRONG_HASH;
+        return DIAL_BT_CLOSED;
+    default:
+        return DIAL_OTHER;
+    }
+}
+
+/* Takes the peer out of slot i. A dialed peer that dropped during MSE is
+   dialed again at once in the clear; any other is blocked for a while. */
+static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
+    peer_t *p = t->peers[i];
+    uint32_t ip = p->addr.sin_addr.s_addr;
+    uint16_t port = p->addr.sin_port;
+    int retry_plain = p->state == PS_MSE && !p->incoming;
+    uint8_t origin = p->origin;
+    char tag[9];
+    peer_tag(tag, ip, port);
+    unsigned long long ms = now > p->connect_time_ms
+                          ? (unsigned long long)(now - p->connect_time_ms) : 0;
+    int dialing = p->state != PS_ACTIVE && p->state != PS_DEAD;
+    int reason = dialing ? dial_reason(p, strcmp(why, "timeout") == 0)
+                         : DIAL_OTHER;
+    const char *step = p->state != PS_MSE ? "-"
+        : mse_step_name(p->fail == PEER_FAIL_MSE ? p->fail_step : p->mse.state);
+    const char *how = p->fail >= 0 && p->fail < PEER_FAIL_COUNT
+                    ? g_peer_fail_names[p->fail] : "?";
+    const char *from = peer_origin_name(p);
+    const char *via = p->state == PS_MSE || p->mse_active ? "mse" : "plain";
+    int incoming = p->incoming, err = p->fail_err;
+    if (!dialing && (p->last_recv_ms > p->connect_time_ms || p->uploaded))
+        log_msg("[peer] closed (%s) peer=%s from=%s via=%s incoming=%d "
+                "ms=%llu down=%llu up=%llu\n", why, tag, from,
+                peer_transport_name(p), p->incoming, ms,
+                (unsigned long long)p->downloaded,
+                (unsigned long long)p->uploaded);
+    clear_peer_requests(t, p);
+    peer_destroy(p);
+    t->peers[i] = NULL;
+    t->num_peers--;
+    int requeued = retry_plain && queue_insert(t, ip, port, 1, 1, origin);
+    if (!requeued)
+        blocklist_add(t, ip, port, now);
+    if (!dialing)
+        return;
+    if (incoming) {
+        t->accepted_failed++;
+    } else {
+        t->dial_fail[reason]++;
+        t->dials_retry_plain += (uint32_t)requeued;
+    }
+    log_msg("[dial] peer=%s %s from=%s via=%s result=%s how=%s ms=%llu "
+            "err=%d mse_step=%s next=%s\n", tag, incoming ? "in" : "out", from,
+            via, g_dial_reason_names[reason], how, ms, err, step,
+            requeued ? "plain" : "blocked");
+}
+
+/* Upload-only: a peer that has everything, or says it only uploads, and
+   asks nothing of us leaves its slot to one that does. */
+static void drop_seed_only_peers(torrent_t *t, uint64_t now) {
+    if (!t->upload_only) return;
+    uint32_t bytes = (t->pm->num_pieces + 7) / 8;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; ++i) {
+        peer_t *p = t->peers[i];
+        if (!p || p->state != PS_ACTIVE || p->peer_interested ||
+            p->upload_count || p->upload_end || p->connect_time_ms > now ||
+            now - p->connect_time_ms < SEED_PEER_GRACE_MS)
+            continue;
+        int complete = p->bf_bytes >= bytes;
+        for (uint32_t b = 0; complete && b < bytes; ++b) {
+            uint8_t mask = 255;
+            if (b + 1 == bytes && t->pm->num_pieces % 8)
+                mask = (uint8_t)(255u << (8 - t->pm->num_pieces % 8));
+            complete = (p->bitfield[b] & mask) == mask;
+        }
+        if (complete || p->remote_upload_only)
+            drop_peer(t, i, now, "seed");
+    }
+}
+
+/* ut_pex to every peer that speaks it: up to PEX_SEND_MAX connected peers we
+   can name with a port they listen on. */
+static void flush_pex(torrent_t *t, uint64_t now) {
+    if (t->mi.is_private ||
+        (t->last_pex_ms && now - t->last_pex_ms < PEX_INTERVAL_MS))
+        return;
+    /* One more than sent: a peer is not told its own address. */
+    uint8_t compact[(PEX_SEND_MAX + 1) * 6];
+    const peer_t *source[PEX_SEND_MAX + 1];
+    uint32_t count = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS && count <= PEX_SEND_MAX; i++) {
+        peer_t *p = t->peers[i];
+        if (!p || p->state != PS_ACTIVE || (p->incoming && !p->listen_port))
+            continue;
+        uint16_t port = p->incoming ? htons(p->listen_port) : p->addr.sin_port;
+        memcpy(compact + count * 6, &p->addr.sin_addr.s_addr, 4);
+        memcpy(compact + count * 6 + 4, &port, 2);
+        source[count++] = p;
+    }
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        peer_t *p = t->peers[i];
+        if (!p || p->state != PS_ACTIVE || !p->peer_ext_pex)
+            continue;
+        uint8_t others[PEX_SEND_MAX * 6];
+        uint32_t n = 0;
+        for (uint32_t k = 0; k < count && n < PEX_SEND_MAX; k++)
+            if (source[k] != p)
+                memcpy(others + 6 * n++, compact + 6 * k, 6);
+        if (n == 0)
+            continue;
+        peer_send_pex(p, others, n);
+        t->last_pex_ms = now;
+    }
+}
+
 
 static int try_accept(torrent_t *t) {
     if (t->listen_fd == INVALID_SOCK)
         return 0;
     int accepted = 0;
-    while (t->num_peers < MAX_ACTIVE_PEERS) {
+    while (t->num_peers < t->max_peers) {
         struct sockaddr_in addr;
         socket_t fd = net_accept(t->listen_fd, &addr);
         if (fd == INVALID_SOCK)
@@ -681,6 +1089,7 @@ static int try_accept(torrent_t *t) {
         uint16_t port = addr.sin_port;
         if (blocklist_blocked(t, ip, port, now_ms()) ||
             peer_slot_taken(t, ip, port)) {
+            t->accept_refused++;
             net_close(fd);
             continue;
         }
@@ -692,22 +1101,11 @@ static int try_accept(torrent_t *t) {
             continue;
         }
         p->incoming = 1;
-        if (!peer_connected(p, &ctx)) {
-            peer_destroy(p);
-            continue;
-        }
-        int slotted = 0;
-        for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
-            if (!t->peers[i]) {
-                t->peers[i] = p;
-                t->num_peers++;
-                slotted = 1;
-                accepted++;
-                break;
-            }
-        }
-        if (!slotted)
-            peer_destroy(p);
+        p->origin = PEER_FROM_INCOMING;
+        peer_connected(p, &ctx);
+        slot_peer(t, p);
+        t->accepted++;
+        accepted++;
     }
     return accepted;
 }
@@ -742,9 +1140,11 @@ static int count_connecting(const torrent_t *t) {
    succeeded), 0 when there is nothing to do (slots full or queue empty) so the
    burst caller can stop. */
 static int try_connect(torrent_t *t) {
-    if (t->num_peers >= MAX_ACTIVE_PEERS) return 0;
-    uint32_t ip; uint16_t port;
-    if (!queue_pop(t, &ip, &port)) return 0;
+    if (t->num_peers >= t->max_peers) return 0;
+    struct peer_addr next;
+    if (!queue_pop(t, &next)) return 0;
+    uint32_t ip = next.ip;
+    uint16_t port = next.port;
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -753,32 +1153,35 @@ static int try_connect(torrent_t *t) {
     addr.sin_port = port;
 
     peer_ctx_t ctx; fill_ctx(t, &ctx);
+    t->dials++;
     socket_t fd = net_tcp_connect(&addr);
     if (fd == INVALID_SOCK) {
+        int err = net_last_error();
+        char tag[9];
+        peer_tag(tag, ip, port);
+        t->dial_fail[DIAL_NO_SOCKET]++;
+        log_msg("[dial] peer=%s out from=%s via=- result=no_socket how=- "
+                "ms=0 err=%d mse_step=- next=blocked\n", tag,
+                next.origin < PEER_FROM_COUNT ? g_origin_names[next.origin]
+                                              : "?", err);
         blocklist_add(t, ip, port, now_ms());
         return 1;
     }
     peer_t *p = peer_create(fd, addr, &ctx);
     if (!p) {
         net_close(fd);
+        t->dial_fail[DIAL_OTHER]++;
         blocklist_add(t, ip, port, now_ms());
         return 1;
     }
 
     p->dl_rate_bps = PIPELINE_BOOTSTRAP_BPS;
-
-    /* Find free slot */
-    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
-        if (!t->peers[i]) {
-            t->peers[i] = p;
-            t->num_peers++;
-            /* No per-dial log: the burst dialer fires up to 16 dials every
-               50 ms, and failures/timeouts are already logged. */
-            return 1;
-        }
-    }
-    blocklist_add(t, ip, port, now_ms());
-    peer_destroy(p);
+    p->origin = next.origin;
+    if (next.no_mse)
+        p->mse_enabled = 0;
+    /* No per-dial log: the burst dialer fires up to 8 dials every 50 ms,
+       and failures/timeouts are already logged. */
+    slot_peer(t, p);
     return 1;
 }
 
@@ -1124,7 +1527,8 @@ static announce_job_t *g_orphans;
 static void announce_push_results(torrent_t *t, const uint8_t *compact,
                                   uint32_t n) {
     for (uint32_t i = 0; i < n; i++)
-        queue_push(t, *(uint32_t*)(compact+i*6), *(uint16_t*)(compact+i*6+4));
+        queue_push(t, *(uint32_t*)(compact+i*6), *(uint16_t*)(compact+i*6+4),
+                   PEER_FROM_TRACKER);
 }
 
 static int announce_cancelled(void *user) {
@@ -1251,8 +1655,15 @@ static void announce_collect(torrent_t *t) {
         return;
     pthread_join(job->thread, NULL); /* publishes worker's writes */
     t->announce = NULL;
+    int queued = t->qsize;
     announce_push_results(t, job->compact, job->count);
-    log_msg("[torrent] announce (async): %u peers\n", job->count);
+    t->last_tracker_count = job->count;
+    log_msg("[torrent] announce: %u peers, %d new in the queue (%d queued), "
+            "next in %llu s or %llu s while short of peers\n", job->count,
+            t->qsize - queued, t->qsize,
+            (unsigned long long)(TRACKER_REANNOUNCE_MS / 1000),
+            (unsigned long long)((job->count ? TRACKER_STARVED_REANNOUNCE_MS
+                                             : TRACKER_EMPTY_REANNOUNCE_MS) / 1000));
     free(job);
 }
 
@@ -1284,6 +1695,9 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
     net_init();
     memcpy(&t->mi, mi, sizeof(*mi));
     t->listen_port = listen_port;
+    t->max_peers = options && options->max_peers &&
+                   options->max_peers < MAX_PEERS
+                 ? (int)options->max_peers : MAX_PEERS;
     t->startup_verifying = 1;
     t->request_pipeline_limit = options && options->request_pipeline_limit
                               ? options->request_pipeline_limit
@@ -1316,6 +1730,8 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
     if (!t->pm) { storage_close(t->store); free(t); return NULL; }
     t->pm->hash_result_cb = cb_hash_result;
     t->pm->hash_result_user = t;
+    t->pm->verified_data_cb = cache_verified;
+    t->pm->verified_data_user = t;
     if (options) {
         t->pm->request_allowed = options->request_allowed;
         t->pm->request_allowed_user = options->request_allowed_user;
@@ -1373,7 +1789,8 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
         announce_start(t, downloaded, left, TRACKER_EVENT_NONE);
     }
 
-    log_msg("[torrent] started: tracker announce dispatched\n");
+    log_msg("[torrent] started: tracker announce dispatched, %d peers at most\n",
+            t->max_peers);
     telemetry_log("torrent", t->telemetry_tag,
                   "event=start pieces=%u piece_bytes=%lld trackers=%u "
                   "tracker_peers=%u "
@@ -1400,8 +1817,12 @@ void torrent_destroy(torrent_t *t) {
        most TORRENT_ANNOUNCE_WAIT_MS. The "completed" announce is not even
        cancelled: it is best effort and ends on its own.
        No event=stopped announce (upstream sends one). */
+    /* Upload-only does not wait either: a closing seed must not hold the
+       caller that wants its files. */
     if (t->announce && t->announce->event == TRACKER_EVENT_COMPLETED)
         announce_release(t, 0, 0);
+    else if (t->upload_only)
+        announce_release(t, 1, 0);
     else
         announce_release(t, 1, TORRENT_ANNOUNCE_WAIT_MS);
     log_msg("[torrent] destroying peers\n");
@@ -1417,6 +1838,7 @@ void torrent_destroy(torrent_t *t) {
     }
     piece_mgr_destroy(t->pm);
     t->pm = NULL;
+    seed_cache_destroy(t->seed_cache);
     log_msg("[torrent] piece manager destroyed\n");
     storage_close(t->store);
     t->store = NULL;
@@ -1532,7 +1954,7 @@ int torrent_tick(torrent_t *t) {
        completion check so the last piece completes in the same tick. */
     piece_mgr_drain_hash_results(t->pm);
 
-    if (t->pm->num_done == t->pm->num_pieces) {
+    if (!t->upload_only && t->pm->num_done == t->pm->num_pieces) {
         int result = check_completion(t);
         if (result) return result;
         if (!t->tracker_completed_event_sent) {
@@ -1559,8 +1981,58 @@ int torrent_tick(torrent_t *t) {
         t->speed_bytes    = 0;
         sample_peer_rates(t, elapsed_ms, now);
         t->speed_time_ms  = now;
+        t->upload_bps = (t->uploaded - t->last_uploaded) * 1000 / (elapsed_ms + 1);
+        t->last_uploaded = t->uploaded;
+        count_available(t);
     }
     emit_telemetry(t, now);
+    if (now - t->last_health_ms >= HEALTH_INTERVAL_MS) {
+        int from[PEER_FROM_COUNT] = {0};
+        int active = 0, mse = 0, interested = 0, unchoked = 0;
+        for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+            peer_t *p = t->peers[i];
+            if (!p || p->state != PS_ACTIVE)
+                continue;
+            active++;
+            mse += p->mse_active;
+            interested += p->peer_interested;
+            unchoked += !p->peer_choked;
+            if (p->origin < PEER_FROM_COUNT)
+                from[p->origin]++;
+        }
+        log_msg("[torrent] peers active=%d of %d tracker=%d pex=%d dht=%d "
+                "direct=%d incoming=%d mse=%d plain=%d queued=%d | "
+                "upload interested=%d unchoked=%d bps=%llu total=%llu\n",
+                active, t->max_peers, from[PEER_FROM_TRACKER],
+                from[PEER_FROM_PEX], from[PEER_FROM_DHT],
+                from[PEER_FROM_DIRECT], from[PEER_FROM_INCOMING], mse,
+                active - mse, t->qsize, interested, unchoked,
+                (unsigned long long)t->upload_bps,
+                (unsigned long long)t->uploaded);
+        int blocked = 0;
+        for (uint32_t b = 0; b < PEER_BLOCKLIST_SIZE; ++b)
+            blocked += t->blocklist[b].until_ms > now;
+        char fails[512];
+        size_t at = 0;
+        fails[0] = 0;
+        for (int k = 0; k < DIAL_REASONS && at < sizeof(fails); k++) {
+            if (t->dial_fail[k])
+                at += (size_t)snprintf(fails + at, sizeof(fails) - at, " %s=%u",
+                                       g_dial_reason_names[k], t->dial_fail[k]);
+        }
+        char hash[9];
+        hash8(hash, t->mi.info_hash);
+        log_msg("[dial] summary hash=%s connected=%d connecting=%d queued=%d "
+                "blocked=%d down_bps=%llu up_bps=%llu | out dials=%u ok=%u "
+                "retry_plain=%u | in accepted=%u ok=%u failed=%u refused=%u "
+                "| fails:%s\n", hash, active, count_connecting(t), t->qsize,
+                blocked, (unsigned long long)t->speed_bps,
+                (unsigned long long)t->upload_bps, t->dials, t->dials_ok,
+                t->dials_retry_plain, t->accepted, t->accepted_ok,
+                t->accepted_failed, t->accept_refused, fails[0] ? fails : " none");
+        t->last_health_ms = now;
+    }
+    retry_unblocked(t, now);
 
     /* Re-announce tracker off-thread. Drain a finished run, then start the
        next one if due and none is in flight — never block the event loop. */
@@ -1572,7 +2044,9 @@ int torrent_tick(torrent_t *t) {
            window: re-announce early if we are short on active peers. The
            starved-window gate both rate-limits the tracker and keeps this
            active-peer count off the per-tick hot path. */
-        if (!due && since >= TRACKER_STARVED_REANNOUNCE_MS) {
+        if (!due && since >= (t->last_tracker_count
+                                  ? TRACKER_STARVED_REANNOUNCE_MS
+                                  : TRACKER_EMPTY_REANNOUNCE_MS)) {
             int active = 0;
             for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
                 peer_t *p = t->peers[i];
@@ -1597,6 +2071,7 @@ int torrent_tick(torrent_t *t) {
     /* Connect new peers — dial in a burst up to CONNECT_IN_FLIGHT sockets so a
        large announce is worked through in ~one pass instead of one peer per
        interval. Stops early when the queue drains or all slots are full. */
+    drop_seed_only_peers(t, now);
     if (now - t->last_connect_ms >= CONNECT_INTERVAL_MS) {
         int budget = CONNECT_IN_FLIGHT - count_connecting(t);
         for (int k = 0; k < budget; k++) {
@@ -1647,19 +2122,29 @@ int torrent_tick(torrent_t *t) {
         if (!p) continue;
 
         int err = 0;
+        const peer_state_t before = p->state;
         if (p->state != PS_CONNECTING && (pfds[pi].revents & POLLOUT) &&
             !peer_flush(p))
             err = -1;
         if (err == 0)
             err = peer_recv(p, &ctx, cb_block, cb_have, t);
         if (err < 0) {
-            log_msg("[torrent] peer connection closed\n");
-            blocklist_add(t, p->addr.sin_addr.s_addr, p->addr.sin_port, now);
-            clear_peer_requests(t, p);
-            peer_destroy(p);
-            t->peers[slot] = NULL;
-            t->num_peers--;
+            drop_peer(t, slot, now, "connection closed");
             continue;
+        }
+        if (before != PS_ACTIVE && p->state == PS_ACTIVE) {
+            char tag[9];
+            peer_tag(tag, p->addr.sin_addr.s_addr, p->addr.sin_port);
+            if (p->incoming)
+                t->accepted_ok++;
+            else
+                t->dials_ok++;
+            log_msg("[peer] connected peer=%s from=%s via=%s incoming=%d "
+                    "ext=%d fast=%d ms=%llu\n", tag, peer_origin_name(p),
+                    peer_transport_name(p), p->incoming, p->supports_ext,
+                    p->supports_fast,
+                    (unsigned long long)(now > p->connect_time_ms
+                                         ? now - p->connect_time_ms : 0));
         }
         if (p->am_choked && !p->supports_fast && p->pipeline_len > 0) {
             uint32_t released = (uint32_t)p->pipeline_len;
@@ -1678,43 +2163,31 @@ int torrent_tick(torrent_t *t) {
         if (!p) continue;
         /* Reclaim peers a failed send flagged dead. */
         if (p->state == PS_DEAD) {
-            blocklist_add(t, p->addr.sin_addr.s_addr, p->addr.sin_port, now2);
-            clear_peer_requests(t, p);
-            peer_destroy(p);
-            t->peers[i] = NULL;
-            t->num_peers--;
+            drop_peer(t, i, now2, "send failed");
             continue;
         }
         /* Replace unreachable peers quickly so they do not occupy every slot. */
-        if (p->state == PS_CONNECTING || p->state == PS_HANDSHAKE) {
+        if (p->state == PS_CONNECTING || p->state == PS_MSE ||
+            p->state == PS_HANDSHAKE) {
             uint64_t dial_limit = p->state == PS_CONNECTING
                 ? CONNECT_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS;
             if (p->connect_time_ms <= now2 &&
                 now2 - p->connect_time_ms > dial_limit) {
-                log_msg("[torrent] peer connect/handshake timeout\n");
-                blocklist_add(t, p->addr.sin_addr.s_addr, p->addr.sin_port,
-                              now2);
-                peer_destroy(p);
-                t->peers[i] = NULL;
-                t->num_peers--;
+                drop_peer(t, i, now2, "timeout");
             }
             continue;
         }
         if (p->state != PS_ACTIVE) continue;
         /* Evict dead-weight peers that keep us choked and idle: they occupy a
-           slot a reachable, productive peer could use. */
-        if (p->am_choked) {
+           slot a reachable, productive peer could use. Not while we upload
+           to it, nor when we only upload. */
+        if (p->am_choked && !t->upload_only && p->peer_choked) {
             uint64_t idle_ref = p->last_piece_ms ? p->last_piece_ms
                                                  : p->connect_time_ms;
             if (idle_ref <= now2 && now2 - idle_ref >= PEER_CHOKE_GIVEUP_MS) {
                 log_msg("[torrent] peer evicted: choking us, idle %llums\n",
                         (unsigned long long)(now2 - idle_ref));
-                blocklist_add(t, p->addr.sin_addr.s_addr,
-                              p->addr.sin_port, now2);
-                clear_peer_requests(t, p);
-                peer_destroy(p);
-                t->peers[i] = NULL;
-                t->num_peers--;
+                drop_peer(t, i, now2, "choking us");
                 continue;
             }
         }
@@ -1742,37 +2215,64 @@ int torrent_tick(torrent_t *t) {
                 now2 - progress_ms >= TIMEOUT_DISCONNECT_IDLE_MS) {
                 log_msg("[torrent] peer dropped after %u request "
                         "timeout strikes\n", p->timeout_strikes);
-                blocklist_add(t, p->addr.sin_addr.s_addr,
-                              p->addr.sin_port, now2);
-                clear_peer_requests(t, p);
-                peer_destroy(p);
-                t->peers[i] = NULL;
-                t->num_peers--;
+                drop_peer(t, i, now2, "request timeouts");
                 continue;
             }
         }
         /* Guard against unsigned underflow: only check if last_recv_ms <= now2 */
         if (p->last_recv_ms <= now2 && now2 - p->last_recv_ms > PEER_TIMEOUT_MS) {
             log_msg("[torrent] peer timeout\n");
-            blocklist_add(t, p->addr.sin_addr.s_addr,
-                          p->addr.sin_port, now2);
-            clear_peer_requests(t, p);
-            peer_destroy(p);
-            t->peers[i] = NULL;
-            t->num_peers--;
+            drop_peer(t, i, now2, "silent");
         }
     }
 
+    upload_tick(t, now2);
     /* Hedging runs before refill so old critical blocks get first choice.
        Gated during startup verification: unchecked pieces look empty to the
        picker but may already be valid on disk. */
-    if (!t->startup_verifying) {
+    if (!t->startup_verifying && !t->upload_only) {
         schedule_hedged_requests(t, now2);
         schedule_all_peers(t, now2);
+    }
+    if (!t->startup_verifying) {
         send_keepalives(t, now2);
+        flush_pex(t, now2);
     }
 
-    return check_completion(t);
+    return t->upload_only ? 1 : check_completion(t);
+}
+
+void torrent_enter_upload_only(torrent_t *t) {
+    t->upload_only = 1;
+    t->upload_enabled = 1;
+    /* Its announces count as a seed's from now on; no "completed". */
+    t->tracker_completed_event_sent = 1;
+    t->speed_bps = 0;
+    t->pm->request_allowed = NULL;
+    t->pm->request_allowed_user = NULL;
+    count_available(t);
+    for (int i = 0; i < MAX_ACTIVE_PEERS; ++i) {
+        peer_t *p = t->peers[i];
+        if (!p) continue;
+        while (p->pipeline_len) {
+            block_req_t req = p->pipeline[p->pipeline_len - 1];
+            clear_request(t, &req);
+            if (!peer_cancel_block(p, (uint32_t)req.index, (uint32_t)req.offset,
+                                   (uint32_t)req.length)) {
+                clear_peer_requests(t, p);
+                break;
+            }
+        }
+        p->upload_only = 1;
+        if (p->state == PS_ACTIVE) {
+            peer_set_interested(p, 0);
+            if (p->supports_ext) peer_send_ext_handshake(p, t->listen_port);
+        }
+    }
+}
+
+uint16_t torrent_listen_port(const torrent_t *t) {
+    return t && t->listen_fd != INVALID_SOCK ? t->listen_port : 0;
 }
 
 int torrent_disk_full(const torrent_t *t) {
@@ -1792,16 +2292,27 @@ uint32_t torrent_copy_have_bitfield(torrent_t *t, uint8_t *out,
     piece_mgr_hash_flush(t->pm);
     if (t->startup_verifying)
         return 0;
-    /* Best-effort durability for the pieces the bitfield claims we have.
-       Not an fsync — enough that a pause+resume in the same session does not
-       rediscover missing bytes that were still sitting in stdio buffers. */
-    if (t->store)
-        storage_flush(t->store);
     uint32_t need = (t->pm->num_pieces + 7) / 8;
     if (!out)
         return need;
     if (out_len < need)
         return 0;
+    /* Equinox: the pieces the bitfield claims must be on disk before the
+       caller saves it. A flush alone left them in the OS cache, so a crash
+       or power loss kept the saved bit over bytes that never landed (piece 0
+       failed its final hash on a resume). No sync, no snapshot. */
+    /* The sync holds every engine of the worker while it lasts: a slow one
+       is logged. */
+    uint64_t sync_at = now_ms();
+    if (t->store && !storage_sync(t->store)) {
+        log_msg("[torrent] checkpoint skipped: the files could not be synced (%s)\n",
+                strerror(errno));
+        return 0;
+    }
+    uint64_t sync_ms = now_ms() - sync_at;
+    if (sync_ms > 100)
+        log_msg("[torrent] checkpoint sync took %llu ms\n",
+                (unsigned long long)sync_ms);
     memcpy(out, t->pm->have_bf, need);
     return need;
 }
@@ -1821,6 +2332,11 @@ void torrent_stat(const torrent_t *t, torrent_stat_t *s) {
     s->skipped_bytes = t->skipped_bytes;
     s->speed_bps  = t->speed_bps;
     s->last_payload_ms = t->last_payload_ms;
+    s->uploaded = t->uploaded;
+    s->upload_bps = t->upload_bps;
+    s->seed_cache_bytes = t->seed_cache
+        ? (uint64_t)t->seed_cache->slots * (uint64_t)t->mi.piece_length : 0;
+    s->available_pieces = t->available_pieces;
     s->num_pieces_verified = t->startup_verifying
                            ? t->startup_verify_index
                            : t->final_verify_index;

@@ -67,6 +67,13 @@ static inline void telemetry_log(const char *stage, const char *tag,
 /* Hex encode 20-byte hash into buf[41] */
 void hex20(char buf[41], const uint8_t hash[20]);
 
+/* The first 8 hex digits of an info hash, for the log. */
+void hash8(char buf[9], const uint8_t hash[20]);
+
+/* A tag of a peer for the log, in place of its address: the same address
+   (network order) gets the same tag for the life of the process. */
+void peer_tag(char buf[9], uint32_t ip, uint16_t port);
+
 /* Random bytes — implemented differently per platform */
 void rand_bytes(uint8_t *buf, size_t n);
 
