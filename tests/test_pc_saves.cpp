@@ -54,6 +54,7 @@ struct FakeHost : Link {
         int64_t mtime = 0;
         std::string sha;
         std::vector<std::string> versions;  // oldest first
+        std::vector<std::string> versionShas;
     };
     std::map<std::string, File> files;
     std::map<std::string, std::string> parts;
@@ -91,7 +92,8 @@ struct FakeHost : Link {
             std::string body = "<root status_code=\"200\">";
             for (size_t i = it->second.versions.size(); i-- > 0;)
                 body += "<version><id>v" + std::to_string(i) + "</id><size>" +
-                        std::to_string(it->second.versions[i].size()) + "</size></version>";
+                        std::to_string(it->second.versions[i].size()) + "</size><sha256>" +
+                        it->second.versionShas[i] + "</sha256></version>";
             return {200, body + "</root>"};
         }
         if (action == "saves/get") {
@@ -135,8 +137,10 @@ struct FakeHost : Link {
                 return error(422);
             File& f = files[k];
             const bool changed = f.data != data || f.sha.empty();
-            if (changed && !f.sha.empty())
+            if (changed && !f.sha.empty()) {
                 f.versions.push_back(f.data);
+                f.versionShas.push_back(f.sha);
+            }
             f.data = data;
             f.sha = arg(q, "sha256");
             f.mtime = std::stoll(arg(q, "mtime"));
@@ -195,7 +199,8 @@ TEST_CASE("names: the same rules as the host") {
     CHECK(validPath("console.srm"));
     CHECK_FALSE(validPath("1/2/3/4/5/6/7/8/9"));
     CHECK(validPath("1/2/3/4/5/6/7/8"));
-    CHECK_FALSE(validPath(std::string(256, 'a')));
+    CHECK(validPath(std::string(kMaxName, 'a')));
+    CHECK_FALSE(validPath(std::string(kMaxName + 1, 'a')));  // + ".part" on the host
     CHECK_FALSE(validPath(std::string("a\x01")));
 
     CHECK(validConsole("snes"));
@@ -364,8 +369,13 @@ TEST_CASE("restore keeps what was here and brings the version back") {
     REQUIRE(versions(host, kSaves, "snes", "a.srm", old) == Outcome::Done);
     REQUIRE(old.size() == 1);
     CHECK(old[0].id == "v0");
+    CHECK(old[0].sha256.size() == 64);
 
-    CHECK(restore(host, dir.str(), kSaves, "snes", "a.srm", old[0].id, "", "20261208-100000", nullptr) ==
+    // A version checked with its own sha; a wrong one leaves the file alone.
+    CHECK(restore(host, dir.str(), kSaves, "snes", "a.srm", old[0].id, std::string(64, '0'), "20261208-095900",
+                  nullptr) == Outcome::Failed);
+    CHECK(dir.read("saves/snes/a.srm") == "broken here");
+    CHECK(restore(host, dir.str(), kSaves, "snes", "a.srm", old[0].id, old[0].sha256, "20261208-100000", nullptr) ==
           Outcome::Done);
     CHECK(dir.read("saves/snes/a.srm") == "first save");
     CHECK(dir.read("saves/.before-restore/20261208-100000/saves/snes/a.srm") == "broken here");

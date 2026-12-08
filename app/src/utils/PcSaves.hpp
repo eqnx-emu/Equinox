@@ -25,6 +25,8 @@ namespace pcsaves {
 // The host's own limits come in its caps; these are what Equinox sends at most.
 constexpr uint64_t kChunk = 1024 * 1024;
 constexpr uint64_t kMaxFile = 64ull * 1024 * 1024;
+// Bytes in one name: the host adds ".part" and must stay under 255.
+constexpr size_t kMaxName = 200;
 // Seconds between two backups that run by themselves when Equinox opens.
 constexpr int64_t kDailyGap = 24 * 60 * 60;
 
@@ -43,6 +45,7 @@ struct Entry {
 struct Version {
     std::string id;
     uint64_t size = 0;
+    std::string sha256;  // "" from a host that does not send it
 };
 
 struct Caps {
@@ -127,6 +130,8 @@ std::string keptPath(const std::string& root, const std::string& stamp, const st
 // MARK: - With the host
 
 Outcome outcomeOf(const Reply& reply);
+// For a raw body (saves/get): the HTTP status alone, never the body.
+Outcome statusOutcome(const Reply& reply);
 Outcome caps(Link& link, Caps& out);
 Outcome list(Link& link, const std::string& kind, const std::string& console, std::vector<Entry>& out);
 Outcome versions(Link& link, const std::string& kind, const std::string& console, const std::string& path,

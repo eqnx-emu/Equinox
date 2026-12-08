@@ -1023,10 +1023,15 @@ void SettingsView::restoreFrom(const std::string& console) {
                                  versions.push_back({"settings/backup/current"_i18n,
                                                      [confirm, file] { confirm({file}, "", file.path); },
                                                      sizeText(file.size)});
-                                 for (const pcsaves::Version& v : old)
+                                 for (const pcsaves::Version& v : old) {
+                                     // The version's own sha ("" from an older host): checked after the copy.
+                                     pcsaves::Entry was = file;
+                                     was.size = v.size;
+                                     was.sha256 = v.sha256;
                                      versions.push_back({versionText(v.id),
-                                                         [confirm, file, id = v.id] { confirm({file}, id, file.path); },
+                                                         [confirm, was, id = v.id] { confirm({was}, id, was.path); },
                                                          sizeText(v.size)});
+                                 }
                                  OptionsSheet::open(file.path, std::move(versions));
                              });
                      },

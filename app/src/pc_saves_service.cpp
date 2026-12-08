@@ -219,8 +219,8 @@ void PcSavesService::restore(Restore what, std::function<void(pcsaves::Outcome, 
         pcsaves::Outcome outcome = link ? pcsaves::Outcome::Done : why;
         for (size_t i = 0; link && i < what.files.size(); ++i) {
             const pcsaves::Entry& file = what.files[i];
-            // A version's hash is not in the list: only the current file is checked.
-            const std::string sha = what.version.empty() ? file.sha256 : "";
+            // The current file's sha, or the version's one the host sent.
+            const std::string sha = file.sha256;
             outcome = pcsaves::restore(*link, emu::kDataRoot, what.kind, what.console, file.path, what.version, sha,
                                        stamp, cancel);
             if (outcome != pcsaves::Outcome::Done)

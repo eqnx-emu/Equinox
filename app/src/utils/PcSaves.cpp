@@ -167,7 +167,7 @@ bool validPath(const std::string& whole) {
     while (true) {
         const size_t end = path.find('/');
         const std::string_view part = path.substr(0, end);
-        if (part.empty() || part == "." || part == ".." || part.size() > 255 || ++parts > 8)
+        if (part.empty() || part == "." || part == ".." || part.size() > kMaxName || ++parts > 8)
             return false;
         if (part.back() == ' ' || part.back() == '.')
             return false;
@@ -225,7 +225,7 @@ std::vector<Entry> parseList(const std::string& body) {
 std::vector<Version> parseVersions(const std::string& body) {
     std::vector<Version> out;
     for (const std::string_view block : blocks(body, "version")) {
-        Version v{field(block, "id"), number(field(block, "size"))};
+        Version v{field(block, "id"), number(field(block, "size")), field(block, "sha256")};
         if (!v.id.empty())
             out.push_back(std::move(v));
     }
@@ -285,6 +285,8 @@ std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped) 
         }
         if (!it->is_regular_file(ec))
             continue;
+        if (name.size() >= 13 && name.compare(name.size() - 13, 13, ".restore.part") == 0)
+            continue;  // a restore that stopped half way
         Entry e;
         e.path = emu::toUtf8(it->path().lexically_relative(base));
         std::replace(e.path.begin(), e.path.end(), '\\', '/');
@@ -348,6 +350,18 @@ Outcome outcomeOf(const Reply& reply) {
     if (reply.status == 503 || xml == 503)
         return Outcome::Busy;
     if (reply.status < 200 || reply.status >= 300 || (xml != 0 && xml != 200))
+        return Outcome::Failed;
+    return Outcome::Done;
+}
+
+Outcome statusOutcome(const Reply& reply) {
+    if (reply.status == 0)
+        return Outcome::Unreachable;
+    if (reply.status == 404)
+        return Outcome::NotSupported;
+    if (reply.status == 503)
+        return Outcome::Busy;
+    if (reply.status < 200 || reply.status >= 300)
         return Outcome::Failed;
     return Outcome::Done;
 }
@@ -493,7 +507,8 @@ Outcome restore(Link& link, const std::string& root, const std::string& kind, co
                 return Outcome::Cancelled;
             }
             const Reply reply = link.get("saves/get", where + "&offset=" + std::to_string(offset));
-            Outcome outcome = outcomeOf(reply);
+            // The body is the file itself: only the HTTP status tells an error.
+            Outcome outcome = statusOutcome(reply);
             if (outcome == Outcome::Done && reply.body.empty() && offset < reply.total)
                 outcome = Outcome::Failed;  // nothing more, yet short
             if (outcome != Outcome::Done) {
