@@ -20,8 +20,10 @@ extern "C" {
  * owns exactly one engine; concurrent torrents (and the magnet fetch)
  * attach to it instead of racing to create their own. The first attach binds
  * the UDP socket on DHT_SHARED_PORT, warm-starts from the node cache and
- * spawns a dedicated engine thread; later attaches only refcount. The last
- * detach joins the thread, persists the node cache and closes the socket.
+ * spawns a dedicated engine thread; later attaches only refcount. After the
+ * last detach a helper thread joins the engine, persists the node cache and
+ * closes the socket. A socket that dies under the engine (a console sleep)
+ * is recreated with a backoff, on the same node ID and known nodes.
  *
  * Each attachment is one info-hash search. Found peers land in a
  * per-session mailbox the owner drains from its own thread with
@@ -81,9 +83,9 @@ void dht_engine_set_cache_path(const char *path);
 
 /*
  * After the last session detaches, keep the UDP socket and routing table
- * alive for this many milliseconds so magnet fetch → torrent_create does
- * not cold-bootstrap. 0 = stop immediately (tests). Default: 90000 on the
- * Switch, 0 elsewhere.
+ * alive for this many milliseconds. Default 0: the engine stops at once (on
+ * a helper thread: dht_detach never joins the engine), and the next attach
+ * warm-starts from the node cache.
  */
 void dht_engine_set_idle_grace_ms(int ms);
 /* Stop the engine and wait for its idle helper threads during process exit.
@@ -103,6 +105,27 @@ void dht_engine_set_enabled(int enabled);
  * (NULL and 0: the public ones again). Set before the first attach.
  */
 void dht_engine_set_bootstrap(const struct sockaddr_in *nodes, int count);
+
+/*
+ * Equinox, for tests: the bootstrap DNS (NULL: net_resolve) and how long the
+ * engine waits for one round of it (<= 0: 5000 ms). The DNS runs on its own
+ * thread; the engine thread gives up at the limit or at a stop, never
+ * holding a lock. Set before the first attach.
+ */
+typedef int (*dht_resolve_fn)(const char *host, uint16_t port,
+                              struct sockaddr_in *out);
+void dht_engine_set_resolver(dht_resolve_fn fn, int timeout_ms);
+
+/* Equinox, for tests and logs. */
+typedef struct {
+    unsigned loops;            /* engine loop turns, since the process began */
+    unsigned recreated;        /* sockets recreated after one died */
+    unsigned resolve_timeouts; /* bootstrap DNS rounds given up */
+    int      resolvers;        /* DNS threads still running */
+} dht_engine_debug_stats_t;
+void dht_engine_debug_stats(dht_engine_debug_stats_t *out);
+/* The engine thread closes its socket under itself, as a console sleep does. */
+void dht_engine_debug_break_socket(void);
 
 /*
  * Cache file codec, exposed for tests. Format: "PXD1" magic, 20-byte node

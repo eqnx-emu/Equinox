@@ -22,6 +22,13 @@
 #include <string.h>
 #include <errno.h>
 #include <time.h>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
+/* Equinox: below the UI thread (0x20, main.cpp). Threads inherit their
+   creator's priority, and the engine is created by a torrent thread. */
+#define DHT_THREAD_PRIORITY 0x2C
 
 static time_t now_sec(void) {
     return (time_t)(now_ms() / 1000u);
@@ -60,23 +67,84 @@ int dht_blacklisted(const struct sockaddr *sa, int salen) {
     return 0; /* no blacklist */
 }
 
-/* sendto wrapper — called by dht.c to send packets */
+/* Equinox: errors after which the socket itself is gone (the console slept,
+   the network service dropped it). Not ECONNREFUSED or WSAECONNRESET: on a
+   UDP socket those are one node's ICMP answer. */
+static int dht_fatal_error(int err) {
+#ifdef _WIN32
+    return err == WSAENOTSOCK || err == WSAENETDOWN || err == WSAENETRESET ||
+           err == WSAECONNABORTED || err == WSAESHUTDOWN;
+#else
+    return err == EPIPE || err == EBADF || err == ENOTSOCK ||
+           err == ENETDOWN || err == ENETRESET || err == ECONNABORTED;
+#endif
+}
+
+/* The first fatal send error since the engine thread last looked; 0 none. */
+static atomic_int g_send_fatal;
+
+/* The kind of address, for the logs: never the address itself. */
+static const char *dht_addr_class(const struct sockaddr *to, int tolen) {
+    if (!to || tolen < (int)sizeof(struct sockaddr_in) ||
+        to->sa_family != AF_INET)
+        return "not-v4";
+    const uint8_t *a =
+        (const uint8_t*)&((const struct sockaddr_in*)to)->sin_addr;
+    if (a[0] == 0) return "zero";
+    if (a[0] == 127) return "loopback";
+    if (a[0] == 10 || (a[0] == 172 && (a[1] & 0xF0) == 16) ||
+        (a[0] == 192 && a[1] == 168)) return "private";
+    if (a[0] == 100 && (a[1] & 0xC0) == 64) return "cgnat";
+    if (a[0] == 169 && a[1] == 254) return "link-local";
+    if (a[0] >= 224 && a[0] < 240) return "multicast";
+    if (a[0] >= 240) return "reserved";
+    return "public";
+}
+
+/* sendto wrapper — called by dht.c to send packets. Always under jech_mu
+   (the engine thread, an attach or a PORT ping), which guards the statics. */
 int dht_sendto(int s, const void *buf, int len, int flags,
                const struct sockaddr *to, int tolen) {
-    int r = (int)sendto(s, (const char*)buf, len, flags, to, (socklen_t)tolen);
-    if (r < 0) {
-        /* Engine thread only (jech sends under jech_mu). */
-        static uint64_t last_log_ms = 0;
-        static uint32_t suppressed = 0;
-        uint64_t now = now_ms();
-        if (now - last_log_ms >= 10000) {
-            log_msg("[dht] sendto failed errno=%d suppressed=%u\n",
-                    errno, suppressed);
-            last_log_ms = now;
-            suppressed = 0;
-        } else {
-            suppressed++;
+    static uint64_t last_log_ms = 0;
+    static uint32_t suppressed = 0;
+    const char *cls = dht_addr_class(to, tolen);
+    int port0 = strcmp(cls, "not-v4") == 0 ? 0 :
+                ((const struct sockaddr_in*)to)->sin_port == 0;
+    int r;
+    int err;
+    if (port0 || strcmp(cls, "zero") == 0 || strcmp(cls, "multicast") == 0 ||
+        strcmp(cls, "reserved") == 0) {
+        /* Nobody to send to: no IPC to the network service for it. */
+        r = -1;
+        err = -1;
+    } else {
+        r = (int)sendto(s, (const char*)buf, len, flags, to, (socklen_t)tolen);
+        if (r >= 0)
+            return r;
+        err = net_last_error();
+        if (dht_fatal_error(err)) {
+            int none = 0;
+            atomic_compare_exchange_strong(&g_send_fatal, &none, err);
         }
+    }
+    uint64_t now = now_ms();
+    if (now - last_log_ms >= 10000) {
+        /* Equinox: the errno 22 bursts of the 20261207g test. The family,
+           the length, the first byte (sa_len on a BSD stack), a zero port
+           and the kind of address tell a bad address from a bad socket. */
+        if (err < 0)
+            log_msg("[dht] sendto skipped: no route class=%s port0=%d "
+                    "suppressed=%u\n", cls, port0, suppressed);
+        else
+            log_msg("[dht] sendto failed errno=%d fam=%d len=%d b0=%u "
+                    "class=%s suppressed=%u\n", err,
+                    to ? (int)to->sa_family : -1, tolen,
+                    to ? (unsigned)((const uint8_t*)to)[0] : 0u, cls,
+                    suppressed);
+        last_log_ms = now;
+        suppressed = 0;
+    } else {
+        suppressed++;
     }
     return r;
 }
@@ -186,23 +254,38 @@ static struct {
     int        running;               /* engine thread alive, incl. idle */
     int        idle_gen;              /* cancels a pending idle-stop */
     struct dht_session *sessions;     /* under jech_mu */
+    /* 1 while jech is initialised on fd. Written under jech_mu (start, stop,
+       the engine thread's socket recovery); every jech call checks it. */
+    int        jech_up;
     /* Engine-thread-only state. */
     int        bootstrapped;
     time_t     last_bootstrap;
     int        had_good;
+    int        fd_closed;             /* the test hook closed fd already */
 } g_dht = {
     .lifecycle_mu = PTHREAD_MUTEX_INITIALIZER,
     .jech_mu = PTHREAD_MUTEX_INITIALIZER,
     /* the rest zero-initialized */
 };
 
-/* Keep the routing table warm across magnet → torrent (file picker). */
-#ifdef __SWITCH__
-static int g_idle_grace_ms = 90000;
-#else
+/* Equinox: 0, the engine stops as soon as the last session goes (from a
+   helper thread, so the detacher never waits for the join). The magnet →
+   torrent handoff warm-starts from the node cache instead. */
 static int g_idle_grace_ms = 0;
-#endif
 static atomic_uint g_idle_stoppers;
+
+/* Equinox: bootstrap DNS runs on its own thread; the engine waits for it at
+   most g_resolve_timeout_ms, checking the stop flag. */
+/* Set under lifecycle_mu before the first attach (tests); read by the engine. */
+static dht_resolve_fn g_resolve = net_resolve;
+static int g_resolve_timeout_ms = 5000;
+static atomic_int g_resolvers;                   /* live resolver threads */
+
+/* Counters for the logs and the tests. */
+static atomic_uint g_loops;
+static atomic_uint g_recreated;
+static atomic_uint g_resolve_timeouts;
+static atomic_int  g_debug_break;
 
 void dht_engine_set_idle_grace_ms(int ms) {
     if (ms < 0)
@@ -274,42 +357,220 @@ void dht_engine_set_bootstrap(const struct sockaddr_in *nodes, int count) {
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
 }
 
-/* Resolve outside jech_mu (DNS blocks), ping under it. */
+void dht_engine_set_resolver(dht_resolve_fn fn, int timeout_ms) {
+    pthread_mutex_lock(&g_dht.lifecycle_mu);
+    g_resolve = fn ? fn : net_resolve;
+    g_resolve_timeout_ms = timeout_ms > 0 ? timeout_ms : 5000;
+    pthread_mutex_unlock(&g_dht.lifecycle_mu);
+}
+
+/* One bootstrap round of DNS, shared by the engine and the resolver thread.
+   The last of the two to let go frees it, so an engine that stops waiting
+   never waits for getaddrinfo. */
+struct dht_resolve_job {
+    atomic_int         refs;
+    atomic_int         abandoned;
+    dht_resolve_fn     fn;
+    struct sockaddr_in addrs[BOOTSTRAP_COUNT];
+    atomic_int         state[BOOTSTRAP_COUNT];  /* 0 pending, 1 ok, -1 failed */
+    atomic_int         done;
+};
+
+static void dht_resolve_job_release(struct dht_resolve_job *job) {
+    if (atomic_fetch_sub(&job->refs, 1) == 1)
+        free(job);
+}
+
+static void *dht_resolver_main(void *arg) {
+    struct dht_resolve_job *job = (struct dht_resolve_job*)arg;
+    for (size_t i = 0; i < BOOTSTRAP_COUNT; i++) {
+        if (atomic_load(&job->abandoned))
+            break;
+        struct sockaddr_in addr;
+        int ok = job->fn(BOOTSTRAP[i].host, BOOTSTRAP[i].port, &addr);
+        if (ok)
+            job->addrs[i] = addr;          /* published by the store below */
+        atomic_store(&job->state[i], ok ? 1 : -1);
+    }
+    atomic_store(&job->done, 1);
+    dht_resolve_job_release(job);
+    atomic_fetch_sub(&g_resolvers, 1);
+    return NULL;
+}
+
+/* Engine thread, no lock held: DNS on a helper thread, waited for at most
+   g_resolve_timeout_ms and never past a stop; the pings under jech_mu. */
 static void dht_bootstrap_ping(void) {
     if (g_bootstrap_override_count > 0) {
         pthread_mutex_lock(&g_dht.jech_mu);
-        for (int i = 0; i < g_bootstrap_override_count; i++)
-            dht_ping_node((struct sockaddr*)&g_bootstrap_override[i],
-                          sizeof(g_bootstrap_override[i]));
+        if (g_dht.jech_up)
+            for (int i = 0; i < g_bootstrap_override_count; i++)
+                dht_ping_node((struct sockaddr*)&g_bootstrap_override[i],
+                              sizeof(g_bootstrap_override[i]));
         pthread_mutex_unlock(&g_dht.jech_mu);
         return;
     }
+    if (atomic_load(&g_resolvers) > 0) {
+        /* The last round's getaddrinfo is still stuck: never stack another. */
+        log_msg("[dht] bootstrap skipped: DNS still busy\n");
+        return;
+    }
+    struct dht_resolve_job *job =
+        (struct dht_resolve_job*)calloc(1, sizeof(*job));
+    if (!job)
+        return;
+    atomic_store(&job->refs, 2);
+    job->fn = g_resolve;
+    atomic_fetch_add(&g_resolvers, 1);
+    pthread_t th;
+    if (pthread_create(&th, NULL, dht_resolver_main, job) != 0) {
+        atomic_fetch_sub(&g_resolvers, 1);
+        free(job);
+        log_msg("[dht] bootstrap: no DNS thread\n");
+        return;
+    }
+    pthread_detach(th);
+
+    uint64_t start = now_ms();
+    while (!atomic_load(&job->done) && !atomic_load(&g_dht.stop) &&
+           now_ms() - start < (uint64_t)g_resolve_timeout_ms)
+        sleep_ms(50);
+
     struct sockaddr_in addrs[BOOTSTRAP_COUNT];
     int resolved[BOOTSTRAP_COUNT];
+    int count = 0;
     for (size_t i = 0; i < BOOTSTRAP_COUNT; i++) {
-        if (atomic_load(&g_dht.stop)) return; /* a hold or a stop: no more DNS */
-        resolved[i] = net_resolve(BOOTSTRAP[i].host, BOOTSTRAP[i].port,
-                                  &addrs[i]);
-        if (resolved[i])
+        resolved[i] = atomic_load(&job->state[i]) == 1;
+        if (resolved[i]) {
+            addrs[i] = job->addrs[i];
+            count++;
             log_msg("[dht] bootstrap -> %s:%u\n",
                     BOOTSTRAP[i].host, BOOTSTRAP[i].port);
+        }
     }
+    if (!atomic_load(&job->done)) {
+        atomic_store(&job->abandoned, 1);
+        if (!atomic_load(&g_dht.stop)) {
+            atomic_fetch_add(&g_resolve_timeouts, 1);
+            log_msg("[dht] bootstrap DNS gave up after %u ms (%d of %u)\n",
+                    (unsigned)(now_ms() - start), count,
+                    (unsigned)BOOTSTRAP_COUNT);
+        }
+    }
+    dht_resolve_job_release(job);
+    if (atomic_load(&g_dht.stop) || count == 0)
+        return;
+
     pthread_mutex_lock(&g_dht.jech_mu);
-    for (size_t i = 0; i < BOOTSTRAP_COUNT; i++)
-        if (resolved[i])
-            dht_ping_node((struct sockaddr*)&addrs[i], sizeof(addrs[i]));
+    if (g_dht.jech_up)
+        for (size_t i = 0; i < BOOTSTRAP_COUNT; i++)
+            if (resolved[i])
+                dht_ping_node((struct sockaddr*)&addrs[i], sizeof(addrs[i]));
     pthread_mutex_unlock(&g_dht.jech_mu);
+}
+
+/* Closes the engine's socket unless the test hook closed it already. */
+static void dht_close_fd(void) {
+    if (!g_dht.fd_closed)
+        net_close(g_dht.fd);
+    g_dht.fd = INVALID_SOCK;
+    g_dht.fd_closed = 0;
+}
+
+/* Engine thread. A new socket and a fresh jech on the same node ID, keeping
+   the good nodes: after a console sleep the old socket only answers EPIPE.
+   Returns 1 when jech is up again. */
+static int dht_engine_recreate(void) {
+    struct sockaddr_in sins[128];
+    int num = 0, num6 = 0;
+    pthread_mutex_lock(&g_dht.jech_mu);
+    if (g_dht.jech_up) {
+        num = 128;
+        dht_get_nodes(sins, &num, NULL, &num6);
+        dht_uninit();
+        g_dht.jech_up = 0;
+    }
+    dht_close_fd();
+    socket_t fd = net_udp_socket(DHT_SHARED_PORT);
+    if (fd == INVALID_SOCK)
+        fd = net_udp_socket(0); /* the port is still taken: any port will do */
+    if (fd != INVALID_SOCK &&
+        dht_init(fd, -1, g_dht.node_id, (const uint8_t*)"EQNX0001") < 0) {
+        net_close(fd);
+        fd = INVALID_SOCK;
+    }
+    if (fd != INVALID_SOCK) {
+        g_dht.fd = fd;
+        g_dht.jech_up = 1;
+        for (int i = 0; i < num; i++)
+            dht_ping_node((struct sockaddr*)&sins[i], sizeof(sins[i]));
+        for (struct dht_session *s = g_dht.sessions; s; s = s->next)
+            s->last_search = 0;
+    }
+    int up = g_dht.jech_up;
+    pthread_mutex_unlock(&g_dht.jech_mu);
+    if (!up)
+        return 0;
+    atomic_fetch_add(&g_recreated, 1);
+    g_dht.had_good = 0;
+    /* Known nodes get 30 s to answer before a DNS bootstrap. */
+    g_dht.bootstrapped = num > 0;
+    g_dht.last_bootstrap = now_sec();
+    log_msg("[dht] socket recreated port=%u nodes=%d\n",
+            net_local_port(fd), num);
+    return 1;
 }
 
 static void *dht_thread_main(void *arg) {
     (void)arg;
+#ifdef __SWITCH__
+    svcSetThreadPriority(CUR_THREAD_HANDLE, DHT_THREAD_PRIORITY);
+#endif
     time_t tosleep = 0;
+    int dead = 0;            /* the socket is gone: wait, then recreate */
+    int dead_streak = 0;     /* recreations without a datagram since */
+    uint64_t retry_at = 0;
+    int idle_wakes = 0;      /* poll returned at once with nothing to read */
     while (!atomic_load(&g_dht.stop)) {
-        if (!g_dht.bootstrapped) {
-            /* DNS resolves live here so attach never blocks on them. */
+        atomic_fetch_add(&g_loops, 1);
+
+        if (atomic_exchange(&g_debug_break, 0) && !g_dht.fd_closed) {
+            /* Tests: the socket dies under the engine, as after a sleep. */
+            net_close(g_dht.fd);
+            g_dht.fd_closed = 1;
+        }
+
+        if (dead) {
+            /* Never spins: 50 ms naps until the backoff ends. */
+            if (now_ms() < retry_at) {
+                sleep_ms(50);
+                continue;
+            }
+            if (dht_engine_recreate()) {
+                dead = 0;
+                idle_wakes = 0;
+                tosleep = 0;
+            } else {
+                dead_streak++;
+                long wait = 500L << (dead_streak < 6 ? dead_streak : 6);
+                if (wait > 30000) wait = 30000;
+                retry_at = now_ms() + (uint64_t)wait;
+                log_msg("[dht] socket recreate failed, retry in %ld ms\n",
+                        wait);
+                continue;
+            }
+        }
+
+        int has_sessions;
+        pthread_mutex_lock(&g_dht.jech_mu);
+        has_sessions = g_dht.sessions != NULL;
+        pthread_mutex_unlock(&g_dht.jech_mu);
+        if (!g_dht.bootstrapped && has_sessions) {
             dht_bootstrap_ping();
             g_dht.bootstrapped = 1;
             g_dht.last_bootstrap = now_sec();
+            if (atomic_load(&g_dht.stop))
+                break;
         }
 
         /* Cap the poll timeout so the stop flag and the 30s/60s cadences
@@ -322,9 +583,29 @@ static void *dht_thread_main(void *arg) {
         pfd.events = POLLIN;
         pfd.revents = 0;
         int r = poll(&pfd, 1, timeout_ms);
+        int fatal = 0;
+        if (r < 0) {
+            int err = net_last_error();
+#ifdef _WIN32
+            if (err != WSAEINTR)
+#else
+            if (err != EINTR)
+#endif
+                fatal = err ? err : -1;
+        } else if (r > 0 && (pfd.revents & (POLLNVAL | POLLHUP))) {
+            fatal = -2;
+        } else if (r > 0 && (pfd.revents & POLLERR) &&
+                   !(pfd.revents & POLLIN)) {
+            /* SO_ERROR clears a queued ICMP error; a dead socket keeps
+               failing, or fails the getsockopt itself. */
+            int err = net_socket_error(g_dht.fd);
+            if (dht_fatal_error(err))
+                fatal = err;
+        }
 
+        int got = 0;
         pthread_mutex_lock(&g_dht.jech_mu);
-        if (r > 0 && (pfd.revents & POLLIN)) {
+        if (!fatal && r > 0 && (pfd.revents & POLLIN)) {
             /* Read all pending UDP datagrams. Leave one byte at the end so
                we can null-terminate: jech requires buf[buflen]=='\0'. */
             uint8_t buf[4096];
@@ -339,19 +620,29 @@ static void *dht_thread_main(void *arg) {
                 fromlen = sizeof(from);
                 int n = (int)recvfrom(g_dht.fd, (char*)buf, sizeof(buf) - 1, 0,
                                       (struct sockaddr*)&from, &fromlen);
-                if (n < 0) break;
+                if (n < 0) {
+                    int err = net_last_error();
+                    if (dht_fatal_error(err))
+                        fatal = err;
+                    break;
+                }
+                got++;
                 buf[n] = '\0';
                 dht_periodic(buf, (size_t)n, (struct sockaddr*)&from,
                              (int)fromlen, &tosleep, dht_callback, NULL);
             }
         }
-        /* Drive timers even when no datagram arrived. */
-        dht_periodic(NULL, 0, NULL, 0, &tosleep, dht_callback, NULL);
+        if (!fatal) {
+            /* Drive timers even when no datagram arrived. */
+            dht_periodic(NULL, 0, NULL, 0, &tosleep, dht_callback, NULL);
+        }
 
         int g = 0, d = 0, c = 0, in = 0;
         dht_nodes(AF_INET, &g, &d, &c, &in);
         time_t now = now_sec();
-        int rebootstrap = g == 0 && now - g_dht.last_bootstrap > 30;
+        /* Equinox: no sessions, nothing to bootstrap for. */
+        int rebootstrap = !fatal && has_sessions && g == 0 &&
+                          now - g_dht.last_bootstrap > 30;
         /* Equinox: the searches issued before the first node answered had
            nobody to ask; search again now instead of in 60 s. */
         int first_good = g > 0 && !g_dht.had_good;
@@ -363,7 +654,8 @@ static void *dht_thread_main(void *arg) {
         /* Re-issue every session's search periodically. A pure-lookup
            session (announce port 0) rides a port-carrying session's search
            for the same hash instead of clobbering its announce port. */
-        for (struct dht_session *s = g_dht.sessions; s; s = s->next) {
+        for (struct dht_session *s = fatal ? NULL : g_dht.sessions; s;
+             s = s->next) {
             if (!first_good && now - s->last_search <= 60)
                 continue;
             if (s->announce_port == 0) {
@@ -384,6 +676,34 @@ static void *dht_thread_main(void *arg) {
             s->last_search = now;
         }
         pthread_mutex_unlock(&g_dht.jech_mu);
+
+        if (!fatal)
+            fatal = atomic_exchange(&g_send_fatal, 0);
+        if (fatal) {
+            long wait = 500L << (dead_streak < 6 ? dead_streak : 6);
+            if (wait > 30000) wait = 30000;
+            log_msg("[dht] socket dead err=%d: recreate in %ld ms\n",
+                    fatal, wait);
+            dead = 1;
+            dead_streak++;
+            retry_at = now_ms() + (uint64_t)wait;
+            continue;
+        }
+        if (got > 0 || r == 0) {
+            if (got > 0)
+                dead_streak = 0;
+            idle_wakes = 0;
+        } else {
+            /* poll woke without a datagram: an ICMP error, a signal, or a
+               socket that is not quite dead. Never loop on it at full speed;
+               a long run of them is a dead socket. */
+            if (++idle_wakes >= 40) {
+                log_msg("[dht] socket keeps waking with nothing to read\n");
+                atomic_store(&g_send_fatal, -3);
+                idle_wakes = 0;
+            }
+            sleep_ms(10);
+        }
 
         if (rebootstrap) {
             log_msg("[dht] no good nodes, re-bootstrapping\n");
@@ -425,6 +745,11 @@ static int dht_engine_start(void) {
         return 0;
     }
     memcpy(g_dht.node_id, node_id, 20);
+    pthread_mutex_lock(&g_dht.jech_mu);
+    g_dht.jech_up = 1;
+    pthread_mutex_unlock(&g_dht.jech_mu);
+    g_dht.fd_closed = 0;
+    atomic_store(&g_send_fatal, 0);
 
     /* Ping cached nodes instead of inserting them: live ones reply and enter
        the routing table with their true ID (jech marks ping replies as
@@ -459,9 +784,11 @@ static int dht_engine_start(void) {
     if (attr_ok)
         pthread_attr_destroy(&attr);
     if (!created) {
+        pthread_mutex_lock(&g_dht.jech_mu);
         dht_uninit();
-        net_close(g_dht.fd);
-        g_dht.fd = INVALID_SOCK;
+        g_dht.jech_up = 0;
+        pthread_mutex_unlock(&g_dht.jech_mu);
+        dht_close_fd();
         return 0;
     }
     g_dht.running = 1;
@@ -479,7 +806,10 @@ static void dht_engine_persist_cache(void) {
     /* num6 must be a real pointer: dht_get_nodes writes *num6
        unconditionally. */
     pthread_mutex_lock(&g_dht.jech_mu);
-    dht_get_nodes(sins, &num, NULL, &num6);
+    if (g_dht.jech_up)
+        dht_get_nodes(sins, &num, NULL, &num6);
+    else
+        num = 0;
     pthread_mutex_unlock(&g_dht.jech_mu);
     if (num <= 0)
         return;
@@ -490,7 +820,7 @@ static void dht_engine_persist_cache(void) {
     }
     if (dht_cache_write(g_cache_path, g_dht.node_id,
                         (const uint8_t (*)[6])nodes, num))
-        log_msg("[dht] saved %d nodes to %s\n", num, g_cache_path);
+        log_msg("[dht] saved %d nodes\n", num);
 }
 
 static void dht_engine_stop(void) {
@@ -501,10 +831,11 @@ static void dht_engine_stop(void) {
        empty so an offline session cannot clobber a useful cache. */
     dht_engine_persist_cache();
     pthread_mutex_lock(&g_dht.jech_mu);
-    dht_uninit();
+    if (g_dht.jech_up)
+        dht_uninit();
+    g_dht.jech_up = 0;
     pthread_mutex_unlock(&g_dht.jech_mu);
-    net_close(g_dht.fd);
-    g_dht.fd = INVALID_SOCK;
+    dht_close_fd();
     g_dht.running = 0;
     log_msg("[dht] stopped\n");
 }
@@ -528,6 +859,14 @@ int dht_engine_shutdown(void) {
        helpers to observe the generation change and finish before process exit. */
     while (atomic_load(&g_idle_stoppers) != 0)
         sleep_ms(1);
+    /* A resolver stuck in getaddrinfo holds nothing of ours, so the exit
+       waits for it a little, never for good. */
+    uint64_t start = now_ms();
+    while (atomic_load(&g_resolvers) != 0 && now_ms() - start < 2000)
+        sleep_ms(10);
+    if (atomic_load(&g_resolvers) != 0)
+        log_msg("[dht] shutdown: %d DNS threads still busy\n",
+                atomic_load(&g_resolvers));
     return 1;
 }
 
@@ -556,12 +895,10 @@ static void *dht_idle_stop_main(void *arg) {
     pthread_mutex_lock(&g_dht.lifecycle_mu);
     grace = g_idle_grace_ms;
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
-    if (grace <= 0) {
-        atomic_fetch_sub(&g_idle_stoppers, 1);
-        return NULL;
-    }
+    /* grace 0: straight to the stop below, which a shutdown or an attach
+       since the detach cancels through idle_gen. */
     uint64_t start = now_ms();
-    while (now_ms() - start < (uint64_t)grace) {
+    while (grace > 0 && now_ms() - start < (uint64_t)grace) {
         sleep_ms(100);
         pthread_mutex_lock(&g_dht.lifecycle_mu);
         int cancel = (g_dht.refcount > 0 || g_dht.idle_gen != gen ||
@@ -574,7 +911,7 @@ static void *dht_idle_stop_main(void *arg) {
     }
     pthread_mutex_lock(&g_dht.lifecycle_mu);
     if (g_dht.refcount == 0 && g_dht.idle_gen == gen && g_dht.running) {
-        log_msg("[dht] idle stop\n");
+        log_msg("[dht] idle stop after %u ms\n", (unsigned)(now_ms() - start));
         dht_engine_stop();
     }
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
@@ -612,7 +949,7 @@ dht_session_t *dht_attach(const uint8_t info_hash[20],
        last_search stays 0 so the engine thread re-issues once shortly after
        the bootstrap pings have had a chance to reply, then every 60 s.
        Held, the search waits for the release (dht_engine_start). */
-    if (g_dht.running)
+    if (g_dht.running && g_dht.jech_up)
         dht_search(s->info_hash, s->announce_port, AF_INET, dht_callback, NULL);
     pthread_mutex_unlock(&g_dht.jech_mu);
     int sessions = g_dht.refcount;
@@ -638,22 +975,19 @@ void dht_detach(dht_session_t *s) {
     pthread_mutex_unlock(&g_dht.jech_mu);
     g_dht.refcount--;
     if (g_dht.refcount == 0 && g_dht.running) {
-        int grace = g_idle_grace_ms;
-        if (grace <= 0) {
-            dht_engine_stop();
+        /* Equinox: the stop (join, cache write, close) runs on a helper, even
+           with no grace, so the detacher never waits on the engine. */
+        if (g_idle_grace_ms > 0)
+            dht_engine_persist_cache(); /* a kill during the grace still warm-starts */
+        int gen = ++g_dht.idle_gen;
+        pthread_t idle;
+        atomic_fetch_add(&g_idle_stoppers, 1);
+        if (pthread_create(&idle, NULL, dht_idle_stop_main,
+                           (void*)(intptr_t)gen) == 0) {
+            pthread_detach(idle);
         } else {
-            /* Persist now so a kill during the picker still warm-starts. */
-            dht_engine_persist_cache();
-            int gen = ++g_dht.idle_gen;
-            pthread_t idle;
-            atomic_fetch_add(&g_idle_stoppers, 1);
-            if (pthread_create(&idle, NULL, dht_idle_stop_main,
-                               (void*)(intptr_t)gen) == 0) {
-                pthread_detach(idle);
-            } else {
-                atomic_fetch_sub(&g_idle_stoppers, 1);
-                dht_engine_stop();
-            }
+            atomic_fetch_sub(&g_idle_stoppers, 1);
+            dht_engine_stop();
         }
     }
     int sessions = g_dht.refcount;
@@ -695,7 +1029,8 @@ void dht_add_node(uint32_t ip, uint16_t port) {
         return;
     if (g_dht.running) {
         pthread_mutex_lock(&g_dht.jech_mu);
-        dht_ping_node((struct sockaddr*)&addr, sizeof(addr));
+        if (g_dht.jech_up)
+            dht_ping_node((struct sockaddr*)&addr, sizeof(addr));
         pthread_mutex_unlock(&g_dht.jech_mu);
     }
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
@@ -713,10 +1048,22 @@ void dht_shared_nodes(int *good, int *dubious) {
     pthread_mutex_lock(&g_dht.lifecycle_mu);
     if (g_dht.running) {
         pthread_mutex_lock(&g_dht.jech_mu);
-        dht_nodes(AF_INET, &g, &d, &c, &in);
+        if (g_dht.jech_up)
+            dht_nodes(AF_INET, &g, &d, &c, &in);
         pthread_mutex_unlock(&g_dht.jech_mu);
     }
     pthread_mutex_unlock(&g_dht.lifecycle_mu);
     *good = g;
     *dubious = d;
+}
+
+void dht_engine_debug_break_socket(void) {
+    atomic_store(&g_debug_break, 1);
+}
+
+void dht_engine_debug_stats(dht_engine_debug_stats_t *out) {
+    out->loops = atomic_load(&g_loops);
+    out->recreated = atomic_load(&g_recreated);
+    out->resolve_timeouts = atomic_load(&g_resolve_timeouts);
+    out->resolvers = atomic_load(&g_resolvers);
 }

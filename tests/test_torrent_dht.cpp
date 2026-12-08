@@ -225,6 +225,23 @@ bool portFree(uint16_t port) {
     return true;
 }
 
+// The last detach stops the engine from a helper thread: soon, not inline.
+bool stopsSoon() {
+    return waitFor([] { return dht_shared_running() == 0; }, 1500);
+}
+
+dht_engine_debug_stats_t stats() {
+    dht_engine_debug_stats_t out{};
+    dht_engine_debug_stats(&out);
+    return out;
+}
+
+int goodNodes() {
+    int good = 0, dubious = 0;
+    dht_shared_nodes(&good, &dubious);
+    return good;
+}
+
 #define NEED_NETWORK(ip)                                                         \
     const uint32_t ip = localAddress();                                          \
     if (ip == 0) {                                                               \
@@ -308,7 +325,7 @@ TEST_CASE("dht: peers of a hash come from a node, and the port is announced") {
         CHECK((!ports.empty() && ports.front() == 6881));
 
         dht_detach(s);
-        CHECK(dht_shared_running() == 0);  // no idle grace in the tests
+        CHECK(stopsSoon());  // no idle grace
         CHECK(portFree(DHT_SHARED_PORT));
     }
     // The node it knew is kept for a warm start.
@@ -359,7 +376,7 @@ TEST_CASE("dht: a hold stops everything at once, the release finds the peers aga
     dht_engine_set_idle_grace_ms(0);
     dht_detach(later);
     dht_detach(s);
-    CHECK(dht_shared_running() == 0);
+    CHECK(stopsSoon());
 }
 
 TEST_CASE("dht: a magnet link's file list from a seed only the DHT knows") {
@@ -389,7 +406,7 @@ TEST_CASE("dht: a magnet link's file list from a seed only the DHT knows") {
     CHECK(stats.tracker_peers == 0);
     CHECK(swarm.announces().empty());
     free(out);
-    CHECK(dht_shared_running() == 0);  // detached at the end of the fetch
+    CHECK(stopsSoon());  // detached at the end of the fetch
     torrent_debug_loopback_peers(0);
 }
 
@@ -414,7 +431,7 @@ TEST_CASE("dht: a torrent downloads from a seed only the DHT knows") {
     while (state == 1 && Clock::now() < until) state = torrent_tick(t);
     CHECK(state == 0);
     torrent_destroy(t);
-    CHECK(dht_shared_running() == 0);
+    CHECK(stopsSoon());
     CHECK(fx::readFile(dir / "dht.bin") == data);
     CHECK(swarm.bytesSent() >= data.size());
     metainfo_free(&mi);
@@ -504,7 +521,7 @@ TEST_CASE("dht: the handshake's DHT bit and PORT, both ways") {
                                  static_cast<char>(nodePort & 0xFF)));
         CHECK(waitFor([&] { return announced.pings() > before; }, 5000));
     }
-    CHECK(dht_shared_running() == 0);
+    CHECK(stopsSoon());
 }
 
 TEST_CASE("dht: off, the handshake has no DHT bit and sends no PORT") {
@@ -535,4 +552,111 @@ TEST_CASE("dht: a private torrent, with the DHT on, has no DHT bit and sends no 
     CHECK_FALSE(hello(wire, torrent.mi.info_hash));
     std::string message;
     CHECK_FALSE(wire.next(9, message, 1500));
+}
+
+// The 20261207g test: after a console sleep the engine's socket only gave
+// EPIPE, and the engine went round its loop with no wait for 15 minutes.
+TEST_CASE("dht: a socket that dies under the engine is made again, with no busy loop") {
+    NEED_NETWORK(ip);
+    FakeNode node(ip);
+    Engine engine(node);
+    uint8_t hash[20];
+    for (int i = 0; i < 20; i++) hash[i] = static_cast<uint8_t>(0x90 + i);
+    dht_session_t* s = dht_attach(hash, 0);
+    REQUIRE(s != nullptr);
+    REQUIRE(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    const dht_engine_debug_stats_t before = stats();
+    const int pingsBefore = node.pings();
+    const auto broken = Clock::now();
+    dht_engine_debug_break_socket();
+    CHECK(waitFor([&] { return stats().recreated > before.recreated; }, 5000));
+    const dht_engine_debug_stats_t after = stats();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - broken).count();
+    MESSAGE("recreated after " << took << " ms and " << (after.loops - before.loops) << " loop turns");
+    // 250 ms polls and 50 ms naps through the backoff: a few dozen turns.
+    CHECK(after.loops - before.loops < 200);
+    // The new socket pings the node the old one knew, and it answers.
+    CHECK(waitFor([&] { return node.pings() > pingsBefore; }, 5000));
+    CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
+    // Settled again: no more turns than the poll timeout gives.
+    const unsigned loops = stats().loops;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    CHECK(stats().loops - loops < 40);
+    CHECK(stats().recreated == after.recreated);
+
+    dht_detach(s);
+    CHECK(stopsSoon());
+    CHECK(portFree(DHT_SHARED_PORT));
+}
+
+namespace {
+
+std::atomic<bool> g_dnsRelease{false};
+std::atomic<int> g_dnsCalls{0};
+
+// A DNS that answers nothing until the test lets it go (or 20 s).
+int stuckDns(const char*, uint16_t, sockaddr_in*) {
+    g_dnsCalls++;
+    const auto until = Clock::now() + std::chrono::seconds(20);
+    while (!g_dnsRelease && Clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return 0;
+}
+
+// The public routers' names, through stuckDns.
+struct StuckDns {
+    explicit StuckDns(int limitMs) {
+        g_dnsRelease = false;
+        g_dnsCalls = 0;
+        dht_engine_set_enabled(1);
+        dht_engine_set_idle_grace_ms(0);
+        dht_engine_set_cache_path(nullptr);
+        dht_engine_set_bootstrap(nullptr, 0);
+        dht_engine_set_resolver(stuckDns, limitMs);
+    }
+    ~StuckDns() {
+        g_dnsRelease = true;
+        CHECK(waitFor([] { return stats().resolvers == 0; }, 5000));
+        dht_engine_set_resolver(nullptr, 0);
+        CHECK(dht_engine_shutdown() == 1);
+        dht_engine_set_enabled(0);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("dht: a DNS that never answers holds neither the detach nor the stop") {
+    StuckDns dns(5000);
+    uint8_t hash[20];
+    for (int i = 0; i < 20; i++) hash[i] = static_cast<uint8_t>(0xB0 + i);
+    dht_session_t* s = dht_attach(hash, 0);
+    REQUIRE(s != nullptr);
+    REQUIRE(waitFor([] { return g_dnsCalls.load() >= 1; }, 3000));  // the engine waits on it
+
+    const auto start = Clock::now();
+    dht_detach(s);
+    const auto detachMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    CHECK(detachMs < 100);
+    CHECK(stopsSoon());  // well before the 5 s limit
+    const auto stopMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    MESSAGE("detach " << detachMs << " ms, stopped after " << stopMs << " ms");
+    CHECK(stopMs < 1500);
+    CHECK(portFree(DHT_SHARED_PORT));
+}
+
+TEST_CASE("dht: the engine gives the bootstrap DNS up at its limit and keeps going") {
+    StuckDns dns(800);
+    uint8_t hash[20];
+    for (int i = 0; i < 20; i++) hash[i] = static_cast<uint8_t>(0xC0 + i);
+    const unsigned timeouts = stats().resolve_timeouts;
+    dht_session_t* s = dht_attach(hash, 0);
+    REQUIRE(s != nullptr);
+    CHECK(waitFor([&] { return stats().resolve_timeouts > timeouts; }, 3000));
+    CHECK(stats().resolvers == 1);  // still stuck, on its own thread
+    const unsigned loops = stats().loops;
+    CHECK(waitFor([&] { return stats().loops > loops + 2; }, 2000));  // the loop turns
+    CHECK(dht_shared_running() == 1);
+
+    dht_detach(s);
+    CHECK(stopsSoon());
 }
