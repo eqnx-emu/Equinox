@@ -84,8 +84,10 @@ typedef struct {
 static inline bool sysclkIpcRunning(void) {
     Handle handle;
     bool running = R_FAILED(smRegisterService(&handle, smEncodeName(SYSCLK_IPC_SERVICE_NAME), false, 1));
-    if (!running)
+    if (!running) {
+        svcCloseHandle(handle);
         smUnregisterService(smEncodeName(SYSCLK_IPC_SERVICE_NAME));
+    }
     return running;
 }
 
