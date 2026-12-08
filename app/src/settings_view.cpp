@@ -806,7 +806,8 @@ void SettingsView::system() {
 }
 
 // Torrents once downloaded: whether they share, on which port and with how
-// much memory. Each change goes to the torrent engine at once.
+// much memory. Turning sharing off closes the seed at once; the port and
+// the memory apply from the next torrent engine.
 void SettingsView::seedingRows() {
     Settings& s = Settings::instance();
     toggle("live_seeding", "settings/live_seeding"_i18n, s.live_seeding(), [](bool on) {

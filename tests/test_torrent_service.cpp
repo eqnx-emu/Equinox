@@ -1699,7 +1699,7 @@ TEST_CASE("seeding: a Done torrent from the saved queue seeds; one whose files w
         fx::Wire wire(fx::Wire::dial(port));
         std::string theirs, message;
         CHECK((wire.open() && wire.send(fx::Wire::handshake(hash, false)) && wire.read(68, theirs) &&
-               wire.next(5, message) && wire.sendMessage("") && wire.next(1, message) &&
+               wire.next(5, message) && wire.sendMessage("\x02") && wire.next(1, message) &&
                wire.request(0, 0, 16384) && wire.next(7, message) && message.size() == 9 + 16384 &&
                memcmp(message.data() + 9, data.data(), 16384) == 0));
     }

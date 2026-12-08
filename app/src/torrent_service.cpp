@@ -976,6 +976,11 @@ void TorrentService::clear(const std::string& id) {
         const std::shared_ptr<Task> task = *it;
         stream = task->stream;
         tasks_.erase(it);
+        // Another torrent of the same files would open them again while the
+        // caller deletes them: it is not picked to seed until seeding is
+        // turned on again.
+        for (const std::shared_ptr<Task>& other : tasks_)
+            if (other->finalPath == task->finalPath) other->seedRefused = true;
         dirty_ = true;
         copy = stateDir_ + "/" + id + ".torrent";
         post(TorrentEvent{task->status, true});
@@ -1949,8 +1954,9 @@ void TorrentService::worker() {
                 save(lock);
                 continue;
             }
-            // None seeds: the last that finished does, also after seeding was
-            // turned off and on again, or when it came back from the saved queue.
+            // None seeds: the Done one added last does (the list keeps the order
+            // they were added in), also after seeding was turned off and on
+            // again, or when it came back from the saved queue.
             if (!seed_ && allowed && liveSeeding_ && !fetch_) {
                 for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
                     const Task& other = **it;
