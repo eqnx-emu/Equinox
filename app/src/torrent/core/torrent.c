@@ -1619,7 +1619,8 @@ static void resume_reset(torrent_t *t, uint64_t now, int why) {
 
 /* Once a second, while downloading: peers queued and none connected for
    g_no_peers_reset_ms lifts the recent blocks (NET_RESET_NO_PEERS). Each
-   time without a peer in between waits twice as long, up to 5 times. */
+   time without a peer in between waits twice as long, at most 5 times the
+   first: 60, 120, 240, then 300 s. */
 static void no_peers_check(torrent_t *t, uint64_t now) {
     if (t->upload_only || t->pm->num_done == t->pm->num_pieces)
         return;
@@ -1636,8 +1637,8 @@ static void no_peers_check(torrent_t *t, uint64_t now) {
         t->no_peers_since_ms = now;
         return;
     }
-    uint64_t wait = g_no_peers_reset_ms << (t->no_peers_resets < 2
-                                                ? t->no_peers_resets : 2);
+    uint64_t wait = g_no_peers_reset_ms << (t->no_peers_resets < 3
+                                                ? t->no_peers_resets : 3);
     if (wait > 5 * g_no_peers_reset_ms)
         wait = 5 * g_no_peers_reset_ms;
     if (now - t->no_peers_since_ms < wait ||
@@ -2679,7 +2680,10 @@ int torrent_tick(torrent_t *t) {
     announce_collect(t);
     if (!t->announce) {
         uint64_t since = now - t->last_tracker_ms;
-        int due = since >= TRACKER_REANNOUNCE_MS || t->reannounce_now;
+        /* After a reset: at once, then every SOCKET_REOPEN_MS while the
+           announce cannot start, not every tick. */
+        int due = since >= TRACKER_REANNOUNCE_MS ||
+                  (t->reannounce_now && since >= SOCKET_REOPEN_MS);
         /* Not yet due on the normal 30-min interval, but past the starved
            window: re-announce early if we are short on active peers. The
            starved-window gate both rate-limits the tracker and keeps this
