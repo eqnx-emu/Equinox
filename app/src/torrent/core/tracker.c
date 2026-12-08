@@ -627,7 +627,9 @@ static int http_scrape(const char *url, const uint8_t (*hashes)[20], size_t coun
         sep = '&';
     }
     curl_buf_t buf = {0};
-    int ok = http_get(full, url, timeout_ms, cancel, &buf) &&
+    char host[128];
+    url_host(url, host, sizeof(host));
+    int ok = http_get(full, host, timeout_ms, cancel, &buf) &&
              tracker_parse_http_scrape((const char *)buf.data, buf.len, hashes, count, out);
     free(full);
     free(buf.data);

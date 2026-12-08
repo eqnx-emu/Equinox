@@ -78,6 +78,7 @@ constexpr auto kLogFlushEvery = std::chrono::seconds(2);
 std::mutex logLock;      // pending, logPath, lastFlush
 std::mutex logFileLock;  // the file; taken before logLock
 std::string logPending;
+unsigned logDropped = 0;  // lines lost to a full buffer, told in the next one
 fs::path logPath;
 std::chrono::steady_clock::time_point logStart = std::chrono::steady_clock::now();
 std::chrono::steady_clock::time_point logLastFlush = logStart;
@@ -121,7 +122,9 @@ void flushLog(bool wait) {
 }
 
 void logLine(const char* line) {
-    brls::Logger::info("Torrent: {}", line);
+    // nxlink keeps debug: at info each line would cost the engine thread
+    // milliseconds there. The file below has every line.
+    brls::Logger::debug("Torrent: {}", line);
     const auto now = std::chrono::steady_clock::now();
     const long long ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - logStart).count();
@@ -130,7 +133,15 @@ void logLine(const char* line) {
     bool flush = false;
     {
         std::lock_guard<std::mutex> guard(logLock);
-        if (logPending.size() + std::strlen(stamp) + std::strlen(line) + 1 <= kLogPendingMax) {
+        if (logPending.size() + std::strlen(stamp) + std::strlen(line) + 1 > kLogPendingMax) {
+            logDropped++;
+        } else {
+            if (logDropped) {
+                char note[64];
+                std::snprintf(note, sizeof(note), "%s[log] dropped %u lines\n", stamp, logDropped);
+                logPending += note;
+                logDropped = 0;
+            }
             logPending += stamp;
             logPending += line;
             if (logPending.empty() || logPending.back() != '\n') logPending += '\n';

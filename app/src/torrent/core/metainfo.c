@@ -279,8 +279,8 @@ int metainfo_parse(const uint8_t *data, size_t len, metainfo_t *mi) {
         }
     }
 
-    char ih_hex[41];
-    hex20(ih_hex, mi->info_hash);
+    char ih_hex[9];
+    hash8(ih_hex, mi->info_hash);
     log_msg("[meta] hash=%s pieces=%u piece_len=%lld total=%lld files=%u trackers=%u webseeds=%u\n",
             ih_hex, mi->num_pieces, (long long)mi->piece_length,
             (long long)mi->total_length, mi->num_files, mi->num_trackers,

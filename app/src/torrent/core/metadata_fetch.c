@@ -584,12 +584,14 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
                     peer = read_slot(&r, s);
                 }
                 if (peer == PEER_GOING && !flush_out(s)) {
-                    s->why = closed_reason(s);
-                    s->err = net_last_error();
+                    if (!s->why) {
+                        s->why = closed_reason(s);
+                        s->err = net_last_error();
+                    }
                     peer = failure_of(s);
                 }
                 if (peer == PEER_GOING && now >= s->until) {
-                    s->why = timeout_reason(s);
+                    if (!s->why) s->why = timeout_reason(s);
                     peer = failure_of(s);
                 }
                 if (peer == PEER_GOT_IT) {
