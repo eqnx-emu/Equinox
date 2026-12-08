@@ -98,7 +98,8 @@ void dht_engine_set_cache_path(const char *path);
  * warm-starts from the node cache.
  */
 void dht_engine_set_idle_grace_ms(int ms);
-/* Stop the engine and wait for its idle helper threads during process exit.
+/* Stop the engine and wait for its idle helper and DNS threads during
+ * process exit (a stuck getaddrinfo too: no thread outlives the NRO).
  * Returns 0 without changing state if any attachment is still live. */
 int dht_engine_shutdown(void);
 

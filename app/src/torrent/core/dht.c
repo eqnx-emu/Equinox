@@ -620,6 +620,7 @@ static void *dht_thread_main(void *arg) {
         }
 
         int got = 0;
+        int recv_err = 0;    /* a one-node error (ICMP), not a dead socket */
         pthread_mutex_lock(&g_dht.jech_mu);
         if (!fatal && r > 0 && (pfd.revents & POLLIN)) {
             /* Read all pending UDP datagrams. Leave one byte at the end so
@@ -640,6 +641,8 @@ static void *dht_thread_main(void *arg) {
                     int err = net_last_error();
                     if (dht_fatal_error(err))
                         fatal = err;
+                    else if (!net_would_block())
+                        recv_err = 1;
                     break;
                 }
                 got++;
@@ -713,7 +716,7 @@ static void *dht_thread_main(void *arg) {
             /* poll woke without a datagram: an ICMP error, a signal, or a
                socket that is not quite dead. Never loop on it at full speed;
                a long run of them is a dead socket. */
-            if (++idle_wakes >= 40) {
+            if (!recv_err && ++idle_wakes >= 40) {
                 log_msg("[dht] socket keeps waking with nothing to read\n");
                 atomic_store(&g_send_fatal, -3);
                 idle_wakes = 0;
@@ -876,14 +879,22 @@ int dht_engine_shutdown(void) {
        helpers to observe the generation change and finish before process exit. */
     while (atomic_load(&g_idle_stoppers) != 0)
         sleep_ms(1);
-    /* A resolver stuck in getaddrinfo holds nothing of ours, so the exit
-       waits for it a little, never for good. */
+    /* No thread may outlive the NRO (main.cpp): the exit waits for a
+       resolver stuck in getaddrinfo, as the engine's join used to. Only
+       here; the engine and the detach never wait for one. */
     uint64_t start = now_ms();
-    while (atomic_load(&g_resolvers) != 0 && now_ms() - start < 2000)
+    int logged = 0;
+    while (atomic_load(&g_resolvers) != 0) {
+        if (!logged && now_ms() - start >= 2000) {
+            log_msg("[dht] shutdown: waiting for %d DNS threads\n",
+                    atomic_load(&g_resolvers));
+            logged = 1;
+        }
         sleep_ms(10);
-    if (atomic_load(&g_resolvers) != 0)
-        log_msg("[dht] shutdown: %d DNS threads still busy\n",
-                atomic_load(&g_resolvers));
+    }
+    if (logged)
+        log_msg("[dht] shutdown: DNS threads done after %u ms\n",
+                (unsigned)(now_ms() - start));
     return 1;
 }
 
