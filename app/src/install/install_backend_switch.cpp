@@ -663,6 +663,13 @@ public:
     bool checkPackageSpace(const std::vector<PackageEntryInfo>& entries) override {
         if (!active_)
             return true;
+        // An update may carry delta fragments, dropped only once its CNMT is
+        // read: counting them could refuse an update that fits. Each NCA is
+        // still checked in setFileSize.
+        if (packageIsUpdate(entries)) {
+            log_msg("[install] package space precheck skipped: update\n");
+            return true;
+        }
         bool queryFailed = false;
         const uint64_t need = packageContentNeed(entries, [&](const std::string& name) {
             NcmContentId id {};

@@ -583,6 +583,39 @@ TEST_CASE("space up front: the PC backend refuses the whole package from its hea
     backend->rollbackPackage();
 }
 
+TEST_CASE("space up front: an update is left to the check of each NCA") {
+    // Made-up rights ids: title id (16 hex) + key generation.
+    const std::string base = "0100abcd12340000" "0000000000000012" ".tik";
+    const std::string update = "0100ABCD12340800" "0000000000000012" ".TIK";
+    const auto withTicket = [](const std::string& ticket) {
+        std::vector<pkg::PackageEntryInfo> entries;
+        for (const auto& entry : kRealCase)
+            if (entry.first.size() < 4 || entry.first.substr(entry.first.size() - 4) != ".tik")
+                entries.push_back({entry.first, entry.second});
+        entries.push_back({ticket, 704});
+        return entries;
+    };
+    CHECK(pkg::packageIsUpdate(withTicket(update)));
+    CHECK_FALSE(pkg::packageIsUpdate(withTicket(base)));
+    // No ticket, or one whose name is not a rights id: the check goes on.
+    std::vector<pkg::PackageEntryInfo> noTicket;
+    for (const auto& entry : kRealCase)
+        if (entry.first.substr(entry.first.size() - 4) == ".nca") noTicket.push_back({entry.first, entry.second});
+    CHECK_FALSE(pkg::packageIsUpdate(noTicket));
+    CHECK_FALSE(pkg::packageIsUpdate({{"0100abcd1234080z0000000000000012.tik", 704}}));
+    CHECK_FALSE(pkg::packageIsUpdate({{"update800.tik", 704}}));
+
+    // An update that would not fit in the sum is let through; a base still is not.
+    const fs::path root = freshDir("install_space_precheck_update");
+    auto backend = pkg::createInstallBackend(root.generic_string());
+    REQUIRE(backend->beginPackage("precheck-update", "game.nsp"));
+    pkg::debugInstallRoom(7813087232);
+    CHECK(backend->checkPackageSpace(withTicket(update)));
+    CHECK_FALSE(backend->checkPackageSpace(withTicket(base)));
+    pkg::debugInstallRoom(0);
+    backend->rollbackPackage();
+}
+
 TEST_CASE("streamed: the pieces as they come, out of order, install byte for byte under the limit") {
     const fs::path dir = freshDir("install_streamed");
     const Package base = nsz(6 * 1024 * 1024 + 99, 16, 501), update = plainNsp(3 * 1024 * 1024 + 7, 511);

@@ -183,6 +183,8 @@ public:
     }
 
     bool checkPackageSpace(const std::vector<PackageEntryInfo>& entries) override {
+        if (packageIsUpdate(entries))
+            return true;  // as on the console: updates are checked per file
         const uint64_t need =
             packageContentNeed(entries, [](const std::string&) { return false; });
         const uint64_t limit = room;

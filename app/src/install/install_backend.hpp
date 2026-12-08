@@ -49,6 +49,28 @@ inline bool placeholderFits(int64_t freeSpace, uint64_t size, bool nand) {
 // all). Tickets, certificates and other files take no placeholder. NSZ
 // entries (.ncz) are not counted: their real size is only known once each
 // one is decoded. Saturates instead of wrapping on absurd headers.
+// Whether the PFS0 is an update, read from its ticket's name: a rights id of
+// 32 hex digits whose first 16 are the title id, and update title ids end in
+// 800. False when there is no ticket or its name cannot be read.
+inline bool packageIsUpdate(const std::vector<PackageEntryInfo>& entries) {
+    for (const auto& entry : entries) {
+        const std::string& name = entry.name;
+        if (name.size() != 36)
+            continue;
+        std::string lowered = name;
+        for (char& c : lowered)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lowered.compare(32, 4, ".tik") != 0)
+            continue;
+        bool hex = true;
+        for (size_t i = 0; i < 32; ++i)
+            hex = hex && std::isxdigit(static_cast<unsigned char>(lowered[i]));
+        if (hex)
+            return lowered.compare(13, 3, "800") == 0;
+    }
+    return false;
+}
+
 template <class Installed>
 uint64_t packageContentNeed(const std::vector<PackageEntryInfo>& entries,
                             Installed&& installed) {
