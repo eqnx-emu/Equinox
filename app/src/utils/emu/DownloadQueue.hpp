@@ -10,12 +10,15 @@
 
 namespace emu {
 
-enum class DlKind { Cover, GameData, Runner, AppUpdate, Media, Port };
+// PcFile: a game or package a paired Solstice PC sends (pc_outbox_runner.hpp).
+enum class DlKind { Cover, GameData, Runner, AppUpdate, Media, Port, PcFile };
 // Highest priority first: a lower enumerator runs before a higher one.
 enum class DlPriority { Interactive, Visible, Batch, Background, Large };
 enum class DlState { Queued, Running, Paused, Failed, Done };
 // Waiting: did what it could; the rest needs a host that was closed to this run.
-enum class DlResult { Done, Gone, Transient, BadLogin, Quota, Disk, Invalid, Cancelled, Waiting };
+// Later: like Transient (the host's backoff), but the host was away or busy,
+// not wrong: it does not count toward the task's failures.
+enum class DlResult { Done, Gone, Transient, BadLogin, Quota, Disk, Invalid, Cancelled, Waiting, Later };
 
 inline constexpr const char* kHostScreenScraper = "screenscraper";
 inline constexpr const char* kHostLibretro = "libretro";

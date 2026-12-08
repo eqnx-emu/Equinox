@@ -367,6 +367,28 @@ bool InstallService::find(const std::string& id, InstallStatus& out) const {
     return found != nullptr;
 }
 
+uint64_t InstallService::installedBytes(const std::string& id) const {
+    InstallStatus status;
+    std::string dir;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::shared_ptr<Entry> found = entry(id);
+        if (!found || !found->status.streamed) return 0;
+        status = found->status;
+        dir = stateDir_;
+    }
+    uint64_t bytes = 0;
+    const uint32_t done = std::min<uint32_t>(status.packagesDone, static_cast<uint32_t>(status.sizes.size()));
+    for (uint32_t i = 0; i < done; i++) bytes += status.sizes[i];
+    if (done < status.paths.size() && done < status.sizes.size()) {
+        pkg::InstallJournal journal;
+        if (pkg::loadInstallJournal(pkg::installJournalPath(dir, taskId(id, done)), journal) &&
+            journal.packageId == status.paths[done] && journal.packageSize == status.sizes[done])
+            bytes += std::min(journal.state.consumed, status.sizes[done]);
+    }
+    return bytes;
+}
+
 int InstallService::subscribe(std::function<void(const InstallEvent&)> listener) {
     std::lock_guard<std::mutex> lock(mutex_);
     listeners_[nextToken_] = std::move(listener);

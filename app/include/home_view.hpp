@@ -60,6 +60,8 @@ class HomeView : public brls::Box {
 
   private:
     inline static HomeView* instance = nullptr;
+    // True while no other screen covers Home.
+    static bool onTop();
 
     struct Room {
         std::string id;
