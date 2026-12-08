@@ -753,8 +753,6 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
         if (r > 0) {
             if (!p->handshake_sent && !peer_send_handshake(p, ctx))
                 return -1;
-            if (p->transport == TRANSPORT_TCP)
-                net_set_tcp_receive_buffer(p->fd);
             peer_send_bitfield(p, ctx->our_bf, ctx->bf_bytes);
             if (p->supports_ext)
                 peer_send_ext_handshake(p, ctx->listen_port);

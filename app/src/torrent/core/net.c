@@ -125,6 +125,7 @@ socket_t net_tcp_connect(const struct sockaddr_in *addr) {
     socket_t fd = (socket_t)socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return INVALID_SOCK;
     net_set_nonblock(fd);
+    net_set_tcp_receive_buffer(fd);
     int r = connect(fd, (struct sockaddr*)addr, sizeof(*addr));
     if (r < 0 && last_error() != NET_EINPROGRESS) {
         close_socket(fd);
@@ -186,6 +187,7 @@ socket_t net_accept(socket_t listener, struct sockaddr_in *peer) {
     } while (fd < 0 && last_error() == NET_EINTR);
     if (fd < 0) return INVALID_SOCK;
     net_set_nonblock(fd);
+    net_set_tcp_receive_buffer(fd);
     if (peer) *peer = tmp;
     return fd;
 }

@@ -41,6 +41,7 @@
 #if defined(PLATFORM_SWITCH)
 #include <malloc.h>
 #include <switch.h>
+extern "C" void equinox_log_socket_config(void);  // app/src/switch/app_init.c
 extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
 #endif
@@ -597,6 +598,7 @@ void TorrentService::start(const std::string& stateDir) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (started_) return;
 #if defined(PLATFORM_SWITCH)
+    equinox_log_socket_config();
     if (!g_resumeHooked) {
         appletHook(&g_resumeHook, onApplet, nullptr);
         g_resumeHooked = true;

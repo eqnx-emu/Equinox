@@ -105,7 +105,7 @@ if (PLATFORM_SWITCH)
         nx m
     )
     list(APPEND MAIN_SRC
-            ${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c
+            app/src/switch/app_init.c
             app/src/switch/wrapper.c
             extern/libnx-ipcext/source/es.c
             extern/libnx-ipcext/source/ns-ext.c

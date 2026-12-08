@@ -40,8 +40,8 @@ int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out);
 /* Create nonblocking TCP socket and start connecting */
 socket_t net_tcp_connect(const struct sockaddr_in *addr);
 
-/* Request the TCP receive buffer after the remote handshake succeeds.
-   If the full request exhausts the socket-buffer pool, retry once with the
+/* Request the TCP receive buffer on a new peer socket, before it connects,
+   so a dial does not hold the larger system default. If the full request exhausts the socket-buffer pool, retry once with the
    fallback size. Best-effort: failure leaves the socket usable as-is. */
 int net_set_tcp_receive_buffer(socket_t fd);
 
