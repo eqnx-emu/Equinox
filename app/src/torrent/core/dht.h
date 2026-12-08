@@ -64,7 +64,8 @@ void dht_engine_hold(int hold);
 /*
  * Equinox. A peer's PORT message (BEP 5): ping its DHT node, which enters the
  * routing table if it answers. ip and port in network order. Does nothing
- * while the engine is stopped or held. Any thread but the engine's.
+ * while the engine is stopped or held, or starting or stopping (the ping is
+ * dropped, the caller never waits). Any thread but the engine's.
  */
 void dht_add_node(uint32_t ip, uint16_t port);
 

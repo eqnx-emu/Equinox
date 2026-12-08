@@ -422,43 +422,77 @@ TEST_CASE("dht: a torrent downloads from a seed only the DHT knows") {
     torrent_debug_loopback_peers(0);
 }
 
+namespace {
+
+// A torrent ticking on its own thread, for a peer the test drives. The
+// destructor stops and joins it, even when a REQUIRE ends the test early.
+struct Ticking {
+    metainfo_t mi{};
+    torrent_t* t = nullptr;
+    std::atomic<bool> stop{false};
+    std::thread thread;
+    std::filesystem::path dir;
+
+    ~Ticking() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+        if (t) torrent_destroy(t);
+        metainfo_free(&mi);
+        if (!dir.empty()) std::filesystem::remove_all(dir);
+    }
+    // Its listening port.
+    uint16_t start(const std::string& file, const char* dirName) {
+        REQUIRE(metainfo_parse(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &mi));
+        dir = fx::freshDir(dirName);
+        const std::string outDir = dir.string();
+        t = torrent_create_ex(&mi, 0, outDir.c_str(), nullptr);
+        REQUIRE(t != nullptr);
+        const uint16_t port = torrent_listen_port(t);
+        REQUIRE(port != 0);
+        thread = std::thread([this] {
+            while (!stop && torrent_tick(t) == 1) {
+            }
+        });
+        return port;
+    }
+};
+
+struct LoopbackPeers {
+    LoopbackPeers() { torrent_debug_loopback_peers(1); }
+    ~LoopbackPeers() { torrent_debug_loopback_peers(0); }
+};
+
+// Sends a handshake with the DHT bit; true when the torrent's has it too.
+bool hello(fx::Wire& wire, const uint8_t hash[20]) {
+    std::string mine = fx::Wire::handshake(hash, false);
+    mine[27] = 0x01;  // a DHT node
+    REQUIRE(wire.send(mine));
+    std::string theirs;
+    REQUIRE(wire.read(68, theirs));
+    return (static_cast<uint8_t>(theirs[27]) & 0x01) != 0;
+}
+
+}  // namespace
+
 // A peer that dials the torrent from this machine's address, so the node its
 // PORT names is one the DHT pings (jech ignores 127.0.0.0/8).
 TEST_CASE("dht: the handshake's DHT bit and PORT, both ways") {
     NEED_NETWORK(ip);
     FakeNode router(ip), announced(ip);
     Engine engine(router);
-
-    const std::vector<uint8_t> data = fx::payload(64 * 1024);
-    const std::string file = fx::torrent(data, "port.bin", 16384, "");
-    metainfo_t mi{};
-    REQUIRE(metainfo_parse(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &mi));
-    const std::filesystem::path dir = fx::freshDir("eqnx_dht_port");
-    const std::string outDir = dir.string();
-    torrent_t* t = torrent_create_ex(&mi, 0, outDir.c_str(), nullptr);
-    REQUIRE(t != nullptr);
-    const uint16_t listenPort = torrent_listen_port(t);
-    REQUIRE(listenPort != 0);
-    std::atomic<bool> stop{false};
-    std::thread ticking([&] {
-        while (!stop && torrent_tick(t) == 1) {
-        }
-    });
     {
+        Ticking torrent;
+        const uint16_t listenPort =
+            torrent.start(fx::torrent(fx::payload(64 * 1024), "port.bin", 16384, ""), "eqnx_dht_port");
         const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+        fx::Wire wire(fd);
         sockaddr_in from{}, to{};
         from.sin_family = to.sin_family = AF_INET;
         from.sin_addr.s_addr = to.sin_addr.s_addr = htonl(ip);
         to.sin_port = htons(listenPort);
         REQUIRE(bind(fd, reinterpret_cast<sockaddr*>(&from), sizeof(from)) == 0);
         REQUIRE(connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0);
-        fx::Wire wire(fd);
-        std::string hello = fx::Wire::handshake(mi.info_hash, false);
-        hello[27] = 0x01;  // a DHT node
-        REQUIRE(wire.send(hello));
-        std::string theirs;
-        REQUIRE(wire.read(68, theirs));
-        CHECK((static_cast<uint8_t>(theirs[27]) & 0x01) == 0x01);
+        CHECK(hello(wire, torrent.mi.info_hash));
         std::string message;
         REQUIRE(wire.next(9, message));  // PORT: our node
         REQUIRE(message.size() == 3);
@@ -470,47 +504,35 @@ TEST_CASE("dht: the handshake's DHT bit and PORT, both ways") {
                                  static_cast<char>(nodePort & 0xFF)));
         CHECK(waitFor([&] { return announced.pings() > before; }, 5000));
     }
-    stop = true;
-    ticking.join();
-    torrent_destroy(t);
     CHECK(dht_shared_running() == 0);
-    metainfo_free(&mi);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("dht: off, the handshake has no DHT bit and sends no PORT") {
-    torrent_debug_loopback_peers(1);
-    const std::vector<uint8_t> data = fx::payload(64 * 1024);
-    const std::string file = fx::torrent(data, "nodht.bin", 16384, "");
-    metainfo_t mi{};
-    REQUIRE(metainfo_parse(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &mi));
-    const std::filesystem::path dir = fx::freshDir("eqnx_dht_off");
-    const std::string outDir = dir.string();
-    torrent_t* t = torrent_create_ex(&mi, 0, outDir.c_str(), nullptr);
-    REQUIRE(t != nullptr);
-    const uint16_t listenPort = torrent_listen_port(t);
-    REQUIRE(listenPort != 0);
-    std::atomic<bool> stop{false};
-    std::thread ticking([&] {
-        while (!stop && torrent_tick(t) == 1) {
-        }
-    });
-    {
-        fx::Wire wire(fx::Wire::dial(listenPort));
-        REQUIRE(wire.open());
-        std::string hello = fx::Wire::handshake(mi.info_hash, false);
-        hello[27] = 0x01;
-        REQUIRE(wire.send(hello));
-        std::string theirs;
-        REQUIRE(wire.read(68, theirs));
-        CHECK((static_cast<uint8_t>(theirs[27]) & 0x01) == 0);
-        std::string message;
-        CHECK_FALSE(wire.next(9, message, 1500));
-    }
-    stop = true;
-    ticking.join();
-    torrent_destroy(t);
-    metainfo_free(&mi);
-    std::filesystem::remove_all(dir);
-    torrent_debug_loopback_peers(0);
+    LoopbackPeers loopback;
+    Ticking torrent;
+    const uint16_t listenPort =
+        torrent.start(fx::torrent(fx::payload(64 * 1024), "nodht.bin", 16384, ""), "eqnx_dht_off");
+    fx::Wire wire(fx::Wire::dial(listenPort));
+    REQUIRE(wire.open());
+    CHECK_FALSE(hello(wire, torrent.mi.info_hash));
+    std::string message;
+    CHECK_FALSE(wire.next(9, message, 1500));
+}
+
+TEST_CASE("dht: a private torrent, with the DHT on, has no DHT bit and sends no PORT") {
+    NEED_NETWORK(ip);
+    FakeNode router(ip);
+    Engine engine(router);
+    LoopbackPeers loopback;
+    std::string info = fx::infoDict(fx::payload(64 * 1024), "private.bin", 16384);
+    info.insert(info.size() - 1, "7:privatei1e");  // after "pieces", in key order
+    Ticking torrent;
+    const uint16_t listenPort = torrent.start("d4:info" + info + "e", "eqnx_dht_private");
+    REQUIRE(torrent.mi.is_private);
+    CHECK(dht_shared_running() == 0);  // never attached
+    fx::Wire wire(fx::Wire::dial(listenPort));
+    REQUIRE(wire.open());
+    CHECK_FALSE(hello(wire, torrent.mi.info_hash));
+    std::string message;
+    CHECK_FALSE(wire.next(9, message, 1500));
 }

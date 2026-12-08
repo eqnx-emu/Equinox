@@ -14,7 +14,7 @@ Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb
 `util`, `storage`, `torrent`, `mse`, `seed_cache` and `dht` (the glue over jech's DHT, below). Copyright the PiPEnx authors. Licensed under the GNU General
 Public License v3.0, the same license as Equinox.
 
-Changed by Equinox (December 2026): the DHT, uTP, holepunch, magnet links, web seeds, UPnP,
+Changed by Equinox (December 2026): uTP, holepunch, magnet links, web seeds, UPnP,
 the peer handoff, the log file and the telemetry switch were removed; the buffer limits were
 lowered; a Winsock branch and UTF-8 path handling were added for the desktop build; MSE uses
 mbedTLS on every target and gained the receiving side, for peers that dial in. Each file names its origin in its first

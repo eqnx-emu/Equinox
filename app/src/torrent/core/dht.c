@@ -688,7 +688,11 @@ void dht_add_node(uint32_t ip, uint16_t port) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = ip;
     addr.sin_port = port;
-    pthread_mutex_lock(&g_dht.lifecycle_mu);
+    /* Called from a torrent's tick, while a start or a stop can hold
+     * lifecycle_mu across a bootstrap or a join: a busy lock drops this ping
+     * (the peer's next connection sends PORT again), never the tick. */
+    if (pthread_mutex_trylock(&g_dht.lifecycle_mu) != 0)
+        return;
     if (g_dht.running) {
         pthread_mutex_lock(&g_dht.jech_mu);
         dht_ping_node((struct sockaddr*)&addr, sizeof(addr));
