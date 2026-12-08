@@ -210,7 +210,7 @@
                 "remove": "game deleted",
                 "remove_content": "update or DLC deleted",
                 "install": "install sent",
-                "library": "library addresses saved"
+                "library": "library settings saved"
             }
         },
         "away": {
@@ -965,6 +965,9 @@
         "clear_search": "Clear the search",
         "show_all": "Show all games",
         "fits_only": "Only what fits",
+        "hide_few": "Hide games with few sources",
+        "hide_few_up_to": "Up to {} sources",
+        "show_few": "Show the ones with few sources",
         "on": "On",
         "off": "Off",
         "refresh": "Update the catalog",
@@ -990,6 +993,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
             "network": "The address of the library did not answer.",
@@ -1020,7 +1024,8 @@
         "top": {
             "search": "search: {}",
             "fits": "only what fits",
-            "no_size": "{} without a size"
+            "no_size": "{} without a size",
+            "few_hidden": "{} hidden (few sources)"
         },
         "badge": {
             "downloading": "Downloading {}%",
@@ -1151,6 +1156,8 @@
         "library_url": "Catalog URL",
         "library_stats_url": "Statistics URL",
         "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
-        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one."
+        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one.",
+        "library_hide_few": "Hide games with up to N sources",
+        "library_hide_few_info": "0 shows them all. Games a tracker says have 0 peers are hidden too. Games without a number, downloading, queued or installed never go."
     }
 }

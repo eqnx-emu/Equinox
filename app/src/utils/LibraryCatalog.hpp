@@ -133,10 +133,15 @@ enum class Sort {
 };
 
 // How the room is shown: kept between runs. The search is not.
+constexpr int kHideFewDefault = 3;
+constexpr int kMaxHideFew = 1000;
 struct Prefs {
     bool grid = false;
     Sort sort = Sort::TitleAz;
     bool fitsOnly = false;
+    // Games with at most this many sources are not listed (LibraryQuery's
+    // fewSources); 0 lists them all. "hide_few" in settings.json.
+    int hideFew = kHideFewDefault;
 };
 
 enum class Source { None, Url, Card };

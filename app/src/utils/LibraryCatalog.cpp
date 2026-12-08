@@ -661,6 +661,9 @@ Prefs Store::prefs() const {
     for (size_t i = 0; json_is_string(sort) && i < std::size(kSorts); i++)
         if (strcmp(json_string_value(sort), kSorts[i]) == 0) prefs.sort = static_cast<Sort>(i);
     prefs.fitsOnly = json_is_true(json_object_get(root, "fits_only"));
+    const json_t* few = json_object_get(root, "hide_few");
+    if (json_is_integer(few) && json_integer_value(few) >= 0 && json_integer_value(few) <= kMaxHideFew)
+        prefs.hideFew = static_cast<int>(json_integer_value(few));
     json_decref(root);
     return prefs;
 }
@@ -670,6 +673,7 @@ bool Store::setPrefs(const Prefs& prefs) {
     json_object_set_new(root, "view", json_string(prefs.grid ? "grid" : "list"));
     json_object_set_new(root, "sort", json_string(kSorts[static_cast<size_t>(prefs.sort)]));
     json_object_set_new(root, "fits_only", json_boolean(prefs.fitsOnly));
+    json_object_set_new(root, "hide_few", json_integer(std::clamp(prefs.hideFew, 0, kMaxHideFew)));
     return writeSettings(folder_ + "/settings.json", root);
 }
 

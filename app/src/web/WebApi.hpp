@@ -66,13 +66,22 @@ class Backend {
     virtual std::string installs() = 0;
 
     // "My library": the addresses of its catalog and of its statistics, empty
-    // when not set. False: the console did not answer.
-    virtual bool libraryUrls(std::string& url, std::string& statsUrl) = 0;
-    // Saves the ones given, already checked as the console's keyboard checks
-    // them (library::typedUrl); the others stay. False: `error` says why
-    // ("busy" when the console did not answer).
-    virtual bool setLibraryUrls(const std::optional<std::string>& url, const std::optional<std::string>& statsUrl,
-                                std::string& error) = 0;
+    // when not set, and the limit of its "hide games with up to N sources"
+    // (0: off).
+    struct Library {
+        std::string url, statsUrl;
+        int hideFew = 0;
+    };
+    struct LibraryChange {
+        std::optional<std::string> url, statsUrl;
+        std::optional<int> hideFew;
+    };
+    // False: the console did not answer.
+    virtual bool library(Library& now) = 0;
+    // Saves what is given, already checked: the addresses as the console's
+    // keyboard checks them (library::typedUrl), the limit in its range; the
+    // rest stays. False: `error` says why ("busy" when the console did not answer).
+    virtual bool setLibrary(const LibraryChange& change, std::string& error) = 0;
 
     // For the console screen: what was done last.
     virtual void did(const std::string& action) = 0;

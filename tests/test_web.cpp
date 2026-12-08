@@ -694,26 +694,27 @@ class FakeBackend : public Backend {
     void cancelInstall(const std::string&) override {}
     std::string installs() override { return "[]"; }
     std::string libraryUrl, statsUrl;  // as the console keeps them
+    int hideFew = 3;
     int librarySaves = 0;
     bool libraryBusy = false;
-    bool libraryUrls(std::string& url, std::string& stats) override {
+    bool library(Library& now) override {
         if (libraryBusy)
             return false;
-        url = libraryUrl;
-        stats = statsUrl;
+        now = {libraryUrl, statsUrl, hideFew};
         return true;
     }
-    bool setLibraryUrls(const std::optional<std::string>& url, const std::optional<std::string>& stats,
-                        std::string& error) override {
+    bool setLibrary(const LibraryChange& change, std::string& error) override {
         if (libraryBusy) {
             error = "busy";
             return false;
         }
         librarySaves++;
-        if (url)
-            libraryUrl = *url;
-        if (stats)
-            statsUrl = *stats;
+        if (change.url)
+            libraryUrl = *change.url;
+        if (change.statsUrl)
+            statsUrl = *change.statsUrl;
+        if (change.hideFew)
+            hideFew = *change.hideFew;
         return true;
     }
     void did(const std::string& action) override { actions.push_back(action); }
@@ -851,7 +852,8 @@ TEST_CASE("routes: the library's two addresses, read and saved as the console's 
 
     Response now = c.ask("GET", "/api/library", "", session);
     CHECK(now.status == 200);
-    CHECK(now.body == R"({"url":"http://192.168.1.20:8000/catalog.json","stats_url":"","max":1024})");
+    CHECK(now.body ==
+          R"({"url":"http://192.168.1.20:8000/catalog.json","stats_url":"","max":1024,"hide_few":3,"hide_few_max":1000})");
 
     // Valid: spaces around are dropped, as on the console; the other one stays.
     Response saved = c.ask("PUT", "/api/library",
@@ -892,6 +894,36 @@ TEST_CASE("routes: the library's two addresses, read and saved as the console's 
     CHECK(c.ask("GET", "/api/library", "", session).status == 503);
     CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 503);
     CHECK(run.backend.librarySaves == 2);
+}
+
+TEST_CASE("routes: the library's limit of sources, a whole number from 0 (off)") {
+    Running run;
+    Client c(run.server.port());
+    const std::string session = run.login(c);
+    const auto put = [&](const std::string& values) {
+        return c.ask("PUT", "/api/library", "{\"values\":" + values + ",\"confirm\":true}", session);
+    };
+    Response saved = put(R"({"hide_few":5})");
+    CHECK(saved.status == 200);
+    CHECK(saved.body.find(R"("hide_few":5)") != std::string::npos);
+    CHECK(run.backend.hideFew == 5);
+    CHECK(put(R"({"hide_few":0})").status == 200);
+    CHECK(run.backend.hideFew == 0);
+    // With an address: both or none.
+    CHECK(put(R"({"hide_few":2,"url":"https://a.example/c.json"})").status == 200);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(run.backend.libraryUrl == "https://a.example/c.json");
+    const int saves = run.backend.librarySaves;
+    for (const char* bad : {R"({"hide_few":-1})", R"({"hide_few":1001})", R"({"hide_few":2.5})", R"({"hide_few":"3"})",
+                            R"({"hide_few":true})", R"({"hide_few":null})", R"({"hide_few":4,"url":"nope"})"}) {
+        Response r = put(bad);
+        CHECK(r.status == 422);
+        CHECK(r.body.find("\"field\":") != std::string::npos);
+    }
+    CHECK(run.backend.librarySaves == saves);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(put(R"({"hide_few":1000})").status == 200);
+    CHECK(run.backend.hideFew == 1000);
 }
 
 TEST_CASE("routes: a route that fails answers 500 with the reason, the server goes on") {
