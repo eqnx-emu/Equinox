@@ -1,8 +1,8 @@
 /*
  * Peer wire protocol (BEP 3, the fast extension, BEP 10 with ut_pex and MSE),
  * ported from PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
- * GPL-3.0). Equinox removed the uTP transport and ut_holepunch, and answers
- * MSE on accepted connections too.
+ * GPL-3.0). Equinox removed ut_holepunch, and answers MSE on accepted
+ * connections too.
  */
 #pragma once
 #include "net.h"
@@ -39,6 +39,14 @@
 #define LATE_PIECE_GRACE_MS 15000
 #define BT_HANDSHAKE_LEN 68
 
+/* Transport (BEP 29). A peer is dialed over TCP; uTP (UDP) is the fallback
+   for a dial that never connects, and peers may also dial us over uTP. The
+   wire protocol and MSE on top are the same for both. */
+#define TRANSPORT_TCP 0
+#define TRANSPORT_UTP 1
+/* libutp's socket (extern/libutp/utp.h). */
+struct UTPSocket;
+
 /* BT message IDs */
 #define MSG_CHOKE        0
 #define MSG_UNCHOKE      1
@@ -73,8 +81,11 @@ typedef struct {
 } block_req_t;
 
 typedef struct peer {
-    socket_t     fd;
+    socket_t     fd;             /* TRANSPORT_TCP only */
     peer_state_t state;
+    int              transport;  /* TRANSPORT_TCP or TRANSPORT_UTP */
+    /* The libutp socket of a uTP peer. NULL once libutp has destroyed it. */
+    struct UTPSocket *us;
 
     struct sockaddr_in addr;
 
@@ -195,9 +206,11 @@ typedef struct {
 } peer_ctx_t;
 
 /* Allocate/free a peer slot around an already connecting (or accepted)
-   socket. peer_destroy closes it. */
+   socket. peer_destroy closes it. peer_create_utp wraps a libutp socket. */
 peer_t *peer_create(socket_t fd, struct sockaddr_in addr,
                     const peer_ctx_t *ctx);
+peer_t *peer_create_utp(struct UTPSocket *us, struct sockaddr_in addr,
+                        const peer_ctx_t *ctx);
 void    peer_destroy(peer_t *p);
 
 /* Transport connect completed: send pubA (MSE) or our handshake. An accepted
@@ -231,6 +244,10 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
  * if they do not fit (the peer must be dropped).
  */
 int peer_rbuf_append(peer_t *p, const uint8_t *data, uint32_t len);
+
+/* Room left in rbuf once compacted: what libutp may hand us (uTP receive
+   window). */
+uint32_t peer_rbuf_space(const peer_t *p);
 
 /*
  * Queue a block request.  Returns 0 if pipeline full.

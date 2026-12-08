@@ -1,8 +1,9 @@
 /*
  * BitTorrent engine, ported from PiPEnx (https://github.com/i3sey/pipensx,
- * commit 5f1bcae, GPL-3.0). Cut down for Equinox: TCP peers (MSE or plain),
- * HTTP/UDP trackers, PEX, incoming connections and uploading. uTP,
- * holepunch, magnet hand-off, web seeds and UPnP were removed. Equinox adds
+ * commit 5f1bcae, GPL-3.0). Cut down for Equinox: TCP peers with uTP as
+ * the fallback (MSE or plain over either), HTTP/UDP trackers, PEX, incoming
+ * connections and uploading. Holepunch, magnet hand-off, web seeds and UPnP
+ * were removed. Equinox adds
  * the peer cap of torrent_options_t, a second chance for blocked peers and
  * a log of where each peer came from.
  */
@@ -15,6 +16,7 @@
 #include "util.h"
 #include "storage.h"
 #include "seed_cache.h"
+#include "utp.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +53,10 @@
 #define PEER_TIMEOUT_MS       60000
 #define REQUEST_TIMEOUT_MS    15000
 #define MAX_ACTIVE_PEERS      MAX_PEERS
+/* uTP peers at once, out of the same max_peers as TCP: LEDBAT yields to other
+   traffic, so a swarm of them is slow. */
+#define MAX_UTP_PEERS           8
+#define UTP_TIMEOUT_INTERVAL_MS 500
 #define TELEMETRY_INTERVAL_MS 5000
 #define MIN_REQUEST_PIPELINE  8
 /* Adaptive per-peer request pipeline (PERF_PLAN 5.2): size the in-flight window
@@ -142,6 +148,7 @@ struct peer_addr {
     uint32_t ip;   /* network byte order */
     uint16_t port; /* network byte order */
     uint8_t  no_mse; /* MSE was refused: dial in the clear */
+    uint8_t  use_utp; /* TCP did not connect: dial over uTP */
     uint8_t  origin; /* PEER_FROM_* */
 };
 
@@ -163,6 +170,8 @@ static const char *peer_origin_name(const peer_t *p) {
 }
 
 static const char *peer_transport_name(const peer_t *p) {
+    if (p->transport == TRANSPORT_UTP)
+        return p->mse_active ? "utp-mse" : "utp";
     return p->mse_active ? "mse" : "plain";
 }
 
@@ -261,6 +270,11 @@ struct torrent {
     uint64_t last_connect_ms;
 
     socket_t listen_fd;
+    /* uTP: one libutp context on one UDP socket, the TCP port's number. NULL
+       when the socket could not be opened: TCP only then. */
+    utp_context *utp;
+    socket_t     utp_fd;
+    uint64_t     last_utp_ms;
 
     /* The announce in flight, or NULL. See announce_job_t. */
     struct announce_job *announce;
@@ -423,9 +437,10 @@ static void known_add(torrent_t *t, uint32_t ip, uint16_t port,
     t->known[i].retries = 0;
 }
 
-/* front: dialed next. no_mse: MSE was refused, dial in the clear. */
+/* front: dialed next. no_mse: MSE was refused, dial in the clear. use_utp:
+   TCP did not connect, dial over uTP. */
 static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
-                        int no_mse, uint8_t origin) {
+                        int no_mse, int use_utp, uint8_t origin) {
     if (!torrent_peer_allowed(ip, port))
         return 0;
     if (t->qsize >= MAX_PEER_QUEUE) return 0;
@@ -449,6 +464,7 @@ static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
     t->queue[index].ip     = ip;
     t->queue[index].port   = port;
     t->queue[index].no_mse = (uint8_t)no_mse;
+    t->queue[index].use_utp = (uint8_t)use_utp;
     t->queue[index].origin = origin;
     t->qsize++;
     queue_hash_add(t, ip, port);
@@ -458,7 +474,7 @@ static int queue_insert(torrent_t *t, uint32_t ip, uint16_t port, int front,
 
 static int queue_push(torrent_t *t, uint32_t ip, uint16_t port,
                       uint8_t origin) {
-    return queue_insert(t, ip, port, 0, 0, origin);
+    return queue_insert(t, ip, port, 0, 0, 0, origin);
 }
 
 int torrent_add_peer(torrent_t *t, uint32_t ip, uint16_t port) {
@@ -487,7 +503,7 @@ static void retry_unblocked(torrent_t *t, uint64_t now) {
         int k = known_find(t, t->blocklist[i].ip, t->blocklist[i].port);
         if (k < 0 || t->known[k].retries >= KNOWN_PEER_RETRIES)
             continue;
-        if (queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0,
+        if (queue_insert(t, t->known[k].ip, t->known[k].port, 0, 0, 0,
                          t->known[k].origin))
             t->known[k].retries++;
     }
@@ -911,12 +927,16 @@ static void slot_peer(torrent_t *t, peer_t *p) {
 }
 
 /* Takes the peer out of slot i. A dialed peer that dropped during MSE is
-   dialed again at once in the clear; any other is blocked for a while. */
+   dialed again at once in the clear, over the same transport; a TCP dial that
+   never connected, over uTP; any other is blocked for a while. */
 static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
     peer_t *p = t->peers[i];
     uint32_t ip = p->addr.sin_addr.s_addr;
     uint16_t port = p->addr.sin_port;
     int retry_plain = p->state == PS_MSE && !p->incoming;
+    int use_utp = p->transport == TRANSPORT_UTP;
+    int retry_utp = t->utp && !use_utp && !p->incoming &&
+                    p->state == PS_CONNECTING;
     uint8_t origin = p->origin;
     if (p->last_recv_ms > p->connect_time_ms || p->uploaded)
         log_msg("[peer] closed (%s) from=%s via=%s incoming=%d "
@@ -928,8 +948,13 @@ static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
     peer_destroy(p);
     t->peers[i] = NULL;
     t->num_peers--;
-    if (!(retry_plain && queue_insert(t, ip, port, 1, 1, origin)))
-        blocklist_add(t, ip, port, now);
+    if (retry_plain && queue_insert(t, ip, port, 1, 1, use_utp, origin))
+        return;
+    /* MSE stays on: uTP with MSE is what gets past a network that resets
+       BitTorrent over TCP. */
+    if (retry_utp && queue_insert(t, ip, port, 1, 0, 1, origin))
+        return;
+    blocklist_add(t, ip, port, now);
 }
 
 /* Upload-only: a peer that has everything, or says it only uploads, and
@@ -1047,6 +1072,234 @@ static int count_connecting(const torrent_t *t) {
     return n;
 }
 
+/* After a peer read: log the handshake that just finished, and give back the
+   requests of a peer that choked us without the fast extension. */
+static void peer_input_done(torrent_t *t, peer_t *p, peer_state_t before) {
+    if (before != PS_ACTIVE && p->state == PS_ACTIVE)
+        log_msg("[peer] connected from=%s via=%s incoming=%d ext=%d "
+                "fast=%d\n", peer_origin_name(p), peer_transport_name(p),
+                p->incoming, p->supports_ext, p->supports_fast);
+    if (p->am_choked && !p->supports_fast && p->pipeline_len > 0) {
+        uint32_t released = (uint32_t)p->pipeline_len;
+        clear_peer_requests(t, p);
+        p->telemetry_released_requests += released;
+        t->telemetry_released_requests += released;
+        p->request_cooldown_until_ms = now_ms() + TIMEOUT_COOLDOWN_BASE_MS;
+    }
+}
+
+/* ---- uTP (BEP 29) ----
+ * libutp never touches the socket: it calls back to send datagrams and to
+ * hand over bytes. A socket's userdata is its peer_t, the context's is the
+ * torrent. A peer that fails inside a callback is only marked PS_DEAD (libutp
+ * still holds its socket) and leaves its slot in the tick's sweep. */
+static int count_utp_peers(const torrent_t *t) {
+    int n = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        const peer_t *p = t->peers[i];
+        if (p && p->state != PS_DEAD && p->transport == TRANSPORT_UTP)
+            n++;
+    }
+    return n;
+}
+
+static int count_unchoked_tcp(const torrent_t *t) {
+    int n = 0;
+    for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
+        const peer_t *p = t->peers[i];
+        if (p && p->state == PS_ACTIVE && !p->am_choked &&
+            p->transport == TRANSPORT_TCP)
+            n++;
+    }
+    return n;
+}
+
+static uint64 utp_cb_sendto(utp_callback_arguments *a) {
+    torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
+    if (t && t->utp_fd != INVALID_SOCK)
+        sendto(t->utp_fd, (const char*)a->buf, (int)a->len, 0, a->address,
+               a->address_len);
+    return 0;
+}
+
+static uint64 utp_cb_on_read(utp_callback_arguments *a) {
+    torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
+    peer_t *p = (peer_t*)utp_get_userdata(a->socket);
+    if (t && p && p->state != PS_DEAD) {
+        const peer_state_t before = p->state;
+        peer_ctx_t ctx; fill_ctx(t, &ctx);
+        if (peer_rbuf_append(p, a->buf, (uint32_t)a->len) < 0 ||
+            peer_process(p, &ctx, cb_block, cb_have, t) < 0 ||
+            !peer_flush(p)) {
+            p->state = PS_DEAD;
+        } else {
+            p->last_recv_ms = now_ms();
+            peer_input_done(t, p, before);
+        }
+    }
+    /* Always: libutp reopens its receive window on this. */
+    utp_read_drained(a->socket);
+    return 0;
+}
+
+static uint64 utp_cb_get_read_buffer_size(utp_callback_arguments *a) {
+    peer_t *p = (peer_t*)utp_get_userdata(a->socket);
+    return p ? peer_rbuf_space(p) : PEER_RECV_BUFFER_SIZE;
+}
+
+static uint64 utp_cb_on_state_change(utp_callback_arguments *a) {
+    torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
+    peer_t *p = (peer_t*)utp_get_userdata(a->socket);
+    if (!t || !p) return 0;
+    switch (a->state) {
+    case UTP_STATE_CONNECT: {
+        if (p->state != PS_CONNECTING) break;
+        peer_ctx_t ctx; fill_ctx(t, &ctx);
+        if (!peer_connected(p, &ctx))
+            p->state = PS_DEAD;
+        break;
+    }
+    case UTP_STATE_WRITABLE:
+        if (!peer_flush(p))
+            p->state = PS_DEAD;
+        break;
+    case UTP_STATE_EOF:
+        p->state = PS_DEAD;
+        break;
+    case UTP_STATE_DESTROYING:
+        /* libutp frees the socket now: peer_destroy must not close it. */
+        p->us = NULL;
+        p->state = PS_DEAD;
+        break;
+    }
+    return 0;
+}
+
+static uint64 utp_cb_on_error(utp_callback_arguments *a) {
+    peer_t *p = (peer_t*)utp_get_userdata(a->socket);
+    if (p) {
+        log_msg("[utp] peer error: %s\n", utp_error_code_names[a->error_code]);
+        p->state = PS_DEAD;
+    }
+    return 0;
+}
+
+/* A peer dialing in over uTP: 1 refuses it. The same cap as TCP. */
+static uint64 utp_cb_on_firewall(utp_callback_arguments *a) {
+    torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
+    if (!t || !a->address || a->address->sa_family != AF_INET ||
+        t->num_peers >= t->max_peers)
+        return 1;
+    const struct sockaddr_in *addr = (const struct sockaddr_in*)a->address;
+    if (blocklist_blocked(t, addr->sin_addr.s_addr, addr->sin_port, now_ms()) ||
+        peer_slot_taken(t, addr->sin_addr.s_addr, addr->sin_port))
+        return 1;
+    if (!t->upload_only && count_utp_peers(t) >= MAX_UTP_PEERS)
+        return 1;
+    return 0;
+}
+
+static uint64 utp_cb_on_accept(utp_callback_arguments *a) {
+    torrent_t *t = (torrent_t*)utp_context_get_userdata(a->context);
+    struct sockaddr_in addr;
+    socklen_t size = sizeof(addr);
+    memset(&addr, 0, sizeof(addr));
+    if (!t || t->num_peers >= t->max_peers ||
+        utp_getpeername(a->socket, (struct sockaddr*)&addr, &size) != 0 ||
+        addr.sin_family != AF_INET) {
+        utp_close(a->socket);
+        return 0;
+    }
+    peer_ctx_t ctx; fill_ctx(t, &ctx);
+    peer_t *p = peer_create_utp(a->socket, addr, &ctx);
+    if (!p) {
+        utp_close(a->socket);
+        return 0;
+    }
+    p->incoming = 1;
+    p->origin = PEER_FROM_INCOMING;
+    utp_set_userdata(a->socket, p);
+    /* As on TCP: the first bytes tell an MSE peer from a plain one. */
+    peer_connected(p, &ctx);
+    slot_peer(t, p);
+    return 0;
+}
+
+static uint64 utp_cb_get_udp_mtu(utp_callback_arguments *a) {
+    (void)a;
+    return 1500; /* libutp wants a real MTU above its 576 floor */
+}
+
+static uint64 utp_cb_get_milliseconds(utp_callback_arguments *a) {
+    (void)a;
+    return now_ms();
+}
+
+static uint64 utp_cb_get_microseconds(utp_callback_arguments *a) {
+    (void)a;
+    return now_us();
+}
+
+static uint64 utp_cb_get_random(utp_callback_arguments *a) {
+    (void)a;
+    uint32_t r;
+    rand_bytes((uint8_t*)&r, sizeof(r));
+    return r;
+}
+
+/* The uTP context and its UDP socket, on the port TCP listens on (or was
+   asked for). Best effort: without them the engine is TCP only. */
+static void utp_setup(torrent_t *t, uint16_t port) {
+    t->utp_fd = net_udp_socket(port);
+    if (t->utp_fd == INVALID_SOCK && port) {
+        log_msg("[utp] UDP %u unavailable; using any port\n", (unsigned)port);
+        t->utp_fd = net_udp_socket(0);
+    }
+    if (t->utp_fd == INVALID_SOCK) {
+        log_msg("[utp] no UDP socket; TCP only\n");
+        return;
+    }
+    t->utp = utp_init(2);
+    if (!t->utp) {
+        log_msg("[utp] no context; TCP only\n");
+        net_close(t->utp_fd);
+        t->utp_fd = INVALID_SOCK;
+        return;
+    }
+    utp_context_set_userdata(t->utp, t);
+    utp_set_callback(t->utp, UTP_SENDTO,               utp_cb_sendto);
+    utp_set_callback(t->utp, UTP_ON_READ,              utp_cb_on_read);
+    utp_set_callback(t->utp, UTP_GET_READ_BUFFER_SIZE, utp_cb_get_read_buffer_size);
+    utp_set_callback(t->utp, UTP_ON_STATE_CHANGE,      utp_cb_on_state_change);
+    utp_set_callback(t->utp, UTP_ON_ERROR,             utp_cb_on_error);
+    utp_set_callback(t->utp, UTP_ON_FIREWALL,          utp_cb_on_firewall);
+    utp_set_callback(t->utp, UTP_ON_ACCEPT,            utp_cb_on_accept);
+    utp_set_callback(t->utp, UTP_GET_UDP_MTU,          utp_cb_get_udp_mtu);
+    utp_set_callback(t->utp, UTP_GET_MILLISECONDS,     utp_cb_get_milliseconds);
+    utp_set_callback(t->utp, UTP_GET_MICROSECONDS,     utp_cb_get_microseconds);
+    utp_set_callback(t->utp, UTP_GET_RANDOM,           utp_cb_get_random);
+    log_msg("[utp] listening on UDP %u\n", (unsigned)net_local_port(t->utp_fd));
+}
+
+/* Feed what arrived on the UDP socket to libutp, which runs the callbacks. */
+static void utp_drain_socket(torrent_t *t) {
+    uint8_t buf[2048];
+    /* Bounded: Winsock reports an ICMP "port unreachable" for an earlier
+       datagram as an error of this read, and the next read goes on. */
+    for (int i = 0; i < 256; i++) {
+        struct sockaddr_in from;
+        socklen_t flen = sizeof(from);
+        int n = (int)recvfrom(t->utp_fd, (char*)buf, (int)sizeof(buf), 0,
+                              (struct sockaddr*)&from, &flen);
+        if (n < 0) {
+            if (net_would_block()) break;
+            continue;
+        }
+        utp_process_udp(t->utp, buf, (size_t)n, (struct sockaddr*)&from, flen);
+    }
+    utp_issue_deferred_acks(t->utp);
+}
+
 
 /* ---- connect next peer from queue ----
    Returns 1 if a queue entry was consumed (whether or not the connect
@@ -1055,7 +1308,14 @@ static int count_connecting(const torrent_t *t) {
 static int try_connect(torrent_t *t) {
     if (t->num_peers >= t->max_peers) return 0;
     struct peer_addr next;
-    if (!queue_pop(t, &next)) return 0;
+    /* uTP dials beyond MAX_UTP_PEERS wait at the back of the queue. */
+    for (int skipped = 0;; ) {
+        if (!queue_pop(t, &next)) return 0;
+        if (!next.use_utp || count_utp_peers(t) < MAX_UTP_PEERS)
+            break;
+        queue_insert(t, next.ip, next.port, 0, next.no_mse, 1, next.origin);
+        if (++skipped >= MAX_UTP_PEERS) return 0;
+    }
     uint32_t ip = next.ip;
     uint16_t port = next.port;
 
@@ -1066,16 +1326,31 @@ static int try_connect(torrent_t *t) {
     addr.sin_port = port;
 
     peer_ctx_t ctx; fill_ctx(t, &ctx);
-    socket_t fd = net_tcp_connect(&addr);
-    if (fd == INVALID_SOCK) {
-        blocklist_add(t, ip, port, now_ms());
-        return 1;
-    }
-    peer_t *p = peer_create(fd, addr, &ctx);
-    if (!p) {
-        net_close(fd);
-        blocklist_add(t, ip, port, now_ms());
-        return 1;
+    peer_t *p;
+    if (next.use_utp) {
+        struct UTPSocket *us = t->utp ? utp_create_socket(t->utp) : NULL;
+        p = us ? peer_create_utp(us, addr, &ctx) : NULL;
+        if (!p) {
+            if (us) utp_close(us);
+            blocklist_add(t, ip, port, now_ms());
+            return 1;
+        }
+        /* Before the connect, so its first callback finds the peer. */
+        utp_set_userdata(us, p);
+        utp_connect(us, (struct sockaddr*)&addr, sizeof(addr));
+    } else {
+        socket_t fd = net_tcp_connect(&addr);
+        if (fd == INVALID_SOCK) {
+            if (!(t->utp && queue_insert(t, ip, port, 1, 0, 1, next.origin)))
+                blocklist_add(t, ip, port, now_ms());
+            return 1;
+        }
+        p = peer_create(fd, addr, &ctx);
+        if (!p) {
+            net_close(fd);
+            blocklist_add(t, ip, port, now_ms());
+            return 1;
+        }
     }
 
     p->dl_rate_bps = PIPELINE_BOOTSTRAP_BPS;
@@ -1130,8 +1405,14 @@ static void schedule_requests(torrent_t *t, peer_t *p, uint64_t now) {
         return;
     uint32_t limit = peer_pipeline_limit(t, p);
     uint32_t stalled = (uint32_t)-1;
+    /* While a TCP peer sends to us, uTP peers stay off the head piece: LEDBAT
+       must not hold its last blocks. They fill the pieces after it. */
+    uint32_t exclude = UINT32_MAX;
+    if (p->transport == TRANSPORT_UTP && count_unchoked_tcp(t) > 0)
+        exclude = piece_mgr_head_piece(t->pm);
     while ((uint32_t)p->pipeline_len < limit) {
-        uint32_t pidx = piece_mgr_pick(t->pm, p->bitfield, p->bf_bytes);
+        uint32_t pidx = piece_mgr_pick_excluding(t->pm, p->bitfield,
+                                                 p->bf_bytes, exclude);
         if (pidx == (uint32_t)-1) break;
         if (pidx == stalled) break;
         piece_mgr_mark_pending(t->pm, pidx);
@@ -1588,6 +1869,7 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
     torrent_t *t = (torrent_t*)calloc(1, sizeof(*t));
     if (!t) return NULL;
     t->listen_fd = INVALID_SOCK;
+    t->utp_fd = INVALID_SOCK;
     net_init();
     memcpy(&t->mi, mi, sizeof(*mi));
     t->listen_port = listen_port;
@@ -1674,6 +1956,7 @@ torrent_t *torrent_create_ex(const metainfo_t *mi,
             t->listen_port = net_local_port(t->listen_fd);
         log_msg("[torrent] listening on TCP %u\n", (unsigned)t->listen_port);
     }
+    utp_setup(t, t->listen_port ? t->listen_port : listen_port);
 
     /* Kick off the first tracker announce off-thread; peers are drained by
        announce_collect on an upcoming torrent_tick. */
@@ -1731,6 +2014,16 @@ void torrent_destroy(torrent_t *t) {
     if (t->listen_fd != INVALID_SOCK) {
         net_close(t->listen_fd);
         t->listen_fd = INVALID_SOCK;
+    }
+    /* After the peers, which closed their uTP sockets: utp_destroy frees what
+       is left, then the UDP socket goes. */
+    if (t->utp) {
+        utp_destroy(t->utp);
+        t->utp = NULL;
+    }
+    if (t->utp_fd != INVALID_SOCK) {
+        net_close(t->utp_fd);
+        t->utp_fd = INVALID_SOCK;
     }
     piece_mgr_destroy(t->pm);
     t->pm = NULL;
@@ -1884,30 +2177,35 @@ int torrent_tick(torrent_t *t) {
     emit_telemetry(t, now);
     if (now - t->last_health_ms >= HEALTH_INTERVAL_MS) {
         int from[PEER_FROM_COUNT] = {0};
-        int active = 0, mse = 0, interested = 0, unchoked = 0;
+        int active = 0, mse = 0, utp = 0, interested = 0, unchoked = 0;
         for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
             peer_t *p = t->peers[i];
             if (!p || p->state != PS_ACTIVE)
                 continue;
             active++;
             mse += p->mse_active;
+            utp += p->transport == TRANSPORT_UTP;
             interested += p->peer_interested;
             unchoked += !p->peer_choked;
             if (p->origin < PEER_FROM_COUNT)
                 from[p->origin]++;
         }
         log_msg("[torrent] peers active=%d of %d tracker=%d pex=%d dht=%d "
-                "direct=%d incoming=%d mse=%d plain=%d queued=%d | "
+                "direct=%d incoming=%d mse=%d plain=%d utp=%d queued=%d | "
                 "upload interested=%d unchoked=%d bps=%llu total=%llu\n",
                 active, t->max_peers, from[PEER_FROM_TRACKER],
                 from[PEER_FROM_PEX], from[PEER_FROM_DHT],
                 from[PEER_FROM_DIRECT], from[PEER_FROM_INCOMING], mse,
-                active - mse, t->qsize, interested, unchoked,
+                active - mse, utp, t->qsize, interested, unchoked,
                 (unsigned long long)t->upload_bps,
                 (unsigned long long)t->uploaded);
         t->last_health_ms = now;
     }
     retry_unblocked(t, now);
+    if (t->utp && now - t->last_utp_ms >= UTP_TIMEOUT_INTERVAL_MS) {
+        utp_check_timeouts(t->utp);
+        t->last_utp_ms = now;
+    }
 
     /* Re-announce tracker off-thread. Drain a finished run, then start the
        next one if due and none is in flight — never block the event loop. */
@@ -1955,9 +2253,19 @@ int torrent_tick(torrent_t *t) {
     }
 
     /* Build poll set. */
-    struct pollfd pfds[MAX_ACTIVE_PEERS + 1];
-    int           pfd_peer[MAX_ACTIVE_PEERS + 1];
+    struct pollfd pfds[MAX_ACTIVE_PEERS + 2];
+    int           pfd_peer[MAX_ACTIVE_PEERS + 2];
     int npfd = 0;
+
+    /* uTP peers have no socket of their own: their datagrams arrive on the
+       shared UDP socket and libutp hands the bytes to the peer callbacks. */
+    int utp_pfd_idx = -1;
+    if (t->utp_fd != INVALID_SOCK) {
+        pfds[npfd].fd      = t->utp_fd;
+        pfds[npfd].events  = POLLIN;
+        pfds[npfd].revents = 0;
+        utp_pfd_idx = npfd++;
+    }
 
     int listen_pfd_idx = -1;
     if (t->listen_fd != INVALID_SOCK) {
@@ -1969,7 +2277,8 @@ int torrent_tick(torrent_t *t) {
 
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
         peer_t *p = t->peers[i];
-        if (!p || p->state == PS_DEAD) continue;
+        if (!p || p->state == PS_DEAD || p->transport == TRANSPORT_UTP)
+            continue;
         pfds[npfd].fd     = p->fd;
         pfds[npfd].events = POLLIN |
             ((p->state == PS_CONNECTING || p->sbuf_len > 0) ? POLLOUT : 0);
@@ -1983,12 +2292,15 @@ int torrent_tick(torrent_t *t) {
 
     if (listen_pfd_idx >= 0 && (pfds[listen_pfd_idx].revents & POLLIN))
         try_accept(t);
+    if (utp_pfd_idx >= 0 &&
+        (pfds[utp_pfd_idx].revents & (POLLIN | POLLERR)))
+        utp_drain_socket(t);
 
     peer_ctx_t ctx; fill_ctx(t, &ctx);
 
     /* Peer events (the listener is handled above) */
     for (int pi = 0; pi < npfd; pi++) {
-        if (pi == listen_pfd_idx) continue;
+        if (pi == listen_pfd_idx || pi == utp_pfd_idx) continue;
         if (!(pfds[pi].revents & (POLLIN|POLLOUT|POLLERR|POLLHUP))) continue;
         int slot = pfd_peer[pi];
         peer_t *p = t->peers[slot];
@@ -2005,18 +2317,7 @@ int torrent_tick(torrent_t *t) {
             drop_peer(t, slot, now, "connection closed");
             continue;
         }
-        if (before != PS_ACTIVE && p->state == PS_ACTIVE)
-            log_msg("[peer] connected from=%s via=%s incoming=%d ext=%d "
-                    "fast=%d\n", peer_origin_name(p), peer_transport_name(p),
-                    p->incoming, p->supports_ext, p->supports_fast);
-        if (p->am_choked && !p->supports_fast && p->pipeline_len > 0) {
-            uint32_t released = (uint32_t)p->pipeline_len;
-            clear_peer_requests(t, p);
-            p->telemetry_released_requests += released;
-            t->telemetry_released_requests += released;
-            p->request_cooldown_until_ms = now_ms() +
-                                           TIMEOUT_COOLDOWN_BASE_MS;
-        }
+        peer_input_done(t, p, before);
     }
 
     /* Timeout sweep — separate pass after poll so last_recv_ms is fully updated */
@@ -2024,9 +2325,10 @@ int torrent_tick(torrent_t *t) {
     for (int i = 0; i < MAX_ACTIVE_PEERS; i++) {
         peer_t *p = t->peers[i];
         if (!p) continue;
-        /* Reclaim peers a failed send flagged dead. */
+        /* Reclaim peers a failed send or a uTP callback flagged dead. */
         if (p->state == PS_DEAD) {
-            drop_peer(t, i, now2, "send failed");
+            drop_peer(t, i, now2, p->transport == TRANSPORT_UTP
+                                      ? "utp closed" : "send failed");
             continue;
         }
         /* Replace unreachable peers quickly so they do not occupy every slot. */

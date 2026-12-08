@@ -14,7 +14,7 @@ Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb
 `util`, `storage`, `torrent`, `mse` and `seed_cache`. Copyright the PiPEnx authors. Licensed under the GNU General
 Public License v3.0, the same license as Equinox.
 
-Changed by Equinox (December 2026): the DHT, uTP, holepunch, magnet links, web seeds, UPnP,
+Changed by Equinox (December 2026): the DHT, holepunch, magnet links, web seeds, UPnP,
 the peer handoff, the log file and the telemetry switch were removed; the buffer limits were
 lowered; a Winsock branch and UTF-8 path handling were added for the desktop build; MSE uses
 mbedTLS on every target and gained the receiving side, for peers that dial in. Each file names its origin in its first
@@ -39,6 +39,16 @@ were removed; the telemetry calls compile to nothing; off the Switch, AES comes 
 and the PC backend uses `std::filesystem`; a write-ahead ledger of what an install creates on
 the console was added to the Switch backend. Each file names its origin in its first comment.
 `parted_file.hpp` is Equinox's own.
+
+## libutp
+
+Source: the copy in `vendor/libutp` of PiPEnx (<https://github.com/i3sey/pipensx>, commit
+`5f1bcae52635ab3fe1efc18167fb86e1d8d31659`), which is BitTorrent's libutp
+(<https://github.com/bittorrent/libutp>).
+
+`extern/libutp/` holds those sources unchanged: the uTP transport (BEP 29) of the torrent engine.
+Copyright (c) 2010-2013 BitTorrent, Inc. MIT License, in `extern/libutp/LICENSE`. Equinox
+added `CMakeLists.txt`.
 
 ## libnx-ipcext
 

@@ -274,6 +274,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         borealis
         moonlight-common-c
         mdns
+        libutp
         Jansson::Jansson
         ${ARCHIVE_LIBRARY}
         EXPAT::EXPAT

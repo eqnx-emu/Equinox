@@ -16,6 +16,7 @@
 #include "torrent/core/storage.h"
 #include "torrent/core/tracker.h"
 #include "torrent/core/util.h"
+#include "utp.h"
 
 #include <algorithm>
 #include <cstring>
@@ -678,9 +679,10 @@ struct Engine {
     Parsed parsed;
     std::string outdir;
     torrent_t* t = nullptr;
-    // `seed`: every piece is on disk, it only uploads.
+    // `seed`: every piece is on disk, it only uploads. `port`: the one to
+    // listen on, any when 0.
     Engine(const std::string& torrent, const fs::path& dir, torrent_options_t options = {},
-           bool seed = false)
+           bool seed = false, uint16_t port = 0)
         : parsed(torrent), outdir(dir.generic_string()) {
         REQUIRE(parsed.ok);
         const std::vector<uint8_t> all((parsed.mi.num_pieces + 7) / 8, 0xFF);
@@ -688,7 +690,7 @@ struct Engine {
             options.have_bitfield = all.data();
             options.have_bitfield_len = static_cast<uint32_t>(all.size());
         }
-        t = torrent_create_ex(&parsed.mi, 0, outdir.c_str(), &options);
+        t = torrent_create_ex(&parsed.mi, port, outdir.c_str(), &options);
         REQUIRE(t);
         if (seed) {
             torrent_set_upload_enabled(t, 1);
@@ -1027,5 +1029,194 @@ TEST_CASE("upload: asking for a piece that left the seed cache is refused, not p
     REQUIRE(wire.next(7, message));
     CHECK(memcmp(message.data() + 9, data.data() + fx::Wire::rd32(message, 1) * kPiece, 4096) == 0);
     ticking.finish();
+    torrent_debug_loopback_peers(0);
+}
+
+// --- uTP ---
+
+namespace {
+
+// What the engines log, for the tests that look at how a peer connected.
+std::mutex g_logMutex;
+std::vector<std::string> g_log;
+
+void captureLog(const char* line) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    g_log.emplace_back(line);
+}
+
+bool logged(const std::string& text) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    return std::any_of(g_log.begin(), g_log.end(),
+                       [&](const std::string& line) { return line.find(text) != std::string::npos; });
+}
+
+// A TCP port that is bound and does not listen: an engine cannot listen on
+// it, and a dial to it is refused.
+socket_t reserveTcpPort(uint16_t& port) {
+    const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+#ifdef _WIN32
+    // Else the engine's SO_REUSEADDR binds the port anyway.
+    const int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof(one));
+#endif
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        net_close(fd);
+        return INVALID_SOCK;
+    }
+    port = net_local_port(fd);
+    return fd;
+}
+
+// One remote peer over uTP, in the clear: a libutp context and a UDP socket
+// of its own. The test pumps it, and the engine with it on the same thread.
+class UtpDialer {
+  public:
+    explicit UtpDialer(uint16_t port) {
+        fd_ = net_udp_socket(0);
+        REQUIRE(fd_ != INVALID_SOCK);
+        ctx_ = utp_init(2);
+        REQUIRE(ctx_);
+        utp_context_set_userdata(ctx_, this);
+        utp_set_callback(ctx_, UTP_SENDTO, [](utp_callback_arguments* a) -> uint64 {
+            auto* self = static_cast<UtpDialer*>(utp_context_get_userdata(a->context));
+            sendto(self->fd_, reinterpret_cast<const char*>(a->buf), static_cast<int>(a->len), 0, a->address,
+                   a->address_len);
+            return 0;
+        });
+        utp_set_callback(ctx_, UTP_ON_READ, [](utp_callback_arguments* a) -> uint64 {
+            auto* self = static_cast<UtpDialer*>(utp_context_get_userdata(a->context));
+            self->in_.append(reinterpret_cast<const char*>(a->buf), a->len);
+            utp_read_drained(a->socket);
+            return 0;
+        });
+        utp_set_callback(ctx_, UTP_ON_STATE_CHANGE, [](utp_callback_arguments* a) -> uint64 {
+            auto* self = static_cast<UtpDialer*>(utp_context_get_userdata(a->context));
+            if (a->state == UTP_STATE_CONNECT) self->connected_ = true;
+            if (a->state == UTP_STATE_DESTROYING) self->socket_ = nullptr;
+            return 0;
+        });
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        socket_ = utp_create_socket(ctx_);
+        REQUIRE(socket_);
+        utp_connect(socket_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    }
+    UtpDialer(const UtpDialer&) = delete;
+    UtpDialer& operator=(const UtpDialer&) = delete;
+    ~UtpDialer() {
+        if (socket_) utp_close(socket_);
+        utp_destroy(ctx_);
+        net_close(fd_);
+    }
+
+    bool connected() const { return connected_; }
+    const std::string& received() const { return in_; }
+    bool send(std::string bytes) {
+        return utp_write(socket_, &bytes[0], bytes.size()) == static_cast<ssize_t>(bytes.size());
+    }
+
+    // Runs both sides until `done`; false after `ms`.
+    bool pump(int ms, const std::function<bool()>& done, torrent_t* engine) {
+        const uint64_t deadline = now_ms() + static_cast<uint64_t>(ms);
+        while (!done()) {
+            if (now_ms() >= deadline) return false;
+            torrent_tick(engine);
+            uint8_t buf[2048];
+            sockaddr_in from{};
+            socklen_t size = sizeof(from);
+            int n;
+            while ((n = static_cast<int>(recvfrom(fd_, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                                  reinterpret_cast<sockaddr*>(&from), &size))) > 0) {
+                utp_process_udp(ctx_, buf, static_cast<size_t>(n), reinterpret_cast<sockaddr*>(&from), size);
+                size = sizeof(from);
+            }
+            utp_issue_deferred_acks(ctx_);
+            utp_check_timeouts(ctx_);
+        }
+        return true;
+    }
+
+  private:
+    socket_t fd_ = INVALID_SOCK;
+    utp_context* ctx_ = nullptr;
+    utp_socket* socket_ = nullptr;
+    bool connected_ = false;
+    std::string in_;
+};
+
+}  // namespace
+
+TEST_CASE("utp: a seed TCP cannot reach is dialed over uTP, in MSE both ways") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::string torrent = fx::torrent(data, "game.iso", kPiece, kNoTracker);
+    const fs::path seedDir = fx::freshDir("equinox-torrent-utp-seed");
+    fx::writeFile(seedDir / "game.iso", data.data(), data.size());
+    const fs::path dir = fx::freshDir("equinox-torrent-utp-out");
+    uint16_t port = 0;
+    const socket_t taken = reserveTcpPort(port);
+    REQUIRE(taken != INVALID_SOCK);
+    {
+        g_log.clear();
+        log_set_sink(captureLog);
+        // The seed cannot listen on TCP: only its UDP socket has the port.
+        Engine seed(torrent, seedDir, {}, true, port);
+        CHECK(seed.port() == 0);
+        Engine engine(torrent, dir);
+        REQUIRE(torrent_add_peer(engine.t, htonl(INADDR_LOOPBACK), htons(port)) == 1);
+        // One thread for both: libutp is not shared across threads.
+        const uint64_t deadline = now_ms() + 20000;
+        int r = 1;
+        while (r == 1 && now_ms() < deadline) {
+            torrent_tick(seed.t);
+            r = torrent_tick(engine.t);
+        }
+        log_set_sink(nullptr);
+        CHECK(r == 0);
+        CHECK(logged("via=utp-mse incoming=0"));  // the downloader dialed
+        CHECK(logged("via=utp-mse incoming=1"));  // the seed took it
+    }
+    CHECK(fx::readFile(dir / "game.iso") == data);
+    net_close(taken);
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("utp: peers that dial in over uTP count against the same cap as TCP") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const fs::path dir = fx::freshDir("equinox-torrent-utp-cap");
+    fx::writeFile(dir / "game.iso", data.data(), data.size());
+    torrent_options_t options{};
+    options.max_peers = 1;
+    Engine engine(fx::torrent(data, "game.iso", kPiece, kNoTracker), dir, options, true);
+    REQUIRE(engine.port() != 0);
+    auto tcp = std::make_unique<fx::Wire>(fx::Wire::dial(engine.port()));
+    REQUIRE(tcp->open());
+    {
+        Ticking ticking(engine);
+        REQUIRE(tcp->send(fx::Wire::handshake(engine.hash(), false, 't')));
+        std::string theirs;
+        REQUIRE(tcp->read(68, theirs));
+        ticking.finish();
+    }
+    {
+        // The one slot is the TCP peer's: no answer over uTP.
+        UtpDialer refused(engine.port());
+        CHECK_FALSE(refused.pump(2000, [&] { return refused.connected(); }, engine.t));
+    }
+    // It leaves: a peer over uTP gets the slot and the seed's handshake.
+    tcp.reset();
+    engine.run(300, [](int) { return false; });
+    UtpDialer dialer(engine.port());
+    REQUIRE(dialer.pump(5000, [&] { return dialer.connected(); }, engine.t));
+    REQUIRE(dialer.send(fx::Wire::handshake(engine.hash(), false, 'u')));
+    REQUIRE(dialer.pump(3000, [&] { return dialer.received().size() >= 68; }, engine.t));
+    CHECK(memcmp(dialer.received().data() + 28, engine.hash(), 20) == 0);
     torrent_debug_loopback_peers(0);
 }
