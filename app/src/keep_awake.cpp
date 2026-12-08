@@ -77,6 +77,8 @@ void sayBoost(Change change) {
         emu::liblog::write("cpu-boost on: an install runs");
     else if (change == Change::Off)
         emu::liblog::write("cpu-boost off");
+    else if (change == Change::Unavailable)
+        emu::liblog::write("cpu-boost unavailable");
 }
 
 }  // namespace
@@ -95,7 +97,7 @@ void frame() {
                                    installs);
     }
     say(guard.update(wanted(active, suspended), now), active);
-    sayBoost(guard.boost(boostWanted(installs, suspended)));
+    sayBoost(guard.boost(boostWanted(installs, suspended), now));
 }
 
 void shutdown() {

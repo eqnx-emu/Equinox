@@ -47,12 +47,14 @@ inline bool wanted(const streamwarn::Active& active, bool suspended) {
 }
 
 // An install runs: its packages are unpacked and written now. Not while it
-// only waits its turn, nor during a download alone, nor when `suspended`.
+// only waits its turn or for its torrent's bytes (the time goes to the
+// network then, and the boost holds the graphics at their lowest), nor during
+// a download alone, nor when `suspended`.
 inline bool boostWanted(const std::vector<InstallStatus>& installs, bool suspended) {
     if (suspended)
         return false;
     for (const InstallStatus& install : installs)
-        if (install.state == InstallState::Running)
+        if (install.state == InstallState::Running && !install.waiting)
             return true;
     return false;
 }
@@ -128,14 +130,31 @@ class Guard {
 
     bool held() const { return held_; }
 
-    // On: the boost is on now. Off: back to normal. A call that failed is
-    // tried again at the next call.
-    Change boost(bool want) {
-        if (!want)
+    // On: the boost is on now. Off: back to normal. Unavailable: the call
+    // failed (before 7.0.0); said once until it works or is no longer wanted.
+    // A failed call is tried again at the next call. Held, it is set again
+    // every kActivityEveryMs, in case the system put it back (HOME, sleep).
+    Change boost(bool want, int64_t nowMs) {
+        if (!want) {
+            boostUnavailableSaid_ = false;
             return releaseBoost();
-        if (boosted_ || !applet_.setCpuBoost(true))
+        }
+        if (boosted_) {
+            if (nowMs < lastBoostMs_ || nowMs - lastBoostMs_ >= kActivityEveryMs) {
+                lastBoostMs_ = nowMs;
+                applet_.setCpuBoost(true);
+            }
             return Change::None;
+        }
+        if (!applet_.setCpuBoost(true)) {
+            if (boostUnavailableSaid_)
+                return Change::None;
+            boostUnavailableSaid_ = true;
+            return Change::Unavailable;
+        }
         boosted_ = true;
+        boostUnavailableSaid_ = false;
+        lastBoostMs_ = nowMs;
         return Change::On;
     }
 
@@ -153,6 +172,8 @@ class Guard {
     Applet& applet_;
     bool held_ = false;
     bool boosted_ = false;
+    bool boostUnavailableSaid_ = false;
+    int64_t lastBoostMs_ = 0;
     bool before_ = false;  // auto-sleep was off already, before us
     bool unavailableSaid_ = false;
     int64_t lastActivityMs_ = -1;

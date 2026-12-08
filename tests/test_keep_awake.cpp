@@ -19,6 +19,14 @@ TorrentStatus torrent(TorrentState state, bool seeding = false) {
     return status;
 }
 
+InstallStatus waiting() {
+    InstallStatus status;
+    status.state = InstallState::Running;
+    status.streamed = true;
+    status.waiting = true;
+    return status;
+}
+
 InstallStatus install(InstallState state, bool streamed = false) {
     InstallStatus status;
     status.state = state;
@@ -233,6 +241,7 @@ TEST_CASE("keep awake: the processor is boosted only while an install runs") {
     const std::vector<Row> rows = {
         {"nothing", {}, false, false},
         {"an install runs", {install(InstallState::Running)}, false, true},
+        {"a stream install waits for its torrent's bytes", {waiting()}, false, false},
         {"an install is next", {install(InstallState::Queued)}, false, false},
         {"an install is done", {install(InstallState::Done)}, false, false},
         {"an install failed", {install(InstallState::Failed)}, false, false},
@@ -252,21 +261,21 @@ TEST_CASE("keep awake: the boost goes on, off, and off at the exit") {
     FakeApplet applet;
     {
         keepawake::Guard guard(applet);
-        CHECK(guard.boost(false) == Change::None);
+        CHECK(guard.boost(false, 0) == Change::None);
         CHECK(applet.boosts == 0);
-        CHECK(guard.boost(true) == Change::On);
+        CHECK(guard.boost(true, 0) == Change::On);
         CHECK(applet.boost);
-        CHECK(guard.boost(true) == Change::None);
+        CHECK(guard.boost(true, 0) == Change::None);
         CHECK(applet.boosts == 1);
-        CHECK(guard.boost(false) == Change::Off);
+        CHECK(guard.boost(false, 0) == Change::Off);
         CHECK_FALSE(applet.boost);
 
         // A failed call: nothing changes, tried again.
         applet.failBoost = true;
-        CHECK(guard.boost(true) == Change::None);
+        CHECK(guard.boost(true, 0) == Change::Unavailable);
         CHECK_FALSE(guard.boosted());
         applet.failBoost = false;
-        CHECK(guard.boost(true) == Change::On);
+        CHECK(guard.boost(true, 0) == Change::On);
         applet.failBoost = true;
         CHECK(guard.releaseBoost() == Change::None);
         CHECK(guard.boosted());
@@ -279,4 +288,26 @@ TEST_CASE("keep awake: the boost goes on, off, and off at the exit") {
     }
     // Gone while boosted, as at the exit: back to normal.
     CHECK_FALSE(applet.boost);
+}
+
+TEST_CASE("keep awake: the boost is set again every 15 s, and a failure is said once") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+    CHECK(guard.boost(true, 1000) == Change::On);
+    CHECK(applet.boosts == 1);
+    applet.boost = false;  // the system put it back
+    CHECK(guard.boost(true, 15999) == Change::None);
+    CHECK(applet.boosts == 1);
+    CHECK(guard.boost(true, 16000) == Change::None);
+    CHECK(applet.boosts == 2);
+    CHECK(applet.boost);
+    CHECK(guard.boost(false, 17000) == Change::Off);
+
+    applet.failBoost = true;
+    CHECK(guard.boost(true, 18000) == Change::Unavailable);
+    CHECK(guard.boost(true, 19000) == Change::None);
+    CHECK(guard.boost(false, 20000) == Change::None);
+    CHECK(guard.boost(true, 21000) == Change::Unavailable);
+    applet.failBoost = false;
+    CHECK(guard.boost(true, 22000) == Change::On);
 }
