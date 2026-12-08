@@ -171,6 +171,33 @@ static const char *peer_origin_name(const peer_t *p) {
     return p->origin < PEER_FROM_COUNT ? g_origin_names[p->origin] : "?";
 }
 
+/* How a dial (or an accepted peer) ended before PS_ACTIVE: one line each in
+   the log, counted for the summary. The metadata fetch uses the same names. */
+enum {
+    DIAL_CONNECT_TIMEOUT = 0,
+    DIAL_REFUSED,        /* an RST to the SYN */
+    DIAL_CONNECT_ERROR,  /* another connect error: err= */
+    DIAL_NO_SOCKET,      /* the connect could not even start */
+    DIAL_MSE_FAILED,     /* MSE framing: mse_step= */
+    DIAL_MSE_CLOSED,     /* closed or reset during MSE */
+    DIAL_MSE_TIMEOUT,
+    DIAL_BT_BAD,         /* not a BitTorrent handshake */
+    DIAL_BT_CLOSED,      /* closed or reset before its handshake */
+    DIAL_BT_TIMEOUT,
+    DIAL_WRONG_HASH,     /* a handshake for another torrent */
+    DIAL_OTHER,
+    DIAL_REASONS
+};
+
+static const char *const g_dial_reason_names[DIAL_REASONS] = {
+    "connect_timeout", "refused", "connect_error", "no_socket", "mse_failed",
+    "mse_closed", "mse_timeout", "bt_bad", "bt_closed", "bt_timeout",
+    "wrong_hash", "other"};
+
+static const char *const g_peer_fail_names[PEER_FAIL_COUNT] = {
+    "-", "connect", "eof", "recv_error", "mse_framing", "bad_handshake",
+    "info_hash"};
+
 static const char *peer_transport_name(const peer_t *p) {
     if (p->transport == TRANSPORT_UTP)
         return p->mse_active ? "utp-mse" : "utp";
@@ -239,6 +266,11 @@ struct torrent {
     uint64_t speed_bps;
     uint64_t speed_time_ms;
     uint64_t last_payload_ms;
+
+    /* For the [dial] lines and their summary, since the start. */
+    uint32_t dials, dials_ok, dials_retry_plain, dials_retry_utp;
+    uint32_t dial_fail[DIAL_REASONS];
+    uint32_t accepted, accepted_ok, accepted_failed, accept_refused;
 
     char     telemetry_tag[48];
     uint32_t telemetry_generation;
@@ -928,6 +960,36 @@ static void slot_peer(torrent_t *t, peer_t *p) {
     peer_destroy(p);
 }
 
+static void dial_no_socket(uint32_t ip, uint16_t port, uint8_t origin,
+                           const char *net, int err, const char *next) {
+    char tag[9];
+    peer_tag(tag, ip, port);
+    log_msg("[dial] peer=%s out from=%s via=-/%s result=no_socket how=- ms=0 "
+            "err=%d mse_step=- next=%s\n", tag,
+            origin < PEER_FROM_COUNT ? g_origin_names[origin] : "?", net, err,
+            next);
+}
+
+static int dial_reason(const peer_t *p, peer_state_t state, int timed_out) {
+    switch (state) {
+    case PS_CONNECTING:
+        if (timed_out) return DIAL_CONNECT_TIMEOUT;
+        if (p->fail == PEER_FAIL_CONNECT)
+            return net_refused(p->fail_err) ? DIAL_REFUSED : DIAL_CONNECT_ERROR;
+        return DIAL_OTHER;
+    case PS_MSE:
+        if (timed_out) return DIAL_MSE_TIMEOUT;
+        return p->fail == PEER_FAIL_MSE ? DIAL_MSE_FAILED : DIAL_MSE_CLOSED;
+    case PS_HANDSHAKE:
+        if (timed_out) return DIAL_BT_TIMEOUT;
+        if (p->fail == PEER_FAIL_HANDSHAKE) return DIAL_BT_BAD;
+        if (p->fail == PEER_FAIL_INFO_HASH) return DIAL_WRONG_HASH;
+        return DIAL_BT_CLOSED;
+    default:
+        return DIAL_OTHER;
+    }
+}
+
 /* Takes the peer out of slot i. A dialed peer that dropped during MSE is
    dialed again at once in the clear, over the same transport; a TCP dial that
    never connected, over uTP; any other is blocked for a while. */
@@ -943,23 +1005,52 @@ static void drop_peer(torrent_t *t, int i, uint64_t now, const char *why) {
     int retry_utp = t->utp && !use_utp && !p->incoming &&
                     p->state == PS_CONNECTING;
     uint8_t origin = p->origin;
-    if (p->last_recv_ms > p->connect_time_ms || p->uploaded)
-        log_msg("[peer] closed (%s) from=%s via=%s incoming=%d "
-                "down=%llu up=%llu\n", why, peer_origin_name(p),
-                peer_transport_name(p), p->incoming,
+    char tag[9];
+    peer_tag(tag, ip, port);
+    unsigned long long ms = now > p->connect_time_ms
+                          ? (unsigned long long)(now - p->connect_time_ms) : 0;
+    int dialing = state != PS_ACTIVE && state != PS_DEAD;
+    int reason = dialing ? dial_reason(p, state, strcmp(why, "timeout") == 0)
+                         : DIAL_OTHER;
+    const char *step = state != PS_MSE ? "-"
+        : mse_step_name(p->fail == PEER_FAIL_MSE ? p->fail_step : p->mse.state);
+    const char *how = p->fail >= 0 && p->fail < PEER_FAIL_COUNT
+                    ? g_peer_fail_names[p->fail] : "?";
+    const char *from = peer_origin_name(p);
+    const char *via = state == PS_MSE || p->mse_active ? "mse" : "plain";
+    int incoming = p->incoming, err = p->fail_err;
+    if (!dialing && (p->last_recv_ms > p->connect_time_ms || p->uploaded))
+        log_msg("[peer] closed (%s) peer=%s from=%s via=%s incoming=%d "
+                "ms=%llu down=%llu up=%llu\n", why, tag, from,
+                peer_transport_name(p), p->incoming, ms,
                 (unsigned long long)p->downloaded,
                 (unsigned long long)p->uploaded);
     clear_peer_requests(t, p);
     peer_destroy(p);
     t->peers[i] = NULL;
     t->num_peers--;
+    const char *next_step = "blocked";
     if (retry_plain && queue_insert(t, ip, port, 1, 1, use_utp, origin))
-        return;
+        next_step = "plain";
     /* MSE stays on: uTP with MSE is what gets past a network that resets
        BitTorrent over TCP. */
-    if (retry_utp && queue_insert(t, ip, port, 1, 0, 1, origin))
+    else if (retry_utp && queue_insert(t, ip, port, 1, 0, 1, origin))
+        next_step = "utp";
+    else
+        blocklist_add(t, ip, port, now);
+    if (!dialing)
         return;
-    blocklist_add(t, ip, port, now);
+    if (incoming) {
+        t->accepted_failed++;
+    } else {
+        t->dial_fail[reason]++;
+        t->dials_retry_plain += next_step[0] == 'p';
+        t->dials_retry_utp += next_step[0] == 'u';
+    }
+    log_msg("[dial] peer=%s %s from=%s via=%s/%s result=%s how=%s ms=%llu "
+            "err=%d mse_step=%s next=%s\n", tag, incoming ? "in" : "out", from,
+            via, use_utp ? "utp" : "tcp", g_dial_reason_names[reason], how, ms,
+            err, step, next_step);
 }
 
 /* Upload-only: a peer that has everything, or says it only uploads, and
@@ -1034,6 +1125,7 @@ static int try_accept(torrent_t *t) {
         uint16_t port = addr.sin_port;
         if (blocklist_blocked(t, ip, port, now_ms()) ||
             peer_slot_taken(t, ip, port)) {
+            t->accept_refused++;
             net_close(fd);
             continue;
         }
@@ -1048,6 +1140,7 @@ static int try_accept(torrent_t *t) {
         p->origin = PEER_FROM_INCOMING;
         peer_connected(p, &ctx);
         slot_peer(t, p);
+        t->accepted++;
         accepted++;
     }
     return accepted;
@@ -1080,10 +1173,21 @@ static int count_connecting(const torrent_t *t) {
 /* After a peer read: log the handshake that just finished, and give back the
    requests of a peer that choked us without the fast extension. */
 static void peer_input_done(torrent_t *t, peer_t *p, peer_state_t before) {
-    if (before != PS_ACTIVE && p->state == PS_ACTIVE)
-        log_msg("[peer] connected from=%s via=%s incoming=%d ext=%d "
-                "fast=%d\n", peer_origin_name(p), peer_transport_name(p),
-                p->incoming, p->supports_ext, p->supports_fast);
+    if (before != PS_ACTIVE && p->state == PS_ACTIVE) {
+        const uint64_t now = now_ms();
+        char tag[9];
+        peer_tag(tag, p->addr.sin_addr.s_addr, p->addr.sin_port);
+        if (p->incoming)
+            t->accepted_ok++;
+        else
+            t->dials_ok++;
+        log_msg("[peer] connected peer=%s from=%s via=%s incoming=%d "
+                "ext=%d fast=%d ms=%llu\n", tag, peer_origin_name(p),
+                peer_transport_name(p), p->incoming, p->supports_ext,
+                p->supports_fast,
+                (unsigned long long)(now > p->connect_time_ms
+                                     ? now - p->connect_time_ms : 0));
+    }
     if (p->am_choked && !p->supports_fast && p->pipeline_len > 0) {
         uint32_t released = (uint32_t)p->pipeline_len;
         clear_peer_requests(t, p);
@@ -1098,6 +1202,13 @@ static void peer_input_done(torrent_t *t, peer_t *p, peer_state_t before) {
  * hand over bytes. A socket's userdata is its peer_t, the context's is the
  * torrent. A peer that fails inside a callback is only marked PS_DEAD (libutp
  * still holds its socket) and leaves its slot in the tick's sweep. */
+/* A refused uTP connect, as the socket error net_refused() knows. */
+#ifdef _WIN32
+#define UTP_REFUSED_ERR WSAECONNREFUSED
+#else
+#define UTP_REFUSED_ERR ECONNREFUSED
+#endif
+
 static void utp_mark_dead(peer_t *p) {
     if (p->state != PS_DEAD) {
         p->dead_from = p->state;
@@ -1178,6 +1289,7 @@ static uint64 utp_cb_on_state_change(utp_callback_arguments *a) {
             utp_mark_dead(p);
         break;
     case UTP_STATE_EOF:
+        if (!p->fail) p->fail = PEER_FAIL_EOF;
         utp_mark_dead(p);
         break;
     case UTP_STATE_DESTROYING:
@@ -1193,6 +1305,10 @@ static uint64 utp_cb_on_error(utp_callback_arguments *a) {
     peer_t *p = (peer_t*)utp_get_userdata(a->socket);
     if (p) {
         log_msg("[utp] peer error: %s\n", utp_error_code_names[a->error_code]);
+        if (!p->fail) {
+            p->fail = p->state == PS_CONNECTING ? PEER_FAIL_CONNECT : PEER_FAIL_RECV;
+            p->fail_err = a->error_code == UTP_ECONNREFUSED ? UTP_REFUSED_ERR : 0;
+        }
         utp_mark_dead(p);
     }
     return 0;
@@ -1233,6 +1349,7 @@ static uint64 utp_cb_on_accept(utp_callback_arguments *a) {
     p->incoming = 1;
     p->origin = PEER_FROM_INCOMING;
     utp_set_userdata(a->socket, p);
+    t->accepted++;
     /* As on TCP: the first bytes tell an MSE peer from a plain one. */
     peer_connected(p, &ctx);
     slot_peer(t, p);
@@ -1341,11 +1458,14 @@ static int try_connect(torrent_t *t) {
 
     peer_ctx_t ctx; fill_ctx(t, &ctx);
     peer_t *p;
+    t->dials++;
     if (next.use_utp) {
         struct UTPSocket *us = t->utp ? utp_create_socket(t->utp) : NULL;
         p = us ? peer_create_utp(us, addr, &ctx) : NULL;
         if (!p) {
             if (us) utp_close(us);
+            t->dial_fail[DIAL_NO_SOCKET]++;
+            dial_no_socket(ip, port, next.origin, "utp", 0, "blocked");
             blocklist_add(t, ip, port, now_ms());
             return 1;
         }
@@ -1355,13 +1475,20 @@ static int try_connect(torrent_t *t) {
     } else {
         socket_t fd = net_tcp_connect(&addr);
         if (fd == INVALID_SOCK) {
-            if (!(t->utp && queue_insert(t, ip, port, 1, 0, 1, next.origin)))
+            int err = net_last_error();
+            int to_utp = t->utp && queue_insert(t, ip, port, 1, 0, 1, next.origin);
+            if (!to_utp)
                 blocklist_add(t, ip, port, now_ms());
+            t->dial_fail[DIAL_NO_SOCKET]++;
+            t->dials_retry_utp += (uint32_t)to_utp;
+            dial_no_socket(ip, port, next.origin, "tcp", err,
+                           to_utp ? "utp" : "blocked");
             return 1;
         }
         p = peer_create(fd, addr, &ctx);
         if (!p) {
             net_close(fd);
+            t->dial_fail[DIAL_OTHER]++;
             blocklist_add(t, ip, port, now_ms());
             return 1;
         }
@@ -1853,8 +1980,13 @@ static void announce_collect(torrent_t *t) {
         return;
     pthread_join(job->thread, NULL); /* publishes worker's writes */
     t->announce = NULL;
+    int queued = t->qsize;
     announce_push_results(t, job->compact, job->count);
-    log_msg("[torrent] announce (async): %u peers\n", job->count);
+    log_msg("[torrent] announce: %u peers, %d new in the queue (%d queued), "
+            "next in %llu s or %llu s while short of peers\n", job->count,
+            t->qsize - queued, t->qsize,
+            (unsigned long long)(TRACKER_REANNOUNCE_MS / 1000),
+            (unsigned long long)(TRACKER_STARVED_REANNOUNCE_MS / 1000));
     free(job);
 }
 
@@ -2213,6 +2345,27 @@ int torrent_tick(torrent_t *t) {
                 active - mse, utp, t->qsize, interested, unchoked,
                 (unsigned long long)t->upload_bps,
                 (unsigned long long)t->uploaded);
+        int blocked = 0;
+        for (uint32_t b = 0; b < PEER_BLOCKLIST_SIZE; ++b)
+            blocked += t->blocklist[b].until_ms > now;
+        char fails[512];
+        size_t at = 0;
+        fails[0] = 0;
+        for (int k = 0; k < DIAL_REASONS && at < sizeof(fails); k++) {
+            if (t->dial_fail[k])
+                at += (size_t)snprintf(fails + at, sizeof(fails) - at, " %s=%u",
+                                       g_dial_reason_names[k], t->dial_fail[k]);
+        }
+        char hash[9];
+        hash8(hash, t->mi.info_hash);
+        log_msg("[dial] summary hash=%s connected=%d connecting=%d queued=%d "
+                "blocked=%d down_bps=%llu up_bps=%llu | out dials=%u ok=%u "
+                "retry_plain=%u retry_utp=%u | in accepted=%u ok=%u failed=%u refused=%u "
+                "| fails:%s\n", hash, active, count_connecting(t), t->qsize,
+                blocked, (unsigned long long)t->speed_bps,
+                (unsigned long long)t->upload_bps, t->dials, t->dials_ok,
+                t->dials_retry_plain, t->dials_retry_utp, t->accepted, t->accepted_ok,
+                t->accepted_failed, t->accept_refused, fails[0] ? fails : " none");
         t->last_health_ms = now;
     }
     retry_unblocked(t, now);
@@ -2354,7 +2507,6 @@ int torrent_tick(torrent_t *t) {
                                                 : CONNECT_TIMEOUT_MS;
             if (p->connect_time_ms <= now2 &&
                 now2 - p->connect_time_ms > dial_limit) {
-                log_msg("[torrent] peer connect/handshake timeout\n");
                 drop_peer(t, i, now2, "timeout");
             }
             continue;

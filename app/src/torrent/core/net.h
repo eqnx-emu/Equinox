@@ -72,6 +72,12 @@ int net_would_block(void);
 /* Pending error of a socket (SO_ERROR), 0 when there is none. */
 int net_socket_error(socket_t fd);
 
+/* The error of the last socket call on this thread (errno or WSA). */
+int net_last_error(void);
+
+/* The error is a refused connection (an RST to the SYN). */
+int net_refused(int err);
+
 /* Portable send/recv wrappers (handle EINTR).
    net_send writes as much as the socket accepts without blocking:
    returns bytes sent (possibly 0 if the socket buffer is full),
