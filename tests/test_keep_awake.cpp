@@ -1,0 +1,192 @@
+// Whether the console is kept from sleeping on its own, and what it had is put back.
+
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest/doctest.h"
+
+#include "KeepAwake.hpp"
+
+#include <string>
+#include <vector>
+
+namespace {
+
+using keepawake::Change;
+
+TorrentStatus torrent(TorrentState state, bool seeding = false) {
+    TorrentStatus status;
+    status.state = state;
+    status.seeding = seeding;
+    return status;
+}
+
+InstallStatus install(InstallState state) {
+    InstallStatus status;
+    status.state = state;
+    return status;
+}
+
+emu::DlGroup group(emu::DlKind kind, size_t running, size_t queued = 0) {
+    emu::DlGroup g;
+    g.kind = kind;
+    g.running = running;
+    g.queued = queued;
+    return g;
+}
+
+bool wanted(const std::vector<emu::DlGroup>& groups, const std::vector<TorrentStatus>& torrents,
+            const std::vector<InstallStatus>& installs, bool suspended = false) {
+    emu::DlOverview overview;
+    overview.groups = groups;
+    return keepawake::wanted(streamwarn::activeTransfers(overview, torrents, installs), suspended);
+}
+
+// Plays the console: what auto-sleep is, and every call made.
+struct FakeApplet : keepawake::Applet {
+    bool disabled = false;
+    bool failRead = false, failSet = false;
+    int reads = 0, sets = 0, reports = 0;
+    std::vector<bool> setTo;
+
+    bool autoSleepDisabled(bool& out) override {
+        reads++;
+        if (failRead)
+            return false;
+        out = disabled;
+        return true;
+    }
+    bool setAutoSleepDisabled(bool value) override {
+        sets++;
+        if (failSet)
+            return false;
+        setTo.push_back(value);
+        disabled = value;
+        return true;
+    }
+    bool reportUserActive() override {
+        reports++;
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("keep awake: which states keep the console awake") {
+    struct Row {
+        const char* what;
+        std::vector<emu::DlGroup> groups;
+        std::vector<TorrentStatus> torrents;
+        std::vector<InstallStatus> installs;
+        bool suspended;
+        bool awake;
+    };
+    const std::vector<Row> rows = {
+        {"nothing", {}, {}, {}, false, false},
+        {"a torrent downloads", {}, {torrent(TorrentState::Running)}, {}, false, true},
+        {"a torrent checks its pieces", {}, {torrent(TorrentState::Verifying)}, {}, false, true},
+        {"a magnet asks for its file list", {}, {torrent(TorrentState::FetchingInfo)}, {}, false, true},
+        {"a torrent only shares", {}, {torrent(TorrentState::Done, true)}, {}, false, false},
+        {"a torrent is done", {}, {torrent(TorrentState::Done)}, {}, false, false},
+        {"a torrent is paused", {}, {torrent(TorrentState::Paused)}, {}, false, false},
+        {"a torrent failed", {}, {torrent(TorrentState::Failed)}, {}, false, false},
+        {"a torrent waits for a choice", {}, {torrent(TorrentState::Choosing)}, {}, false, false},
+        {"an install runs", {}, {}, {install(InstallState::Running)}, false, true},
+        {"an install is next", {}, {}, {install(InstallState::Queued)}, false, true},
+        {"an install is done", {}, {}, {install(InstallState::Done)}, false, false},
+        {"an install failed", {}, {}, {install(InstallState::Failed)}, false, false},
+        {"an install was interrupted", {}, {}, {install(InstallState::Interrupted)}, false, false},
+        {"an emulator downloads", {group(emu::DlKind::Runner, 1)}, {}, {}, false, true},
+        {"the app update downloads", {group(emu::DlKind::AppUpdate, 1)}, {}, {}, false, true},
+        {"covers download", {group(emu::DlKind::Cover, 3)}, {}, {}, false, false},
+        {"shares while another downloads",
+         {},
+         {torrent(TorrentState::Done, true), torrent(TorrentState::Running)},
+         {},
+         false,
+         true},
+        {"a stream has the console", {}, {torrent(TorrentState::Running)}, {install(InstallState::Running)}, true,
+         false},
+    };
+    for (const Row& row : rows) {
+        CAPTURE(std::string(row.what));
+        CHECK(wanted(row.groups, row.torrents, row.installs, row.suspended) == row.awake);
+    }
+}
+
+TEST_CASE("keep awake: turns auto-sleep off, then puts back what was there") {
+    for (const bool before : {false, true}) {
+        CAPTURE(before);
+        FakeApplet applet;
+        applet.disabled = before;
+        {
+            keepawake::Guard guard(applet);
+            CHECK(guard.update(false, 0) == Change::None);
+            CHECK(applet.sets == 0);
+
+            CHECK(guard.update(true, 1000) == Change::On);
+            CHECK(applet.disabled);
+            CHECK(guard.held());
+            // Held: asked once, set once.
+            CHECK(guard.update(true, 2000) == Change::None);
+            CHECK(applet.reads == 1);
+            CHECK(applet.sets == 1);
+
+            CHECK(guard.update(false, 3000) == Change::Off);
+            CHECK(applet.disabled == before);
+            CHECK_FALSE(guard.held());
+            CHECK(guard.update(false, 4000) == Change::None);
+
+            // Again: what the console has now is what goes back.
+            CHECK(guard.update(true, 5000) == Change::On);
+            CHECK(applet.reads == 2);
+        }
+        // Gone while held, as at the exit: put back.
+        CHECK(applet.disabled == before);
+        CHECK(applet.setTo == std::vector<bool>{true, before, true, before});
+    }
+}
+
+TEST_CASE("keep awake: the screen is told the user is there every 15 s") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+    guard.update(true, 100000);
+    CHECK(applet.reports == 1);
+    guard.update(true, 101000);
+    guard.update(true, 114999);
+    CHECK(applet.reports == 1);
+    guard.update(true, 115000);
+    CHECK(applet.reports == 2);
+    // A clock that went back does not stop it.
+    guard.update(true, 50);
+    CHECK(applet.reports == 3);
+    // Off: not told any more; on again: told at once.
+    guard.update(false, 60);
+    guard.update(true, 70);
+    CHECK(applet.reports == 4);
+}
+
+TEST_CASE("keep awake: a call that fails changes nothing and is tried again") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+
+    applet.failRead = true;
+    CHECK(guard.update(true, 0) == Change::None);
+    CHECK_FALSE(guard.held());
+    CHECK(applet.sets == 0);  // what was there is unknown: not touched
+    CHECK(applet.reports == 0);
+    applet.failRead = false;
+
+    applet.failSet = true;
+    CHECK(guard.update(true, 1000) == Change::None);
+    CHECK_FALSE(guard.held());
+    applet.failSet = false;
+
+    CHECK(guard.update(true, 2000) == Change::On);
+    CHECK(applet.disabled);
+
+    applet.failSet = true;
+    CHECK(guard.release() == Change::None);
+    CHECK(guard.held());  // still to put back
+    applet.failSet = false;
+    CHECK(guard.update(false, 3000) == Change::Off);
+    CHECK_FALSE(applet.disabled);
+}
