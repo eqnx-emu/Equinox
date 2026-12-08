@@ -97,7 +97,8 @@ void frame() {
                                    installs);
     }
     say(guard.update(wanted(active, suspended), now), active);
-    sayBoost(guard.boost(boostWanted(installs, suspended), now));
+    // A stream or a game: the boost goes at once (it holds the graphics low).
+    sayBoost(suspended ? guard.releaseBoost() : guard.boost(boostWanted(installs, false), now));
 }
 
 void shutdown() {

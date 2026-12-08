@@ -247,11 +247,13 @@ int main(int argc, char* argv[]) {
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    // Auto-sleep and the processor's boost first, while the applet service is
+    // surely open: whatever follows may fail.
+    keepawake::shutdown();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
-    keepawake::shutdown();
     library::SourceFinder::shutdownInstance();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();

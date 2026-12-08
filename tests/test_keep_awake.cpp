@@ -241,7 +241,7 @@ TEST_CASE("keep awake: the processor is boosted only while an install runs") {
     const std::vector<Row> rows = {
         {"nothing", {}, false, false},
         {"an install runs", {install(InstallState::Running)}, false, true},
-        {"a stream install waits for its torrent's bytes", {waiting()}, false, false},
+        {"a stream install waits for its torrent's bytes", {waiting()}, false, true},
         {"an install is next", {install(InstallState::Queued)}, false, false},
         {"an install is done", {install(InstallState::Done)}, false, false},
         {"an install failed", {install(InstallState::Failed)}, false, false},
@@ -267,7 +267,9 @@ TEST_CASE("keep awake: the boost goes on, off, and off at the exit") {
         CHECK(applet.boost);
         CHECK(guard.boost(true, 0) == Change::None);
         CHECK(applet.boosts == 1);
-        CHECK(guard.boost(false, 0) == Change::Off);
+        CHECK(guard.boost(false, 4999) == Change::None);
+        CHECK(applet.boost);
+        CHECK(guard.boost(false, 5000) == Change::Off);
         CHECK_FALSE(applet.boost);
 
         // A failed call: nothing changes, tried again.
@@ -301,13 +303,47 @@ TEST_CASE("keep awake: the boost is set again every 15 s, and a failure is said 
     CHECK(guard.boost(true, 16000) == Change::None);
     CHECK(applet.boosts == 2);
     CHECK(applet.boost);
-    CHECK(guard.boost(false, 17000) == Change::Off);
+    CHECK(guard.boost(false, 22000) == Change::Off);
 
     applet.failBoost = true;
-    CHECK(guard.boost(true, 18000) == Change::Unavailable);
-    CHECK(guard.boost(true, 19000) == Change::None);
-    CHECK(guard.boost(false, 20000) == Change::None);
-    CHECK(guard.boost(true, 21000) == Change::Unavailable);
+    CHECK(guard.boost(true, 23000) == Change::Unavailable);
+    CHECK(guard.boost(true, 24000) == Change::None);
+    CHECK(guard.boost(false, 25000) == Change::None);
+    CHECK(guard.boost(true, 26000) == Change::Unavailable);
     applet.failBoost = false;
-    CHECK(guard.boost(true, 22000) == Change::On);
+    CHECK(guard.boost(true, 27000) == Change::On);
+}
+
+// "Install while downloading": the install waits for the torrent between almost
+// every block, and is not Running for a moment between two packages. Looked at
+// once a second for 10 minutes, with gaps up to 4 s: one On, one Off at the end.
+TEST_CASE("keep awake: the boost goes on once and off once, not at every pause") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+    int ons = 0, offs = 0;
+    int64_t now = 0;
+    for (int second = 0; second < 600; ++second, now += 1000) {
+        const bool gap = second % 37 >= 33;  // 4 s between packages
+        std::vector<InstallStatus> installs = {gap ? install(InstallState::Queued)
+                                                   : second % 2 ? waiting() : install(InstallState::Running)};
+        const Change change = guard.boost(keepawake::boostWanted(installs, false), now);
+        ons += change == Change::On;
+        offs += change == Change::Off;
+    }
+    CHECK(ons == 1);
+    CHECK(offs == 0);
+    CHECK(applet.boost);
+    // Done: off once, 5 s later.
+    for (int second = 0; second < 10; ++second, now += 1000) {
+        const Change change = guard.boost(keepawake::boostWanted({install(InstallState::Done)}, false), now);
+        ons += change == Change::On;
+        offs += change == Change::Off;
+    }
+    CHECK(ons == 1);
+    CHECK(offs == 1);
+    CHECK_FALSE(applet.boost);
+    // A stream or a game: at once, as frame() does.
+    CHECK(guard.boost(true, now) == Change::On);
+    CHECK(guard.releaseBoost() == Change::Off);
+    CHECK_FALSE(applet.boost);
 }

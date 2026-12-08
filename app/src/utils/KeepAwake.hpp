@@ -46,15 +46,16 @@ inline bool wanted(const streamwarn::Active& active, bool suspended) {
     return !suspended && (active.downloads > 0 || active.install);
 }
 
-// An install runs: its packages are unpacked and written now. Not while it
-// only waits its turn or for its torrent's bytes (the time goes to the
-// network then, and the boost holds the graphics at their lowest), nor during
-// a download alone, nor when `suspended`.
+// An install runs: from its start to its end, once. Also while it waits for
+// its torrent's bytes: "Install while downloading" waits between almost every
+// block, and `waiting` flips many times a second, so a boost that followed it
+// went on and off hundreds of times. Not while it only waits its turn, nor
+// during a download alone, nor when `suspended`.
 inline bool boostWanted(const std::vector<InstallStatus>& installs, bool suspended) {
     if (suspended)
         return false;
     for (const InstallStatus& install : installs)
-        if (install.state == InstallState::Running && !install.waiting)
+        if (install.state == InstallState::Running)
             return true;
     return false;
 }
@@ -82,6 +83,8 @@ class Guard {
   public:
     // How often the screen is told the user is there.
     static constexpr int64_t kActivityEveryMs = 15000;
+    // How long the boost stays on once no install runs.
+    static constexpr int64_t kBoostOffAfterMs = 5000;
 
     explicit Guard(Applet& applet) : applet_(applet) {}
     Guard(const Guard&) = delete;
@@ -134,11 +137,17 @@ class Guard {
     // failed (before 7.0.0); said once until it works or is no longer wanted.
     // A failed call is tried again at the next call. Held, it is set again
     // every kActivityEveryMs, in case the system put it back (HOME, sleep).
+    // Off only after kBoostOffAfterMs without wanting it (between two
+    // packages, the install is not Running for a moment); releaseBoost() is
+    // at once (a stream or a game, the exit).
     Change boost(bool want, int64_t nowMs) {
         if (!want) {
             boostUnavailableSaid_ = false;
+            if (boosted_ && nowMs >= lastWantedMs_ && nowMs - lastWantedMs_ < kBoostOffAfterMs)
+                return Change::None;
             return releaseBoost();
         }
+        lastWantedMs_ = nowMs;
         if (boosted_) {
             if (nowMs < lastBoostMs_ || nowMs - lastBoostMs_ >= kActivityEveryMs) {
                 lastBoostMs_ = nowMs;
@@ -174,6 +183,7 @@ class Guard {
     bool boosted_ = false;
     bool boostUnavailableSaid_ = false;
     int64_t lastBoostMs_ = 0;
+    int64_t lastWantedMs_ = 0;  // the last time the boost was wanted
     bool before_ = false;  // auto-sleep was off already, before us
     bool unavailableSaid_ = false;
     int64_t lastActivityMs_ = -1;
