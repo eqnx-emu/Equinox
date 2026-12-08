@@ -80,6 +80,18 @@ static int dht_fatal_error(int err) {
 #endif
 }
 
+/* One node's ICMP answer to an earlier datagram (port or host unreachable),
+   which a UDP recv reports once. Not a sign of a dead socket. */
+static int dht_icmp_error(int err) {
+#ifdef _WIN32
+    return err == WSAECONNRESET || err == WSAECONNREFUSED ||
+           err == WSAEHOSTUNREACH || err == WSAENETUNREACH;
+#else
+    return err == ECONNREFUSED || err == ECONNRESET ||
+           err == EHOSTUNREACH || err == ENETUNREACH;
+#endif
+}
+
 /* The first fatal send error since the engine thread last looked; 0 none. */
 static atomic_int g_send_fatal;
 
@@ -620,7 +632,7 @@ static void *dht_thread_main(void *arg) {
         }
 
         int got = 0;
-        int recv_err = 0;    /* a one-node error (ICMP), not a dead socket */
+        int recv_err = 0;    /* an ICMP answer, not a dead socket */
         pthread_mutex_lock(&g_dht.jech_mu);
         if (!fatal && r > 0 && (pfd.revents & POLLIN)) {
             /* Read all pending UDP datagrams. Leave one byte at the end so
@@ -641,8 +653,8 @@ static void *dht_thread_main(void *arg) {
                     int err = net_last_error();
                     if (dht_fatal_error(err))
                         fatal = err;
-                    else if (!net_would_block())
-                        recv_err = 1;
+                    else if (dht_icmp_error(err))
+                        recv_err = 1; /* any other error still counts */
                     break;
                 }
                 got++;
