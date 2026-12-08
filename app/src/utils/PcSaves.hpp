@@ -108,12 +108,15 @@ bool parseChanged(const std::string& body);
 
 // MARK: - Files here
 
-// Lowercase hex, "" when the file cannot be read.
-std::string sha256File(const std::string& path);
+// Lowercase hex, "" when the file cannot be read or *cancel turns true: it
+// looks at it between blocks, so a stop never waits for a whole file.
+std::string sha256File(const std::string& path, const std::atomic<bool>* cancel = nullptr);
 // Every file under `dir`, with relative paths, sorted. Hidden names (".x")
 // are left out, and so are names the host would refuse and files above
-// `maxFile`, which count in *skipped.
-std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped = nullptr);
+// `maxFile`, which count in *skipped. A stop (*cancel) ends it with what it
+// found so far: the caller looks at *cancel.
+std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped = nullptr,
+                        const std::atomic<bool>* cancel = nullptr);
 // What `local` has that the host does not have like this.
 std::vector<Entry> changed(const std::vector<Entry>& local, const std::vector<Entry>& remote);
 // A backup by itself is due: a day went by, or the clock went back.

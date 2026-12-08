@@ -238,7 +238,7 @@ bool parseChanged(const std::string& body) { return field(body, "changed") == "1
 
 // MARK: - Files here
 
-std::string sha256File(const std::string& path) {
+std::string sha256File(const std::string& path, const std::atomic<bool>* cancel) {
     std::ifstream in(emu::fromUtf8(path), std::ios::binary);
     if (!in)
         return "";
@@ -247,6 +247,10 @@ std::string sha256File(const std::string& path) {
     bool ok = shaStart(&ctx) == 0;
     std::vector<char> buffer(64 * 1024);
     while (ok && in) {
+        if (cancelled(cancel))
+            ok = false;  // a stop: no hash
+        if (!ok)
+            break;
         in.read(buffer.data(), (std::streamsize)buffer.size());
         const std::streamsize n = in.gcount();
         if (n > 0)
@@ -269,7 +273,7 @@ std::string sha256File(const std::string& path) {
     return out;
 }
 
-std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped) {
+std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped, const std::atomic<bool>* cancel) {
     std::vector<Entry> out;
     std::error_code ec;
     const fs::path base = emu::fromUtf8(dir);
@@ -277,6 +281,8 @@ std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped) 
         return out;
     fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
+        if (cancelled(cancel))
+            return out;
         const std::string name = emu::toUtf8(it->path().filename());
         if (!name.empty() && name[0] == '.') {
             if (it->is_directory(ec))
@@ -298,7 +304,9 @@ std::vector<Entry> scan(const std::string& dir, uint64_t maxFile, int* skipped) 
             continue;
         }
         e.mtime = mtimeOf(it->path());
-        e.sha256 = sha256File(emu::toUtf8(it->path()));
+        e.sha256 = sha256File(emu::toUtf8(it->path()), cancel);
+        if (cancelled(cancel))
+            return out;
         if (e.sha256.empty()) {
             if (skipped)
                 ++*skipped;
@@ -444,7 +452,11 @@ Result backup(Link& link, const std::string& root, const std::string& console, c
     std::vector<Job> jobs;
     for (const std::string& kind : kinds) {
         const std::vector<Entry> local =
-            scan(root + "/" + kind + "/" + console, std::min(caps.maxFile, kMaxFile), &result.skipped);
+            scan(root + "/" + kind + "/" + console, std::min(caps.maxFile, kMaxFile), &result.skipped, cancel);
+        if (cancelled(cancel)) {
+            result.outcome = Outcome::Cancelled;
+            return result;
+        }
         if (local.empty())
             continue;
         std::vector<Entry> remote;
@@ -526,9 +538,9 @@ Outcome restore(Link& link, const std::string& root, const std::string& kind, co
             return Outcome::Failed;
         }
     }
-    if (!sha256.empty() && sha256File(emu::toUtf8(part)) != sha256) {
+    if (!sha256.empty() && sha256File(emu::toUtf8(part), cancel) != sha256) {
         fs::remove(part, ec);
-        return Outcome::Failed;
+        return cancelled(cancel) ? Outcome::Cancelled : Outcome::Failed;
     }
 
     // What is here is kept first; only then does it go.
