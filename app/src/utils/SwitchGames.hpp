@@ -16,6 +16,7 @@ struct Game {
     uint64_t id = 0;
     std::string title, publisher, version;
     bool here = true; // false: its game card is out, or it was archived
+    int64_t seconds = 0; // played, as the console counts it (all users)
 };
 
 // Empty when the console could not be asked.
@@ -26,6 +27,8 @@ bool isHere(uint64_t id);
 bool isPlayable(uint64_t id);
 // JPEG, or empty.
 std::string icon(uint64_t id);
+// Played, in seconds, by the console's statistics (pdm). 0 when unknown.
+int64_t playSeconds(uint64_t id);
 // True when the console took the request: it closes Equinox.
 bool open(uint64_t id);
 

@@ -17,6 +17,7 @@
 #include <optional>
 #include "GameStreamClient.hpp"
 #include "MoonlightSession.hpp"
+#include "Played.hpp"
 #include "two_finger_scroll_recognizer.hpp"
 
 class StreamingView : public brls::Box {
@@ -60,8 +61,12 @@ class StreamingView : public brls::Box {
     TwoFingerScrollGestureRecognizer* scrollTouchRecognizer = nullptr;
     brls::Event<bool>::Subscription windowFocusSubscription;
     bool windowFocused = true;
+    std::string playKey; // PcGames::keyOf of the game streamed, once it streams
+    PlayClock playClock;
 
     void onWindowFocusChanged(bool focused);
+    void countPlay();
+    void savePlay();
 
     std::string buildStatsText();
     void drawMetrics(NVGcontext* vg, float width);

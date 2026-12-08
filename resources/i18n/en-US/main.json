@@ -535,6 +535,8 @@
         "played_today": "played today",
         "played_yesterday": "played yesterday",
         "played_days": "played {} days ago",
+        "played_hours": "{} h played",
+        "played_minutes": "{} min played",
         "recent": "Played recently. Press Y to add to favorites.",
         "settings": "Settings",
         "about": "About",

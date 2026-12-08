@@ -34,6 +34,9 @@
 #include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
+#include "Played.hpp"
+#include "Settings.hpp"
+#include <ctime>
 #endif
 
 #include "MoonlightSession.hpp"
@@ -189,6 +192,16 @@ int main(int argc, char* argv[]) {
     if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
             token->play = play;
+            // Back from the runner, not opened from a shortcut.
+            if (!play) {
+                Settings& settings = Settings::instance();
+                const int64_t opened = settings.last_played(token->console, token->romFile);
+                const int64_t seconds = runnerSeconds(opened, (int64_t)std::time(nullptr));
+                if (seconds > 0) {
+                    settings.add_play_seconds(token->console, token->romFile, seconds);
+                    settings.save();
+                }
+            }
             emu::setPendingResume(*token);
             resuming = true;
         } else {

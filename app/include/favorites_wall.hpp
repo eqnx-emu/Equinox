@@ -58,6 +58,7 @@ class FavoritesWall : public brls::Box {
         enum class Cover { Unread, Reading, Shown, None } cover = Cover::Unread;
         bool asked = false; // the network, for the cover
         bool gone = false;  // the game is not on the console
+        int64_t switchSeconds = 0; // a Switch game's time played, read with its cover
         ImageTicket ticket = makeImageTicket();
         int texture = 0;
         int width = 0, height = 0;    // of the cover, also once its texture is dropped

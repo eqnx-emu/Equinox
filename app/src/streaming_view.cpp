@@ -266,8 +266,9 @@ void StreamingView::open() {
                     intro.fail(result.error());
                     return;
                 }
-                Settings::instance().set_last_played("pc", PcGames::keyOf(this->host, opened),
-                                                     (int64_t)std::time(nullptr));
+                playKey = PcGames::keyOf(this->host, opened);
+                countPlay();
+                Settings::instance().set_last_played("pc", playKey, (int64_t)std::time(nullptr));
                 Settings::instance().save();
             }, result.value().isSunshine());
         });
@@ -305,8 +306,24 @@ void StreamingView::handleIntro() {
     }
 }
 
+// Only the game counts: not the menus over it (they take the focus), the
+// HOME Menu or sleep.
+void StreamingView::countPlay() {
+    playClock.count(!playKey.empty() && !terminated && focused && windowFocused, getCPUTimeUsec() / 1000);
+}
+
+void StreamingView::savePlay() {
+    if (playKey.empty())
+        return;
+    countPlay();
+    Settings::instance().add_play_seconds("pc", playKey, playClock.seconds(getCPUTimeUsec() / 1000));
+    Settings::instance().save();
+    playKey.clear();
+}
+
 void StreamingView::onFocusGained() {
     Box::onFocusGained();
+    countPlay();
 
     MoonlightInputManager::instance().setInputEnabled(true);
 
@@ -332,6 +349,7 @@ void StreamingView::onFocusGained() {
 
 void StreamingView::onFocusLost() {
     Box::onFocusLost();
+    countPlay();
 
     MoonlightInputManager::instance().setInputEnabled(false);
     MoonlightInputManager::instance().dropInput();
@@ -356,6 +374,7 @@ void StreamingView::onWindowFocusChanged(bool focused) {
         return;
 
     windowFocused = focused;
+    countPlay();
     Logger::info("StreamingView: window focus {}", focused ? "gained" : "lost");
 
     if (!focused) {
@@ -672,6 +691,7 @@ void StreamingView::terminate(bool terminateApp) {
     if (terminated)
         return;
     terminated = true;
+    savePlay();
 
     session->stop(terminateApp);
 
@@ -956,6 +976,8 @@ StreamingView::~StreamingView() {
         ->getInputManager()
         ->getKeyboardKeyStateChanged()
         ->unsubscribe(keysSubscription);
+    terminated = true;
+    savePlay();
     session->stop(false);
     MoonlightSession::release(session);
 }
