@@ -158,7 +158,7 @@ class Swarm {
         if (line.find("/scrape?") != std::string::npos) {
             body = scrapeBody(line);
         } else {
-            body = "d8:intervali1800e5:peers6:";
+            body = "d8:completei3e10:incompletei4e8:intervali1800e5:peers6:";
             body += std::string("\x7f\x00\x00\x01", 4);
             body += static_cast<char>(seedPort_ >> 8);
             body += static_cast<char>(seedPort_ & 0xFF);

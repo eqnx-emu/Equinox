@@ -20,6 +20,7 @@
 #include "library_grid.hpp"
 #include "library_shots.hpp"
 #include "room_menu.hpp"
+#include "torrent_service.hpp"
 
 #include <borealis.hpp>
 
@@ -155,6 +156,8 @@ class LibraryView : public brls::Box {
     unsigned focusTicket = 0;
     std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
     unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
+    unsigned prefetchSeen = 0;           // TorrentService::prefetchVersion() as drawn
+    std::map<std::string, TorrentService::PrefetchState> fileLists;  // read when it changes
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void load(bool refresh);
@@ -234,6 +237,8 @@ class LibraryView : public brls::Box {
     void download(size_t index);
     void play(const library::Entry& entry);
     void openDetails();
+    // The file lists of the games on the screen, asked before Download.
+    void wantTorrents();
     // The screenshots of the selected game, full screen.
     void openShots();
     void openOptions();

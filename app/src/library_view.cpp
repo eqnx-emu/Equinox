@@ -23,6 +23,7 @@
 #include "torrent_rows.hpp"
 #include "transfers.hpp"
 #include "torrent_service.hpp"
+#include "emu/LibraryLog.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -447,6 +448,7 @@ LibraryView::~LibraryView() {
         if (image.stop)
             image.stop->store(true);
     TorrentService::instance().unsubscribe(torrentToken);
+    TorrentService::instance().stopPrefetch();
     InstallService::instance().unsubscribe(installToken);
 }
 
@@ -919,18 +921,27 @@ std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) co
 }
 
 library::FetchState LibraryView::fetchOf(const library::Entry& entry) const {
+    // Its file list, fetched ahead (TorrentService::prefetch), with its sources.
+    library::FetchState list = library::FetchState::Unknown;
+    const auto found = fileLists.find(entry.id);
+    switch (found == fileLists.end() ? TorrentService::PrefetchState::Unknown : found->second) {
+    case TorrentService::PrefetchState::Unknown: list = library::FetchState::Unknown; break;
+    case TorrentService::PrefetchState::Busy: list = library::FetchState::Busy; break;
+    case TorrentService::PrefetchState::Ready: list = library::FetchState::Ready; break;
+    case TorrentService::PrefetchState::Failed: list = library::FetchState::Failed; break;
+    }
     const library::SourceFinder& finder = library::SourceFinder::instance();
     if (entry.seeders >= 0)
-        return library::FetchState::Ready;
+        return library::combined(library::FetchState::Ready, list);
     const library::Sources kept = finder.get(entry.id);
     if (kept.seeders >= 0 || kept.peers >= 0)
-        return library::FetchState::Ready;
+        return library::combined(library::FetchState::Ready, list);
     if (finder.asking(entry.id))
-        return library::FetchState::Busy;
+        return library::combined(library::FetchState::Busy, list);
     // Its trackers answered and none knew it, or none of them answered this round.
     if (kept.at > 0 || (finder.idle() && std::find(sourcesOf.begin(), sourcesOf.end(), entry.id) != sourcesOf.end()))
-        return library::FetchState::Failed;
-    return library::FetchState::Unknown;
+        return library::combined(library::FetchState::Failed, list);
+    return library::combined(library::FetchState::Unknown, list);
 }
 
 std::string LibraryView::rowValue(size_t index) const {
@@ -1193,6 +1204,7 @@ void LibraryView::focus(const library::Entry& entry) {
     // In the list this is where the details of the game are first read: now it is known whether it has screenshots.
     if (!gridShown)
         applyActions();
+    wantTorrents();
 }
 
 void LibraryView::focusSoon() {
@@ -1239,6 +1251,7 @@ void LibraryView::wantCovers() {
     if (!waiting && another) {
         waiting = true;
         waitSince = Clock::now();
+        wantTorrents();  // the page left: its games that wait no longer
     }
 }
 
@@ -1270,6 +1283,7 @@ void LibraryView::waitForCovers() {
         if (perf_on)
             perf_add(PERF_LIBRARY_COVERS, static_cast<uint64_t>(took) * 1000, wanted.size());
         wantAhead();
+        wantTorrents();
     }
 }
 
@@ -1509,6 +1523,43 @@ void LibraryView::download(size_t index) {
 }
 
 
+// Ready when Download is pressed: the sheet's game, the focused one, then the
+// page in its order once its covers are here. One in the queue asks for its own.
+void LibraryView::wantTorrents() {
+    std::vector<TorrentService::PrefetchItem> items;
+    const auto add = [&](const library::Entry* entry, bool sheet) {
+        if (!entry || entry->id.empty() || torrentOf(*entry))
+            return;
+        for (const TorrentService::PrefetchItem& item : items)
+            if (item.id == entry->id)
+                return;
+        TorrentService::PrefetchItem item;
+        item.id = entry->id;
+        item.sheet = sheet;
+        item.details = [file = loaded.file, game = *entry](std::string& magnet, std::vector<uint8_t>& info) {
+            library::Details details;
+            if (!library::readDetails(file, game, details))
+                return false;
+            if (details.infoDictRefused)
+                emu::liblog::note("prefetch {}: the catalog's info_dict is not this torrent's, or not usable",
+                                  game.id.substr(0, 8));
+            magnet = std::move(details.magnet);
+            info = std::move(details.infoDict);
+            return true;
+        };
+        items.push_back(std::move(item));
+    };
+    const library::Entry* selected = selectedEntry();
+    if (LibrarySheet::isOpen())
+        add(selected, true);
+    if (!waiting) {
+        add(selected, false);
+        for (size_t i = 0; !arranged.order.empty() && i < shown.count; i++)
+            add(entryAt(onPage(i)), false);
+    }
+    TorrentService::instance().prefetch(std::move(items));
+}
+
 void LibraryView::openDetails() {
     const library::Entry* entry = selectedEntry();
     if (!entry)
@@ -1540,6 +1591,7 @@ void LibraryView::openDetails() {
             if (*token)
                 openShots();
         });
+    wantTorrents();
 }
 
 // Every screenshot the catalog names, in its order: the ones not on the card
@@ -1716,10 +1768,17 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     if (const bool held = LibrarySheet::isOpen(); held != aheadHeld) {
         aheadHeld = held;
         fetcher.holdAhead(held);
+        wantTorrents();
     }
     // A tracker answered: the cards and the details say it.
-    if (const unsigned version = library::SourceFinder::instance().version(); version != sourcesSeen) {
+    // A file list came or failed: the same.
+    if (const unsigned version = library::SourceFinder::instance().version(),
+        fetched = TorrentService::instance().prefetchVersion();
+        version != sourcesSeen || fetched != prefetchSeen) {
         sourcesSeen = version;
+        if (fetched != prefetchSeen)
+            fileLists = TorrentService::instance().prefetchStates();
+        prefetchSeen = fetched;
         refreshFetch();
     }
     Box::draw(vg, x, y, width, height, style, ctx);
