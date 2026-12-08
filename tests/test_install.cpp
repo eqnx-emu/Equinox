@@ -987,12 +987,16 @@ std::string game(const char* id, const char* ext) { return std::string("Game [")
 struct Both {
     TorrentService& torrents = TorrentService::instance();
     InstallService& installs = InstallService::instance();
-    explicit Both(const fs::path& dir) {
+    const fs::path dir;
+    // withTorrents false: only the installs start, to see what they loaded
+    // before the torrent worker takes it over; startTorrents() goes on.
+    explicit Both(const fs::path& dir, bool withTorrents = true) : dir(dir) {
         torrent_debug_loopback_peers(1);
         installs.debugBlockDelay(0);
         installs.start((dir / "state").generic_string());
-        torrents.start((dir / "torrents").generic_string());
+        if (withTorrents) startTorrents();
     }
+    void startTorrents() { torrents.start((dir / "torrents").generic_string()); }
     ~Both() {
         torrents.shutdown();
         installs.shutdown();
@@ -1127,12 +1131,26 @@ TEST_CASE("installing as it downloads: a restart goes on from the install's jour
         REQUIRE(pump([&] { return both.install(seeded.id).bytesDone > 34 * 1024 * 1024; }, 120));
     }
     seeded.swarm->setBlockDelay(0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    const uint64_t sent = seeded.swarm->bytesSent();
+    // What was in flight when it closed: the seed stops sending (no change for
+    // 300 ms), within 10 s.
+    uint64_t sent = seeded.swarm->bytesSent();
+    auto still = Clock::now();
+    REQUIRE(pump([&] {
+        const uint64_t now = seeded.swarm->bytesSent();
+        if (now != sent) {
+            sent = now;
+            still = Clock::now();
+        }
+        return Clock::now() - still >= std::chrono::milliseconds(300);
+    }, 10));
     {
-        Both both(dir);
-        CHECK(both.torrent(seeded.id).stream);
+        // Loaded from the list: Interrupted. Once the torrent worker starts it
+        // hands the install a new stream at once (Queued, then Running), so
+        // this is only seen before that.
+        Both both(dir, false);
         CHECK(both.install(seeded.id).state == InstallState::Interrupted);
+        both.startTorrents();
+        CHECK(both.torrent(seeded.id).stream);
         REQUIRE(pump([&] { return both.torrent(seeded.id).state == TorrentState::Done; }, 60));
         CHECK(both.install(seeded.id).state == InstallState::Done);
     }
