@@ -16,6 +16,7 @@
     <button data-tab="games" class="on" data-t="tab_games"></button>
     <button data-tab="install" data-t="tab_install"></button>
     <button data-tab="saves" data-t="tab_saves"></button>
+    <button data-tab="library" data-t="library_title"></button>
     <button data-tab="settings" data-t="tab_settings"></button>
     <button id="logout" data-t="logout"></button>
   </nav>
@@ -68,6 +69,27 @@
     <p data-t="saves_text"></p>
     <a id="saves-all" class="button primary" href="/api/saves.zip" download data-t="saves_all"></a>
     <p class="muted" data-t="saves_restore"></p>
+  </section>
+
+  <section id="library" class="tab" hidden>
+    <h1 data-t="library_title"></h1>
+    <p data-t="library_text"></p>
+    <form id="library-form" autocomplete="off" novalidate>
+      <fieldset>
+        <div class="field wide">
+          <label for="library-url" data-t="library_url"></label>
+          <input id="library-url" name="url" type="url" inputmode="url" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="https://">
+          <div class="info" data-t="library_url_info"></div>
+        </div>
+        <div class="field wide">
+          <label for="library-stats-url" data-t="library_stats_url"></label>
+          <input id="library-stats-url" name="stats_url" type="url" inputmode="url" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="https://">
+          <div class="info" data-t="library_stats_url_info"></div>
+        </div>
+      </fieldset>
+      <p id="library-state" class="error" role="alert"></p>
+      <div class="row"><button id="library-save" type="submit" class="primary" data-t="save" disabled></button></div>
+    </form>
   </section>
 
   <section id="settings" class="tab" hidden>

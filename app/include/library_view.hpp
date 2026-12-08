@@ -84,6 +84,11 @@ class LibraryView : public brls::Box {
     // Back in the room: the card, the console and the disks may have changed.
     void lookAgain();
 
+    // The address of the catalog (`catalog`) or of its statistics was saved
+    // elsewhere (the browser page): an open library reads again, as when it
+    // is typed here. UI thread.
+    static void urlChanged(bool catalog);
+
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -95,6 +100,9 @@ class LibraryView : public brls::Box {
         Image state = Image::Asked;
         std::string path;  // where it is kept
         std::shared_ptr<std::atomic<bool>> stop;  // still waiting, and no longer wanted
+        // The ImagePriority asked last: what it goes to the network at, once the card had not got it.
+        // -1: no longer wanted while the card was looked at; it does not go to the network.
+        std::shared_ptr<std::atomic<int>> priority;
     };
 
     RoomMenu* menu = nullptr;
@@ -144,6 +152,9 @@ class LibraryView : public brls::Box {
     bool waiting = false;
     Clock::time_point waitSince{};
     library::ImageQueue fetcher{4};  // pictures downloaded at once, the game focused first
+    // Looked for on the card first, on a thread of its own: a picture kept there never waits for a
+    // download. After `fetcher`: it is stopped first, as its jobs hand pictures to `fetcher`.
+    library::ImageQueue cards{1, 0};
     bool aheadHeld = false;          // the next page's covers wait: a sheet is open
     std::vector<std::string> focused;  // the pictures of the game focused or open
     std::string focusedId;
@@ -154,7 +165,15 @@ class LibraryView : public brls::Box {
     std::map<std::string, TorrentService::PrefetchState> fileLists;  // read when it changes
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
+    static std::vector<LibraryView*> views;  // the ones alive, for urlChanged()
+    // urlChanged() while the focus was outside the room (a sheet, the screenshots, a keyboard):
+    // applied once it is back. -1 none, 0 the statistics, 1 the catalog (which brings them too).
+    int urlPending = -1;
+    void applyUrl(bool catalog);
+
     void load(bool refresh);
+    // Another catalog address, or none: what was shown is not its catalog.
+    void catalogChanged();
     void readConsole();
     // The queue again, and with it every badge; rows only when one changed.
     void remark(bool force);
@@ -191,6 +210,11 @@ class LibraryView : public brls::Box {
     // The file of a picture once it is on the card, or empty.
     std::string imageFile(const std::string& url) const;
     void want(const std::string& url, long timeout, library::ImagePriority priority);
+    // A picture asked for and not here yet, to `priority`: only up, or (`exact`) up or down; on the
+    // card's queue or the network's, wherever it waits.
+    void reprioritize(const std::string& url, library::ImagePriority priority, bool exact);
+    // Out of both queues before it runs. False when it was not waiting.
+    bool dropImage(const std::string& url);
     // The game the user stays on, or opened: its cover and every screenshot,
     // first. The game focused before is no longer first.
     void focus(const library::Entry& entry);
@@ -234,6 +258,7 @@ class LibraryView : public brls::Box {
     void openSort();
     void openSearch();
     void askUrl();
+    void askStatsUrl();
     void toggleView();
     void savePrefs();
 };

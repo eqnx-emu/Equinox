@@ -65,6 +65,15 @@ class Backend {
     // The installer's queue: [{"id":…, "state":…, "done":…, "total":…}]
     virtual std::string installs() = 0;
 
+    // "My library": the addresses of its catalog and of its statistics, empty
+    // when not set. False: the console did not answer.
+    virtual bool libraryUrls(std::string& url, std::string& statsUrl) = 0;
+    // Saves the ones given, already checked as the console's keyboard checks
+    // them (library::typedUrl); the others stay. False: `error` says why
+    // ("busy" when the console did not answer).
+    virtual bool setLibraryUrls(const std::optional<std::string>& url, const std::optional<std::string>& statsUrl,
+                                std::string& error) = 0;
+
     // For the console screen: what was done last.
     virtual void did(const std::string& action) = 0;
 };
@@ -113,6 +122,7 @@ class WebApi : public HttpHandler {
     HttpReply submit(const std::string& id, const HttpRequest& request);
     HttpReply cancel(const std::string& id);
     HttpReply uploads();
+    HttpReply library(const HttpRequest& request);
     std::string folderOf(const std::string& id) const;
     // Checks on the way in. Empty: go on.
     std::optional<HttpReply> gate(const HttpRequest& request, bool& authorized);
