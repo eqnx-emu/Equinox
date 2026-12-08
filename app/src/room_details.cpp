@@ -5,6 +5,8 @@
 
 #include "room_details.hpp"
 
+#include "DecodedCache.hpp"
+#include "emu/LibraryLog.hpp"
 #include "Settings.hpp"
 #include "image_viewer.hpp"
 #include "launch_intro.hpp"
@@ -171,15 +173,55 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
         return;
     }
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
+    // Seen a moment ago: in this frame, from memory, with no read and no
+    // decode. Whether the file is still the same is checked off the UI thread.
+    const std::string key = read ? "" : decodedKey(path, minW);
+    const CachedPixels kept = key.empty() ? CachedPixels{} : DecodedCache::shared().get(key);
+    if (kept.pixels) {
+        release(picture.texture);
+        picture.texture =
+            nvgCreateImageRGBA(Application::getNVGContext(), kept.width, kept.height, flags, kept.pixels.get());
+        picture.width = kept.width;
+        picture.height = kept.height;
+    }
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read] {
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read, key, stamp = kept.stamp,
+           hit = kept.pixels != nullptr] {
         DecodedImage image;
-        if (!read)
-            image = decodeIfWanted(ticket, wanted, path, minW, 1);
-        else if (ticket->load() == wanted)
+        std::string now;
+        if (!read) {
+            now = fileStamp(path);
+            // The same file as the pixels shown: nothing to do.
+            const bool same = hit && !now.empty() && now == stamp;
+            const int64_t start = emu::liblog::nowUs();
+            if (!same)
+                image = decodeIfWanted(ticket, wanted, path, minW, 1);
+            // Its file's name only, short.
+            try {
+                const DecodedCache& cache = DecodedCache::shared();
+                emu::liblog::note("Details: picture {} {}{}, decoded cache {} pictures, {} KB",
+                                  path.substr(path.find_last_of("/\\") + 1, 8),
+                                  same            ? "hit"
+                                  : !image.pixels ? "miss: not decoded (no longer shown, or unreadable)"
+                                  : hit           ? "hit, file changed: decoded again"
+                                                  : "miss: decoded",
+                                  same ? std::string() : fmt::format(" in {} ms", (emu::liblog::nowUs() - start) / 1000),
+                                  cache.count(), cache.bytes() / 1024);
+                emu::liblog::flushSoon();
+            } catch (...) {
+            }
+            if (same)
+                return;
+        } else if (ticket->load() == wanted) {
             image = decodeImageData(read(), minW, 1);
-        sync([token, target, ticket, wanted, image, flags] {
+        }
+        sync([token, target, ticket, wanted, image, flags, key, now] {
+            // Kept even when no longer wanted here: the next look at it is instant.
+            if (!key.empty() && image.pixels && !now.empty())
+                DecodedCache::shared().put(key, {image.pixels, image.width, image.height, now});
+            else if (!key.empty() && now.empty())
+                DecodedCache::shared().erase(key);  // the file is gone
             if (!*token || ticket->load() != wanted)
                 return;
             // The old picture stays until the new one is ready.
