@@ -10,11 +10,15 @@
 #include "StreamLog.hpp"
 #include "borealis.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/DataRoot.hpp"
 #include <algorithm>
 #include <ctime>
+#include <functional>
 #include <mutex>
 #include <string.h>
+#include <utility>
+#include <vector>
 
 
 using namespace brls;
@@ -24,6 +28,10 @@ static int m_stream_width = 0;
 static int m_stream_height = 0;
 static int m_stream_fps = 0;
 static MoonlightSession* m_active_session = nullptr;
+// Workers inside LiStartConnection (one at most, moonlight-common-c is global)
+// and the starts that wait for it to come out. UI thread only.
+static int s_connecting = 0;
+static std::vector<std::function<void()>> s_waiting_starts;
 static uint64_t m_session_generation = 0;
 static MoonlightSessionDecoderAndRenderProvider* m_provider = nullptr;
 static StreamEvents s_stream_events;
@@ -34,7 +42,7 @@ int MoonlightSession::stream_width() const { return m_stream_width; }
 int MoonlightSession::stream_height() const { return m_stream_height; }
 int MoonlightSession::stream_fps() const { return m_stream_fps; }
 
-// One DownloadService::suspend, and the one resumeAll that undoes it. Shared
+// One transfers::suspend, and the one resumeAll that undoes it. Shared
 // with the suspend callback, which can outlive the session: it runs later on
 // the UI thread, after the user may have stopped the stream or deleted the
 // session. UI thread only.
@@ -46,7 +54,7 @@ struct DownloadHold {
         ended = true;
         if (!held) return;
         held = false;
-        DownloadService::instance().resumeAll();
+        transfers::resumeAll();
     }
 };
 
@@ -145,6 +153,11 @@ void MoonlightSession::collect_input_latency() {
     }
 }
 
+// Sessions alive. The UI sounds hold audren, which a stream renders its
+// audio through: they come back when the last session is deleted, and a
+// released session lives until its start is out of LiStartConnection.
+static int s_sessions = 0;
+
 MoonlightSession* MoonlightSession::activeSession() {
     return m_active_session;
 }
@@ -157,8 +170,14 @@ void MoonlightSession::set_provider(
 MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
     m_address = address;
     m_app_id = app_id;
-    m_active_session = this;
+    // A released session may still be inside LiStartConnection; its
+    // callbacks keep going to it until it is out.
+    if (s_connecting == 0)
+        m_active_session = this;
     m_generation = ++m_session_generation;
+
+    s_sessions++;
+    brls::Application::getAudioPlayer()->suspend();
 
     m_video_decoder = m_provider->video_decoder();
     m_video_renderer = m_provider->video_renderer();
@@ -182,7 +201,31 @@ MoonlightSession::~MoonlightSession() {
         delete m_audio_renderer;
     }
 
-    m_active_session = nullptr;
+    if (--s_sessions == 0)
+        brls::Application::getAudioPlayer()->resume();
+
+    if (m_active_session == this)
+        m_active_session = nullptr;
+}
+
+void MoonlightSession::release(MoonlightSession* session) {
+    if (session->m_pending == 0) {
+        delete session;
+        return;
+    }
+    // A start is in progress on its behalf: end it, and the last of its
+    // callbacks deletes the session.
+    session->m_released = true;
+    session->interrupt();
+}
+
+bool MoonlightSession::settle() {
+    m_pending--;
+    if (!m_released)
+        return false;
+    if (m_pending == 0)
+        delete this;
+    return true;
 }
 
 // MARK: Connection callbacks
@@ -423,6 +466,9 @@ void MoonlightSession::audio_renderer_decode_and_play_sample(
 void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_is_sunshine = is_sunshine;
     m_stop_requested = false;
+    m_interrupted = false;
+    m_restart_due = false;
+    m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
     m_latency_recent.clear();
@@ -476,11 +522,13 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         break;
+#ifndef __SWITCH__
     case AV1:
         m_config.supportedVideoFormats = VIDEO_FORMAT_AV1_MAIN8;
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
         break;
+#endif
     default:
         break;
     }
@@ -529,80 +577,129 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     std::shared_ptr<DownloadHold> hold = m_download_hold;
 
     auto connect = [this, hold, callback]() {
+        if (m_interrupted) {
+            hold->release();
+            callback(GSResult<bool>::failure(""));
+            return;
+        }
+        m_pending++;
         GameStreamClient::instance().start(
             m_address, m_config, m_app_id, [this, hold, callback](auto result) {
+                if (settle())
+                    return;
                 if (result.isSuccess()) {
+                    m_launched = true;
                     m_config = result.value();
-                    brls::async([this, hold, callback]() mutable {
-                        auto m_data =
-                            GameStreamClient::instance().server_data(m_address);
+                    m_pending++;
+                    const auto run = [this, hold, callback]() {
+                        if (settle())
+                            return;
+                        m_pending++;
+                        s_connecting++;
+                        m_active_session = this;
+                        brls::async([this, hold, callback]() mutable {
+                            auto m_data =
+                                GameStreamClient::instance().server_data(m_address);
 
-                        s_failed_stage = -1;
-                        s_failed_error = 0;
-                        s_stream_events.reset();
-                        int result = LiStartConnection(
-                            &m_data.serverInfo, &m_config, &m_connection_callbacks,
-                            &m_video_callbacks, &m_audio_callbacks, NULL, 0, NULL, 0);
+                            s_failed_stage = -1;
+                            s_failed_error = 0;
+                            s_stream_events.reset();
+                            // The game may have just opened on the PC: the
+                            // callback's owner closes it.
+                            int result = m_interrupted ? -1 : LiStartConnection(
+                                &m_data.serverInfo, &m_config, &m_connection_callbacks,
+                                &m_video_callbacks, &m_audio_callbacks, NULL, 0, NULL, 0);
 
-                        // Say which step failed and which ports it needs, so a
-                        // firewall can be told apart from a decoder problem.
-                        std::string error;
-                        if (result != 0) {
-                            brls::Logger::error(
-                                "MoonlightSession: LiStartConnection failed: {}",
-                                result);
-                            LiStopConnection();
-
-                            if (s_failed_stage >= 0) {
-                                char ports[128] = {};
-                                LiStringifyPortFlags(
-                                    LiGetPortFlagsFromStage(s_failed_stage.load()), ", ",
-                                    ports, sizeof(ports));
-                                error = brls::getStr("error/stream_start_stage",
-                                                     LiGetStageName(s_failed_stage.load()),
-                                                     s_failed_error.load());
-                                if (ports[0])
-                                    error += "\n" + brls::getStr(
-                                                         "error/stream_start_ports",
-                                                         std::string(ports));
-                            } else {
-                                error = "error/stream_start"_i18n;
-                            }
-                        }
-
-                        // Callers touch the UI, so answer on the main thread
-                        // like the rest of the start path does.
-                        const std::string hostApp = m_data.serverInfoAppVersion;
-                        const unsigned short httpsPort = m_data.httpsPort;
-                        const std::string host = m_data.address;  // without the port
-                        brls::sync([this, hold, callback, result, error, hostApp, httpsPort, host]() {
-                            // A failed start ends the stream, so downloads go on.
+                            // Say which step failed and which ports it needs, so a
+                            // firewall can be told apart from a decoder problem.
+                            std::string error;
                             if (result != 0) {
-                                hold->release();
-                                DebugMode::instance().event("error", error);
-                                callback(GSResult<bool>::failure(error));
-                                return;
+                                brls::Logger::error(
+                                    "MoonlightSession: LiStartConnection failed: {}",
+                                    result);
+                                LiStopConnection();
+
+                                if (s_failed_stage >= 0) {
+                                    char ports[128] = {};
+                                    LiStringifyPortFlags(
+                                        LiGetPortFlagsFromStage(s_failed_stage.load()), ", ",
+                                        ports, sizeof(ports));
+                                    error = brls::getStr("error/stream_start_stage",
+                                                         LiGetStageName(s_failed_stage.load()),
+                                                         s_failed_error.load());
+                                    if (ports[0])
+                                        error += "\n" + brls::getStr(
+                                                             "error/stream_start_ports",
+                                                             std::string(ports));
+                                } else {
+                                    error = "error/stream_start"_i18n;
+                                }
                             }
-                            if (hold->ended || m_config_override) {
-                            } else if (m_debug_started) {
-                                DebugMode::instance().event("reconnect");
-                            } else {
-                                m_debug_started = true;
-                                DebugMode::instance().streamStarted(host, httpsPort, hostApp,
-                                                                    debug_video());
-                            }
-                            if (!hold->ended && !m_config_override && adapts_bitrate()) {
-                                const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? AV1
-                                                         : (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265
-                                                                                                     : H264;
-                                m_bitrate = std::make_unique<BitrateAdapter>(
-                                    host, httpsPort, m_config.bitrate,
-                                    min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
-                                                                 m_stream_fps, codec));
-                            }
-                            callback(GSResult<bool>::success(true));
+
+                            // Callers touch the UI, so answer on the main thread
+                            // like the rest of the start path does.
+                            const std::string hostApp = m_data.serverInfoAppVersion;
+                            const unsigned short httpsPort = m_data.httpsPort;
+                            const std::string host = m_data.address;  // without the port
+                            brls::sync([this, hold, callback, result, error, hostApp, httpsPort, host]() {
+                                s_connecting--;
+                                // Stopped while it connected: stop() could only
+                                // interrupt, and a start that got through anyway
+                                // is undone here.
+                                const bool stopped = m_stop_requested || m_released;
+                                if (result == 0 && stopped)
+                                    LiStopConnection();
+                                const bool gone = settle();
+                                // One start at a time; a released one goes
+                                // without starting.
+                                while (s_connecting == 0 && !s_waiting_starts.empty()) {
+                                    const auto next = s_waiting_starts.front();
+                                    s_waiting_starts.erase(s_waiting_starts.begin());
+                                    next();
+                                }
+                                if (gone)
+                                    return;
+                                // A failed start ends the stream, so downloads go on.
+                                if (result != 0 || stopped) {
+                                    hold->release();
+                                    if (!m_interrupted)
+                                        DebugMode::instance().event("error", error);
+                                    callback(GSResult<bool>::failure(error));
+                                    return;
+                                }
+                                if (hold->ended || m_config_override) {
+                                } else if (m_debug_started) {
+                                    DebugMode::instance().event("reconnect");
+                                } else {
+                                    m_debug_started = true;
+                                    DebugMode::instance().streamStarted(host, httpsPort, hostApp,
+                                                                        debug_video());
+                                }
+                                if (!hold->ended && !m_config_override && adapts_bitrate()) {
+                                    const VideoCodec codec = (m_video_format & VIDEO_FORMAT_MASK_AV1)    ? AV1
+                                                             : (m_video_format & VIDEO_FORMAT_MASK_H265) ? H265
+                                                                                                         : H264;
+                                    m_bitrate = std::make_unique<BitrateAdapter>(
+                                        host, httpsPort, m_config.bitrate,
+                                        min_recommended_bitrate_kbps(m_stream_width, m_stream_height,
+                                                                     m_stream_fps, codec));
+                                }
+                                // The callback may close the view and delete
+                                // the session: nothing touches it after.
+                                const bool due = std::exchange(m_restart_due, false);
+                                callback(GSResult<bool>::success(true));
+                                if (due)
+                                    brls::sync([] {
+                                        if (MoonlightSession* session = MoonlightSession::activeSession())
+                                            session->restart();
+                                    });
+                            });
                         });
-                    });
+                    };
+                    if (s_connecting > 0)
+                        s_waiting_starts.push_back(run);
+                    else
+                        run();
                 } else {
                     brls::Logger::error(
                         "MoonlightSession: Failed to start stream: {}",
@@ -619,7 +716,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     }
 
     hold->held = true;
-    DownloadService::instance().suspend([hold, connect] {
+    transfers::suspend([hold, connect] {
         // On the UI thread, maybe after stop() or the destructor ended the
         // hold (they released it already, and `this` may be gone).
         brls::sync([hold, connect] {
@@ -670,7 +767,17 @@ void MoonlightSession::stop(int terminate_app) {
 
     log_stream("stopped");
     m_bitrate.reset();
-    LiStopConnection();
+    // LiStopConnection must not run beside LiStartConnection: the start ends
+    // on its own and its callback stops what got through.
+    if (m_pending > 0)
+        interrupt();
+    else
+        LiStopConnection();
+}
+
+void MoonlightSession::interrupt() {
+    m_interrupted = true;
+    LiInterruptConnection();
 }
 
 void MoonlightSession::restart() {
@@ -678,6 +785,11 @@ void MoonlightSession::restart() {
     // stopped the stream before it ran. Don't bring it back.
     if (m_stop_requested || m_is_terminated)
         return;
+    // LiStopConnection must not run beside a start: ask again once it is back.
+    if (m_pending > 0) {
+        m_restart_due = true;
+        return;
+    }
 
     if (m_config_override) {
         // Capacity-test stage: count it as a lost connection instead.
@@ -738,6 +850,7 @@ void MoonlightSession::draw(NVGcontext* vg, int width, int height) {
                 m_video_renderer->setTargetRect(m_video_rect[0], m_video_rect[1],
                                                 m_video_rect[2], m_video_rect[3]);
                 m_video_renderer->draw(vg, width, height, frame, m_video_format);
+                m_has_shown = true;
             });
 
         const uint64_t now = LiGetMillis();

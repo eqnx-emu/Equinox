@@ -9,7 +9,7 @@
 
 #include "gestures/fingers_gesture_recognizer.hpp"
 #include "keyboard_view.hpp"
-#include "loading_overlay.hpp"
+#include "launch_intro.hpp"
 #include <Settings.hpp>
 #include <borealis.hpp>
 #include "metrics_hud.hpp"
@@ -42,7 +42,12 @@ class StreamingView : public brls::Box {
     Host host;
     AppInfo app;
     MoonlightSession* session = nullptr;
-    LoadingOverlay* loader = nullptr;
+    LaunchIntro intro;
+    bool onlyThis = false;
+    bool launchedHere = false; // the PC ran no game: closing this one leaves it as it was
+    bool starting = false, cancelled = false, shown = false;
+    bool heldA = true, heldB = true; // the press that opened the game is not a press here
+    brls::Time openedAt = 0;
     Box* keyboardHolder = nullptr;
     KeyboardView* keyboard = nullptr;
     bool blocked = false;
@@ -78,6 +83,8 @@ class StreamingView : public brls::Box {
     int lastHandheldMode = -1;
 #endif
 
+    void open();
+    void handleIntro();
     void handleInput();
     void postDebug();
     std::chrono::steady_clock::time_point debugTime{};

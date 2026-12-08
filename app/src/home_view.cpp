@@ -15,10 +15,12 @@
 #include "console_shelf_view.hpp"
 #include "download_service.hpp"
 #include "downloads_view.hpp"
+#include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/RomScan.hpp"
 #include "emu_video_view.hpp"
 #include "emulators.hpp"
+#include "library_view.hpp"
 #include "ports_view.hpp"
 #include "switch_view.hpp"
 #else
@@ -55,6 +57,10 @@ std::string clockText() {
 }
 } // namespace
 
+// The games of the console are played from the library, which marks the ones
+// that are installed. The room of the Switch stays in the code, out of the menu.
+constexpr bool kSwitchRoom = false;
+
 HomeView::HomeView() {
     instance = this;
     setFocusable(true);
@@ -62,10 +68,16 @@ HomeView::HomeView() {
     setHideClickAnimation(true);
 
     main.rooms.push_back({"home", [this] { return makeFavorites(); }, [this] { favorites->lookAgain(); }});
+#if defined(EQX_EMU_UI)
+    // The library comes first on the right of Home.
+    if (kSwitchRoom)
+        main.rooms.push_back(
+            {"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
+    main.rooms.push_back({"library", [this] { return library = new LibraryView(); }, [this] { library->lookAgain(); }});
+#endif
     main.rooms.push_back({"pc", [this] { return new PcGamesView(pcs); }, nullptr});
     hosts.rooms.push_back({"hosts", [this] { return new HostsView(pcs); }, nullptr});
 #if defined(EQX_EMU_UI)
-    main.rooms.push_back({"switch", [this] { return installed = new SwitchView(); }, [this] { installed->load(); }});
     main.rooms.push_back({"emulators", [this] { return makeEmulators(); }, [this] { fillEmulators(); }});
     for (const emu::Console& console : emu::consoles()) {
         const emu::Console* target = &console;
@@ -100,8 +112,7 @@ HomeView::HomeView() {
 
     const auto side = [this](ControllerButton button, int direction) {
         registerAction("", button, [this, direction](View*) {
-            move(direction);
-            return true;
+            return move(direction);
         }, true, true, SOUND_FOCUS_CHANGE);
     };
     side(BUTTON_LB, -1);
@@ -115,7 +126,7 @@ HomeView::HomeView() {
         else
             confirmExit();
         return true;
-    });
+    }, false, false, SOUND_BACK);
     addGestureRecognizer(new PanGestureRecognizer(
         [this](PanGestureStatus status, Sound*) {
             const float moved = status.position.x - status.startPosition.x;
@@ -200,12 +211,13 @@ size_t HomeView::Floor::find(const std::string& id) const {
     return 0;
 }
 
-void HomeView::move(int direction) {
+bool HomeView::move(int direction) {
     if (level().rooms.size() < 2)
-        return;
+        return false;
     leave();
     level().goal += direction;
     look::enter(here().id);
+    return true;
 }
 
 void HomeView::go(Floor& floor, size_t room, bool animate) {
@@ -572,13 +584,13 @@ void HomeView::emulatorChanged(const emu::Console& console, bool open) {
 
 View* HomeView::makeSettings() {
     std::vector<RoomItem> items;
-    for (const std::string& group : SettingsView::groups()) {
+    for (const std::string& group : SettingsView::areas()) {
         const std::string key = "settings/groups/" + group;
         items.push_back({group, {brls::getStr(key + "/title"), brls::getStr(key + "/summary")}, "home/open"_i18n,
                          [this, group] { presentWithHeader(this, new SettingsView(group)); }, nullptr, [group] {
                              const Settings& s = Settings::instance();
                              RoomInfo info;
-                             if (group == "video") {
+                             if (group == "area_streaming") {
                                  info.big = s.resolution() <= 0 ? "settings/resolution_native"_i18n
                                                                 : std::to_string(s.resolution()) + "p";
                                  info.facts = std::to_string(s.fps()) + " FPS  ·  " +
@@ -633,12 +645,31 @@ void HomeView::hostsChanged() {
 }
 
 void HomeView::streamEnded() {
-    Dive::end();
     if (!instance)
         return;
     if (instance->favorites)
         instance->favorites->lookAgain();
     instance->pcs.refresh();
+}
+
+void HomeView::installedChanged() {
+#if defined(EQX_EMU_UI)
+    if (instance && instance->installed)
+        instance->installed->load();
+#endif
+}
+
+void HomeView::showDownload(const std::string& key) {
+#if defined(EQX_EMU_UI)
+    if (!instance)
+        return;
+    Floor& main = instance->main;
+    Room& room = main.rooms[main.find("downloads")];
+    instance->go(main, main.find("downloads"), true);
+    instance->showPage(room);
+    if (auto* page = dynamic_cast<DownloadsView*>(room.page))
+        page->reveal(key);
+#endif
 }
 
 void HomeView::hostAdded(const Host& host) {

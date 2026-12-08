@@ -9,6 +9,7 @@
 
 #include "Settings.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/Library.hpp"
 #include "helper.hpp"
 
@@ -38,7 +39,7 @@ bool isForwarder(const switchgames::Game& game) {
 }
 
 void launch(uint64_t id) {
-    DownloadService::instance().suspend([id] {
+    transfers::suspend([id] {
         const std::string key = switchGameKey(id);
         const int64_t before = Settings::instance().last_played("switch", key);
         const auto played = [key](int64_t when) {
@@ -49,14 +50,14 @@ void launch(uint64_t id) {
         played((int64_t)std::time(nullptr));
         if (!switchgames::open(id)) {
             played(before);
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
             showError("switch/cannot_open"_i18n);
             return;
         }
         // Still here: the player said no to closing another game.
         brls::delay(kClosingMs, [played, before] {
             played(before);
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
         });
     });
 }
@@ -90,13 +91,10 @@ void openSwitchGame(uint64_t id, const std::string& title, std::shared_ptr<bool>
 
 SwitchView::SwitchView() {
     const auto page = [this](int direction) {
-        return [this, direction](View*) {
-            turnPage(direction);
-            return true;
-        };
+        return [this, direction](View*) { return pageTurned(turnPage(direction)); };
     };
-    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true);
-    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true);
+    registerAction("", BUTTON_NAV_LEFT, page(-1), true, true, SOUND_NONE);
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, page(1), false, true, SOUND_NONE);
     registerAction("app_list/star"_i18n, BUTTON_Y, [this](View*) {
         for (const auto& [id, game] : games)
             if (std::to_string(id) == selected())

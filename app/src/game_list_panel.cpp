@@ -52,17 +52,17 @@ GameListPanel::GameListPanel() {
         if (onPlay)
             onPlay(shown[place]);
     };
+    list->onTapAside = [this](Point point) {
+        if (onTapAside)
+            onTapAside(point);
+    };
     list->updateActionHint(BUTTON_A, "emu/play"_i18n);
     addView(list);
 
-    registerAction("", BUTTON_NAV_LEFT, [this](View*) {
-        list->turnPage(-1);
-        return true;
-    }, true, true);
-    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT, [this](View*) {
-        list->turnPage(1);
-        return true;
-    }, false, true);
+    registerAction("", BUTTON_NAV_LEFT, [this](View*) { return pageTurned(list->turnPage(-1)); }, true, true,
+                   SOUND_NONE);
+    registerAction("library/list/page"_i18n, BUTTON_NAV_RIGHT,
+                   [this](View*) { return pageTurned(list->turnPage(1)); }, false, true, SOUND_NONE);
     registerAction("library/list/hint_search"_i18n, BUTTON_BACK, [this](View*) {
         openSearch();
         return true;

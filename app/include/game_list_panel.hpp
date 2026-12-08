@@ -43,6 +43,8 @@ class GameListPanel : public brls::Box {
     // The line under the selected game.
     std::function<std::string(size_t)> subtitle;
     std::function<void(size_t)> onPlay;
+    // A tap beside the rows, over the room's details.
+    std::function<void(brls::Point)> onTapAside;
     // The top line says the folder is being read.
     void setScanning(bool on) { scanning = on; }
     // After the count: the emulator has an update.

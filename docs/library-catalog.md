@@ -1,0 +1,48 @@
+# Library catalog
+
+The Library room shows a catalog that is yours. Equinox ships none and reads it from one of two places:
+
+1. A URL you type in the room (X, "Library URL"). It is empty by default. Only `http://` and `https://`.
+2. A file you put on the card: `sdmc:/equinox/library/library.json` (on a PC build, `equinox-data/library/library.json`).
+
+With a URL set, the URL is the catalog; the file is read only when there is no URL. The two are never mixed. Equinox never writes or deletes your file.
+
+## Format
+
+A JSON array of objects. [library-catalog.example.json](library-catalog.example.json) has made-up data with every field.
+
+| Field | Type | Notes |
+|---|---|---|
+| `title` | text | Required. Tags in square brackets (`[NSP]`, `[v1.2.0]`) are not shown; the search still finds them. |
+| `magnet` | text | Required. A `magnet:` link with a BitTorrent v1 info hash. |
+| `size` | text | `"4.2 GB"`, `"850 MB"`, `"3 GiB"`. `KB/MB/GB/TB` count by 1000, `KiB/MiB/GiB/TiB` by 1024. It is what the catalog says, an estimate. |
+| `year` | number | |
+| `genre` | list of text | |
+| `developer`, `publisher` | text | |
+| `interface_lang`, `voice_lang` | list of text | |
+| `performance` | text | |
+| `cover` | URL | `http://` or `https://`. |
+| `screenshots` | list of URLs | `http://` or `https://`. |
+| `description` | text | |
+| `title_id` | 16 hex digits | Lets the room mark what is already installed. |
+
+An optional field with the wrong type is dropped. An entry without `title` or without a valid `magnet` is skipped, and the room says how many were skipped. A file that is cut short or is not a JSON list is refused whole.
+
+## Limits
+
+- The catalog: 64 MiB and 50,000 entries; one entry, 256 KiB of JSON and 16 levels of lists and objects. Entries past the 50,000th and entries over those are skipped and counted.
+- The file is read a piece at a time and never held whole in memory. Of each game the app keeps the title, the size, the year, the cover address, the title ID and the words the search looks in; the description, the screenshots, the languages and the magnet stay in the file and are read when the game is on the screen.
+- Each picture: 2 MiB. The picture cache on the card: 200 MiB, the oldest go first; the room has an option that clears it.
+- The room opens from the copy saved on the card and goes to the network only when you ask (+, "Update"). When an update fails, the saved copy stays.
+
+## Sources
+
+A card says how many sources (seeders) its game has, and its details say how many are downloading too. They come from the trackers of the game's magnet link (its `tr=` parameters), asked for the page on the screen only:
+
+- one request per tracker for the whole page (a scrape: HTTP, by the `/scrape` address next to `/announce`, or UDP), up to 5 seconds each, off the screen's thread;
+- each answer is kept on the card (`library/cache/sources.json`, the 5,000 asked last) and shown at once the next time; a game is asked again only when its value is 30 minutes old, and a tracker gets at most one request every 10 seconds;
+- nothing is asked for pages you do not open, or while a stream or a game runs;
+- a link without trackers, or trackers that do not answer or have no scrape, shows "—"; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
+- the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
+
+X, "Sort by", "Most sources" orders by the values kept when you pick it: it does not wait for the trackers, and it does not move while they answer. Games without a value go last.

@@ -236,7 +236,7 @@ void PcGamesView::fill() {
                 sub = link->online() ? "app_list/ready"_i18n : "hosts/status_fetching"_i18n;
             rows.push_back({gameKey(app), {app.name, sub, "", blocked},
                             app.app_id == running ? "hosts/action_resume"_i18n : "emu/play"_i18n,
-                            [this, link, app] { getDetails()->dive([link, app] { link->play(app); }); }, nullptr,
+                            [link, app] { link->play(app); }, nullptr,
                             [link, app] { return gameInfo(*link, app); }});
         }
         if (rows.empty())

@@ -9,6 +9,7 @@
 
 #include "Settings.hpp"
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/CoverName.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/EmuLauncher.hpp"
@@ -19,6 +20,7 @@
 #include "game_data_queue.hpp"
 #include "game_list_panel.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "library_widgets.hpp"
 #include "look.hpp"
 
@@ -199,13 +201,14 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt);
 
 void finishLaunch(std::shared_ptr<LaunchRequest> request) {
     if (!*request->alive) {
-        DownloadService::instance().resumeAll();
+        LaunchIntro::uncover();
+        transfers::resumeAll();
         return;
     }
     if (emu::launchRom(*request->console, request->rom, request->origin,
                        request->filter))
         return; // quitting: the saved queue resumes on the next start
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     if (request->onFail)
         request->onFail();
 }
@@ -223,8 +226,9 @@ void launchWhenIdle(std::shared_ptr<LaunchRequest> request, int attempt) {
 
     if (attempt >= kStopPolls) {
         brls::Logger::warning("Launch: downloads did not stop");
-        DownloadService::instance().resumeAll();
+        transfers::resumeAll();
         auto giveUp = [request] {
+            LaunchIntro::uncover();
             if (!*request->alive)
                 return;
             Application::notify("emu/try_again"_i18n);
@@ -281,7 +285,7 @@ void launchWhenCoversIdle(const emu::Console& console, const emu::RomEntry& rom,
     auto request = std::make_shared<LaunchRequest>(LaunchRequest{
         &console, rom, origin, filter, std::move(alive), std::move(onFail)});
     std::shared_ptr<bool> stopped = request->stopped;
-    DownloadService::instance().suspend([stopped] { *stopped = true; });
+    transfers::suspend([stopped] { *stopped = true; });
     launchWhenIdle(request, 0);
 }
 
@@ -312,6 +316,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
     listPanel->onFocusGame = [this](std::optional<size_t> index) {
         onCurrent(index);
     };
+    listPanel->onTapAside = [this](Point point) { details->openPictureAt(point); };
     listPanel->onDownloadAll = [this] { downloadAll(); };
     listPanel->onRetry = [this] { retryStopped(); };
     listPanel->onCancel = [this] { cancelData(); };
@@ -328,7 +333,7 @@ ConsoleShelfView::ConsoleShelfView(const emu::Console& console,
         announceScan = true;
         rescan(emu::RescanFrom::EmptyShelf);
         return true;
-    });
+    }, false, false, SOUND_CLICK);
     empty->setVisibility(Visibility::GONE);
     addView(empty);
 
@@ -1020,14 +1025,16 @@ void ConsoleShelfView::play(size_t index) {
     // Nothing may be downloading or writing to the SD card while the app
     // hands over.
     auto stopped = std::make_shared<bool>(false);
-    DownloadService::instance().suspend([stopped] { *stopped = true; });
+    transfers::suspend([stopped] { *stopped = true; });
     std::shared_ptr<bool> token = alive;
     const LaunchTarget target{index, games[index].rom, generation, stopped};
-    details->dive([this, token, target] {
-        if (*token)
+    LaunchIntro::cover([this, token, target] {
+        if (*token) {
             waitForCovers(target, 0);
-        else
-            DownloadService::instance().resumeAll();
+        } else {
+            LaunchIntro::uncover();
+            transfers::resumeAll();
+        }
     });
 }
 
@@ -1043,7 +1050,8 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
             std::shared_ptr<bool> token = alive;
             loader->close([this, token, target] {
                 if (!*token) {
-                    DownloadService::instance().resumeAll();
+                    LaunchIntro::uncover();
+                    transfers::resumeAll();
                     return;
                 }
                 launch(target);
@@ -1067,10 +1075,12 @@ void ConsoleShelfView::waitForCovers(const LaunchTarget& target, int attempt) {
     }
     std::shared_ptr<bool> token = alive;
     brls::delay(kStopPollMs, [this, token, target, attempt] {
-        if (*token)
+        if (*token) {
             waitForCovers(target, attempt + 1);
-        else
-            DownloadService::instance().resumeAll();
+        } else {
+            LaunchIntro::uncover();
+            transfers::resumeAll();
+        }
     });
 }
 
@@ -1083,9 +1093,9 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
     saveIndex(true);
     if (emu::launchRom(consoleRef, target.rom, emu::Origin::Shelf, -1))
         return; // quitting: the saved queue resumes on the next start
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     launching = false;
-    details->back();
+    LaunchIntro::uncover();
 
     // The game may have been deleted since the shelf was filled.
     if (!fileExists(target.rom.path))
@@ -1095,9 +1105,9 @@ void ConsoleShelfView::launch(const LaunchTarget& target) {
 }
 
 void ConsoleShelfView::endLaunch(bool notify) {
-    DownloadService::instance().resumeAll();
+    transfers::resumeAll();
     launching = false;
-    details->back();
+    LaunchIntro::uncover();
     Dialog* loader = stopLoader;
     stopLoader = nullptr;
     std::shared_ptr<bool> token = alive;

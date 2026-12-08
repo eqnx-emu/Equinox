@@ -3,8 +3,8 @@
 //  Equinox
 //
 //  The whole app as rooms side by side: the favorites, the PC's games, the ones
-//  installed on the Switch, the emulators, the ports, the downloads and the
-//  settings. L and R walk between them.
+//  installed on the Switch, the emulators, the ports, the user's library, the
+//  downloads and the settings. L and R walk between them.
 //  Below the PC room is every paired PC; below the emulators, one room per
 //  console, side by side too.
 //
@@ -21,6 +21,7 @@
 
 class DownloadsRefresh;
 class FavoritesWall;
+class LibraryView;
 class SwitchView;
 namespace emu {
 struct Console;
@@ -50,6 +51,10 @@ class HomeView : public brls::Box {
     // PCs were renamed or removed.
     static void hostsChanged();
     static void streamEnded();
+    // A package was installed: the Switch room reads the console again.
+    static void installedChanged();
+    // To the downloads room, on the row with this key.
+    static void showDownload(const std::string& key);
     // A PC was paired from the add PC screen: back to its games.
     static void hostAdded(const Host& host);
 
@@ -83,6 +88,7 @@ class HomeView : public brls::Box {
     FavoritesWall* favorites = nullptr;
     RoomMenu* emulators = nullptr;
     SwitchView* installed = nullptr;
+    LibraryView* library = nullptr;
 
     bool below = false;
     float depth = 0, depthSpeed = 0;
@@ -96,7 +102,7 @@ class HomeView : public brls::Box {
 
     Floor& level() { return below ? *under : main; }
     Room& here() { return level().rooms[level().at()]; }
-    void move(int direction);
+    bool move(int direction);
     void go(Floor& floor, size_t room, bool animate);
     void goUp();
     void leave();

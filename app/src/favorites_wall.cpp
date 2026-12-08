@@ -10,6 +10,7 @@
 #include "PcGames.hpp"
 #include "forwarder_maker.hpp"
 #include "helper.hpp"
+#include "launch_intro.hpp"
 #include "look.hpp"
 #include "pc_game_info.hpp"
 
@@ -39,7 +40,9 @@ namespace {
 // Places in the room, in its 1280x720 space.
 constexpr float kLeft = 64, kRight = 1216, kRow = kRight - kLeft;
 constexpr float kNameWidth = 520, kNameBase = 236, kAboutSize = 24;
-constexpr float kPictureLeft = 616, kPictureTop = 112, kPictureWidth = 600, kPictureHeight = 250;
+// The cover alone, whole, at the right: 2:3, no backdrop.
+constexpr float kPictureHeight = 250, kPictureWidth = kPictureHeight * 2 / 3, kPictureTop = 112;
+constexpr float kPictureLeft = 1216 - kPictureWidth;
 constexpr float kBase = 570; // the covers stand here
 constexpr float kCoverWidth = 230, kCoverHeight = 150, kCardWidth = 104, kGap = 26, kGrow = 0.14f;
 constexpr float kPeek = 90; // of the game before or after the selected one
@@ -270,7 +273,6 @@ void FavoritesWall::willDisappear(bool resetState) {
 }
 
 void FavoritesWall::lookAgain() {
-    dive.back();
     // The recent games stay while the user is here, to be starred one by one.
     if (left && !favorites().empty())
         recent.reset();
@@ -356,25 +358,9 @@ void FavoritesWall::pick() {
 }
 
 void FavoritesWall::play(Tile& tile) {
-    // No other picture comes in while this one grows.
-    if (picture.key != tile.key) {
-        picture.ticket->fetch_add(1);
-        picture.asked.clear();
-    }
-    const auto grows = [this] {
-        const Tile* t = selected();
-        if (!t)
-            return Dive::Picture{};
-        const bool large = picture.key == t->key && picture.texture > 0;
-        const Rect p = large ? placeOf(picture) : placeOf(*t);
-        return Dive::Picture{large ? picture.texture : t->texture, large ? picture.width : t->width,
-                             large ? picture.height : t->height,   p.getMinX(),
-                             p.getMinY(),                          p.getWidth(),
-                             p.getHeight()};
-    };
     if (tile.from == From::Pc) {
         // Never the other game that the PC may be running.
-        dive.start(grows, [host = tile.host, game = tile.app] { HostLink::play(host, game, true); });
+        HostLink::play(tile.host, tile.app, true);
         return;
     }
 #if defined(EQX_EMU_UI)
@@ -391,13 +377,16 @@ void FavoritesWall::play(Tile& tile) {
     launching = true;
     std::shared_ptr<bool> token = alive;
     // Launching closes the app: once the press is handled.
-    brls::sync([this, token, grows, console = tile.console, rom = tile.rom] {
+    brls::sync([this, token, console = tile.console, rom = tile.rom] {
         if (!*token)
             return;
-        dive.start(grows, [this, token, console, rom] {
-            if (!*token)
+        LaunchIntro::cover([this, token, console, rom] {
+            if (!*token) {
+                LaunchIntro::uncover();
                 return;
+            }
             launchWhenCoversIdle(*console, rom, emu::Origin::Favorites, 0, token, [this, token] {
+                LaunchIntro::uncover();
                 if (!*token)
                     return;
                 launching = false;
@@ -523,8 +512,7 @@ void FavoritesWall::tap(float x, float y) {
     const auto hit = [x, y](const Rect& place) {
         return x >= place.getMinX() && x < place.getMaxX() && y >= place.getMinY() && y < place.getMaxY();
     };
-    if (tiles.empty() || hit(placeOf(*selected())) ||
-        hit(Rect(getX() + kPictureLeft, getY() + kPictureTop, kPictureWidth, kPictureHeight))) {
+    if (tiles.empty() || hit(placeOf(*selected())) || (!picture.key.empty() && hit(placeOf(picture)))) {
         pick();
         return;
     }
@@ -656,14 +644,13 @@ void FavoritesWall::ask(Tile& tile) {
 // A screenshot, or the cover. The old picture stays until the new one is ready.
 void FavoritesWall::loadPicture() {
     const Tile* tile = selected();
-    if (!tile || picture.asked == tile->key || dive.on() || getCPUTimeUsec() - movedAt < kSettleUsec)
+    if (!tile || picture.asked == tile->key || LaunchIntro::covering() || getCPUTimeUsec() - movedAt < kSettleUsec)
         return;
     picture.asked = tile->key;
     const unsigned wanted = picture.ticket->fetch_add(1) + 1;
-    const int width = (int)(kPictureWidth * Application::windowScale);
     const int height = (int)(kPictureHeight * Application::windowScale);
     const PcGameInfo info = tile->from == From::Pc ? pcGameInfo(tile->host, tile->app) : PcGameInfo{};
-    painter.async([this, token = alive, ticket = picture.ticket, wanted, width, height, info,
+    painter.async([this, token = alive, ticket = picture.ticket, wanted, height, info,
                    game = static_cast<const Game&>(*tile)] {
         if (ticket->load() != wanted)
             return;
@@ -678,17 +665,20 @@ void FavoritesWall::loadPicture() {
             cover = emu::coverPath(paths, game.rom.title);
         }
 #endif
-        for (const std::string& shot : shots)
-            if (!image.pixels && !shot.empty())
-                image = decodeImageFile(shot, width, height);
-        const bool pixels = game.console && image.pixels;
-        const bool whole = game.console || !image.pixels;
+        // The cover first; a screenshot only when there is no cover.
 #if defined(EQX_EMU_UI)
         if (game.from == From::Switch)
             image = decodeImageData(switchgames::icon(game.id), 1, height);
 #endif
         if (!image.pixels && !cover.empty())
             image = decodeImageFile(cover, 1, height);
+        bool pixels = false;
+        for (const std::string& shot : shots)
+            if (!image.pixels && !shot.empty()) {
+                image = decodeImageFile(shot, 1, height);
+                pixels = game.console && image.pixels;
+            }
+        const bool whole = true;
         brls::sync([this, token, ticket, wanted, image, pixels, whole, game] {
             if (!*token || ticket->load() != wanted)
                 return;
@@ -715,13 +705,14 @@ Rect FavoritesWall::placeOf(const Tile& tile) {
     return Rect(getX() + kLeft + tile.left + tile.pushed - scroll, getY() + kBase - h, w, h);
 }
 
+// Whole, as tall as its place allows, against the right edge and the top.
 Rect FavoritesWall::placeOf(const Picture& shown) {
-    const float left = getX() + kPictureLeft, top = getY() + kPictureTop;
-    if (!shown.whole)
-        return Rect(left, top, kPictureWidth, kPictureHeight);
-    const float k = std::min(kPictureWidth / shown.width, kPictureHeight / shown.height);
+    const float right = getX() + kPictureLeft + kPictureWidth, top = getY() + kPictureTop;
+    if (shown.width <= 0 || shown.height <= 0)
+        return Rect(right - kPictureWidth, top, kPictureWidth, kPictureHeight);
+    const float k = std::min(kPictureWidth * 1.5f / shown.width, kPictureHeight / shown.height);
     const float w = shown.width * k, h = shown.height * k;
-    return Rect(left + (kPictureWidth - w) / 2, top + (kPictureHeight - h) / 2, w, h);
+    return Rect(right - w, top, w, h);
 }
 
 // As big as it fits, growing upwards: what is under it never moves.
@@ -743,31 +734,26 @@ void FavoritesWall::drawName(NVGcontext* vg, const Tile& tile, float x, float y)
 }
 
 void FavoritesWall::drawPicture(NVGcontext* vg) {
-    const float x = getX() + kPictureLeft, y = getY() + kPictureTop;
-    if (picture.key.empty()) {
-        look::rect(vg, x, y, kPictureWidth, kPictureHeight, a(look::colorsOf(look::current()).floor));
+    // Nothing yet: the wall stays empty, no placeholder band.
+    if (picture.key.empty())
         return;
-    }
     const look::Colors own = look::colorsOf(picture.from == From::Pc       ? "pc"
                                             : picture.from == From::Switch ? "switch"
                                                                            : "emulators");
     if (picture.texture > 0) {
-        if (picture.whole) {
-            look::picture(vg, picture.texture, picture.width, picture.height, x, y, kPictureWidth, kPictureHeight,
-                          getAlpha());
-            look::rect(vg, x, y, kPictureWidth, kPictureHeight, a(nvgRGBA(10, 9, 16, 150)));
-        }
         const Rect p = placeOf(picture);
         look::picture(vg, picture.texture, picture.width, picture.height, p.getMinX(), p.getMinY(), p.getWidth(),
                       p.getHeight(), getAlpha());
         return;
     }
+    // No cover: a card of the same 2:3 size, with the name.
+    const float x = getX() + kPictureLeft, y = getY() + kPictureTop;
     look::rect(vg, x, y, kPictureWidth, kPictureHeight, a(own.wall));
-    const float size = 64;
+    const float size = 30;
     const std::vector<std::string> lines =
-        look::wrapped(vg, picture.title, size, look::titleFont(), kPictureWidth - 56, 3);
+        look::wrapped(vg, picture.title, size, look::titleFont(), kPictureWidth - 28, 5);
     for (size_t i = 0; i < lines.size(); i++)
-        look::text(vg, lines[i], x + 28, y + kPictureHeight - 28 - (lines.size() - 1 - i) * size, size,
+        look::text(vg, lines[i], x + 14, y + kPictureHeight - 16 - (lines.size() - 1 - i) * size, size,
                    look::titleFont(), a(own.ink));
 }
 

@@ -79,13 +79,13 @@ void overrideButtonsIfNeeded(bool value) {
 #endif
 }
 
-StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis) : host(host), app(app) {
+StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis)
+    : host(host), app(app), intro(app.name), onlyThis(onlyThis), openedAt(getCPUTimeUsec()) {
     Application::getPlatform()->disableScreenDimming(true);
     MoonlightInputManager::instance().startControllerPolling();
 
     setFocusable(true);
     setHideHighlight(true);
-    loader = new LoadingOverlay(this);
 
     keyboardHolder = new Box(Axis::COLUMN);
     keyboardHolder->detach();
@@ -94,41 +94,7 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
     addView(keyboardHolder);
 
     session = new MoonlightSession(host.preferred_address(), app.app_id);
-
-
-    ASYNC_RETAIN
-    GameStreamClient::instance().connect(
-        host, [ASYNC_TOKEN, onlyThis](GSResult<SERVER_DATA> result) {
-            ASYNC_RELEASE
-            if (!result.isSuccess()) {
-                showError(result.error(), [this]() { terminate(false); });
-                return;
-            }
-            const int running = result.value().currentGame;
-            if (onlyThis && running != 0 && running != this->app.app_id) {
-                showError("app_list/another_running"_i18n, [this]() { terminate(false); });
-                return;
-            }
-
-            session->set_address(
-                GameStreamClient::instance().active_address(this->host));
-
-            ASYNC_RETAIN
-            // The PC goes on with the game it runs, if any.
-            const int opened = running != 0 ? running : this->app.app_id;
-            session->start([ASYNC_TOKEN, opened](GSResult<bool> result) {
-                ASYNC_RELEASE
-
-                loader->setHidden(true);
-                if (!result.isSuccess()) {
-                    showError(result.error(), [this]() { terminate(false); });
-                    return;
-                }
-                Settings::instance().set_last_played("pc", PcGames::keyOf(this->host, opened),
-                                                     (int64_t)std::time(nullptr));
-                Settings::instance().save();
-            }, result.value().isSunshine());
-        });
+    open();
 
     // Subscribed once here, not in onFocusGained, which runs again every time
     // an overlay closes.
@@ -265,6 +231,80 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
             });
 }
 
+void StreamingView::open() {
+    starting = true;
+    ASYNC_RETAIN
+    GameStreamClient::instance().connect(
+        host, [ASYNC_TOKEN](GSResult<SERVER_DATA> result) {
+            ASYNC_RELEASE
+            if (cancelled) {
+                terminate(false);
+                return;
+            }
+            const int running = result.isSuccess() ? result.value().currentGame : 0;
+            if (!result.isSuccess() || (onlyThis && running != 0 && running != this->app.app_id)) {
+                starting = false;
+                intro.fail(result.isSuccess() ? "app_list/another_running"_i18n : result.error());
+                return;
+            }
+            launchedHere = running == 0;
+
+            session->set_address(
+                GameStreamClient::instance().active_address(this->host));
+
+            ASYNC_RETAIN
+            // The PC goes on with the game it runs, if any.
+            const int opened = running != 0 ? running : this->app.app_id;
+            session->start([ASYNC_TOKEN, opened](GSResult<bool> result) {
+                ASYNC_RELEASE
+                starting = false;
+                if (cancelled) {
+                    terminate(launchedHere && session->launched());
+                    return;
+                }
+                if (!result.isSuccess()) {
+                    intro.fail(result.error());
+                    return;
+                }
+                Settings::instance().set_last_played("pc", PcGames::keyOf(this->host, opened),
+                                                     (int64_t)std::time(nullptr));
+                Settings::instance().save();
+            }, result.value().isSunshine());
+        });
+}
+
+// Buttons go to the game only once it shows: until then A tries again after
+// a failure and B goes back, ending the start in progress.
+void StreamingView::handleIntro() {
+    ControllerState pad;
+    Application::getPlatform()->getInputManager()->updateUnifiedControllerState(&pad);
+    const bool a = pad.buttons[InputManager::mapControllerState(BUTTON_A)];
+    const bool b = pad.buttons[InputManager::mapControllerState(BUTTON_B)];
+    const bool pressedA = a && !heldA, pressedB = b && !heldB;
+    heldA = a;
+    heldB = b;
+    if (intro.failed()) {
+        if (pressedA) {
+            intro.retry();
+            openedAt = getCPUTimeUsec();
+            open();
+        } else if (pressedB) {
+            terminate(launchedHere && session->launched());
+        }
+    } else if (cancelled && starting) {
+        // LiStartConnection clears an interruption that came just before it.
+        session->interrupt();
+    } else if (pressedB && !cancelled) {
+        cancelled = true;
+        intro.cancel();
+        // A start in progress ends in its callback, which closes what it opened.
+        if (starting)
+            session->interrupt();
+        else
+            terminate(launchedHere);
+    }
+}
+
 void StreamingView::onFocusGained() {
     Box::onFocusGained();
 
@@ -343,7 +383,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     }
 
     MoonlightInputManager::instance().setControllerPollingActive(
-        !tempInputLock && session->is_active() && this->focused);
+        !tempInputLock && session->is_active() && this->focused && !intro.covers());
 
     // The draw starts right after a screen refresh, which showed the last frame drawn.
     MoonlightSession::input_latency().refreshed(LiGetMicroseconds());
@@ -364,9 +404,20 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
 #endif
 
     session->draw(vg, (int) width, (int) height);
+    if (!shown && session->has_shown()) {
+        shown = true;
+        intro.ready();
+        const long long ms = (getCPUTimeUsec() - openedAt) / 1000;
+        Logger::info("StreamingView: first frame {} ms after the press", ms);
+        DebugMode::instance().event("first_frame", std::to_string(ms));
+    }
 
-    if (!tempInputLock && session->is_active())
+    if (intro.covers()) {
+        if (this->focused)
+            handleIntro();
+    } else if (!tempInputLock && session->is_active()) {
         handleInput();
+    }
     handleOverlayCombo();
     handleMouseInputCombo();
     if (DebugMode::instance().on()) {
@@ -442,6 +493,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         nvgTextBox(vg, 20, 30, width, statsText.c_str(), nullptr);
     }
 
+    intro.draw(vg, getAlpha());
     Box::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -906,9 +958,6 @@ void StreamingView::handleMouseInputCombo() {
 
 void StreamingView::onLayout() {
     Box::onLayout();
-    if (loader)
-        loader->layout();
-
     if (keyboardHolder) {
         keyboardHolder->setWidth(getWidth());
         keyboardHolder->setHeight(getHeight());
@@ -926,5 +975,5 @@ StreamingView::~StreamingView() {
         ->getKeyboardKeyStateChanged()
         ->unsubscribe(keysSubscription);
     session->stop(false);
-    delete session;
+    MoonlightSession::release(session);
 }

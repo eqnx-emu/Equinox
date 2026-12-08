@@ -152,12 +152,25 @@ class Settings : public Singleton<Settings> {
     void set_reduce_motion(bool reduce) { m_reduce_motion = reduce; }
 
     // The rooms' colours at night.
+    // Before a stream opens, say that the running downloads will be paused.
+    [[nodiscard]] bool warn_stream_pause() const { return m_warn_stream_pause; }
+    void set_warn_stream_pause(bool warn) { m_warn_stream_pause = warn; }
+
+    // What the download sheet offers first for a torrent with packages:
+    // installed as it downloads, or downloaded and then installed.
+    [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
+    void set_install_while_downloading(bool on) { m_install_while_downloading = on; }
+
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
 
     // Tailscale inside Equinox (EQX_TAILSCALE builds): runs while on.
     [[nodiscard]] bool away_from_home() const { return m_away_from_home; }
     void set_away_from_home(bool on) { m_away_from_home = on; }
+
+    // The browser manager (web_manager.hpp): serves while on and the app is open.
+    [[nodiscard]] bool web_manager() const { return m_web_manager; }
+    void set_web_manager(bool on) { m_web_manager = on; }
 
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
@@ -280,7 +293,6 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool click_by_tap() const { return m_click_by_tap; }
     void set_click_by_tap(bool click_by_tap) { m_click_by_tap = click_by_tap; }
 
-    void set_decoder_threads(int decoder_threads) { m_decoder_threads = decoder_threads; }
     [[nodiscard]] int decoder_threads() const { return m_decoder_threads; }
     // The Switch's video decoder always at its highest clock (DecoderClock).
     void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
@@ -410,7 +422,10 @@ class Settings : public Singleton<Settings> {
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    bool m_warn_stream_pause = true;
+    bool m_install_while_downloading = false;
     bool m_away_from_home = false;
+    bool m_web_manager = false;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;

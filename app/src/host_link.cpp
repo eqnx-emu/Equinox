@@ -7,9 +7,13 @@
 
 #include "PcGames.hpp"
 #include "capacity_test_view.hpp"
+#include "download_service.hpp"
 #include "helper.hpp"
 #include "home_view.hpp"
+#include "install_service.hpp"
 #include "streaming_view.hpp"
+#include "torrent_service.hpp"
+#include "transfers.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -236,14 +240,21 @@ class StreamActivity : public Activity {
         HomeView::streamEnded();
     }
 };
-} // namespace
 
-void HostLink::play(const Host& host, const AppInfo& app, bool onlyThis) {
+void openStream(const Host& host, const AppInfo& app, bool onlyThis) {
     auto* frame = new AppletFrame(new StreamingView(host, app, onlyThis));
     frame->setBackground(ViewBackground::NONE);
     frame->setHeaderVisibility(brls::Visibility::GONE);
     frame->setFooterVisibility(brls::Visibility::GONE);
     Application::pushActivity(new StreamActivity(frame));
+}
+
+} // namespace
+
+// Every stream the user opens by hand comes through here: the games of a PC,
+// the favorites, a session that is resumed.
+void HostLink::play(const Host& host, const AppInfo& app, bool onlyThis) {
+    transfers::warnThen("streaming/pause_warning", [host, app, onlyThis] { openStream(host, app, onlyThis); });
 }
 
 void HostLink::resumeRunningApp() {

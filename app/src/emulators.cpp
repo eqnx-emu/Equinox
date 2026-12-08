@@ -8,6 +8,7 @@
 #if defined(EQX_EMU_UI)
 
 #include "download_service.hpp"
+#include "transfers.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/PathUtf8.hpp"
 #include "emu/RomScan.hpp"
@@ -635,7 +636,7 @@ void Emulators::remove(const emu::Console& target) {
         }
         service.suspend([remove] {
             remove();
-            DownloadService::instance().resumeAll();
+            transfers::resumeAll();
         });
     });
     confirm->open();
