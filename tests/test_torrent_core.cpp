@@ -366,7 +366,7 @@ struct Fetched {
     std::string torrent;
 };
 
-Fetched fetch(const std::string& link, uint32_t timeoutMs, std::atomic<bool>* cancel = nullptr) {
+Fetched fetch(const std::string& link, uint32_t timeoutMs, std::atomic<bool>* cancel = nullptr, uint32_t slots = 0) {
     magnet_t m;
     REQUIRE(magnet_parse(link.c_str(), &m));
     uint8_t peerId[20];
@@ -375,7 +375,7 @@ Fetched fetch(const std::string& link, uint32_t timeoutMs, std::atomic<bool>* ca
     size_t size = 0;
     Fetched f;
     f.result = metadata_fetch(
-        &m, peerId, timeoutMs,
+        &m, peerId, timeoutMs, slots,
         [](void* user) -> int { return user && *static_cast<std::atomic<bool>*>(user); }, cancel, &out,
         &size, &f.stats);
     if (out) f.torrent.assign(reinterpret_cast<const char*>(out), size);
@@ -388,6 +388,27 @@ std::string linkOf(const std::string& info) {
     sha1(info.data(), info.size(), hash);
     return "magnet:?xt=urn:btih:" + hexOf(hash);
 }
+
+// Peers that take the connection and never answer.
+struct MutePeers {
+    explicit MutePeers(int count) {
+        for (int i = 0; i < count; i++) {
+            uint16_t port = 0;
+            fds.push_back(fx::Swarm::listener(port));
+            ports.push_back(port);
+        }
+    }
+    ~MutePeers() {
+        for (socket_t fd : fds) net_close(fd);
+    }
+    std::string links() const {
+        std::string out;
+        for (uint16_t port : ports) out += "&x.pe=127.0.0.1:" + std::to_string(port);
+        return out;
+    }
+    std::vector<socket_t> fds;
+    std::vector<uint16_t> ports;
+};
 
 }  // namespace
 
@@ -483,6 +504,74 @@ TEST_CASE("metadata: peers that cannot give it, and the deadline") {
         CHECK(f.result == METADATA_CANCELLED);
         CHECK(now_ms() - before < 1500);
     }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: peers are asked at once, the first good one wins") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "x.bin", 16384);
+    fx::Swarm swarm(data, 16384);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, info);
+    const MutePeers mute(6);
+    // The seed last: asked one by one, it would wait for six mute ones.
+    const std::string link = linkOf(info) + mute.links() + "&x.pe=" + swarm.seedAddress();
+
+    SUBCASE("eight at once: the seed's answer comes before the mute ones time out") {
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(link, 20000);
+        const uint64_t took = now_ms() - before;
+        REQUIRE(f.result == METADATA_OK);
+        CHECK(took < 5000);
+        CHECK(f.stats.peers_found == 7);
+        CHECK(f.stats.peers_tried == 7);
+        CHECK(f.stats.peers_connected == 1);
+        CHECK(f.stats.peers_ut_metadata == 1);
+        CHECK(f.stats.first_block_ms > 0);
+        CHECK(f.stats.first_block_ms <= f.stats.took_ms);
+    }
+    SUBCASE("four at once: the seed waits for a free slot") {
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(link, 20000, nullptr, 4);
+        const uint64_t took = now_ms() - before;
+        REQUIRE(f.result == METADATA_OK);
+        CHECK(took >= 2900);  // a mute one's handshake time, then the seed's turn
+        CHECK(took < 9000);
+    }
+    SUBCASE("cancelled with every slot open") {
+        swarm.setMetadata(fx::Swarm::Metadata::Mute, info);
+        std::atomic<bool> cancel{false};
+        std::thread later([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            cancel = true;
+        });
+        const uint64_t before = now_ms();
+        const Fetched f = fetch(link, 20000, &cancel);
+        const uint64_t took = now_ms() - before;
+        later.join();
+        CHECK(f.result == METADATA_CANCELLED);
+        CHECK(f.stats.peers_tried == 7);
+        CHECK(took < 1400);  // within a second of the cancel
+    }
+    torrent_debug_loopback_peers(0);
+}
+
+TEST_CASE("metadata: the announce again after the pause, with no peer twice") {
+    torrent_debug_loopback_peers(1);
+    const std::vector<uint8_t> data = fx::payload(64 * 1024);
+    const std::string info = fx::infoDict(data, "x.bin", 16384);
+    fx::Swarm swarm(data, 16384);  // no extension protocol: it fails at once
+    // The tracker gives the seed each time, and the link has it too.
+    const Fetched f = fetch(linkOf(info) + "&x.pe=" + swarm.seedAddress() + "&tr=" + swarm.announceUrl(), 4500);
+    CHECK(f.result == METADATA_NO_ANSWER);
+    CHECK(swarm.announces().size() == 2);
+    CHECK(f.stats.peers_found == 1);
+    CHECK(f.stats.tracker_peers == 0);
+    CHECK(f.stats.peers_tried == 1);
+    CHECK(f.stats.peers_no_metadata == 1);
+    const std::vector<int64_t> connections = swarm.seedConnections();
+    REQUIRE(connections.size() == 2);  // once each round, twice at most
+    CHECK(connections[1] - connections[0] >= 2900);
     torrent_debug_loopback_peers(0);
 }
 

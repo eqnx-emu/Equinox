@@ -46,6 +46,10 @@ constexpr auto kSaveEvery = std::chrono::seconds(2);
 constexpr auto kDirectPeersEvery = std::chrono::seconds(30);
 // What a suspend gives a metadata fetch to stop before it goes on without it.
 constexpr auto kFetchStopWait = std::chrono::seconds(2);
+// Peers asked at once for a file list; fewer while a download runs, whose
+// engine has the connections.
+constexpr uint32_t kFetchSlots = METADATA_MAX_SLOTS;
+constexpr uint32_t kFetchSlotsDownloading = 4;
 constexpr const char* kPartSuffix = ".part";
 constexpr const char* kCheckpointFile = "bitfield";
 constexpr const char* kQueueFile = "queue.json";
@@ -572,6 +576,7 @@ struct TorrentService::FetchJob {
     Clock::time_point giveUpAt{};
     bool prefetch = false;  // asked by prefetch(), not by the queue
     bool whole = false;     // with the whole time: the sheet's game, or a Download's
+    uint32_t slots = 0;     // peers asked at once
     Clock::time_point began{};
     metadata_stats_t stats{};  // the thread's until `done`
     // A prefetch's time, from `began`, changed while it runs (retimeFetch);
@@ -1238,6 +1243,13 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
                     note(head + "no file list after " + std::to_string(ms) + " ms (" +
                          (job->result == METADATA_NO_PEERS ? "no peers" : "no answer") + ")");
             }
+            const metadata_stats_t& stats = job->stats;
+            note("metadata " + job->id.substr(0, 8) + ": " + std::to_string(job->slots) + " at once, " +
+                 std::to_string(stats.peers_tried) + " of " + std::to_string(stats.peers_found) + " peers tried, " +
+                 std::to_string(stats.peers_connected) + " connected, " + std::to_string(stats.peers_ut_metadata) +
+                 " with ut_metadata, first block " +
+                 (stats.first_block_ms ? std::to_string(stats.first_block_ms) + " ms" : std::string("none")) +
+                 ", " + std::to_string(stats.took_ms) + " ms in all");
             // A prefetch without the list does not fail a Download that took it
             // over late: that one asks the peers with its own time.
             if (!quitting_ && suspended_ == 0 && job->result != METADATA_CANCELLED &&
@@ -1400,6 +1412,12 @@ std::vector<std::string> TorrentService::prefetchIds() const {
 
 void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
     fetch_ = job;
+    // Decided once, when it starts: a Download that starts later shares the
+    // network with at most these.
+    job->slots = std::any_of(tasks_.begin(), tasks_.end(),
+                             [](const std::shared_ptr<Task>& task) { return running(task->status.state); })
+                     ? kFetchSlotsDownloading
+                     : kFetchSlots;
     job->thread = std::thread([this, job] {
         uint8_t peerId[20];
         memcpy(peerId, TORRENT_PEER_ID_PREFIX, 8);
@@ -1407,7 +1425,7 @@ void TorrentService::startFetch(const std::shared_ptr<FetchJob>& job) {
         uint8_t* out = nullptr;
         size_t size = 0;
         const metadata_result_t result = metadata_fetch(
-            job->link.get(), peerId, job->timeoutMs,
+            job->link.get(), peerId, job->timeoutMs, job->slots,
             [](void* user) -> int {
                 FetchJob& fetching = *static_cast<FetchJob*>(user);
                 if (fetching.cancel.load()) return 1;
