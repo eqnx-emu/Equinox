@@ -95,7 +95,21 @@ std::optional<Manifest> parseManifest(const std::string& json) {
     if (size < 0 || protocol < 0 || protocol > INT_MAX) return std::nullopt;
     m.protocol = static_cast<int>(protocol);
     m.size = static_cast<uint64_t>(size);
+    if (json_t* list = json_object_get(root.get(), "consoles")) {
+        if (!json_is_array(list)) return std::nullopt;
+        size_t i;
+        json_t* item;
+        json_array_foreach(list, i, item) {
+            if (!json_is_string(item)) return std::nullopt;
+            m.consoles.emplace_back(json_string_value(item));
+        }
+    }
     return m;
+}
+
+bool manifestPlays(const Manifest& manifest, const std::string& slug) {
+    return manifest.console == slug ||
+           std::find(manifest.consoles.begin(), manifest.consoles.end(), slug) != manifest.consoles.end();
 }
 
 int compareVersions(const std::string& a, const std::string& b) {

@@ -49,7 +49,7 @@ std::optional<Manifest> fetchLatest(const Console& console, std::string& error,
         error = "invalid runner manifest";
         return failWith(RunnerError::BadManifest);
     }
-    if (manifest->console != console.slug) {
+    if (!manifestPlays(*manifest, console.slug)) {
         error = "manifest is for another console";
         return failWith(RunnerError::WrongConsole);
     }

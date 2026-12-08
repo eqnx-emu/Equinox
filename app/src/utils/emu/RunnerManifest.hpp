@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "emu/Console.hpp"
 
@@ -12,10 +13,17 @@ struct Manifest {
     std::string id, console, version, asset, sha256;
     int protocol = 0;
     uint64_t size = 0;
+    // Optional "consoles": every console a runner plays when it serves more than one
+    // (Genesis Plus GX: md, sms, gg). Empty when the manifest has no such key.
+    std::vector<std::string> consoles;
 };
 
-// nullopt when the JSON is invalid, a field is missing or has the wrong type.
+// nullopt when the JSON is invalid, a field is missing or has the wrong type
+// ("consoles", when present, must be an array of strings).
 std::optional<Manifest> parseManifest(const std::string& json);
+
+// True when the runner plays this console: it is "console" or is listed in "consoles".
+bool manifestPlays(const Manifest& manifest, const std::string& slug);
 
 // Compares dotted numeric versions: -1, 0 or 1. Missing parts count as 0.
 int compareVersions(const std::string& a, const std::string& b);
