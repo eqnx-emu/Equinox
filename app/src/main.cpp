@@ -39,6 +39,7 @@
 #include "MoonlightSession.hpp"
 #include "DebugMode.hpp"
 #include "BitrateAdapter.hpp"
+#include "pc_saves_service.hpp"
 #ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
 #endif
@@ -181,6 +182,7 @@ int main(int argc, char* argv[]) {
     // one passes the same. The home screen opens straight on the console's
     // shelf, without the splash.
     bool resuming = false;
+    std::string playedConsole;  // the game that just ended: its saves go to the PC
 #if defined(PLATFORM_SWITCH)
     auto arg = emu::resumeArg(argc, argv);
     const bool play = !arg;
@@ -189,6 +191,8 @@ int main(int argc, char* argv[]) {
     if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
             token->play = play;
+            if (!play)
+                playedConsole = token->console;
             emu::setPendingResume(*token);
             resuming = true;
         } else {
@@ -213,6 +217,10 @@ int main(int argc, char* argv[]) {
     DownloadService::instance().start();
     TorrentService::instance().start();
     InstallService::instance().start();
+    PcSavesService::instance().start();
+    if (!playedConsole.empty())
+        PcSavesService::instance().backupConsole(playedConsole);
+    PcSavesService::instance().backupIfDue();
 #ifdef EQX_TAILSCALE
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
@@ -235,6 +243,7 @@ int main(int argc, char* argv[]) {
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
     webmgr::shutdown();
+    PcSavesService::instance().shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();

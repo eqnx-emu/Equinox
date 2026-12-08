@@ -93,6 +93,13 @@ int gs_debug_send(const std::string& address, unsigned short https_port,
 int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
                    const std::atomic<bool>* cancel);
 
+// Solstice: one request of the file channel, /solstice/<action>?<query>
+// (saves backup, files sent from the PC). POST `*body` or GET when null; see
+// http_exchange for what comes back.
+int gs_files_request(const std::string& address, unsigned short https_port, const std::string& action,
+                     const std::string& query, const std::string* body, long timeout_s, long* status,
+                     std::string* reply, uint64_t* total, const std::atomic<bool>* cancel);
+
 // Solstice: the address the official Tailscale app gave the PC, empty when it
 // is not connected. GS_OK only from a host with the endpoint.
 int gs_tailscale_address(PSERVER_DATA server, std::string* address);

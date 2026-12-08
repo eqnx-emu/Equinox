@@ -543,6 +543,15 @@ void Settings::load() {
                 m_web_manager = json_typeof(web) == JSON_TRUE;
             }
 
+            if (json_t* on = json_object_get(settings, "pc_backup_saves"))
+                m_pc_backup_saves = json_typeof(on) != JSON_FALSE;
+            if (json_t* on = json_object_get(settings, "pc_backup_states"))
+                m_pc_backup_states = json_typeof(on) == JSON_TRUE;
+            if (json_t* host = json_object_get(settings, "pc_backup_host"); host && json_is_string(host))
+                m_pc_backup_host = json_string_value(host);
+            if (json_t* last = json_object_get(settings, "pc_backup_last"); last && json_is_integer(last))
+                m_pc_backup_last = (int64_t)json_integer_value(last);
+
             if (json_t* ss_user = json_object_get(settings, "screenscraper_user")) {
                 if (json_typeof(ss_user) == JSON_STRING)
                     m_screenscraper_user = json_string_value(ss_user);
@@ -858,6 +867,10 @@ void Settings::save() {
                                 m_install_while_downloading ? json_true() : json_false());
             json_object_set_new(settings, "away_from_home", m_away_from_home ? json_true() : json_false());
             json_object_set_new(settings, "web_manager", m_web_manager ? json_true() : json_false());
+            json_object_set_new(settings, "pc_backup_saves", json_boolean(m_pc_backup_saves));
+            json_object_set_new(settings, "pc_backup_states", json_boolean(m_pc_backup_states));
+            json_object_set_new(settings, "pc_backup_host", json_string(m_pc_backup_host.c_str()));
+            json_object_set_new(settings, "pc_backup_last", json_integer((json_int_t)m_pc_backup_last));
             json_object_set_new(settings, "screenscraper_user", json_string(m_screenscraper_user.c_str()));
             json_object_set_new(settings, "screenscraper_password", json_string(m_screenscraper_password.c_str()));
             json_object_set_new(settings, "steamgriddb_key", json_string(m_steamgriddb_key.c_str()));

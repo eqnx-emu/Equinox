@@ -172,6 +172,18 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool web_manager() const { return m_web_manager; }
     void set_web_manager(bool on) { m_web_manager = on; }
 
+    // Saves backup on a Solstice PC (pc_saves_service.hpp). States are big: off by default.
+    [[nodiscard]] bool pc_backup_saves() const { return m_pc_backup_saves; }
+    void set_pc_backup_saves(bool on) { m_pc_backup_saves = on; }
+    [[nodiscard]] bool pc_backup_states() const { return m_pc_backup_states; }
+    void set_pc_backup_states(bool on) { m_pc_backup_states = on; }
+    // The PC's address; empty: the first paired Solstice that answers.
+    [[nodiscard]] const std::string& pc_backup_host() const { return m_pc_backup_host; }
+    void set_pc_backup_host(const std::string& address) { m_pc_backup_host = address; }
+    // When the last backup of every console reached the PC, seconds since 1970.
+    [[nodiscard]] int64_t pc_backup_last() const { return m_pc_backup_last; }
+    void set_pc_backup_last(int64_t when) { m_pc_backup_last = when; }
+
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
     [[nodiscard]] const std::string& screenscraper_password() const { return m_screenscraper_password; }
@@ -426,6 +438,10 @@ class Settings : public Singleton<Settings> {
     bool m_install_while_downloading = false;
     bool m_away_from_home = false;
     bool m_web_manager = false;
+    bool m_pc_backup_saves = true;
+    bool m_pc_backup_states = false;
+    std::string m_pc_backup_host;
+    int64_t m_pc_backup_last = 0;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;

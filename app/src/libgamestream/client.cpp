@@ -757,6 +757,13 @@ int gs_debug_send(const std::string& address, unsigned short https_port,
         lines, HTTPRequestTimeoutMedium, cancel);
 }
 
+int gs_files_request(const std::string& address, unsigned short https_port, const std::string& action,
+                     const std::string& query, const std::string* body, long timeout_s, long* status,
+                     std::string* reply, uint64_t* total, const std::atomic<bool>* cancel) {
+    return http_exchange(build_probe_url(address, https_port, "/solstice/" + action, unique_id, query), body,
+                         timeout_s, status, reply, total, cancel);
+}
+
 int gs_set_bitrate(const std::string& address, unsigned short https_port, int kbps, int* applied,
                    const std::atomic<bool>* cancel) {
     std::string reply;

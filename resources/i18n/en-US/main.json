@@ -179,6 +179,40 @@
         "title": "Mouse input mode"
     },
     "settings": {
+        "backup": {
+            "saves": "Game saves",
+            "saves_info": "Copies the console games' saves to the PC: when you come back from a game, once a day when Equinox opens and when you ask. Needs a PC paired with Solstice. The PC keeps the 10 previous versions of each file.",
+            "states": "Save states",
+            "states_info": "Also copies the save states. They are bigger and change with every game, so they stay off until you turn them on.",
+            "host": "PC",
+            "host_auto": "Automatic",
+            "host_info": "Which PC the backups go to. Automatic uses the first PC paired with Solstice that answers.",
+            "now": "Back up now",
+            "now_info": "Sends what changed now. Pauses while streaming or playing and goes on afterwards.",
+            "never": "Never done",
+            "looking": "Looking for the PC…",
+            "running": "Sending {}/{}",
+            "result": "{} sent, {} already there",
+            "last": "Last: {}",
+            "paused": "Paused",
+            "done": "Done",
+            "unreachable": "No paired PC answered",
+            "not_supported": "This PC's Solstice does not take saves yet: update it",
+            "busy": "The PC is streaming now: try later",
+            "failed": "Some files were not sent",
+            "nothing_on": "Turn on Game saves or Save states first",
+            "restore_section": "Restore from the PC",
+            "restore_info": "Brings back this console's saves kept on the PC. The files on the console go to saves/.before-restore first.",
+            "loading": "Looking on the PC…",
+            "empty": "The PC has no saves of this console",
+            "all": "All",
+            "all_files": "{} file(s)",
+            "current": "Latest",
+            "version": "{} {} (UTC)",
+            "confirm": "Restore {} from the PC? What is on the console now is kept in saves/.before-restore.",
+            "restore": "Restore",
+            "restored": "{} file(s) restored"
+        },
         "web": {
             "title": "Manage from the browser",
             "info": "Opens a page on your home network to change the settings, see and remove installed games, install games by dropping files and back up saves. It runs while Equinox is open and pauses during a stream or a game. No HTTPS: use it only on your own network.",
@@ -396,6 +430,10 @@
             "area_general": {
                 "title": "General",
                 "summary": "Controls, audio, keyboard, accounts, game screen and system"
+            },
+            "backup": {
+                "title": "Backup on the PC",
+                "summary": "Console games' saves kept on the PC with Solstice"
             },
             "web": {
                 "title": "Manage from the browser",
