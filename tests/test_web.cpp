@@ -693,6 +693,30 @@ class FakeBackend : public Backend {
     }
     void cancelInstall(const std::string&) override {}
     std::string installs() override { return "[]"; }
+    std::string libraryUrl, statsUrl;  // as the console keeps them
+    int hideFew = 3;
+    int librarySaves = 0;
+    bool libraryBusy = false;
+    bool library(Library& now) override {
+        if (libraryBusy)
+            return false;
+        now = {libraryUrl, statsUrl, hideFew};
+        return true;
+    }
+    bool setLibrary(const LibraryChange& change, std::string& error) override {
+        if (libraryBusy) {
+            error = "busy";
+            return false;
+        }
+        librarySaves++;
+        if (change.url)
+            libraryUrl = *change.url;
+        if (change.statsUrl)
+            statsUrl = *change.statsUrl;
+        if (change.hideFew)
+            hideFew = *change.hideFew;
+        return true;
+    }
     void did(const std::string& action) override { actions.push_back(action); }
 };
 
@@ -816,6 +840,90 @@ TEST_CASE("routes: settings need a confirmation and valid values") {
     CHECK(c.ask("PUT", "/api/settings", R"({"values":{"fps":60},"confirm":true})", session).status == 200);
     CHECK(run.backend.applied == R"({"fps":60})");
     CHECK(c.ask("POST", "/api/settings", "{}", session).status == 405);
+}
+
+TEST_CASE("routes: the library's two addresses, read and saved as the console's keyboard takes them") {
+    Running run;
+    run.backend.libraryUrl = "http://192.168.1.20:8000/catalog.json";
+    Client c(run.server.port());
+    CHECK(c.ask("GET", "/api/library").status == 401);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})").status == 403);
+    const std::string session = run.login(c);
+
+    Response now = c.ask("GET", "/api/library", "", session);
+    CHECK(now.status == 200);
+    CHECK(now.body ==
+          R"({"url":"http://192.168.1.20:8000/catalog.json","stats_url":"","max":1024,"hide_few":3,"hide_few_max":1000})");
+
+    // Valid: spaces around are dropped, as on the console; the other one stays.
+    Response saved = c.ask("PUT", "/api/library",
+                           R"({"values":{"stats_url":"  https://stats.example/s.json\n"},"confirm":true})", session);
+    CHECK(saved.status == 200);
+    CHECK(saved.body.find(R"("stats_url":"https://stats.example/s.json")") != std::string::npos);
+    CHECK(run.backend.statsUrl == "https://stats.example/s.json");
+    CHECK(run.backend.libraryUrl == "http://192.168.1.20:8000/catalog.json");
+    CHECK(run.backend.actions.back() == "library");
+    // Empty forgets it.
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 200);
+    CHECK(run.backend.libraryUrl.empty());
+    CHECK(run.backend.librarySaves == 2);
+
+    // Invalid: nothing saved, the field named.
+    const auto refused = [&](const std::string& body, const std::string& field) {
+        Response r = c.ask("PUT", "/api/library", body, session);
+        CHECK(r.status == 422);
+        CHECK(r.body == "{\"error\":\"invalid\",\"field\":\"" + field + "\"}");
+    };
+    refused(R"({"values":{"url":"ftp://files.example/catalog.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"sdmc:/library.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"https://a.example/x y.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"https://a.example/a\u0001.json"},"confirm":true})", "url");
+    refused(R"({"values":{"stats_url":"https://"},"confirm":true})", "stats_url");
+    refused(R"({"values":{"stats_url":42},"confirm":true})", "stats_url");
+    refused(R"({"values":{"url":"https://a.example/ok.json","stats_url":"nope"},"confirm":true})", "stats_url");
+    refused(R"({"values":{"other":"https://a.example/"},"confirm":true})", "other");
+    refused("{\"values\":{\"url\":\"https://a.example/" + std::string(1024, 'a') + "\"},\"confirm\":true}", "url");
+    CHECK(run.backend.librarySaves == 2);
+    CHECK(run.backend.libraryUrl.empty());
+
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":"https://a.example/c.json"}})", session).status == 409);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{},"confirm":true})", session).status == 400);
+    CHECK(c.ask("PUT", "/api/library", "not json", session).status == 400);
+    CHECK(c.ask("POST", "/api/library", "{}", session).status == 405);
+    run.backend.libraryBusy = true;
+    CHECK(c.ask("GET", "/api/library", "", session).status == 503);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 503);
+    CHECK(run.backend.librarySaves == 2);
+}
+
+TEST_CASE("routes: the library's limit of sources, a whole number from 0 (off)") {
+    Running run;
+    Client c(run.server.port());
+    const std::string session = run.login(c);
+    const auto put = [&](const std::string& values) {
+        return c.ask("PUT", "/api/library", "{\"values\":" + values + ",\"confirm\":true}", session);
+    };
+    Response saved = put(R"({"hide_few":5})");
+    CHECK(saved.status == 200);
+    CHECK(saved.body.find(R"("hide_few":5)") != std::string::npos);
+    CHECK(run.backend.hideFew == 5);
+    CHECK(put(R"({"hide_few":0})").status == 200);
+    CHECK(run.backend.hideFew == 0);
+    // With an address: both or none.
+    CHECK(put(R"({"hide_few":2,"url":"https://a.example/c.json"})").status == 200);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(run.backend.libraryUrl == "https://a.example/c.json");
+    const int saves = run.backend.librarySaves;
+    for (const char* bad : {R"({"hide_few":-1})", R"({"hide_few":1001})", R"({"hide_few":2.5})", R"({"hide_few":"3"})",
+                            R"({"hide_few":true})", R"({"hide_few":null})", R"({"hide_few":4,"url":"nope"})"}) {
+        Response r = put(bad);
+        CHECK(r.status == 422);
+        CHECK(r.body.find("\"field\":") != std::string::npos);
+    }
+    CHECK(run.backend.librarySaves == saves);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(put(R"({"hide_few":1000})").status == 200);
+    CHECK(run.backend.hideFew == 1000);
 }
 
 TEST_CASE("routes: a route that fails answers 500 with the reason, the server goes on") {
