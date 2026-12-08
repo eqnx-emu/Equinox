@@ -26,7 +26,7 @@
 #include <switch.h>
 #include <unistd.h>
 
-#include "torrent/core/util.h"
+#include "../torrent/core/util.h"
 
 static int nxlink_sock = -1;
 static SocketInitConfig socket_config;
