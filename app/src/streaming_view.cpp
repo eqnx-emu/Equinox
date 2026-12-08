@@ -369,6 +369,7 @@ void StreamingView::onWindowFocusChanged(bool focused) {
     }
 
     session->set_suspended(!focused);
+    streamclock::instance().windowFocus(focused, Settings::instance().sysclk_stream());
 }
 
 void StreamingView::draw(NVGcontext* vg, float x, float y, float width,

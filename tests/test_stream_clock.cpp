@@ -92,6 +92,65 @@ TEST_CASE("turned on, the stream raises the clocks and its end returns them") {
     CHECK(sysclk.calls.size() == 2);
 }
 
+TEST_CASE("HOME or sleep return the clocks, and coming back raises them again") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+
+    clock.windowFocus(false, true);  // HOME, Album or sleep
+    CHECK_FALSE(clock.active());
+    CHECK(sysclk.state.cpuOverride == 0);
+    CHECK(sysclk.state.gpuOverride == 0);
+    CHECK_FALSE(marked());
+    clock.windowFocus(false, true);  // a second loss changes nothing
+    CHECK(sysclk.calls.size() == 2);
+
+    clock.windowFocus(true, true);
+    CHECK(clock.active());
+    CHECK(sysclk.state.cpuOverride == 1785000000u);
+    CHECK(marked());
+    clock.windowFocus(true, true);  // a second gain does not stack
+    CHECK(sysclk.calls.size() == 3);
+
+    clock.end();
+    CHECK(sysclk.state.cpuOverride == 0);
+}
+
+TEST_CASE("focus changes never raise clocks the stream did not raise") {
+    Clean clean;
+    FakeSysClk sysclk;
+    sysclk.state.titleProfile = true;
+    StreamClock clock(sysclk, kMarker);
+    CHECK_FALSE(clock.begin(true));
+    clock.windowFocus(false, true);
+    clock.windowFocus(true, true);
+    CHECK(sysclk.calls.empty());
+}
+
+TEST_CASE("a stream that ends while away stays down when the screen comes back") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+    clock.windowFocus(false, true);
+    clock.end();  // the session dropped while asleep
+    clock.windowFocus(true, true);
+    CHECK_FALSE(clock.active());
+    CHECK(sysclk.state.cpuOverride == 0);
+}
+
+TEST_CASE("turned off while away, coming back leaves the clocks alone") {
+    Clean clean;
+    FakeSysClk sysclk;
+    StreamClock clock(sysclk, kMarker);
+    REQUIRE(clock.begin(true));
+    clock.windowFocus(false, true);
+    clock.windowFocus(true, false);
+    CHECK_FALSE(clock.active());
+    CHECK(sysclk.state.cpuOverride == 0);
+}
+
 TEST_CASE("a profile for the running title keeps the user's clocks") {
     Clean clean;
     FakeSysClk sysclk;

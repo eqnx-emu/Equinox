@@ -70,6 +70,30 @@ class StreamClock {
 
     // At stream end, on error, and at app exit; does nothing when not applied.
     void end() {
+        resumeOnFocus = false;
+        release();
+    }
+
+    // HOME, the Album or sleep take the screen from the stream: the clocks go
+    // back while away and come up again on return.
+    void windowFocus(bool focused, bool wanted) {
+        if (!focused) {
+            if (applied) {
+                release();
+                resumeOnFocus = true;
+            }
+            return;
+        }
+        if (resumeOnFocus) {
+            resumeOnFocus = false;
+            begin(wanted);
+        }
+    }
+
+    bool active() const { return applied; }
+
+  private:
+    void release() {
         if (!applied)
             return;
         applied = false;
@@ -77,9 +101,6 @@ class StreamClock {
         unmark();
     }
 
-    bool active() const { return applied; }
-
-  private:
     bool marked() const {
         FILE* f = std::fopen(marker.c_str(), "rb");
         if (f)
@@ -97,6 +118,7 @@ class StreamClock {
     Backend& backend;
     std::string marker;
     bool applied = false;
+    bool resumeOnFocus = false;
 };
 
 // The app's instance, over sys-clk on the Switch and over nothing elsewhere.
