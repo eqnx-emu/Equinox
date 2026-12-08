@@ -118,6 +118,27 @@ Fetch fetchOf(const pcsaves::Reply& reply) {
     }
 }
 
+Next nextAfter(Fetch fetch, int failures) {
+    switch (fetch) {
+    case Fetch::Done:
+        return Next::Go;
+    case Fetch::Cancelled:
+        return Next::Stop;
+    case Fetch::Gone:
+        return Next::Drop;
+    case Fetch::Disk:
+        return Next::Pause;
+    case Fetch::Changed:
+        return Next::GiveUp;
+    case Fetch::Busy:
+    case Fetch::Unreachable:
+        return Next::Retry;  // the PC streams or is away: no blame on the item
+    case Fetch::Failed:
+        break;
+    }
+    return failures + 1 >= kTries ? Next::GiveUp : Next::Retry;
+}
+
 Fetch read(pcsaves::Link& link, const std::string& id, uint64_t offset, uint64_t size, std::string& out) {
     pcsaves::Reply reply = link.get("outbox/file", "id=" + id + "&offset=" + std::to_string(offset));
     const Fetch fetch = fetchOf(reply);
@@ -146,7 +167,7 @@ Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std
     {
         std::ofstream out(path, std::ios::binary | std::ios::app);
         if (!out)
-            return Fetch::Failed;
+            return Fetch::Disk;
         std::string data;
         while (offset < size) {
             if (cancelled(cancel))
@@ -155,7 +176,7 @@ Fetch fetch(pcsaves::Link& link, const std::string& id, uint64_t size, const std
             if (got != Fetch::Done)
                 return got;
             if (!out.write(data.data(), (std::streamsize)data.size()) || !out.flush())
-                return Fetch::Failed;  // the card: what was written stays for next time
+                return Fetch::Disk;  // the card: what was written stays for next time
             offset += data.size();
             if (bytes)
                 *bytes += data.size();

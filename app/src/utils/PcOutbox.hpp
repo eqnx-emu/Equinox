@@ -60,10 +60,20 @@ enum class Fetch {
     Gone,         // 404: the PC no longer has it for us
     Busy,         // 503: the PC streams
     Unreachable,  // no answer
-    Failed,       // any other answer, a short or wrong file, or the card
+    Failed,       // any other answer (5xx...), a short reply or a wrong file: the PC's side
+    Disk,         // the card: the part could not be written here
     Cancelled,
 };
 Fetch fetchOf(const pcsaves::Reply& reply);
+
+// What a run does after a fetch. Only Disk pauses the downloads (the card is
+// full or broken); the PC's errors are tried again, and after kTries runs in a
+// row the item fails and the PC hears of it. 412 (Changed) is final for that
+// id: the PC queues the file again under a new id.
+constexpr int kTries = 3;
+enum class Next { Go, Retry, GiveUp, Pause, Drop, Stop };
+// `failures`: the runs of this task that already ended in Retry.
+Next nextAfter(Fetch fetch, int failures);
 
 // Up to `kChunk` bytes of item `id` from `offset`. `out` is the data; a 200
 // whose whole size is not `size` is Changed.

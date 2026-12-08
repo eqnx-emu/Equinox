@@ -82,7 +82,7 @@ std::string why(Fetch fetch) {
     case Fetch::Changed:
         return "the file changed on the PC after it was queued";
     case Fetch::Failed:
-        return "the file did not arrive whole";
+        return "the file did not arrive whole after " + std::to_string(kTries) + " tries";
     default:
         return "";
     }
@@ -104,7 +104,7 @@ fs::path freeName(const fs::path& path) {
     return {};
 }
 
-emu::DlResult runRom(const Item& item, pcsaves::Link& link, DlContext& context) {
+emu::DlResult runRom(const Item& item, int failures, pcsaves::Link& link, DlContext& context) {
     const emu::Console* console = emu::findConsole(item.console);
     if (!console) {
         report(link, item.id, false, "this console has no " + item.console);
@@ -128,27 +128,25 @@ emu::DlResult runRom(const Item& item, pcsaves::Link& link, DlContext& context) 
         [&context, size = item.size](uint64_t done) { context.progress((float)done / (float)size); }, &bytes);
     logSpeed(item, bytes, started);
 
-    switch (got) {
-    case Fetch::Done:
+    switch (nextAfter(got, failures)) {
+    case Next::Go:
         break;
-    case Fetch::Cancelled:
+    case Next::Stop:
         if (context.abandoned()) {
             fs::remove(emu::fromUtf8(part), ec);
             report(link, item.id, false, "cancelled on the console");
         }
         return emu::DlResult::Cancelled;
-    case Fetch::Gone:
+    case Next::Drop:
         fs::remove(emu::fromUtf8(part), ec);
         return emu::DlResult::Gone;
-    case Fetch::Busy:
-    case Fetch::Unreachable:
+    case Next::Pause:
+        return emu::DlResult::Disk;  // only the card pauses the downloads
+    case Next::Retry:
+        // The PC's error: again later, from what the part holds.
+        brls::Logger::warning("PC outbox: {}: try {} of {} failed", item.name, failures + 1, kTries);
         return emu::DlResult::Transient;
-    case Fetch::Failed:
-        // A part that is still there could not be written: the card.
-        if (fs::exists(emu::fromUtf8(part), ec))
-            return emu::DlResult::Disk;
-        [[fallthrough]];
-    case Fetch::Changed:
+    case Next::GiveUp:
         fs::remove(emu::fromUtf8(part), ec);
         report(link, item.id, false, why(got));
         return emu::DlResult::Invalid;
@@ -188,7 +186,7 @@ void endSession(const std::string& id) {
     sessions.erase(id);
 }
 
-emu::DlResult runPackage(const Item& item, pcsaves::Link& link, DlContext& context) {
+emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, DlContext& context) {
     InstallService& installs = InstallService::instance();
     const std::string installId = "pc:" + item.id;
     InstallStatus status;
@@ -272,15 +270,15 @@ emu::DlResult runPackage(const Item& item, pcsaves::Link& link, DlContext& conte
             continue;
         }
         const Fetch got = read(link, item.id, offset, item.size, data);
-        switch (got) {
-        case Fetch::Done:
+        switch (nextAfter(got, failures)) {
+        case Next::Go:
             break;
-        case Fetch::Gone:
+        case Next::Drop:
             return fail("", emu::DlResult::Gone);
-        case Fetch::Changed:
+        case Next::GiveUp:
             return fail(why(got), emu::DlResult::Invalid);
         default:
-            return fail("", emu::DlResult::Transient);  // the PC went or is busy: later, from here
+            return fail("", emu::DlResult::Transient);  // the PC went, is busy or erred: later, from here
         }
         if (!buffer->put(0, offset, (const uint8_t*)data.data(), data.size()))
             continue;  // its error is seen above
@@ -292,7 +290,7 @@ emu::DlResult runPackage(const Item& item, pcsaves::Link& link, DlContext& conte
 
 #else
 
-emu::DlResult runPackage(const Item& item, pcsaves::Link& link, DlContext&) {
+emu::DlResult runPackage(const Item& item, int, pcsaves::Link& link, DlContext&) {
     report(link, item.id, false, "packages install on a Nintendo Switch only");
     return emu::DlResult::Invalid;
 }
@@ -365,7 +363,8 @@ emu::DlResult run(const emu::DlTask& task, DlContext& context) {
     std::unique_ptr<pcsaves::Link> link = PcSavesService::connect(params.addresses, context.stop.get());
     if (!link)
         return context.stop->load() ? emu::DlResult::Cancelled : emu::DlResult::Transient;
-    return params.item.package() ? runPackage(params.item, *link, context) : runRom(params.item, *link, context);
+    return params.item.package() ? runPackage(params.item, task.failures, *link, context)
+                                 : runRom(params.item, task.failures, *link, context);
 }
 
 }  // namespace pcoutbox
