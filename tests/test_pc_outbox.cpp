@@ -242,3 +242,76 @@ TEST_CASE("report: how it ended") {
     CHECK(pc.done[0] == "id=" + kId + "&result=ok");
     CHECK(pc.done[1] == "id=" + kId + "&result=failed&msg=no%20space%20%26%20more");
 }
+
+TEST_CASE("item 1: a PC error is not the card, and ends after a few tries") {
+    // Any other status of the PC is its fault, not the card's.
+    CHECK(fetchOf({500, "oops"}) == Fetch::Failed);
+    CHECK(fetchOf({502, ""}) == Fetch::Failed);
+    CHECK(fetchOf({400, ""}) == Fetch::Failed);
+    FakePc pc;
+    pc.data = bytes(1500);
+    pc.status = 500;
+    pc.failAfter = 1;
+    Folder folder;
+    CHECK(fetch(pc, kId, pc.data.size(), std::string(64, '0'), (folder.root / "A.part").string(), nullptr) ==
+          Fetch::Failed);
+
+    for (int failures = 0; failures + 1 < kTries; ++failures)
+        CHECK(nextAfter(Fetch::Failed, failures) == Next::Retry);
+    CHECK(nextAfter(Fetch::Failed, kTries - 1) == Next::GiveUp);
+    CHECK(nextAfter(Fetch::Failed, kTries + 5) == Next::GiveUp);
+
+    CHECK(nextAfter(Fetch::Done, 0) == Next::Go);
+    CHECK(nextAfter(Fetch::Disk, 0) == Next::Pause);  // only the card pauses all downloads
+    CHECK(nextAfter(Fetch::Disk, 9) == Next::Pause);
+    CHECK(nextAfter(Fetch::Changed, 0) == Next::GiveUp);  // 412 is for good, for that id
+    CHECK(nextAfter(Fetch::Gone, 0) == Next::Drop);
+    CHECK(nextAfter(Fetch::Busy, 9) == Next::Retry);
+    CHECK(nextAfter(Fetch::Unreachable, 9) == Next::Retry);
+    CHECK(nextAfter(Fetch::Cancelled, 0) == Next::Stop);
+}
+
+TEST_CASE("item 1: a part that cannot be written is the card") {
+    Folder folder;
+    FakePc pc;
+    pc.data = bytes(1200);
+    const fs::path part = folder.root / "A.sfc.part";
+    fs::create_directories(part);  // a folder where the file goes: it cannot open
+    CHECK(fetch(pc, kId, pc.data.size(), shaOf(folder.root, pc.data), part.string(), nullptr) == Fetch::Disk);
+}
+
+TEST_CASE("item 8: a stop during the hash ends it and keeps the part") {
+    Folder folder;
+    FakePc pc;
+    pc.data = bytes(3000);
+    const fs::path part = folder.root / "A.sfc.part";
+    std::atomic<bool> cancel{false};
+    const std::string sha = shaOf(folder.root, pc.data);
+    const auto stopAtEnd = [&](uint64_t at) {
+        if (at == pc.data.size())
+            cancel = true;
+    };
+    CHECK(fetch(pc, kId, pc.data.size(), sha, part.string(), &cancel, stopAtEnd) == Fetch::Cancelled);
+    CHECK(readAll(part) == pc.data);  // whole: checked again next time, not fetched again
+
+    cancel = false;
+    pc.reads = 0;
+    CHECK(fetch(pc, kId, pc.data.size(), sha, part.string(), &cancel) == Fetch::Done);
+    CHECK(pc.reads == 0);
+}
+
+TEST_CASE("item 5: the space check counts only what is left") {
+    CHECK(leftToInstall(1000, 0) == 1000);
+    CHECK(leftToInstall(1000, 300) == 700);
+    CHECK(leftToInstall(1000, 1000) == 0);
+    CHECK(leftToInstall(1000, 1500) == 0);
+}
+
+TEST_CASE("item 9: a PC without an outbox, or off, is asked again later") {
+    const int64_t now = 1000000;
+    CHECK(askAgainAt(Probe::Outbox, now) == 0);
+    CHECK(askAgainAt(Probe::Busy, now) == 0);
+    CHECK(askAgainAt(Probe::NoOutbox, now) == now + kNoOutboxWait);
+    CHECK(askAgainAt(Probe::Offline, now) == now + kOfflineWait);
+    CHECK(kNoOutboxWait > kOfflineWait);
+}
