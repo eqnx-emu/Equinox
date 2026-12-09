@@ -128,7 +128,7 @@ TEST_CASE("catalog: the example of docs/ is read whole") {
     library::Catalog catalog, fromText;
     REQUIRE(library::parseFile(file.generic_string(), catalog) == library::Problem::None);
     CHECK(catalog.ignored == 0);
-    REQUIRE(catalog.entries.size() == 2);
+    REQUIRE(catalog.entries.size() == 3);
     const library::Entry& e = catalog.entries[0];
     CHECK(e.title == "Example Game One");
     CHECK(e.id == kHashA);
@@ -137,6 +137,9 @@ TEST_CASE("catalog: the example of docs/ is read whole") {
     CHECK(e.cover == "https://example.invalid/covers/one.jpg");
     CHECK(e.titleId == 0x0100AAAAAAAAA000ull);
     CHECK(catalog.entries[1].id == kHashB);
+    // The one with no magnet is kept, with no id.
+    CHECK(catalog.entries[2].title == "Example Game Without a Magnet");
+    CHECK(catalog.entries[2].id.empty());
     library::Details d;
     REQUIRE(library::readDetails(file.generic_string(), e, d));
     CHECK(d.genre == std::vector<std::string>{"Adventure", "Puzzle"});
@@ -151,8 +154,8 @@ TEST_CASE("catalog: the example of docs/ is read whole") {
     // Read whole from memory, it says the same.
     const std::string text = read(file);
     REQUIRE(library::parse(text, fromText) == library::Problem::None);
-    REQUIRE(fromText.entries.size() == 2);
-    for (size_t i = 0; i < 2; i++) {
+    REQUIRE(fromText.entries.size() == 3);
+    for (size_t i = 0; i < 3; i++) {
         CHECK(fromText.entries[i].title == catalog.entries[i].title);
         CHECK(fromText.entries[i].id == catalog.entries[i].id);
         CHECK(fromText.entries[i].key == catalog.entries[i].key);
@@ -196,12 +199,14 @@ TEST_CASE("catalog: a field that is missing, null or of the wrong type is empty;
     CHECK(more(text, catalog.entries[1]).interfaceLang == std::vector<std::string>{"Português"});
 }
 
-TEST_CASE("catalog: entries without a title or a usable magnet are left out and counted") {
+TEST_CASE("catalog: entries without a title or with an unusable magnet are left out and counted") {
     library::Catalog catalog;
     const std::string text = "[" + entry("Zeta", kHashA) + R"(,
         {"title": "No magnet"},
+        {"title": "No magnet either", "magnet": null, "size": "1 GB"},
         {"magnet": ")" + magnet(kHashB) + R"("},
         {"title": "   ", "magnet": ")" + magnet(kHashB) + R"("},
+        {"title": "Empty magnet", "magnet": ""},
         {"title": "Short hash", "magnet": "magnet:?xt=urn:btih:1234"},
         {"title": "A torrent address", "magnet": "http://pc.example/a.torrent"},
         {"title": "A number", "magnet": 12},
@@ -209,10 +214,17 @@ TEST_CASE("catalog: entries without a title or a usable magnet are left out and 
         )" + entry("Zeta again", kHashA) + "," + entry("alfa", kHashB) + "]";
     REQUIRE(library::parse(text, catalog) == library::Problem::None);
     CHECK(catalog.ignored == 11);  // the repeat of a hash too
-    REQUIRE(catalog.entries.size() == 2);
+    REQUIRE(catalog.entries.size() == 4);
     // By title, whatever the case.
     CHECK(catalog.entries[0].title == "alfa");
-    CHECK(catalog.entries[1].title == "Zeta");
+    CHECK(catalog.entries[1].title == "No magnet");
+    CHECK(catalog.entries[2].title == "No magnet either");
+    CHECK(catalog.entries[3].title == "Zeta");
+    // No magnet (absent or null): kept, with no id, and each on its own.
+    CHECK(catalog.entries[1].id.empty());
+    CHECK(catalog.entries[2].id.empty());
+    CHECK(catalog.entries[2].size == "1 GB");
+    CHECK(library::entryKey(catalog.entries[1]) != library::entryKey(catalog.entries[2]));
     // Base32 is a magnet too; a link that names nobody to ask is still listed.
     REQUIRE(library::parse(R"([{"title": "B32", "magnet": "magnet:?xt=urn:btih:IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2U"}])",
                            catalog) == library::Problem::None);
@@ -738,6 +750,17 @@ TEST_CASE("action: an installed game is played; the queue comes first, and witho
     CHECK(act(without, console, torrent(kHashB, TorrentState::Done), {installed}) == Act::Follow);
     // A title ID that is not the entry's is not it.
     CHECK(act(with, {0x0100BBBBBBBBB000ull}, {}) == Act::Download);
+
+    // Only details, no magnet: nothing to download; installed, it is played.
+    library::Catalog plain;
+    REQUIRE(library::parse(R"([{"title": "Only details", "title_id": "0100AAAAAAAAA000"}])", plain) ==
+            library::Problem::None);
+    REQUIRE(plain.entries.size() == 1);
+    const library::Entry& noMagnet = plain.entries[0];
+    CHECK(act(noMagnet, {}, {}) == Act::None);
+    CHECK(act(noMagnet, console, {}) == Act::Play);
+    // Nothing to download, so nothing to fit.
+    CHECK(library::fittingOf(noMagnet, library::Badge::None, {}, {}).fit == library::Fit::NotNeeded);
 }
 
 // --- order, search, what fits ---------------------------------------------
@@ -951,6 +974,20 @@ TEST_CASE("fits: with the queue as it is") {
     queue = {torrent(kHashA, TorrentState::FetchingInfo, 0, 0)};
     CHECK(library::fittingOf(ten, Badge::Fetching, queue, {10 * kGiB, false, 0}).fit == Fit::DownloadOnly);
     CHECK(library::fittingOf(ten, Badge::Fetching, queue, {10 * kGiB - 1, false, 0}).fit == Fit::No);
+}
+
+TEST_CASE("marks: an entry without a magnet is never marked as a download") {
+    library::Catalog catalog;
+    REQUIRE(library::parse(R"([{"title": "Only details", "size": "10 GiB"},{"title": "With a magnet", "magnet": ")" +
+                                magnet(kHashA) + R"(", "size": "10 GiB"}])",
+                            catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 2);
+    // The download fits on the card but not the install: the one with a magnet is
+    // "download only", the other has nothing to fit.
+    const library::Marked marked = library::markAll(catalog, {}, {}, {}, {11 * kGiB, false, 0});
+    REQUIRE(marked.fits.size() == 2);
+    CHECK(marked.fits[0].fit == library::Fit::NotNeeded);
+    CHECK(marked.fits[1].fit == library::Fit::DownloadOnly);
 }
 
 TEST_CASE("marks: every entry at once says what each says alone") {
@@ -2954,6 +2991,24 @@ TEST_CASE("catalog: an info_dict is kept when it is the magnet's; anything else 
         CHECK(refused.infoDict.empty());
         CHECK(refused.infoDictRefused);
     }
+}
+
+TEST_CASE("catalog: an info_dict without a magnet is ignored, and the details have no magnet") {
+    // The info dictionary is checked against the magnet's info hash: without one it is not read.
+    const std::string info = fx::infoDict(fx::payload(70002), "unlinked.bin", 32 * 1024);
+    const std::string text = R"([{"title": "No magnet", "info_dict": ")" + toBase64(info) + R"("}])";
+    const fs::path dir = fx::freshDir("equinox-library-no-magnet");
+    const fs::path file = dir / "library.json";
+    write(file, text);
+    library::Catalog catalog;
+    REQUIRE(library::parseFile(file.generic_string(), catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 1);
+    CHECK(catalog.entries[0].id.empty());
+    library::Details d;
+    REQUIRE(library::readDetails(file.generic_string(), catalog.entries[0], d));
+    CHECK(d.magnet.empty());
+    CHECK(d.infoDict.empty());
+    CHECK_FALSE(d.infoDictRefused);
 }
 
 TEST_CASE("catalog: an info_dict over the cap is refused; the entry stays") {

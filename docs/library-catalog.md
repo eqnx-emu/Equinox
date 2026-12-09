@@ -14,7 +14,7 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 | Field | Type | Notes |
 |---|---|---|
 | `title` | text | Required. Tags in square brackets (`[NSP]`, `[v1.2.0]`) are not shown; the search still finds them. |
-| `magnet` | text | Required. A `magnet:` link with a BitTorrent v1 info hash. |
+| `magnet` | text | Optional. A `magnet:` link with a BitTorrent v1 info hash. Without one the entry is listed with its details only: nothing is downloaded and no tracker is asked. |
 | `size` | text | `"4.2 GB"`, `"850 MB"`, `"3 GiB"`. `KB/MB/GB/TB` count by 1000, `KiB/MiB/GiB/TiB` by 1024. It is what the catalog says, an estimate. |
 | `year` | number | |
 | `genre` | list of text | |
@@ -26,9 +26,9 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 | `description` | text | |
 | `title_id` | 16 hex digits | Lets the room mark what is already installed. |
 | `topic_id` | digits (text or number) | The game's number where the catalog comes from: what the statistics below are kept by. 1 to 19 digits. |
-| `info_dict` | text | The torrent's bencoded info dictionary, in base64 (standard alphabet, with padding). Used only when its SHA-1 is the magnet's info hash and it is 4 MiB or less once decoded: the file list is then ready without asking any peer. Anything else is ignored and the peers are asked. |
+| `info_dict` | text | The torrent's bencoded info dictionary, in base64 (standard alphabet, with padding). Used only when there is a `magnet`, its SHA-1 is the magnet's info hash and it is 4 MiB or less once decoded: the file list is then ready without asking any peer. Anything else is ignored and the peers are asked; without a magnet it is ignored. |
 
-An optional field with the wrong type is dropped. An entry without `title` or without a valid `magnet` is skipped, and the room says how many were skipped. A file that is cut short or is not a JSON list is refused whole.
+An optional field with the wrong type is dropped. An entry without `title`, with a `magnet` that is present and not usable (not text, empty, too long, or no v1 info hash), or a repeat of one already listed is skipped, and the room says how many were skipped. A `magnet` that is absent or `null` is no magnet: the entry is kept. A file that is cut short or is not a JSON list is refused whole.
 
 ## Limits
 
@@ -54,7 +54,7 @@ A card says how many sources (seeders) its game has, and its details say how man
 - one request per tracker for the whole page (a scrape: HTTP, by the `/scrape` address next to `/announce`, or UDP), up to 5 seconds each, off the screen's thread;
 - each answer is kept on the card (`library/cache/sources.json`, the 5,000 asked last) and shown at once the next time; a game is asked again only when its value is 30 minutes old, and a tracker gets at most one request every 10 seconds;
 - nothing is asked for pages you do not open, or while a stream or a game runs;
-- a link without trackers, or trackers that do not answer or have no scrape, shows "—"; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
+- a link without trackers, or trackers that do not answer or have no scrape, shows "—"; an entry without a magnet shows "—" too, and asks nothing; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
 - the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
 
 ## Statistics

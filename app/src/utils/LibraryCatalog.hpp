@@ -2,8 +2,8 @@
 //  LibraryCatalog.hpp
 //  Equinox
 //
-//  "My library": a catalog the user makes and keeps, a JSON array of games
-//  with a magnet link each. It comes from a URL the user types, or from a file
+//  "My library": a catalog the user makes and keeps, a JSON array of games,
+//  each with a magnet link or only its details. It comes from a URL the user types, or from a file
 //  the user puts on the card. Equinox ships no catalog, no address and no
 //  example of one. Everything in it is untrusted text.
 //
@@ -40,7 +40,9 @@ constexpr size_t kMaxScreenshots = 8;
 // and the badges read. The rest is in the file, where `offset` says.
 struct Entry {
     std::string title;   // required; shown as cleanTitle() leaves it
-    std::string id;      // the v1 info hash of its magnet, in hex: what the torrent queue calls it
+    // The v1 info hash of its magnet, in hex: what the torrent queue calls it.
+    // Empty when the entry has no magnet: it is only shown.
+    std::string id;
     // Everything below is optional: absent, null or of the wrong type, it is
     // empty and the entry stays.
     std::string size;    // as written
@@ -63,7 +65,7 @@ struct Entry {
 
 // The rest of an entry, read from the file when the game is on the screen.
 struct Details {
-    std::string magnet;  // required
+    std::string magnet;  // optional: empty when the entry has none
     std::vector<std::string> genre, interfaceLang, voiceLang;
     std::string developer, publisher, performance, description;
     std::vector<std::string> screenshots;  // http or https only
@@ -76,7 +78,8 @@ struct Details {
 
 struct Catalog {
     std::vector<Entry> entries;  // by title
-    // No title, no usable magnet, a repeat, over kMaxEntryBytes, or past kMaxEntries.
+    // No title, a magnet that is there and not usable, a repeat, over
+    // kMaxEntryBytes, or past kMaxEntries.
     size_t ignored = 0;
 };
 
@@ -110,6 +113,10 @@ std::string searchKey(const std::string& title, const std::string& developer, co
 // the spaces they leave put right. A bracket that never closes stays, and so
 // does a title that is only tags.
 std::string cleanTitle(const std::string& title);
+
+// What the room calls an entry: its id, or, without a magnet, a key of its
+// own made from where it sits in the file, so two of them never share one.
+std::string entryKey(const Entry& entry);
 
 // Lower case and without accents, for comparing and searching: Latin and
 // Cyrillic letters; everything else as it is.

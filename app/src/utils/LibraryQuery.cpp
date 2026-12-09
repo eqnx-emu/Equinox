@@ -176,7 +176,7 @@ Place placeAfter(const Catalog& catalog, const Arranged& arranged, const std::st
                  size_t perPage, size_t page, bool reset) {
     if (reset || perPage == 0) return {};
     for (size_t position = 0; position < arranged.order.size(); position++)
-        if (catalog.entries[arranged.order[position]].id == selectedId) return {position / perPage, position};
+        if (entryKey(catalog.entries[arranged.order[position]]) == selectedId) return {position / perPage, position};
     const Page there = pageAt(arranged.order.size(), perPage, page);
     return {there.page, there.first};
 }

@@ -249,6 +249,11 @@ std::string cleanTitle(const std::string& title) {
     return out.empty() ? title : out;
 }
 
+// "No magnet" entries are told apart by where they sit: their id is empty.
+std::string entryKey(const Entry& entry) {
+    return entry.id.empty() ? "#" + std::to_string(entry.offset) : entry.id;
+}
+
 namespace {
 // Standard base64 with its padding; empty for anything else.
 std::vector<uint8_t> fromBase64(const char* text, size_t length) {
@@ -295,20 +300,25 @@ void readInfoDict(const json_t* item, const magnet_t* link, Details& details) {
     details.infoDictRefused = false;
 }
 
-// What one element of the list says. False when it is not an entry: no title
-// or no usable magnet.
+// What one element of the list says. False when it is not an entry: no title,
+// or a magnet that is there and not usable.
 bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* details) {
+    if (!json_is_object(item)) return false;
     const json_t* magnet = json_object_get(item, "magnet");
+    // Absent or null: the entry has no download, and is kept for what it says.
+    const bool hasMagnet = magnet && !json_is_null(magnet);
     const std::string written = text(item, "title", kMaxTitle);
     entry.title = cleanTitle(written);
-    if (!json_is_object(item) || entry.title.empty() || !json_is_string(magnet) ||
-        json_string_length(magnet) > MAGNET_MAX_URI ||
-        strlen(json_string_value(magnet)) != json_string_length(magnet) ||
-        !magnet_parse(json_string_value(magnet), link))
-        return false;
-    char id[41];
-    hex20(id, link->info_hash);
-    entry.id = id;
+    if (entry.title.empty()) return false;
+    if (hasMagnet) {
+        if (!json_is_string(magnet) || json_string_length(magnet) > MAGNET_MAX_URI ||
+            strlen(json_string_value(magnet)) != json_string_length(magnet) ||
+            !magnet_parse(json_string_value(magnet), link))
+            return false;
+        char id[41];
+        hex20(id, link->info_hash);
+        entry.id = id;
+    }
     entry.size = text(item, "size", 32);
     entry.bytes = sizeBytes(entry.size);
     const json_t* year = json_object_get(item, "year");
@@ -331,7 +341,7 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     const std::string publisher = text(item, "publisher", kMaxField);
     entry.key = searchKey(entry.title, developer, publisher, genre, written);
     if (!details) return true;
-    details->magnet = json_string_value(magnet);
+    if (hasMagnet) details->magnet = json_string_value(magnet);
     details->genre = genre;
     details->developer = developer;
     details->publisher = publisher;
@@ -340,7 +350,8 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     details->performance = text(item, "performance", kMaxField);
     details->description = text(item, "description", kMaxDescription, true);
     details->screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
-    readInfoDict(item, link, *details);
+    // Its info dictionary is only the magnet's: checked against its info hash.
+    if (hasMagnet) readInfoDict(item, link, *details);
     return true;
 }
 
@@ -490,7 +501,9 @@ class Scanner {
         json_t* item = json_loadb(element_.data(), element_.size(), JSON_DECODE_ANY, nullptr);
         if (!item) return fail(Problem::NotJson);
         Entry entry;
-        const bool usable = readEntry(item, link_.get(), entry, nullptr) && seen_.insert(entry.id).second;
+        // Without a magnet there is no id to tell a repeat by: each is kept.
+        const bool usable =
+            readEntry(item, link_.get(), entry, nullptr) && (entry.id.empty() || seen_.insert(entry.id).second);
         json_decref(item);
         if (!usable) {
             out_.ignored++;
@@ -509,7 +522,9 @@ bool detailsOf(const char* data, size_t size, const Entry& entry, Details& out) 
     auto link = std::make_unique<magnet_t>();
     Entry read;
     Details details;
-    const bool same = readEntry(item, link.get(), read, &details) && read.id == entry.id;
+    // Without an id, the title tells whether this is still the same entry.
+    const bool same = readEntry(item, link.get(), read, &details) && read.id == entry.id &&
+                      (!entry.id.empty() || read.title == entry.title);
     json_decref(item);
     if (same) out = std::move(details);
     return same;
