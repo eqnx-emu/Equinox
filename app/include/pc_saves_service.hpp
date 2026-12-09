@@ -9,6 +9,9 @@
 //  the other transfers it stops for a stream or a game (transfers::suspend);
 //  a backup cut off that way runs again afterwards.
 //
+//  It also asks the paired PCs, once a minute, for the files they have to send
+//  (utils/PcOutbox.hpp) and hands them to DownloadService (pc_outbox_runner).
+//
 //  Every call and every callback is on the UI thread.
 //
 
@@ -22,7 +25,10 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,6 +70,19 @@ class PcSavesService {
     void resumeAll();
     bool suspended() const { return suspended_ > 0; }
 
+    // Asks the paired PCs that are on for what they send now. Once a minute by
+    // itself while Home shows and nothing streams; a PC without an outbox, or
+    // that did not answer, is left alone for a while (PcOutbox.hpp).
+    void checkOutbox();
+    // Home tells how to know it is the screen on top (a screen pushed over it
+    // gets no event), and which paired PCs are on. UI thread.
+    void setHomeShown(std::function<bool()> shown);
+    void setOnlineHosts(std::vector<Host> hosts);
+    // A link to the paired PC at the first of `addresses` that answers as one.
+    // Null when none does, or once `cancel` is set. Any thread.
+    static std::unique_ptr<pcsaves::Link> connect(const std::vector<std::string>& addresses,
+                                                  const std::atomic<bool>* cancel);
+
     struct Status {
         bool running = false, paused = false;
         std::string host;  // the PC of the last backup
@@ -77,7 +96,7 @@ class PcSavesService {
 
   private:
     struct Job {
-        enum class Kind { Backup, Request } kind = Kind::Backup;
+        enum class Kind { Backup, Request, Outbox } kind = Kind::Backup;
         std::vector<std::string> consoles;  // Backup
         bool all = false;
         // Request: runs on the worker with the host's link, or null when no PC answered.
@@ -92,8 +111,10 @@ class PcSavesService {
     Job makeJob() const;
     void loop();
     void runBackup(Job& job);
+    void runOutbox(const Job& job);
     void touch() { changes_++; }
     void stoppedIfIdle();
+    void updateOutboxTimer();
 
     std::thread thread_;
     mutable std::mutex mutex_;
@@ -107,4 +128,12 @@ class PcSavesService {
     std::vector<std::function<void()>> stopped_;  // UI thread
     Status status_;
     std::atomic<unsigned> changes_{0};
+    // Files from the PC the user cancelled in Downloads: the PC hears of it
+    // at the next check instead of sending them again.
+    std::set<std::string> cancelledFiles_;
+    std::function<bool()> homeShown_;   // UI thread
+    std::vector<Host> onlineHosts_;     // UI thread
+    int64_t lastOutboxCheck_ = 0;       // UI thread
+    // PCs not asked again before a time (pcoutbox::askAgainAt), by address.
+    std::map<std::string, int64_t> outboxSkip_;  // mutex_
 };

@@ -808,6 +808,9 @@
         }
     },
     "downloads": {
+        "switch": "Nintendo Switch",
+        "pc_received": "{} chegou do PC",
+        "pc_installed": "{} do PC foi instalado",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -815,7 +818,8 @@
             "game_data": "Dados dos jogos",
             "runner": "Emulador",
             "app_update": "Atualização do Equinox",
-            "media": "Mídia"
+            "media": "Mídia",
+            "pc_file": "Do PC"
         },
         "unit": {
             "cover": "capas",
@@ -823,7 +827,9 @@
             "game_data": "jogos",
             "game_data_one": "jogo",
             "media": "itens",
-            "media_one": "item"
+            "media_one": "item",
+            "pc_file": "arquivos",
+            "pc_file_one": "arquivo"
         },
         "state": {
             "running": "Baixando",
