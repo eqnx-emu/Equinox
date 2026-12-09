@@ -31,7 +31,22 @@ Options:
 | `--out PATH` | `library.json` | Where the catalog is written. |
 | `--max-description N` | `600` | Cut descriptions. `0` keeps them whole. |
 | `--include-demos` | off | Demos are left out by default. |
+| `--cover-source` | `nlib` | `nlib`: `https://api.nlib.cc/nx/{title_id}/icon/{size}`. `nintendo`: titledb `iconUrl`. `none`: no covers. |
+| `--cover-size N` | `256` | Cover size in pixels for `nlib` (30 to 4096). The server rounds to 10 px, so 256 gives 260x260. |
 | `--pretty` | off | Indent the JSON instead of one entry per line. |
+
+### Covers and the Switch
+
+- The default source is Nlib (`api.nlib.cc`), a public API from Ghost Land
+  that serves a square JPEG per title id and is synced with titledb. It is
+  served through Cloudflare with a long cache.
+- The Nintendo image CDN (`img-eshop.cdn.nintendo.net`) is the alternative
+  (`--cover-source nintendo`). **It is blocked on consoles** whose
+  `/atmosphere/hosts/emummc.txt` has an `*nintendo*` entry (the anti-ban
+  block), so covers never load there. Use it only for a PC.
+- Titles that Nlib does not have get a card with no picture, the same as an
+  entry with no cover. The script does not check each image (that would be
+  one request per game); sample them instead.
 
 The script prints how many entries it read, skipped and merged, the final
 count and size, and warns when the catalog format limits are exceeded
@@ -62,4 +77,5 @@ Fields come from titledb: `title` (`name`), `title_id` (`id`), `year`
   read once that becomes optional; until then, use this output with a build
   that has that change.
 - The Nintendo eShop image CDN (`img-eshop.cdn.nintendo.net`) served the
-  covers normally from a PC when this was written.
+  covers normally from a PC, but Atmosphère's hosts block (`*nintendo*`)
+  stops it on the console. That is why the default is now Nlib.
