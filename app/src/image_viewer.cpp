@@ -52,6 +52,12 @@ ImageViewer::ImageViewer(int texture, int width, int height)
     : Box(Axis::ROW), texture(texture), pixelWidth(width), pixelHeight(height) {
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
+    // The buttons go to the focused view. Unfocusable, the viewer left the
+    // focus below it: B went to the list or the sheet under the veil, which
+    // popped this activity in their place, and the viewer never closed.
+    setFocusable(true);
+    setHideHighlight(true);
+    setHideClickAnimation(true);
 
     addGestureRecognizer(new TapGestureRecognizer([this](TapGestureStatus status, Sound*) {
         if (status.state == GestureState::END)

@@ -11,6 +11,7 @@
 #include "LibraryImages.hpp"
 #include "LibrarySources.hpp"
 #include "LibraryFetch.hpp"
+#include "LibraryStats.hpp"
 #include "torrent/core/tracker.h"
 
 #include <chrono>
@@ -336,6 +337,19 @@ TEST_CASE("catalog: pictures only from http and https, never a path of the card"
     CHECK(!library::validUrl("192.168.1.10/library.json"));
     CHECK(!library::validUrl("sdmc:/equinox/library/library.json"));
     CHECK(!library::validUrl(""));
+}
+
+TEST_CASE("typed address: trimmed, empty forgets it, anything else must be a URL") {
+    std::string url = "kept";
+    CHECK(library::typedUrl("  http://192.168.1.10:8000/library.json \r\n", url));
+    CHECK(url == "http://192.168.1.10:8000/library.json");
+    CHECK(library::typedUrl(" \t ", url));
+    CHECK(url.empty());
+    url = "kept";
+    CHECK(!library::typedUrl("library.json", url));
+    CHECK(!library::typedUrl("https://a.example/x y.json", url));
+    CHECK(!library::typedUrl("https://" + std::string(library::kMaxUrl, 'a'), url));
+    CHECK(url == "kept");
 }
 
 TEST_CASE("source: the URL when there is one, else the file on the card; never both") {
@@ -1128,6 +1142,114 @@ TEST_CASE("only what fits: with the search and the order, and the ones without a
     arranged = library::arrange(catalog, marks, query);
     CHECK(arranged.order.size() == 4);
     CHECK(arranged.noSize == 0);
+}
+
+TEST_CASE("few sources: the limit, off at 0, unknown counts listed, the queue and the console never hidden") {
+    using library::Mark;
+    const auto seeds = [](int n) {
+        Mark mark;
+        mark.seeders = n;
+        return mark;
+    };
+    // The limit: at most that many seeds.
+    CHECK(library::fewSources(seeds(0), 3));
+    CHECK(library::fewSources(seeds(3), 3));
+    CHECK(!library::fewSources(seeds(4), 3));
+    CHECK(library::fewSources(seeds(1), 1));
+    CHECK(!library::fewSources(seeds(2), 1));
+    // 0 (or below): off.
+    CHECK(!library::fewSources(seeds(0), 0));
+    CHECK(!library::fewSources(seeds(0), -1));
+    // No number ("…", "?"): listed.
+    CHECK(!library::fewSources(Mark{}, 3));
+    // "0 peers": the torrent looks dead.
+    Mark dead;
+    dead.peers = 0;
+    CHECK(library::fewSources(dead, 3));
+    CHECK(!library::fewSources(dead, 0));
+    // "5+ peers" says nothing of the seeds: listed.
+    Mark peers;
+    peers.peers = 5;
+    CHECK(!library::fewSources(peers, 3));
+    // Seeds known: they decide, whatever the peers.
+    Mark both = seeds(9);
+    both.peers = 0;
+    CHECK(!library::fewSources(both, 3));
+    // Downloading, in the queue, installed: never.
+    Mark queued = seeds(0);
+    queued.queued = true;
+    CHECK(!library::fewSources(queued, 3));
+    Mark installed = seeds(0);
+    installed.installed = true;
+    CHECK(!library::fewSources(installed, 3));
+    queued = dead;
+    queued.queued = true;
+    CHECK(!library::fewSources(queued, 3));
+}
+
+TEST_CASE("few sources: left out of the list, the search and the pages, and counted") {
+    const library::Catalog catalog = sample();  // alfa, Beta, Éden, zulu
+    using V = std::vector<std::string>;
+    std::vector<library::Mark> marks(4);
+    marks[0].seeders = 2;   // alfa: few
+    marks[1].seeders = 40;  // Beta
+    marks[2].peers = 0;     // Éden: dead
+    // zulu: nothing known
+    library::Query query;
+    query.hideFew = 3;
+    REQUIRE(library::readsMarks(query));
+    library::Arranged arranged = library::arrange(catalog, marks, query);
+    CHECK(titles(catalog, arranged) == V{"Beta", "zulu"});
+    CHECK(arranged.fewHidden == 2);
+    CHECK(arranged.spared == 0);
+    CHECK(library::pageAt(arranged.order.size(), 1, 9).pages == 2);
+    // The search: only the ones it found are counted.
+    query.search = "al";
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(arranged.order.empty());
+    CHECK(arranged.fewHidden == 1);
+    query.search.clear();
+    // With an order: the sources one too.
+    query.sort = library::Sort::SourcesMost;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"Beta", "zulu"});
+    query.sort = library::Sort::TitleAz;
+    // On the screen when its number came: listed until the next page, and counted as such.
+    marks[0].spared = true;
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(titles(catalog, arranged) == V{"alfa", "Beta", "zulu"});
+    CHECK(arranged.fewHidden == 1);
+    CHECK(arranged.spared == 1);
+    marks[0].spared = false;
+    // Being downloaded: listed.
+    marks[0].queued = true;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"alfa", "Beta", "zulu"});
+    // A higher limit hides more; 0 hides none.
+    marks[0].queued = false;
+    query.hideFew = 40;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"zulu"});
+    query.hideFew = 0;
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(arranged.order.size() == 4);
+    CHECK(arranged.fewHidden == 0);
+    CHECK(!library::readsMarks(query));
+}
+
+TEST_CASE("few sources: the limit is kept with the room's settings, 3 when none or nonsense") {
+    const fs::path dir = fx::freshDir("equinox-library-hide-few");
+    library::Store store(dir.generic_string());
+    CHECK(store.prefs().hideFew == 3);
+    library::Prefs prefs = store.prefs();
+    prefs.hideFew = 0;
+    REQUIRE(store.setPrefs(prefs));
+    CHECK(store.prefs().hideFew == 0);
+    prefs.hideFew = 10;
+    REQUIRE(store.setPrefs(prefs));
+    CHECK(library::Store(dir.generic_string()).prefs().hideFew == 10);
+    for (const char* text : {R"({"hide_few": -1})", R"({"hide_few": 1001})", R"({"hide_few": "2"})",
+                             R"({"hide_few": 2.5})"}) {
+        write(dir / "settings.json", text);
+        CHECK(store.prefs().hideFew == 3);
+    }
 }
 
 TEST_CASE("how the room is shown is kept, next to the URL; the search is not a setting") {
@@ -2077,19 +2199,41 @@ TEST_CASE("pictures: the game focused never waits behind covers slow to come") {
     Ran slow, fast;
     library::ImageQueue queue(2);  // one worker for anything, one only for Now
     // Covers that hang: the worker for anything takes one, the others wait.
-    REQUIRE(queue.push("cover1", P::Page, slow.job("cover1")));
+    std::atomic<int> coverOnReserved{-1}, shotOnReserved{-1};
+    REQUIRE(queue.push("cover1", P::Page, [&](P at) {
+        coverOnReserved = queue.onReserved() ? 1 : 0;
+        slow.job("cover1")(at);
+    }));
     REQUIRE(slow.waitStarted(1));
+    CHECK(coverOnReserved == 0);
     CHECK(queue.push("cover2", P::Page, slow.job("cover2")));
     CHECK(queue.push("ahead1", P::Ahead, slow.job("ahead1")));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     // The worker for Now took none of them.
     CHECK(queue.waiting() == 2);
-    CHECK(queue.push("shot1", P::Now, fast.quick("shot1")));
+    CHECK(queue.push("shot1", P::Now, [&](P at) {
+        shotOnReserved = queue.onReserved() ? 1 : 0;
+        fast.quick("shot1")(at);
+    }));
     REQUIRE(fast.waitRan(1));
     CHECK(fast.ran() == std::vector<std::string>{"shot1"});
+    // The log can tell: it ran on the worker kept for Now.
+    CHECK(shotOnReserved == 1);
+    CHECK(!queue.onReserved());  // not a worker at all
     CHECK(queue.waiting() == 2);
     slow.release();
     REQUIRE(slow.waitRan(3));
+}
+
+TEST_CASE("pictures: a queue of one worker and none kept for Now takes anything") {
+    using P = library::ImagePriority;
+    Ran ran;
+    library::ImageQueue cards(1, 0);  // as the card's queue
+    CHECK(cards.push("ahead", P::Ahead, ran.quick("ahead")));
+    REQUIRE(ran.waitRan(1));
+    CHECK(cards.push("page", P::Page, ran.quick("page")));
+    REQUIRE(ran.waitRan(2));
+    CHECK(ran.ran() == std::vector<std::string>{"ahead", "page"});
 }
 
 TEST_CASE("pictures: a job that throws does not stop the queue; leaving drops what waits") {
@@ -2498,6 +2642,255 @@ TEST_CASE("sources: a tracker is asked once in its gap; suspended, nothing goes 
     finder.resume();
     REQUIRE(settle(finder));
     CHECK(finder.requests() == 3);
+}
+
+// MARK: Statistics by topic_id (all made up)
+
+TEST_CASE("stats: topic ids, as digits only") {
+    CHECK(library::topicOf("123456") == 123456u);
+    CHECK(library::topicOf("0000042") == 42u);
+    CHECK(library::topicOf("9999999999999999999") == 9999999999999999999ull);
+    CHECK(library::topicOf("") == 0u);
+    CHECK(library::topicOf("12a") == 0u);
+    CHECK(library::topicOf("-5") == 0u);
+    CHECK(library::topicOf("12345678901234567890") == 0u);  // 20 digits
+}
+
+TEST_CASE("stats: the file read; bad values left out") {
+    library::StatsByTopic stats;
+    const std::string text = R"({
+        "101": {"seeds": 12, "leeches": 3},
+        "102": {"seeds": "7", "leeches": 1.0},
+        "103": {"seeds": 0},
+        "104": {"seeds": -1, "leeches": 4},
+        "105": {"seeds": 4294967296, "leeches": 1},
+        "106": {"seeds": 2147483648},
+        "107": {"seeds": 2147483647, "leeches": 4294967296},
+        "108": {"seeds": 1.5},
+        "109": {"leeches": 2},
+        "abc": {"seeds": 1},
+        "110": [1, 2],
+        "111": {"seeds": "12345678901"}
+    })";
+    REQUIRE(library::parseStats(text, stats) == library::Problem::None);
+    CHECK(stats.size() == 4);
+    CHECK(stats.at(101).seeds == 12);
+    CHECK(stats.at(101).leeches == 3);
+    CHECK(stats.at(102).seeds == 7);
+    CHECK(stats.at(102).leeches == 1);
+    CHECK(stats.at(103).seeds == 0);
+    CHECK(stats.at(103).leeches == -1);
+    CHECK(stats.at(107).seeds == 2147483647);
+    CHECK(stats.at(107).leeches == -1);
+    CHECK(!stats.count(104));
+    CHECK(!stats.count(105));
+    CHECK(!stats.count(106));
+    CHECK(!stats.count(108));
+    CHECK(!stats.count(109));
+    CHECK(!stats.count(110));
+    CHECK(!stats.count(111));
+    CHECK(library::parseStats("not json", stats) == library::Problem::NotJson);
+    CHECK(library::parseStats("[1, 2]", stats) == library::Problem::NotList);
+    CHECK(stats.empty());
+}
+
+TEST_CASE("stats: crossed with the catalog by topic_id; over the catalog's own counts; the rest as before") {
+    const fs::path dir = fx::freshDir("equinox-library-stats-apply");
+    const std::string text =
+        "[{\"title\": \"Jogo A\", \"magnet\": \"" + linkWith(kHashA, {kT1}) +
+        "\", \"topic_id\": \"201\", \"seeders\": 1},"
+        "{\"title\": \"Jogo B\", \"magnet\": \"" + linkWith(kHashB, {kT1}) + "\", \"topic_id\": 202},"
+        "{\"title\": \"Jogo C\", \"magnet\": \"" + linkWith(hashOf(3), {kT1}) + "\", \"topic_id\": \"999\"},"
+        "{\"title\": \"Jogo D\", \"magnet\": \"" + linkWith(hashOf(4), {kT1}) + "\", \"topic_id\": \"x1\"}]";
+    library::Catalog catalog;
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 4);
+    const auto byTitle = [&](const std::string& title) -> library::Entry& {
+        for (library::Entry& entry : catalog.entries)
+            if (entry.title == title) return entry;
+        FAIL("no " << title);
+        return catalog.entries[0];
+    };
+    CHECK(byTitle("Jogo A").topic == 201u);
+    CHECK(byTitle("Jogo B").topic == 202u);
+    CHECK(byTitle("Jogo D").topic == 0u);
+    library::StatsByTopic stats;
+    REQUIRE(library::parseStats(R"({"201": {"seeds": 40, "leeches": 2}, "202": {"seeds": 0}})", stats) ==
+            library::Problem::None);
+    CHECK(library::applyStats(stats, catalog.entries) == 2);
+    CHECK(byTitle("Jogo A").seeders == 40);  // the file over the catalog's 1
+    CHECK(byTitle("Jogo A").leechers == 2);
+    CHECK(byTitle("Jogo B").seeders == 0);
+    CHECK(byTitle("Jogo B").leechers == -1);
+    CHECK(byTitle("Jogo C").seeders == -1);  // not in the file: the trackers, as before
+    CHECK(byTitle("Jogo D").seeders == -1);
+
+    // The file first: a game it gives is never asked of its trackers; one it does not, is.
+    const library::Store store(dir.generic_string());
+    write(dir / "library.json", text);
+    library::Catalog onCard;
+    REQUIRE(library::parseFile((dir / "library.json").generic_string(), onCard) == library::Problem::None);
+    library::applyStats(stats, onCard.entries);
+    FakeTrackers trackers;
+    trackers.seeders[kT1][hashOf(3)] = 9;
+    library::SourceFinder finder(store, trackers.scrape(), std::chrono::milliseconds(0));
+    finder.want((dir / "library.json").generic_string(), onCard.entries);
+    REQUIRE(settle(finder));
+    const auto asked = trackers.asked();
+    REQUIRE(asked.size() == 1);
+    std::set<std::string> ids(asked[0].ids.begin(), asked[0].ids.end());
+    CHECK(!ids.count(kHashA));
+    CHECK(!ids.count(kHashB));
+    CHECK(ids.count(hashOf(3)));
+    CHECK(finder.get(hashOf(3)).seeders == 9);
+}
+
+TEST_CASE("stats: where they come from, how often, and an older copy when the download fails") {
+    const fs::path dir = fx::freshDir("equinox-library-stats-load");
+    library::Store store(dir.generic_string());
+    const std::time_t now = std::time(nullptr);
+    int fetches = 0;
+    std::string served = R"({"301": {"seeds": 5}})";
+    library::Problem answer = library::Problem::None;
+    const library::Fetch fetch = [&](const std::string&, const std::string& path) {
+        fetches++;
+        if (answer != library::Problem::None) return answer;
+        write(fs::u8path(path), served);
+        return library::Problem::None;
+    };
+
+    SUBCASE("no address, no file: nothing") {
+        const library::LoadedStats got = library::loadStats(store, false, fetch, now);
+        CHECK(got.source == library::Source::None);
+        CHECK(got.stats.empty());
+        CHECK(fetches == 0);
+    }
+    SUBCASE("no address: the file beside the catalog") {
+        write(dir / "library_stats.json", R"({"302": {"seeds": 8, "leeches": 1}})");
+        const library::LoadedStats got = library::loadStats(store, true, fetch, now);
+        CHECK(got.source == library::Source::Card);
+        CHECK(got.stats.at(302).seeds == 8);
+        CHECK(fetches == 0);
+    }
+    SUBCASE("an address: downloaded once, then the copy for a day; again with an update or a day later") {
+        REQUIRE(store.setStatsUrl("https://stats.example.test/stats.json"));
+        library::LoadedStats got = library::loadStats(store, false, fetch, now);
+        CHECK(got.source == library::Source::Url);
+        CHECK(got.stats.at(301).seeds == 5);
+        CHECK(fetches == 1);
+        served = R"({"301": {"seeds": 6}})";
+        got = library::loadStats(store, false, fetch, now + 60);
+        CHECK(fetches == 1);
+        CHECK(got.stats.at(301).seeds == 5);
+        got = library::loadStats(store, true, fetch, now + 60);
+        CHECK(fetches == 2);
+        CHECK(got.stats.at(301).seeds == 6);
+        got = library::loadStats(store, false, fetch, now + library::kStatsEvery + 60);
+        CHECK(fetches == 3);
+
+        // A failure keeps the copy, said to be older; one that is not JSON too.
+        answer = library::Problem::Network;
+        got = library::loadStats(store, true, fetch, now + 120);
+        CHECK(got.problem == library::Problem::Network);
+        CHECK(got.stale);
+        CHECK(got.stats.at(301).seeds == 6);
+        answer = library::Problem::None;
+        served = "not json";
+        got = library::loadStats(store, true, fetch, now + 180);
+        CHECK(got.problem == library::Problem::NotJson);
+        CHECK(got.stale);
+        CHECK(got.stats.at(301).seeds == 6);
+
+        // Another address: the old copy goes, and is never shown for the new one.
+        REQUIRE(store.setStatsUrl("https://other.example.test/s.json"));
+        CHECK(!fs::exists(fs::u8path(store.statsCacheFile())));
+        answer = library::Problem::Network;
+        got = library::loadStats(store, false, fetch, now + 240);
+        CHECK(got.stats.empty());
+        CHECK(!got.stale);
+    }
+    SUBCASE("too large on the card: left out") {
+        write(dir / "library_stats.json", std::string(library::kMaxStatsBytes + 1, ' '));
+        const library::LoadedStats got = library::loadStats(store, false, fetch, now);
+        CHECK(got.problem == library::Problem::TooLarge);
+        CHECK(got.stats.empty());
+    }
+    SUBCASE("an address that is not one is not kept") {
+        CHECK(!store.setStatsUrl("ftp://stats.example.test/x"));
+        CHECK(store.statsUrl().empty());
+    }
+}
+
+TEST_CASE("stats: read in order: other fields skipped, escapes, broken or too deep files refused") {
+    library::StatsByTopic stats;
+    const std::string text = R"({
+        "401": {"seeds": 3, "extra": {"a": [1, {"b": "x\"y"}], "c": null}, "leeches": 2, "ok": true},
+        "40\u0032": {"seeds": 9},
+        "403": {"seeds": 1e1},
+        "404": {"seeds": [5]},
+        "note": "made up \ data",
+        "405": {"seeds": 6, "seeds": 7}
+    })";
+    REQUIRE(library::parseStats(text, stats) == library::Problem::None);
+    CHECK(stats.at(401).seeds == 3);
+    CHECK(stats.at(401).leeches == 2);
+    CHECK(!stats.count(402));  // an escaped key is not taken as digits
+    CHECK(stats.at(403).seeds == 10);
+    CHECK(!stats.count(404));
+    CHECK(stats.at(405).seeds == 7);
+    REQUIRE(library::parseStats("\xEF\xBB\xBF{\"601\": {\"seeds\": 2}}", stats) == library::Problem::None);
+    CHECK(stats.at(601).seeds == 2);
+    CHECK(library::parseStats("{}", stats) == library::Problem::None);
+    CHECK(stats.empty());
+    CHECK(library::parseStats(R"({"401": {"seeds": 3})", stats) == library::Problem::NotJson);  // cut short
+    CHECK(stats.empty());
+    CHECK(library::parseStats(R"({"401": {"seeds": 3}} trailing)", stats) == library::Problem::NotJson);
+    CHECK(library::parseStats("", stats) == library::Problem::NotJson);
+    CHECK(library::parseStats(R"("text")", stats) == library::Problem::NotList);
+    std::string deep = "{\"1\": ";
+    for (int i = 0; i < 40; i++) deep += "[";
+    for (int i = 0; i < 40; i++) deep += "]";
+    CHECK(library::parseStats(deep + "}", stats) == library::Problem::NotJson);
+}
+
+TEST_CASE("stats: an older copy stands in a week at most; a copy dated later than now is not fresh; a cut swap and parts") {
+    const fs::path dir = fx::freshDir("equinox-library-stats-age");
+    library::Store store(dir.generic_string());
+    const std::time_t now = std::time(nullptr);
+    int fetches = 0;
+    library::Problem answer = library::Problem::None;
+    const library::Fetch fetch = [&](const std::string&, const std::string& path) {
+        fetches++;
+        if (answer != library::Problem::None) return answer;
+        write(fs::u8path(path), R"({"501": {"seeds": 4}})");
+        return library::Problem::None;
+    };
+    REQUIRE(store.setStatsUrl("https://stats.example.test/a.json"));
+    REQUIRE(library::loadStats(store, false, fetch, now).stats.size() == 1);
+    REQUIRE(fetches == 1);
+
+    // The clock was behind when the copy was written: not taken as fresh.
+    library::loadStats(store, false, fetch, now - 2 * 24 * 60 * 60);
+    CHECK(fetches == 2);
+
+    answer = library::Problem::Network;
+    library::LoadedStats got = library::loadStats(store, true, fetch, now + 6 * 24 * 60 * 60);
+    CHECK(got.stale);
+    CHECK(got.stats.size() == 1);
+    got = library::loadStats(store, true, fetch, now + 8 * 24 * 60 * 60);
+    CHECK(!got.stale);
+    CHECK(got.stats.empty());
+
+    // Cut between the two renames: the copy is under .old, and comes back.
+    const fs::path cache = fs::u8path(store.statsCacheFile());
+    fs::rename(cache, fs::u8path(store.statsCacheFile() + ".old"));
+    write(fs::u8path(store.statsCacheFile() + ".7.part"), "left by a cut download");
+    got = library::loadStats(store, false, fetch, now + 60);
+    CHECK(fs::exists(cache));
+    CHECK(got.stats.size() == 1);
+    // What a cut download left goes before the next one.
+    got = library::loadStats(store, true, fetch, now + 60);
+    CHECK(!fs::exists(fs::u8path(store.statsCacheFile() + ".7.part")));
 }
 
 // MARK: info_dict
