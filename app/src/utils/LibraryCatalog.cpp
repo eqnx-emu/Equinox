@@ -4,6 +4,7 @@
 //
 
 #include "LibraryCatalog.hpp"
+#include "LibraryStats.hpp"
 
 #include "emu/DataRoot.hpp"
 #include "emu/PathUtf8.hpp"
@@ -15,6 +16,7 @@
 #include <jansson.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -48,6 +50,29 @@ std::string text(const json_t* object, const char* key, size_t limit, bool lines
     const json_t* value = json_object_get(object, key);
     return json_is_string(value) ? clean(json_string_value(value), json_string_length(value), limit, lines)
                                  : std::string();
+}
+
+// A count the catalog may write as a number or as a string of digits: -1
+// when absent, negative, not whole or not a number.
+int32_t countOf(const json_t* object, std::initializer_list<const char*> keys) {
+    for (const char* key : keys) {
+        const json_t* value = json_object_get(object, key);
+        long long n = -1;
+        if (json_is_integer(value)) {
+            n = json_integer_value(value);
+        } else if (json_is_real(value)) {
+            const double d = json_real_value(value);
+            if (d >= 0 && d < 2147483647.0 && d == static_cast<double>(static_cast<long long>(d)))
+                n = static_cast<long long>(d);
+        } else if (json_is_string(value)) {
+            const char* text = json_string_value(value);
+            const size_t length = json_string_length(value);
+            if (length > 0 && length <= 10 && std::all_of(text, text + length, [](char c) { return c >= '0' && c <= '9'; }))
+                n = std::stoll(std::string(text, length));
+        }
+        if (value) return n >= 0 && n <= 2147483647LL ? static_cast<int32_t>(n) : -1;
+    }
+    return -1;
 }
 
 std::vector<std::string> list(const json_t* object, const char* key, size_t most, size_t limit,
@@ -110,17 +135,6 @@ std::time_t modified(const std::string& path) {
 }
 
 }  // namespace
-
-bool validUrl(const std::string& url) {
-    if (url.size() > kMaxUrl) return false;
-    const std::string start = lower(url.substr(0, 8));
-    const size_t scheme = start.compare(0, 7, "http://") == 0 ? 7 : start.compare(0, 8, "https://") == 0 ? 8 : 0;
-    if (scheme == 0 || url.size() == scheme) return false;
-    return std::none_of(url.begin(), url.end(), [](char c) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        return u <= 0x20 || u == 0x7f || c == '"' || c == '<' || c == '>' || c == '\\';
-    });
-}
 
 std::string fold(const std::string& text) {
     // U+00C0..U+00FF and U+0100..U+017F, each as its plain letter.
@@ -236,6 +250,51 @@ std::string cleanTitle(const std::string& title) {
 }
 
 namespace {
+// Standard base64 with its padding; empty for anything else.
+std::vector<uint8_t> fromBase64(const char* text, size_t length) {
+    const auto value = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    if (length == 0 || length % 4 != 0) return {};
+    std::vector<uint8_t> out;
+    out.reserve(length / 4 * 3);
+    for (size_t i = 0; i < length; i += 4) {
+        const bool last = i + 4 == length;
+        const int pad = last ? (text[i + 3] == '=') + (text[i + 2] == '=') : 0;
+        if (pad == 1 && text[i + 2] == '=') return {};
+        uint32_t group = 0;
+        for (size_t j = 0; j < 4; j++) {
+            const int v = j >= 4 - static_cast<size_t>(pad) ? 0 : value(text[i + j]);
+            if (v < 0) return {};
+            group = group << 6 | static_cast<uint32_t>(v);
+        }
+        out.push_back(static_cast<uint8_t>(group >> 16));
+        if (pad < 2) out.push_back(static_cast<uint8_t>(group >> 8));
+        if (pad < 1) out.push_back(static_cast<uint8_t>(group));
+    }
+    return out;
+}
+
+// The entry's info_dict when it is the magnet's.
+void readInfoDict(const json_t* item, const magnet_t* link, Details& details) {
+    const json_t* value = json_object_get(item, "info_dict");
+    if (!value) return;
+    details.infoDictRefused = true;
+    if (!json_is_string(value) || json_string_length(value) > (kMaxInfoDict + 2) / 3 * 4) return;
+    std::vector<uint8_t> info = fromBase64(json_string_value(value), json_string_length(value));
+    if (info.empty() || info.size() > kMaxInfoDict) return;
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    if (memcmp(hash, link->info_hash, sizeof hash) != 0) return;
+    details.infoDict = std::move(info);
+    details.infoDictRefused = false;
+}
+
 // What one element of the list says. False when it is not an entry: no title
 // or no usable magnet.
 bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* details) {
@@ -258,6 +317,15 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     entry.cover = text(item, "cover", kMaxUrl + 1);
     if (!validUrl(entry.cover)) entry.cover.clear();
     entry.titleId = titleIdOf(text(item, "title_id", 32));
+    if (const json_t* topic = json_object_get(item, "topic_id"); json_is_string(topic))
+        entry.topic = topicOf(text(item, "topic_id", 32));
+    else if (json_is_integer(topic) && json_integer_value(topic) > 0)
+        entry.topic = static_cast<uint64_t>(json_integer_value(topic));
+    entry.seeders = countOf(item, {"seeders", "seeds"});
+    if (entry.seeders < 0) entry.seeders = countOf(item, {"peers", "peer_count"});
+    entry.leechers = countOf(item, {"leechers", "leeches"});
+    // Leechers alone say nothing of the sources: not shown as a count.
+    if (entry.seeders < 0) entry.leechers = -1;
     const std::vector<std::string> genre = list(item, "genre", kMaxListItems, 64);
     const std::string developer = text(item, "developer", kMaxField);
     const std::string publisher = text(item, "publisher", kMaxField);
@@ -272,6 +340,7 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     details->performance = text(item, "performance", kMaxField);
     details->description = text(item, "description", kMaxDescription, true);
     details->screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
+    readInfoDict(item, link, *details);
     return true;
 }
 
@@ -561,6 +630,28 @@ bool Store::setUrl(const std::string& url) {
     return writeSettings(folder_ + "/settings.json", root);
 }
 
+std::string Store::statsUrl() const {
+    json_t* root = readSettings(folder_ + "/settings.json");
+    const json_t* value = json_object_get(root, "stats_url");
+    std::string url = json_is_string(value) ? json_string_value(value) : "";
+    json_decref(root);
+    return validUrl(url) ? url : std::string();
+}
+
+bool Store::setStatsUrl(const std::string& url) {
+    if (!url.empty() && !validUrl(url)) return false;
+    if (url != statsUrl()) {
+        std::error_code ec;
+        for (const std::string& path : {statsCacheFile(), statsCacheFile() + ".old", statsCacheUrlFile(),
+                                        statsCacheUrlFile() + ".old"})
+            fs::remove(emu::fromUtf8(path), ec);
+        removeParts(statsCacheFile());
+    }
+    json_t* root = readSettings(folder_ + "/settings.json");
+    json_object_set_new(root, "stats_url", json_string(url.c_str()));
+    return writeSettings(folder_ + "/settings.json", root);
+}
+
 Prefs Store::prefs() const {
     Prefs prefs;
     json_t* root = readSettings(folder_ + "/settings.json");
@@ -570,6 +661,9 @@ Prefs Store::prefs() const {
     for (size_t i = 0; json_is_string(sort) && i < std::size(kSorts); i++)
         if (strcmp(json_string_value(sort), kSorts[i]) == 0) prefs.sort = static_cast<Sort>(i);
     prefs.fitsOnly = json_is_true(json_object_get(root, "fits_only"));
+    const json_t* few = json_object_get(root, "hide_few");
+    if (json_is_integer(few) && json_integer_value(few) >= 0 && json_integer_value(few) <= kMaxHideFew)
+        prefs.hideFew = static_cast<int>(json_integer_value(few));
     json_decref(root);
     return prefs;
 }
@@ -579,6 +673,7 @@ bool Store::setPrefs(const Prefs& prefs) {
     json_object_set_new(root, "view", json_string(prefs.grid ? "grid" : "list"));
     json_object_set_new(root, "sort", json_string(kSorts[static_cast<size_t>(prefs.sort)]));
     json_object_set_new(root, "fits_only", json_boolean(prefs.fitsOnly));
+    json_object_set_new(root, "hide_few", json_integer(std::clamp(prefs.hideFew, 0, kMaxHideFew)));
     return writeSettings(folder_ + "/settings.json", root);
 }
 
@@ -698,18 +793,19 @@ SourcesById Store::sources() const {
     const char* id;
     json_t* value;
     json_object_foreach(root, id, value) {
-        // [seeders, leechers, downloads, asked at]
-        if (!json_is_array(value) || json_array_size(value) != 4 || strlen(id) != 40) continue;
-        long long n[4];
+        // [seeders, leechers, downloads, asked at, peers]; the peers are newer: four is fine.
+        const size_t size = json_is_array(value) ? json_array_size(value) : 0;
+        if ((size != 4 && size != 5) || strlen(id) != 40) continue;
+        long long n[5] = {0, 0, 0, 0, -1};
         bool good = true;
-        for (size_t i = 0; i < 4; i++) {
+        for (size_t i = 0; i < size; i++) {
             const json_t* item = json_array_get(value, i);
             good = good && json_is_integer(item);
             n[i] = good ? json_integer_value(item) : 0;
         }
         if (!good || n[3] <= 0) continue;
         const auto count = [](long long v) { return static_cast<int>(std::clamp<long long>(v, -1, INT32_MAX)); };
-        out[id] = {count(n[0]), count(n[1]), count(n[2]), static_cast<std::time_t>(n[3])};
+        out[id] = {count(n[0]), count(n[1]), count(n[2]), static_cast<std::time_t>(n[3]), count(n[4])};
     }
     json_decref(root);
     return out;
@@ -725,8 +821,8 @@ bool Store::setSources(const SourcesById& all) const {
     json_t* root = json_object();
     for (const auto& [id, one] : kept)
         json_object_set_new(root, id.c_str(),
-                            json_pack("[iiiI]", one.seeders, one.leechers, one.downloads,
-                                      static_cast<json_int_t>(one.at)));
+                            json_pack("[iiiIi]", one.seeders, one.leechers, one.downloads,
+                                      static_cast<json_int_t>(one.at), one.peers));
     char* dumped = json_dumps(root, JSON_COMPACT);
     json_decref(root);
     const bool saved = dumped && writeFile(folder_ + "/cache/sources.json", dumped);

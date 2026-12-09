@@ -12,6 +12,7 @@
 #include "install_service.hpp"
 #include "look.hpp"
 #include "room_frame.hpp"
+#include "seeding.hpp"
 #include "torrent_rows.hpp"
 
 #include <algorithm>
@@ -465,8 +466,15 @@ void DownloadSheet::confirm() {
     submit(streaming());
 }
 
+// Nothing is shared before the user knows it would be.
 void DownloadSheet::submit(bool streamed) {
     if (closing)
+        return;
+    seeding::beforeTorrent([this, streamed] { start(streamed); });
+}
+
+void DownloadSheet::start(bool streamed) {
+    if (closing || phase != Phase::Ready)
         return;
     std::vector<uint32_t> chosen;
     if (picked.files != files.size())

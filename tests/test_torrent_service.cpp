@@ -4,6 +4,7 @@
 #include "torrent_fixtures.hpp"
 #include "torrent_swarm.hpp"
 
+#include "torrent/core/peer.h"
 #include "torrent/core/storage.h"
 #include "torrent/core/sha1.h"
 #include "torrent/core/torrent.h"
@@ -14,6 +15,7 @@
 #include <borealis.hpp>
 
 #include <chrono>
+#include <algorithm>
 #include <thread>
 
 #if defined(_WIN32)
@@ -69,6 +71,9 @@ struct Started {
     TorrentService& service = TorrentService::instance();
     explicit Started(const fs::path& dir) {
         torrent_debug_loopback_peers(1);  // the Swarm of these tests
+        // No seed after Done and no fixed port, but where a test asks.
+        service.setLiveSeeding(false);
+        service.setListenPort(0);
         service.start((dir / "state").generic_string());
         // TORRENT_TEST_LOG=1 shows what the engine says.
         if (getenv("TORRENT_TEST_LOG"))
@@ -1004,6 +1009,461 @@ TEST_CASE("magnet: the fetch obeys pause, cancel, suspend and a restart") {
     }, 5));
 }
 
+// MARK: - Prefetch
+
+namespace {
+
+// What the prefetch says, as library.log gets it.
+struct Notes {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    Notes() {
+        TorrentService::instance().setNotes([this](const std::string& line) {
+            std::lock_guard<std::mutex> lock(mutex);
+            lines.push_back(line);
+        });
+    }
+    ~Notes() { TorrentService::instance().setNotes(nullptr); }
+    bool has(const std::string& part) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const std::string& line : lines)
+            if (line.find(part) != std::string::npos) return true;
+        return false;
+    }
+};
+
+std::vector<uint8_t> bytesOf(const std::string& text) { return {text.begin(), text.end()}; }
+
+using Items = std::vector<TorrentService::PrefetchItem>;
+using Fetch = TorrentService::PrefetchState;
+
+// A game of the library as the prefetch gets it: its link, and the catalog's info_dict.
+TorrentService::PrefetchItem itemOf(const std::string& link, const std::string& infoDict = {}, bool sheet = false) {
+    TorrentService::PrefetchItem item;
+    item.id = TorrentService::magnetId(link);
+    item.sheet = sheet;
+    item.details = [link, infoDict](std::string& magnet, std::vector<uint8_t>& info) {
+        magnet = link;
+        info = bytesOf(infoDict);
+        return true;
+    };
+    return item;
+}
+
+TorrentService::PrefetchState stateOf(const TorrentService& service, const std::string& id) {
+    const auto states = service.prefetchStates();
+    const auto found = states.find(id);
+    return found == states.end() ? TorrentService::PrefetchState::Unknown : found->second;
+}
+
+// A game with its own swarm.
+struct Game {
+    std::vector<uint8_t> data;
+    std::string info;
+    fx::Swarm swarm;
+    std::string link, id;
+    Game(size_t size, const std::string& name, fx::Swarm::Metadata mode)
+        : data(fx::payload(size)), info(fx::infoDict(data, name, kPiece)), swarm(data, kPiece) {
+        swarm.setMetadata(mode, info);
+        link = magnetOf(info, "&x.pe=" + swarm.seedAddress());
+        id = TorrentService::magnetId(link);
+    }
+};
+
+// The prefetch's test hook on the time, put back however the test ends.
+struct Timeout {
+    TorrentService& service;
+    Timeout(TorrentService& service, uint32_t ms, uint32_t pageMs = 0) : service(service) {
+        service.debugMetadataTimeout(ms, pageMs);
+    }
+    ~Timeout() { service.debugMetadataTimeout(0); }
+};
+
+// Where the note about `id` saying `what` is among the notes, or -1.
+int noteAt(Notes& notes, const std::string& id, const std::string& what) {
+    std::lock_guard<std::mutex> lock(notes.mutex);
+    for (size_t i = 0; i < notes.lines.size(); i++)
+        if (notes.lines[i].find(id.substr(0, 8)) != std::string::npos && notes.lines[i].find(what) != std::string::npos)
+            return static_cast<int>(i);
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("prefetch: the file list is on the card before Download; the sheet opens from it at once") {
+    const fs::path dir = fx::freshDir("equinox-prefetch");
+    Game game(kSize, "early.bin", fx::Swarm::Metadata::Serve);
+    const std::string& id = game.id;
+    const fs::path kept = dir / "state" / "meta" / (id + ".torrent");
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    CHECK(stateOf(service, id) == Fetch::Unknown);
+    const unsigned version = service.prefetchVersion();
+    service.prefetch({itemOf(game.link)});
+    CHECK(stateOf(service, id) == Fetch::Busy);
+    REQUIRE(pump([&] { return stateOf(service, id) == Fetch::Ready; }));
+    CHECK(fs::exists(kept));
+    CHECK(service.prefetchVersion() > version);
+    CHECK(service.snapshot().empty());  // nothing queued
+    CHECK(notes.has("from peers in"));
+    CHECK(notes.has("asking the peers"));
+
+    // Download: from the card, with a link nobody answers on.
+    const int asked = game.swarm.metadataRequests();
+    const std::string dead = magnetOf(game.info, "&x.pe=127.0.0.1:9");
+    REQUIRE(service.submitMagnet(dead, dir.generic_string(), "Early", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 2));
+    CHECK(game.swarm.metadataRequests() == asked);
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+
+    // Seen again after the library was left: on the card, no peer asked.
+    service.stopPrefetch();
+    CHECK(stateOf(service, id) == Fetch::Unknown);
+    service.prefetch({itemOf(dead)});
+    REQUIRE(pump([&] { return stateOf(service, id) == Fetch::Ready; }, 5));
+    CHECK(notes.has("already on the card"));
+    CHECK(game.swarm.metadataRequests() == asked);
+}
+
+TEST_CASE("prefetch: a file list already on the card is not asked for") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-card");
+    Game game(kSize, "card.bin", fx::Swarm::Metadata::Serve);
+    {
+        Started started(dir);
+        REQUIRE(started.service.submitMagnet(game.link, dir.generic_string(), "Card", true) == TorrentRefusal::None);
+        REQUIRE(pump([&] { return statusOf(game.id).state == TorrentState::Choosing; }));
+        started.service.cancel(game.id);
+        REQUIRE(pump([&] { return started.service.snapshot().empty(); }));
+    }
+    const int asked = game.swarm.metadataRequests();
+    Notes notes;
+    Started started(dir);
+    started.service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return stateOf(started.service, game.id) == Fetch::Ready; }, 5));
+    CHECK(notes.has("already on the card"));
+    CHECK(game.swarm.metadataRequests() == asked);
+}
+
+TEST_CASE("prefetch: the catalog's info_dict is kept without any peer; one of another torrent is not") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-info");
+    Game game(kSize, "listed.bin", fx::Swarm::Metadata::Mute);
+    const std::string& id = game.id;
+    const fs::path kept = dir / "state" / "meta" / (id + ".torrent");
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+
+    // Another torrent's: the peers are asked instead.
+    service.prefetch({itemOf(game.link, fx::infoDict(fx::payload(kSize + 1), "other.bin", kPiece))});
+    REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
+    CHECK_FALSE(fs::exists(kept));
+    service.stopPrefetch();
+    REQUIRE(pump([&] { return notes.has("cancelled"); }, 5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    const int asked = game.swarm.metadataRequests();
+    service.prefetch({itemOf(game.link, game.info)});
+    REQUIRE(pump([&] { return stateOf(service, id) == Fetch::Ready; }, 5));
+    CHECK(fs::exists(kept));
+    CHECK(notes.has("from the catalog's info_dict"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(game.swarm.metadataRequests() == asked);
+    REQUIRE(service.submitMagnet(game.link, dir.generic_string(), "Listed", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 2));
+    CHECK(statusOf(id).name == "listed.bin");
+}
+
+TEST_CASE("prefetch: the games of the page in their order, one at a time; the card and the catalog first") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-order");
+    Game first(kSize, "first.bin", fx::Swarm::Metadata::Serve);
+    Game second(kSize + 1, "second.bin", fx::Swarm::Metadata::Serve);
+    Game listed(kSize + 2, "listed.bin", fx::Swarm::Metadata::Mute);
+    Game third(kSize + 3, "third.bin", fx::Swarm::Metadata::Serve);
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    TorrentService::PrefetchItem broken = itemOf(third.link);
+    broken.id = std::string(40, 'a');
+    broken.details = [](std::string&, std::vector<uint8_t>&) { return false; };
+
+    service.prefetch({itemOf(first.link), itemOf(second.link), itemOf(listed.link, listed.info), broken,
+                      itemOf(third.link)});
+    REQUIRE(pump([&] { return stateOf(service, third.id) == Fetch::Ready; }));
+    CHECK(stateOf(service, first.id) == Fetch::Ready);
+    CHECK(stateOf(service, second.id) == Fetch::Ready);
+    CHECK(stateOf(service, listed.id) == Fetch::Ready);
+    CHECK(stateOf(service, broken.id) == Fetch::Failed);
+    CHECK(listed.swarm.metadataRequests() == 0);
+    // In the order of the list, each one after the one before ended.
+    const int a = noteAt(notes, first.id, "asking"), aDone = noteAt(notes, first.id, "from peers");
+    const int b = noteAt(notes, second.id, "asking"), bDone = noteAt(notes, second.id, "from peers");
+    const int c = noteAt(notes, third.id, "asking");
+    CHECK(a >= 0);
+    CHECK(a < aDone);
+    CHECK(aDone < b);
+    CHECK(b < bDone);
+    CHECK(bDone < c);
+    // The card and the catalog of every game before any peer.
+    const int fromCatalog = noteAt(notes, listed.id, "from the catalog's info_dict");
+    const int noLink = noteAt(notes, broken.id, "no magnet link");
+    CHECK(fromCatalog >= 0);
+    CHECK(fromCatalog < a);
+    CHECK(noLink >= 0);
+    CHECK(noLink < a);
+}
+
+TEST_CASE("prefetch: another page forgets the games that wait; the fetch running ends and is kept") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-page");
+    Game slow(kSize, "slow.bin", fx::Swarm::Metadata::Mute);
+    Game left(kSize + 1, "left.bin", fx::Swarm::Metadata::Serve);
+    Game next(kSize + 2, "next.bin", fx::Swarm::Metadata::Serve);
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    Timeout timeout(service, 2000);
+
+    service.prefetch({itemOf(slow.link), itemOf(left.link)});
+    REQUIRE(pump([&] { return slow.swarm.metadataRequests() > 0; }));
+    CHECK(stateOf(service, left.id) == Fetch::Busy);
+    service.prefetch({itemOf(next.link)});
+    CHECK(stateOf(service, left.id) == Fetch::Unknown);
+    CHECK(stateOf(service, slow.id) == Fetch::Busy);  // still asking
+    REQUIRE(pump([&] { return stateOf(service, next.id) == Fetch::Ready; }));
+    CHECK(stateOf(service, slow.id) == Fetch::Failed);  // it ran out, not cancelled
+    CHECK_FALSE(notes.has("cancelled"));
+    CHECK(left.swarm.metadataRequests() == 0);
+
+    // One that failed is asked again when it comes back, not while it stays.
+    const int asked = slow.swarm.metadataRequests();
+    service.prefetch({itemOf(next.link), itemOf(slow.link)});
+    REQUIRE(pump([&] { return slow.swarm.metadataRequests() > asked; }));
+    REQUIRE(pump([&] { return stateOf(service, slow.id) == Fetch::Failed; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const int again = slow.swarm.metadataRequests();
+    service.prefetch({itemOf(slow.link), itemOf(next.link)});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    brls::runSync();
+    CHECK(stateOf(service, slow.id) == Fetch::Failed);
+    CHECK(slow.swarm.metadataRequests() == again);
+
+    // The sheet's game: again, with the whole time; the sheet closed, the same
+    // fetch goes on in the time of the page, and fails.
+    service.prefetch({itemOf(slow.link, {}, true), itemOf(next.link)});
+    CHECK(stateOf(service, slow.id) == Fetch::Busy);
+    REQUIRE(pump([&] { return noteAt(notes, slow.id, "asking the peers (the sheet's)") >= 0; }));
+    service.prefetch({itemOf(slow.link), itemOf(next.link)});
+    CHECK(noteAt(notes, slow.id, "back to the time of the page") >= 0);
+    REQUIRE(pump([&] { return stateOf(service, slow.id) == Fetch::Failed; }));
+    CHECK(noteAt(notes, slow.id, "cancelled") < 0);
+    {
+        // Asked in the time of the page twice: first, and back on the page; the sheet's once.
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        CHECK(std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
+                  return line.find(slow.id.substr(0, 8)) != std::string::npos &&
+                         line.find("asking the peers") != std::string::npos;
+              }) == 3);
+    }
+}
+
+TEST_CASE("prefetch: the sheet opened on a game being asked takes its fetch over, with the whole time") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-promote");
+    Game game(kSize, "promoted.bin", fx::Swarm::Metadata::Mute);
+    Game other(kSize + 1, "demoted.bin", fx::Swarm::Metadata::Mute);
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    Timeout timeout(service, 5000, 2000);  // the page's 2 s, the sheet's 5 s
+    const auto asks = [&](const std::string& id) {
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        return std::count_if(notes.lines.begin(), notes.lines.end(), [&](const std::string& line) {
+            return line.find(id.substr(0, 8)) != std::string::npos && line.find("asking the peers") != std::string::npos;
+        });
+    };
+
+    // Asked for the page, then its sheet opens: the same fetch, past the page's time.
+    const auto began = Clock::now();
+    service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
+    service.prefetch({itemOf(game.link, {}, true)});
+    REQUIRE(notes.has("promoted to the sheet's"));
+    REQUIRE_FALSE(notes.has("no file list after"));  // promoted in the page's time
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    brls::runSync();
+    CHECK(stateOf(service, game.id) == Fetch::Busy);
+    REQUIRE(pump([&] { return stateOf(service, game.id) == Fetch::Failed; }, 10));
+    CHECK(Clock::now() - began >= std::chrono::milliseconds(4500));
+    CHECK(asks(game.id) == 1);
+    CHECK(noteAt(notes, game.id, "cancelled") < 0);
+
+    // The sheet's, closed past the page's time: it ends then, not cancelled, not asked again.
+    service.prefetch({itemOf(other.link, {}, true)});
+    REQUIRE(pump([&] { return other.swarm.metadataRequests() > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    service.prefetch({itemOf(other.link)});
+    CHECK(noteAt(notes, other.id, "back to the time of the page") >= 0);
+    REQUIRE(pump([&] { return stateOf(service, other.id) == Fetch::Failed; }, 2));
+    CHECK(asks(other.id) == 1);
+    CHECK(noteAt(notes, other.id, "cancelled") < 0);
+}
+
+TEST_CASE("prefetch: the games of the page on the card are never the ones trimmed") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-keep");
+    Game shown(kSize, "shown.bin", fx::Swarm::Metadata::Serve);
+    Game more(kSize + 1, "more.bin", fx::Swarm::Metadata::Serve);
+    const fs::path meta = dir / "state" / "meta";
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.prefetch({itemOf(shown.link)});
+    REQUIRE(pump([&] { return stateOf(service, shown.id) == Fetch::Ready; }));
+    // The oldest on the card, behind a full card of newer ones.
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(24);
+    fs::last_write_time(meta / (shown.id + ".torrent"), old);
+    for (size_t i = 0; i < TorrentService::kKeptTorrents; i++) {
+        std::string name = std::to_string(i);
+        name.insert(0, 40 - name.size(), '0');
+        fx::writeFile(meta / (name + ".torrent"), "x", 1);
+    }
+    const auto count = [&] {
+        size_t kept = 0;
+        for (const auto& entry : fs::directory_iterator(meta))
+            kept += entry.path().extension() == ".torrent" ? 1 : 0;
+        return kept;
+    };
+    service.prefetch({itemOf(shown.link), itemOf(more.link)});
+    REQUIRE(pump([&] { return stateOf(service, more.id) == Fetch::Ready; }));
+    // Trimmed once the page's lists are in: the page's one stays past the limit.
+    REQUIRE(pump([&] { return count() == TorrentService::kKeptTorrents + 1; }, 5));
+    CHECK(fs::exists(meta / (shown.id + ".torrent")));
+    CHECK(fs::exists(meta / (more.id + ".torrent")));
+}
+
+TEST_CASE("prefetch: cancelled when the library is left, during a stream, and for a link of the queue") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-stop");
+    Game game(kSize, "wait.bin", fx::Swarm::Metadata::Mute);  // offers the list, never sends it
+    const std::string& id = game.id;
+    fx::Swarm& swarm = game.swarm;
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+
+    // The library left: the fetch stops, and nothing asks any more.
+    service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return swarm.metadataRequests() > 0; }));
+    service.stopPrefetch();
+    CHECK(stateOf(service, id) == Fetch::Unknown);
+    REQUIRE(pump([&] { return notes.has("cancelled"); }, 5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    int asked = swarm.metadataRequests();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(swarm.metadataRequests() == asked);
+
+    // A stream: stopped within the two seconds everything else gets; asked again after.
+    service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return swarm.metadataRequests() > asked; }));
+    bool stopped = false;
+    const auto before = Clock::now();
+    service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&stopped] { return stopped; }, 5));
+    CHECK(Clock::now() - before < std::chrono::milliseconds(2500));
+    CHECK(stateOf(service, id) == Fetch::Busy);
+    asked = swarm.metadataRequests();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(swarm.metadataRequests() == asked);
+    service.resumeAll();
+    REQUIRE(pump([&] { return swarm.metadataRequests() > asked; }));
+
+    // Download of the same game: the prefetch's fetch goes on for it.
+    const int cancels = [&] {
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        return static_cast<int>(std::count_if(notes.lines.begin(), notes.lines.end(), [](const std::string& line) {
+            return line.find("cancelled") != std::string::npos;
+        }));
+    }();
+    REQUIRE(service.submitMagnet(game.link, dir.generic_string(), "Wait", true) == TorrentRefusal::None);
+    swarm.setMetadata(fx::Swarm::Metadata::Serve, game.info);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 30));
+    {
+        std::lock_guard<std::mutex> lock(notes.mutex);
+        CHECK(std::count_if(notes.lines.begin(), notes.lines.end(), [](const std::string& line) {
+                  return line.find("cancelled") != std::string::npos;
+              }) == cancels);
+    }
+    CHECK(stateOf(service, id) == Fetch::Ready);
+    service.cancel(id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+
+    // Another link waiting in the queue goes first; the page waits, and goes on after.
+    Game other(kSize + 7, "other.bin", fx::Swarm::Metadata::Mute);
+    Game fresh(kSize + 3, "fresh.bin", fx::Swarm::Metadata::Mute);
+    service.stopPrefetch();
+    service.prefetch({itemOf(fresh.link)});
+    REQUIRE(pump([&] { return fresh.swarm.metadataRequests() > 0; }));
+    REQUIRE(service.submitMagnet(other.link, dir.generic_string(), "Other") == TorrentRefusal::None);
+    REQUIRE(pump([&] { return other.swarm.metadataRequests() > 0; }));
+    CHECK(noteAt(notes, fresh.id, "cancelled") >= 0);
+    CHECK(stateOf(service, fresh.id) == Fetch::Busy);
+    const int waited = fresh.swarm.metadataRequests();
+    service.cancel(other.id);
+    REQUIRE(pump([&] { return service.snapshot().empty(); }));
+    REQUIRE(pump([&] { return fresh.swarm.metadataRequests() > waited; }));
+}
+
+TEST_CASE("prefetch: a tracker at /ann is announced to, and what it says of the swarm goes to the sources") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-ann");
+    Game game(kSize, "ann.bin", fx::Swarm::Metadata::Serve);
+    std::string tracker = game.swarm.announceUrl();
+    tracker.replace(tracker.rfind("/announce"), 9, "/ann");
+    const std::string link = magnetOf(game.info, "&tr=" + tracker);
+    struct Said {
+        std::mutex mutex;
+        std::vector<std::string> lines;
+        Said() {
+            TorrentService::instance().setSwarms(
+                [this](const std::string& id, int32_t seeders, int32_t leechers, int32_t peers) {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    lines.push_back(id + " " + std::to_string(seeders) + " " + std::to_string(leechers) + " " +
+                                    std::to_string(peers));
+                });
+        }
+        ~Said() { TorrentService::instance().setSwarms(nullptr); }
+    } said;
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.prefetch({itemOf(link)});
+    REQUIRE(pump([&] { return stateOf(service, game.id) == Fetch::Ready; }));
+    {
+        std::lock_guard<std::mutex> lock(said.mutex);
+        CHECK(std::count(said.lines.begin(), said.lines.end(), game.id + " 3 4 1") == 1);
+    }
+    CHECK(notes.has("the trackers say 3 seeding, 4 downloading"));
+    const std::vector<std::string> lines = game.swarm.announces();
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const std::string& line) { return line.find("GET /ann?info_hash=") == 0; }));
+}
+
+TEST_CASE("prefetch: a Download that took the fetch over gets its own time when the prefetch runs out") {
+    const fs::path dir = fx::freshDir("equinox-prefetch-late");
+    Game game(kSize, "taken.bin", fx::Swarm::Metadata::Mute);
+    const std::string& id = game.id;
+    Notes notes;
+    Started started(dir);
+    TorrentService& service = started.service;
+    Timeout timeout(service, 2000);
+    service.prefetch({itemOf(game.link)});
+    REQUIRE(pump([&] { return game.swarm.metadataRequests() > 0; }));
+    REQUIRE(service.submitMagnet(game.link, dir.generic_string(), "Taken", true) == TorrentRefusal::None);
+    REQUIRE(pump([&] { return notes.has("taken over by the download"); }, 2));
+    // The prefetch's question was dropped and is not asked again in its time.
+    game.swarm.setMetadata(fx::Swarm::Metadata::Serve, game.info);
+    REQUIRE(pump([&] { return notes.has("no file list after"); }, 5));
+    CHECK(statusOf(id).state != TorrentState::Failed);
+    REQUIRE(pump([&] { return statusOf(id).state == TorrentState::Choosing; }, 10));
+}
+
 TEST_CASE("pieces of 8 and 16 MiB: downloaded whole") {
     for (const size_t piece : {8 * kMiB, 16 * kMiB}) {
         CAPTURE(piece);
@@ -1105,4 +1565,180 @@ TEST_CASE("bench: writing pieces of 4 and 16 MiB" * doctest::skip()) {
                          << " ms");
     }
     perf_on = 0;
+}
+
+TEST_CASE("peers: 48 at most in applet mode when memory is short, 96 otherwise") {
+    constexpr uint64_t floor = TorrentService::kPeerMemoryFloor;
+    CHECK(TorrentService::peerCap(false, 0) == 96);
+    CHECK(TorrentService::peerCap(true, floor) == 96);
+    CHECK(TorrentService::peerCap(true, floor - 1) == 48);
+    CHECK(TorrentService::kMaxPeers == MAX_PEERS);
+}
+
+TEST_CASE("seed cache: what is spare beside the stream, whole pieces, capped") {
+    constexpr uint64_t MiB = 1024 * 1024;
+    constexpr uint64_t taken = 144 * MiB;  // piece buffers, installer, reserve
+    CHECK(TorrentService::seedCacheBytes(false, 100 * MiB, 4 * MiB, 0) == 0);
+    CHECK(TorrentService::seedCacheBytes(false, taken + 10 * MiB, 4 * MiB, 0) == 8 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 4 * MiB, 0) == 128 * MiB);
+    CHECK(TorrentService::seedCacheBytes(true, 4096 * MiB, 4 * MiB, 0) == 32 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 4 * MiB, 20 * MiB) == 20 * MiB);
+    CHECK(TorrentService::seedCacheBytes(false, 4096 * MiB, 3 * MiB, 0) == 126 * MiB);
+}
+
+TEST_CASE("seeding: a Done torrent uploads; suspend closes it, resume opens it, clear and off wait for it") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seeding");
+    Started started(dir);
+    TorrentService& service = started.service;
+    // A port free now: a refused dial means nobody listens on it.
+    uint16_t port = 0;
+    net_close(fx::Swarm::listener(port));
+    service.setListenPort(port);
+    service.setLiveSeeding(true);
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    fx::writeFile(dir / "game.iso.part" / "game.iso", data.data(), data.size());
+    const std::string info = fx::infoDict(data, "game.iso", kPiece);
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    const std::string torrent = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece));
+    REQUIRE(service.submitTorrentFile(torrent, dir.generic_string()) == TorrentRefusal::None);
+    const auto seeding = [] {
+        const TorrentStatus s = status("game.iso");
+        return s.state == TorrentState::Done && s.seeding;
+    };
+    REQUIRE(pump(seeding));
+    const std::string id = status("game.iso").id;
+
+    // A leecher gets a block of the file on the card.
+    const auto leech = [&] {
+        fx::Wire wire(fx::Wire::dial(port));
+        std::string theirs, message;
+        return wire.open() && wire.send(fx::Wire::handshake(hash, false)) && wire.read(68, theirs) &&
+               wire.next(5, message) && wire.sendMessage("\x02") && wire.next(1, message) &&
+               wire.request(0, 0, 16384) && wire.next(7, message) && message.size() == 9 + 16384 &&
+               memcmp(message.data() + 9, data.data(), 16384) == 0;
+    };
+    const auto listening = [port] {
+        const socket_t fd = fx::Wire::dial(port);
+        if (fd == INVALID_SOCK) return false;
+        net_close(fd);
+        return true;
+    };
+    CHECK(leech());
+    CHECK(pump([] { return status("game.iso").uploadedBytes >= 16384; }, 5));
+
+    bool stopped = false;
+    service.suspend([&stopped] { stopped = true; });
+    REQUIRE(pump([&stopped] { return stopped; }));
+    CHECK_FALSE(status("game.iso").seeding);
+    CHECK(status("game.iso").uploadBps == 0);
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK_FALSE(listening());
+
+    service.resumeAll();
+    REQUIRE(pump(seeding));
+    CHECK(leech());
+
+    SUBCASE("cleared: back once the seed is closed, the file free to go") {
+        service.clear(id);
+        CHECK_FALSE(listening());
+        std::error_code ec;
+        CHECK(fs::remove(dir / "game.iso", ec));
+        CHECK_FALSE(ec);
+    }
+    SUBCASE("seeding turned off: closed, the torrent stays Done; on again, it seeds again") {
+        service.setLiveSeeding(false);
+        CHECK(pump([] { return !status("game.iso").seeding; }, 5));
+        CHECK_FALSE(listening());
+        CHECK(state("game.iso") == TorrentState::Done);
+
+        service.setLiveSeeding(true);
+        REQUIRE(pump(seeding));
+        CHECK(leech());
+    }
+}
+
+TEST_CASE("seeding: a Done torrent from the saved queue seeds; one whose files went does not") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seed-restored");
+    uint16_t port = 0;
+    net_close(fx::Swarm::listener(port));
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::vector<uint8_t> gone = fx::payload(kSize + 1);
+    fx::writeFile(dir / "game.iso.part" / "game.iso", data.data(), data.size());
+    fx::writeFile(dir / "gone.iso.part" / "gone.iso", gone.data(), gone.size());
+    const std::string info = fx::infoDict(data, "game.iso", kPiece);
+    uint8_t hash[20];
+    sha1(info.data(), info.size(), hash);
+    {
+        // Finished with seeding off: nothing seeds, the queue keeps both.
+        Started started(dir);
+        TorrentService& service = started.service;
+        REQUIRE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(data, "game.iso", kPiece)),
+                                          dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(service.submitTorrentFile(writeTorrent(dir, fx::torrent(gone, "gone.iso", kPiece)),
+                                          dir.generic_string()) == TorrentRefusal::None);
+        REQUIRE(pump([] {
+            return state("game.iso") == TorrentState::Done && state("gone.iso") == TorrentState::Done;
+        }));
+        CHECK_FALSE(status("game.iso").seeding);
+        CHECK_FALSE(status("gone.iso").seeding);
+    }
+    // The last one finished, its file deleted outside the app.
+    std::error_code ec;
+    REQUIRE(fs::remove(dir / "gone.iso", ec));
+
+    TorrentService& service = TorrentService::instance();
+    service.setLiveSeeding(true);
+    service.setListenPort(port);
+    service.start((dir / "state").generic_string());
+    REQUIRE(pump([] { return status("game.iso").seeding; }));
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK(state("gone.iso") == TorrentState::Done);
+    CHECK_FALSE(status("gone.iso").seeding);
+    {
+        fx::Wire wire(fx::Wire::dial(port));
+        std::string theirs, message;
+        CHECK((wire.open() && wire.send(fx::Wire::handshake(hash, false)) && wire.read(68, theirs) &&
+               wire.next(5, message) && wire.sendMessage("\x02") && wire.next(1, message) &&
+               wire.request(0, 0, 16384) && wire.next(7, message) && message.size() == 9 + 16384 &&
+               memcmp(message.data() + 9, data.data(), 16384) == 0));
+    }
+    // The refused one is not tried again and again: game.iso keeps seeding.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(status("game.iso").seeding);
+    CHECK_FALSE(status("gone.iso").seeding);
+    service.shutdown();
+    brls::runSync();
+    service.setLiveSeeding(false);
+    service.setListenPort(0);
+}
+
+TEST_CASE("seeding: a download that ends seeds at once, and a new one closes the seed") {
+    const fs::path dir = fx::freshDir("equinox-torrent-seed-then");
+    const std::vector<uint8_t> data = fx::payload(kSize);
+    const std::vector<uint8_t> other = fx::payload(kSize + 1);
+    fx::Swarm swarm(data, kPiece);
+    fx::Swarm second(other, kPiece);
+    Started started(dir);
+    TorrentService& service = started.service;
+    service.setLiveSeeding(true);
+    const std::string first = writeTorrent(dir, fx::torrent(data, "game.iso", kPiece, swarm.announceUrl()));
+    REQUIRE(service.submitTorrentFile(first, dir.generic_string()) == TorrentRefusal::None);
+    REQUIRE(pump([] { return status("game.iso").seeding; }));
+    CHECK(state("game.iso") == TorrentState::Done);
+    CHECK(fx::readFile(dir / "game.iso") == data);
+
+    // Another download: the seed gives way to it.
+    second.setBlockDelay(50);
+    const std::string next =
+        writeTorrent(dir, fx::torrent(other, "other.iso", kPiece, second.announceUrl()), "other.torrent");
+    REQUIRE(service.submitTorrentFile(next, dir.generic_string()) == TorrentRefusal::None);
+    // The seed closes before the download opens, in the same worker: once
+    // the download has left the queue, the seed's close came first.
+    REQUIRE(pump([] { return state("other.iso") != TorrentState::Queued; }));
+    CHECK_FALSE(status("game.iso").seeding);
+    REQUIRE(pump([] { return state("other.iso") == TorrentState::Done; }));
+    // Only the last one seeds.
+    REQUIRE(pump([] { return status("other.iso").seeding; }));
+    CHECK_FALSE(status("game.iso").seeding);
 }
