@@ -69,6 +69,15 @@ TEST_CASE("a stream without frames or a known buffer still makes a sane line") {
     CHECK(line.find("nan") == std::string::npos);
 }
 
+TEST_CASE("the command-to-screen summary goes before the line break when there is one") {
+    StreamSummary s;
+    s.end = "stopped";
+    const std::string plain = formatStreamSummary(s);
+    s.input_latency = "cmd_to_screen_floor(mean/median/p95 ms, n=3): total=30.0/29.0/35.0";
+    const std::string line = formatStreamSummary(s);
+    CHECK(line == plain.substr(0, plain.size() - 1) + " " + s.input_latency + "\n");
+}
+
 TEST_CASE("events are counted from the library's own messages") {
     StreamEvents e;
     e.note("IDR frame request sent");
