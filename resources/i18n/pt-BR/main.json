@@ -209,7 +209,8 @@
                 "backup_all": "backup de todos os saves",
                 "remove": "jogo apagado",
                 "remove_content": "atualização ou DLC apagada",
-                "install": "instalação enviada"
+                "install": "instalação enviada",
+                "library": "Biblioteca configurada"
             }
         },
         "away": {
@@ -438,9 +439,20 @@
         "pc_own": "Ajustes próprios",
         "warn_stream_pause": "Aviso antes do streaming",
         "warn_stream_pause_note": "Pergunta antes de abrir um streaming quando há download ou instalação em andamento.",
+        "lock_screen": "Bloquear tela durante download",
+        "lock_screen_note": "Com a tela de downloads aberta e um download ou instalação em andamento, a tela fica preta e o brilho baixa depois desse tempo sem uso. Segure + para desbloquear.",
         "downloads": "Downloads",
         "install_while": "Instalar enquanto baixa",
-        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo."
+        "install_while_note": "O que o download de um jogo oferece primeiro. Os pacotes vão direto para o console e não ocupam o cartão; para reinstalar ou semear, é preciso baixar de novo.",
+        "live_seeding": "Compartilhar partes dos torrents",
+        "live_seeding_note": "Com um download completo, o Equinox envia as partes dele a outros jogadores enquanto o app estiver aberto. Para durante um jogo e quando outro download começa.",
+        "listen_port": "Porta dos torrents",
+        "listen_port_note": "A porta em que outros jogadores se conectam. 0 deixa o sistema escolher uma livre. Vale a partir do próximo torrent.",
+        "listen_port_auto": "Automática",
+        "listen_port_bad": "Use 0 ou uma porta de 1024 a 65535.",
+        "seed_cache": "Memória para compartilhar",
+        "seed_cache_note": "Quanto da memória guarda partes para enviar. Automático usa o que sobra depois do download.",
+        "seed_cache_auto": "Automático"
     },
     "streaming": {
         "intro_opening": "Abrindo {}…",
@@ -469,6 +481,17 @@
             "continue": "Continuar",
             "never": "Não avisar de novo"
         }
+    },
+    "lock": {
+        "action": "Bloquear tela",
+        "hold": "Segure + para desbloquear",
+        "downloading": "Baixando",
+        "installing": "Instalando",
+        "eta": "Faltam {}",
+        "hours": "{} h {} min",
+        "minutes": "{} min",
+        "seconds": "{} s",
+        "others": "+{} outros"
     },
     "tabs": {
         "favorites": "Favoritos",
@@ -535,6 +558,8 @@
         "played_today": "jogado hoje",
         "played_yesterday": "jogado ontem",
         "played_days": "jogado há {} dias",
+        "played_hours": "{} h jogadas",
+        "played_minutes": "{} min jogados",
         "recent": "Jogados recentemente. Y favorita o jogo.",
         "settings": "Configurações",
         "about": "Sobre",
@@ -818,6 +843,13 @@
             "fetching": "Buscando informações",
             "choosing": "Escolha os arquivos"
         },
+        "seeding": {
+            "notice": "Depois de baixar um torrent, o Equinox compartilha as partes dele com outros jogadores enquanto o app estiver aberto. Isso ajuda os downloads de todos e usa a sua conexão. Dá para mudar depois em Configurações → Geral → Sistema.",
+            "understood": "Entendi",
+            "turn_off": "Desligar compartilhamento",
+            "status": "Compartilhando",
+            "stats": "↑ {}  ·  Compartilhado {}"
+        },
         "speed": "{}/s",
         "peers": "{} peers",
         "peers_one": "{} peer",
@@ -941,7 +973,9 @@
             "one": "1 fonte",
             "many": "{} fontes",
             "leechers": "{} baixando",
-            "loading": "Procurando…"
+            "loading": "Procurando…",
+            "peers": "{}+ pares",
+            "no_peers": "0 pares"
         },
         "shots": {
             "see": "Ver imagens",
@@ -962,6 +996,9 @@
         "clear_search": "Limpar a busca",
         "show_all": "Mostrar todos os jogos",
         "fits_only": "Só os que cabem",
+        "hide_few": "Esconder jogos com poucas fontes",
+        "hide_few_up_to": "Até {} fontes",
+        "show_few": "Mostrar os com poucas fontes",
         "on": "Ligado",
         "off": "Desligado",
         "refresh": "Atualizar o catálogo",
@@ -975,6 +1012,8 @@
         "url_hint": "Um endereço que começa com http:// ou https://",
         "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
         "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
+        "stats_url": "URL das estatísticas",
+        "stats_url_hint": "Um endereço http:// ou https:// com as fontes de cada jogo por topic_id. Vazio: usa o library_stats.json ao lado do library.json, se houver.",
         "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
         "clear_images": "Limpar o cache de imagens",
         "clear_images_sub": "Capas e capturas, até {}",
@@ -985,6 +1024,7 @@
         "no_games_ignored": "O catálogo foi lido, mas nenhuma das {} entradas pode ser usada: cada uma precisa de um título e de um link magnet.",
         "nothing": "Nenhum jogo para mostrar",
         "nothing_fits": "Nenhum jogo do catálogo cabe nos seus discos agora.",
+        "nothing_few": "Todos os jogos do catálogo têm até {} fontes e estão ocultos.",
         "problem": {
             "title": "O catálogo não foi lido",
             "network": "O endereço da biblioteca não respondeu.",
@@ -1015,7 +1055,8 @@
         "top": {
             "search": "busca: {}",
             "fits": "só os que cabem",
-            "no_size": "{} sem tamanho"
+            "no_size": "{} sem tamanho",
+            "few_hidden": "{} ocultos (poucas fontes)"
         },
         "badge": {
             "downloading": "Baixando {}%",
@@ -1140,6 +1181,14 @@
         "takes_later": "Estas valem a partir do próximo jogo.",
         "confirm": "Confirmar",
         "cancel_button": "Voltar",
-        "http_note": "Sem HTTPS: use esta página só na sua rede."
+        "http_note": "Sem HTTPS: use esta página só na sua rede.",
+        "library_title": "Biblioteca",
+        "library_text": "Os endereços que a Biblioteca do console usa. Deixe vazio para não usar. A Biblioteca recarrega se estiver aberta.",
+        "library_url": "URL do catálogo",
+        "library_stats_url": "URL das estatísticas",
+        "library_url_info": "http:// ou https://. Sem endereço, o console lê o library.json do cartão.",
+        "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver.",
+        "library_hide_few": "Esconder jogos com até N fontes",
+        "library_hide_few_info": "0 mostra todos. Esconde também os que o tracker disse ter 0 pares. Jogos sem número, baixando, na fila ou instalados nunca somem."
     }
 }

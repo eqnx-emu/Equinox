@@ -3,10 +3,12 @@
  * GPL-3.0). See util.h for what Equinox changed.
  */
 #include "util.h"
+#include "sha1.h"
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 uint64_t now_ms(void) {
@@ -80,6 +82,34 @@ void hex20(char buf[41], const uint8_t hash[20]) {
         buf[i*2+1] = h[hash[i]&15];
     }
     buf[40] = 0;
+}
+
+void hash8(char buf[9], const uint8_t hash[20]) {
+    snprintf(buf, 9, "%02x%02x%02x%02x", hash[0], hash[1], hash[2], hash[3]);
+}
+
+/* SHA-1 of a 128-bit salt drawn once and the address: the addresses a
+   tracker hands out cannot be matched to the tags without the salt. */
+void peer_tag(char buf[9], uint32_t ip, uint16_t port) {
+    static uint8_t salt[16];
+    static _Atomic int salt_state; /* 0 none, 1 being drawn, 2 ready */
+    if (atomic_load(&salt_state) != 2) {
+        int expected = 0;
+        if (atomic_compare_exchange_strong(&salt_state, &expected, 1)) {
+            rand_bytes(salt, sizeof(salt));
+            atomic_store(&salt_state, 2);
+        } else {
+            while (atomic_load(&salt_state) != 2) {
+            }
+        }
+    }
+    uint8_t bytes[sizeof(salt) + 6];
+    memcpy(bytes, salt, sizeof(salt));
+    memcpy(bytes + sizeof(salt), &ip, 4);
+    memcpy(bytes + sizeof(salt) + 4, &port, 2);
+    uint8_t digest[20];
+    sha1(bytes, sizeof(bytes), digest);
+    snprintf(buf, 9, "%02x%02x%02x%02x", digest[0], digest[1], digest[2], digest[3]);
 }
 
 void rand_bytes(uint8_t *buf, size_t n) {

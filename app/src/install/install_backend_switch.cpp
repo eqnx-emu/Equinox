@@ -634,6 +634,75 @@ public:
         return true;
     }
 
+    // The "not enough space" error for `size` bytes of `subject` (one NCA,
+    // or the whole package) against `freeSpace` on the target storage.
+    void setSpaceError(const std::string& subject, uint64_t size,
+                       int64_t freeSpace) {
+        const bool nand = storageId_ == NcmStorageId_BuiltInUser;
+        char required[32];
+        char available[32];
+        fmt_bytes(required, sizeof(required), placeholderSpaceNeed(size, nand));
+        fmt_bytes(available, sizeof(available),
+                  freeSpace > 0 ? static_cast<uint64_t>(freeSpace) : 0);
+        if (nand) {
+            error_ = "Not enough system memory (NAND). The system requires "
+                     "at least 512 MB of free space to operate safely (need " +
+                     std::string(required) + ", free " + available +
+                     "). Please install to SD card.";
+        } else {
+            const char* where = "SD card";
+            error_ = std::string("Not enough ") + where + " space for " +
+                     subject + ": need " + required + ", free " + available +
+                     ".";
+        }
+    }
+
+    // NSP: every .nca not on the storage yet must fit before any is written,
+    // so a package that cannot fit stops before the rest is downloaded. The
+    // same rule as setFileSize applies per NCA later; this only adds them up.
+    bool checkPackageSpace(const std::vector<PackageEntryInfo>& entries) override {
+        if (!active_)
+            return true;
+        // An update may carry delta fragments, dropped only once its CNMT is
+        // read: counting them could refuse an update that fits. Each NCA is
+        // still checked in setFileSize.
+        if (packageIsUpdate(entries)) {
+            log_msg("[install] package space precheck skipped: update\n");
+            return true;
+        }
+        bool queryFailed = false;
+        const uint64_t need = packageContentNeed(entries, [&](const std::string& name) {
+            NcmContentId id {};
+            if (queryFailed || !parseContentId(name, id))
+                return true;  // beginFile ignores it, or the check is off
+            bool has = false;
+            if (R_FAILED(ncmContentStorageHas(&storage_, &has, &id))) {
+                queryFailed = true;
+                return true;
+            }
+            return has;
+        });
+        if (queryFailed || need == 0) {
+            if (queryFailed)
+                log_msg("[install] package space precheck skipped: content query failed\n");
+            return true;  // setFileSize still checks each NCA
+        }
+        s64 freeSpace = 0;
+        if (R_FAILED(ncmContentStorageGetFreeSpaceSize(&storage_, &freeSpace))) {
+            log_msg("[install] package space precheck skipped: free space query failed\n");
+            return true;
+        }
+        const bool nand = storageId_ == NcmStorageId_BuiltInUser;
+        if (placeholderFits(freeSpace, need, nand))
+            return true;
+        setSpaceError(packageName_, need, freeSpace);
+        log_msg("[install] package does not fit need=%llu margin=%llu free=%lld\n",
+                static_cast<unsigned long long>(need),
+                static_cast<unsigned long long>(nand ? kNandSafetyMarginBytes : 0),
+                static_cast<long long>(freeSpace));
+        return false;
+    }
+
     bool beginFile(const std::string& name, uint64_t size) override {
         if (!active_ || current_) {
             error_ = "Invalid installer file state.";
@@ -699,37 +768,15 @@ public:
                 errorResult("Unable to query free content space", rc);
                 return false;
             }
-            const uint64_t safetyMargin =
-                storageId_ == NcmStorageId_BuiltInUser
-                    ? kNandSafetyMarginBytes
-                    : 0;
-            if (freeSpace < 0 ||
-                static_cast<uint64_t>(freeSpace) <
-                    size + pendingPlaceholderBytes_ + safetyMargin) {
-                char required[32];
-                char available[32];
-                const uint64_t totalNeed =
-                    size + pendingPlaceholderBytes_ + safetyMargin;
-                fmt_bytes(required, sizeof(required), totalNeed);
-                fmt_bytes(available, sizeof(available),
-                          freeSpace > 0 ? static_cast<uint64_t>(freeSpace) : 0);
-                if (storageId_ == NcmStorageId_BuiltInUser) {
-                    error_ = "Not enough system memory (NAND). The system requires "
-                             "at least 512 MB of free space to operate safely (need " +
-                             std::string(required) + ", free " + available +
-                             "). Please install to SD card.";
-                } else {
-                    const char* where = "SD card";
-                    error_ = std::string("Not enough ") + where + " space for " +
-                             current_->name + ": need " + required + ", free " +
-                             available + ".";
-                }
+            const bool nand = storageId_ == NcmStorageId_BuiltInUser;
+            const uint64_t safetyMargin = nand ? kNandSafetyMarginBytes : 0;
+            // The placeholders made before are already out of freeSpace.
+            if (!placeholderFits(freeSpace, size, nand)) {
+                setSpaceError(current_->name, size, freeSpace);
                 log_msg("[install] insufficient space name='%s' need=%llu "
-                        "pending=%llu margin=%llu free=%lld\n",
+                        "margin=%llu free=%lld\n",
                         current_->name.c_str(),
                         static_cast<unsigned long long>(size),
-                        static_cast<unsigned long long>(
-                            pendingPlaceholderBytes_),
                         static_cast<unsigned long long>(safetyMargin),
                         static_cast<long long>(freeSpace));
                 return false;
@@ -750,7 +797,6 @@ public:
                 return false;
             }
             current_->allocated = size;
-            pendingPlaceholderBytes_ += size;
         } else {
             current_->allocated = size;
         }
@@ -1946,7 +1992,6 @@ private:
         expected_ = 0;
         installed_ = 0;
         ignoredRemaining_ = 0;
-        pendingPlaceholderBytes_ = 0;
         earlyMeta_ = ParsedMeta {};
         earlyMetaValid_ = false;
         skippedDeltaIds_.clear();
@@ -1984,7 +2029,6 @@ private:
     mutable std::vector<NcmContentId> skippedDeltaIds_;
     uint64_t auxiliaryExpected_ = 0;
     uint64_t ignoredRemaining_ = 0;
-    uint64_t pendingPlaceholderBytes_ = 0;
     uint64_t expected_ = 0;
     uint64_t installed_ = 0;
     uint64_t applicationId_ = 0;

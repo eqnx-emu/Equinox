@@ -203,6 +203,8 @@ std::string runnerName(const std::string& id) {
         return "FCEUmm";
     if (id == "pcsx-rearmed")
         return "PCSX ReARMed";
+    if (id == "genesis-plus-gx")
+        return "Genesis Plus GX";
     return id;
 }
 
@@ -217,6 +219,8 @@ std::string runnerIdFor(const emu::Console& console) {
         return "fceumm";
     if (console.slug == "ps1")
         return "pcsx-rearmed";
+    if (console.slug == "md" || console.slug == "sms" || console.slug == "gg")
+        return "genesis-plus-gx";
     return console.slug;
 }
 

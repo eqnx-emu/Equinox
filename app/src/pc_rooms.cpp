@@ -50,6 +50,10 @@ RoomInfo gameInfo(const HostLink& link, const AppInfo& app) {
         info.shots = {known.shot};
     info.placeholder = app.name;
     info.facts = known.facts;
+    const std::string time =
+        playTimeText(Settings::instance().play_seconds("pc", PcGames::keyOf(link.getHost(), app.app_id)));
+    if (!time.empty())
+        info.facts += (info.facts.empty() ? "" : "  ·  ") + time;
     info.text = known.text;
     return info;
 }
