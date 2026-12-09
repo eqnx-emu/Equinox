@@ -6,18 +6,30 @@
 #include "bencode.h"
 #include "client_identity.h"
 #include "util.h"
+#include "utp.h"
 /* bf_set/bf_has come from util.h */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
+/* Write to the peer's transport: the TCP socket, or libutp, which takes what
+   its send window allows. */
+static ssize_t transport_write(peer_t *p, const uint8_t *data, uint32_t len) {
+    if (p->transport == TRANSPORT_UTP) {
+        if (!p->us) return -1;
+        return utp_write(p->us, (void*)(uintptr_t)data, len);
+    }
+    return net_send(p->fd, data, len);
+}
+
 /* --- buffered send ---
- * The socket is nonblocking and may accept fewer bytes than offered (kernel
- * socket buffer full); whatever it does not accept immediately is queued in
- * p->sbuf and drained by peer_flush() on POLLOUT. */
+ * The transport may accept fewer bytes than offered (socket buffer or uTP
+ * window full); whatever it does not accept immediately is queued in p->sbuf
+ * and drained by peer_flush(): on POLLOUT for TCP, on UTP_STATE_WRITABLE for
+ * uTP. */
 static int peer_send_plain(peer_t *p, const uint8_t *data, uint32_t len) {
     if (p->sbuf_len == 0 && len > 0) {
-        ssize_t n = net_send(p->fd, data, len);
+        ssize_t n = transport_write(p, data, len);
         if (n < 0) return 0;
         data += (size_t)n;
         len  -= (uint32_t)n;
@@ -53,7 +65,7 @@ static int peer_send_raw(peer_t *p, const uint8_t *data, uint32_t len) {
 
 int peer_flush(peer_t *p) {
     if (p->sbuf_len == 0) return 1;
-    ssize_t n = net_send(p->fd, p->sbuf, p->sbuf_len);
+    ssize_t n = transport_write(p, p->sbuf, p->sbuf_len);
     if (n < 0) return 0;
     if (n > 0) {
         uint32_t sent = (uint32_t)n;
@@ -101,12 +113,13 @@ static int send_byte_msg(peer_t *p, uint8_t id) {
 }
 
 /* --- allocate --- */
-peer_t *peer_create(socket_t fd, struct sockaddr_in addr, const peer_ctx_t *ctx) {
+static peer_t *peer_alloc(struct sockaddr_in addr, const peer_ctx_t *ctx) {
     peer_t *p = (peer_t*)calloc(1, sizeof(*p));
     if (!p) return NULL;
-    p->fd       = fd;
+    p->fd       = INVALID_SOCK;
     p->addr     = addr;
     p->state    = PS_CONNECTING;
+    p->dead_from = PS_DEAD;
     p->am_choked    = 1;
     p->peer_choked  = 1;
     p->bf_bytes = ctx->bf_bytes;
@@ -125,6 +138,23 @@ peer_t *peer_create(socket_t fd, struct sockaddr_in addr, const peer_ctx_t *ctx)
     return p;
 }
 
+peer_t *peer_create(socket_t fd, struct sockaddr_in addr, const peer_ctx_t *ctx) {
+    peer_t *p = peer_alloc(addr, ctx);
+    if (!p) return NULL;
+    p->transport = TRANSPORT_TCP;
+    p->fd        = fd;
+    return p;
+}
+
+peer_t *peer_create_utp(struct UTPSocket *us, struct sockaddr_in addr,
+                        const peer_ctx_t *ctx) {
+    peer_t *p = peer_alloc(addr, ctx);
+    if (!p) return NULL;
+    p->transport = TRANSPORT_UTP;
+    p->us        = us;
+    return p;
+}
+
 /* Allocate the receive buffer on first use: dials that never get an answer
    (the common case in a big announce) never pay for it. */
 static int peer_rbuf_ensure(peer_t *p) {
@@ -135,7 +165,16 @@ static int peer_rbuf_ensure(peer_t *p) {
 
 void peer_destroy(peer_t *p) {
     if (!p) return;
-    net_close(p->fd);
+    if (p->transport == TRANSPORT_UTP) {
+        /* libutp owns the socket and frees it on UTP_STATE_DESTROYING: detach
+           so no late callback reaches this peer, then close gracefully. */
+        if (p->us) {
+            utp_set_userdata(p->us, NULL);
+            utp_close(p->us);
+        }
+    } else {
+        net_close(p->fd);
+    }
     free(p->rbuf);
     free(p->bitfield);
     free(p);
@@ -714,7 +753,6 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
         if (r > 0) {
             if (!p->handshake_sent && !peer_send_handshake(p, ctx))
                 return -1;
-            net_set_tcp_receive_buffer(p->fd);
             peer_send_bitfield(p, ctx->our_bf, ctx->bf_bytes);
             if (p->supports_ext)
                 peer_send_ext_handshake(p, ctx->listen_port);

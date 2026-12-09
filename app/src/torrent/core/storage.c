@@ -49,6 +49,15 @@ static int path_is_dir(const char *path) {
     return attrs != INVALID_FILE_ATTRIBUTES &&
            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
+static int64_t path_size(const char *path) {
+    wchar_t wpath[1024];
+    struct _stat64 st;
+    if (!wide_path(path, wpath, 1024) || _wstat64(wpath, &st) != 0)
+        return -1;
+    return (int64_t)st.st_size;
+}
+#  include <io.h>
+#  define file_sync(fp) (_commit(_fileno(fp)) == 0)
 #  define file_seek(fp, offset) _fseeki64((fp), (offset), SEEK_SET)
 #else
 #  include <unistd.h>
@@ -59,6 +68,12 @@ static int path_is_dir(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
+static int64_t path_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (int64_t)st.st_size : -1;
+}
+/* libnx maps fsync to fsFileFlush. */
+#  define file_sync(fp) (fsync(fileno(fp)) == 0)
 #  define file_seek(fp, offset) fseeko((fp), (off_t)(offset), SEEK_SET)
 #endif
 
@@ -826,6 +841,64 @@ static int range_has_mode(storage_t *s, int64_t offset, size_t len,
 
 int storage_range_readable(storage_t *s, int64_t offset, size_t len) {
     return range_has_mode(s, offset, len, STORAGE_FILE_DISK);
+}
+
+/* Equinox: the bytes [local_off, end) of a DISK file exist on disk. */
+static int disk_bytes_present(const struct file_handle *fh, int64_t local_off,
+                              int64_t end) {
+    if (!path_is_dir(fh->path))
+        return path_size(fh->path) >= end;
+    const int64_t part = SPLIT_PART_SIZE;
+    for (int64_t idx = local_off / part; idx * part < end; idx++) {
+        char ppath[STORAGE_PATH_MAX + 16];
+        struct file_handle tmp = *fh;
+        if (!tmp.split) {
+            tmp.part_size = (uint32_t)part;
+            tmp.num_parts = (uint32_t)((fh->length + part - 1) / part);
+        }
+        if (!split_part_path(&tmp, (uint32_t)idx, ppath, sizeof(ppath)))
+            return 0;
+        int64_t need = end - idx * part;
+        if (need > part)
+            need = part;
+        if (path_size(ppath) < need)
+            return 0;
+    }
+    return 1;
+}
+
+int storage_range_present(storage_t *s, int64_t offset, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        struct file_handle *fh;
+        int64_t local_off;
+        if (!find_file(s, offset + (int64_t)done,
+                       (int64_t)(len - done), &fh, &local_off))
+            return 0;
+        if (fh->config.mode != STORAGE_FILE_DISK)
+            return 0;
+        size_t count = (size_t)(fh->length - local_off);
+        if (count > len - done)
+            count = len - done;
+        if (!disk_bytes_present(fh, local_off, local_off + (int64_t)count))
+            return 0;
+        done += count;
+    }
+    return 1;
+}
+
+int storage_sync(storage_t *s) {
+    if (!flush_all(s))
+        return 0;
+    for (uint32_t i = 0; i < s->num_files; i++) {
+        struct file_handle *fh = &s->files[i];
+        if (fh->config.mode != STORAGE_FILE_DISK)
+            continue;
+        FILE *fp = fh->split ? fh->part_fp : fh->fp;
+        if (fp && !file_sync(fp))
+            return 0;
+    }
+    return 1;
 }
 
 int storage_range_skipped(storage_t *s, int64_t offset, size_t len) {
