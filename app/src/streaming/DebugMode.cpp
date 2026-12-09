@@ -328,6 +328,8 @@ std::string DebugMode::sample(int64_t nowMs) {
             .num("total_ms", s->total_ms)
             .flag("poor", s->poor)
             .flag("hold_late", s->hold_late)
+            .num("cmd_ms", s->cmd_ms, 2)
+            .num("slack_ms", s->slack_ms, 2)
             .whole("idr", (int64_t)grewBy(s->idr, before.idr));
         if (lastStream && s->poor != lastStream->poor)
             event(s->poor ? "poor_on" : "poor_off");

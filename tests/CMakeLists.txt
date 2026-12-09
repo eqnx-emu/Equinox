@@ -40,6 +40,13 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_input_latency
+    test_input_latency.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/InputLatency.cpp")
+target_include_directories(test_input_latency PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_decoded_cache
     test_decoded_cache.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/DecodedCache.cpp")
@@ -56,6 +63,11 @@ target_include_directories(test_debug_log PRIVATE
 
 add_executable(test_bitrate_control test_bitrate_control.cpp)
 target_include_directories(test_bitrate_control PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_stream_clock test_stream_clock.cpp)
+target_include_directories(test_stream_clock PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 

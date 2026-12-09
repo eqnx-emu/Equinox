@@ -30,6 +30,8 @@ struct DebugStreamState {
     std::optional<float> wait_ms_avg, wait_ms_p95;
     bool poor = false;
     std::optional<bool> hold_late;  // lowest latency only
+    // Median of the last command-to-screen marks and of their wait for the screen (Solstice only).
+    std::optional<float> cmd_ms, slack_ms;
 };
 
 // Debug mode (Settings > Debug): a sample a second on a low-priority thread,
