@@ -611,6 +611,8 @@ static void *dht_thread_main(void *arg) {
                 idle_wakes = 0;
                 tosleep = 0;
                 if (reset) {
+                    log_msg("[dht] resume reopen result=ok port=%u\n",
+                            net_local_port(g_dht.fd));
                     /* Known nodes pinged and DNS bootstrap at once. */
                     g_dht.bootstrapped = 0;
                     reset = 0;
@@ -620,8 +622,12 @@ static void *dht_thread_main(void *arg) {
                 long wait = 500L << (dead_streak < 6 ? dead_streak : 6);
                 if (wait > 30000) wait = 30000;
                 retry_at = now_ms() + (uint64_t)wait;
-                log_msg("[dht] socket recreate failed, retry in %ld ms\n",
-                        wait);
+                if (reset)
+                    log_msg("[dht] resume reopen result=failed retry_ms=%ld\n",
+                            wait);
+                else
+                    log_msg("[dht] socket recreate failed, retry in %ld ms\n",
+                            wait);
                 continue;
             }
         }

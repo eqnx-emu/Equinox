@@ -1627,6 +1627,10 @@ static void resume_reset(torrent_t *t, uint64_t now, int why) {
     if (full) {
         t->utp_broken |= t->utp != NULL;
         t->listen_broken |= t->listen_port != 0;
+        /* The shared DHT's UDP socket died the same way. A flag only: held
+           (a stream, a runner) or stopped, the engine opens no socket. */
+        if (t->dht)
+            dht_engine_network_reset();
         t->last_reopen_ms = 0;
         t->reannounce_now = 1;
         t->last_connect_ms = 0;
