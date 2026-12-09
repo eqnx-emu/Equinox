@@ -70,8 +70,8 @@ std::shared_ptr<const emu::GameDb> workerGameDb(const emu::Console& console) {
     std::shared_ptr<const emu::GameDb>& db = loaded[console.slug];
     if (!db) {
         auto fresh = std::make_shared<emu::GameDb>();
-        if (!fresh->loadFile(emu::gameDbPath(console)))
-            brls::Logger::warning("DownloadService: no game database for {}", console.slug);
+        for (const std::string& path : fresh->loadFiles(emu::gameDbPaths(console)))
+            brls::Logger::warning("DownloadService: no game database at {}", path);
         emu::ensureFolders(emu::pathsFor(console));
         db = fresh;
     }

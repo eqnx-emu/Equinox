@@ -35,7 +35,7 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 - **Home.** Equinox opens on the last game you played. Press A to continue it. Your
   favorite games follow, from every PC, this Switch and every emulator.
   Press Y on a game to add it.
-- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color,
+- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy, Game Boy Color,
   PlayStation, Mega Drive, Master System and Game Gear games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
@@ -52,6 +52,8 @@ Moonlight-Switch uses, so existing pairings and favorites carry over.
 > [!TIP]
 > High bitrates, especially at 1080p, may need the console's CPU/GPU overclocked. See
 > [sys-clk](https://github.com/retronx-team/sys-clk). Overclocking is at your own risk.
+> With sys-clk 2.0.1 or later installed, *Settings > Video > Advanced > Overclock while
+> streaming* raises the clocks only while a game streams. It is off by default.
 
 ## Controls
 
@@ -86,7 +88,7 @@ Equinox can also run games on the console itself:
 |---|---|---|---|
 | Super Nintendo | `snes` | `.sfc`, `.smc`, `.zip`, `.7z` | [snes9x](https://github.com/eqnx-emu/equinox-snes9x) |
 | Game Boy Advance | `gba` | `.gba`, `.zip`, `.7z` | [mGBA](https://github.com/eqnx-emu/equinox-mgba) |
-| Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
+| Game Boy / Color | `gbc` | `.gbc`, `.gb`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 | Mega Drive | `md` | `.md`, `.gen`, `.smd`, `.bin`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
 | Master System | `sms` | `.sms`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |

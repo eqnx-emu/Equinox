@@ -40,12 +40,12 @@ bool failed(FetchResult result) {
 }
 
 // `stop` is set only when the job must end.
-PartState fetchThumb(const GameDataRequest& req, DataTransport& transport, ThumbKind kind,
-                     const std::string& canonical, DataStop& stop) {
+PartState fetchThumb(const GameDataRequest& req, const Console& system, DataTransport& transport,
+                     ThumbKind kind, const std::string& canonical, DataStop& stop) {
     const std::string dest = thumbPath(req.paths, kind, req.rom.title);
     if (req.keepImages && fileExists(dest)) return PartState::Ok;
     const FetchResult result =
-        fetchThumbFile(*req.console, kind, thumbNameCandidates(canonical, req.rom.title), dest,
+        fetchThumbFile(system, kind, thumbNameCandidates(canonical, req.rom.title), dest,
                        transport, *req.sources);
     if (result == FetchResult::Ok) return PartState::Ok;
     if (result == FetchResult::NotFound) return PartState::Missing;
@@ -104,28 +104,36 @@ DataOutcome fetchGameData(const GameDataRequest& req, DataTransport& transport,
     const bool repair = req.onlyPending && loadMeta(metaPath(req.paths, req.rom.title), saved) &&
                         metaFresh(saved, meta.size, meta.mtime) && imagesPending(saved);
     std::string error;
+    std::string romName = req.rom.fileName;
     if (repair) {
         meta = saved;
-    } else if (hashesRoms(*req.console) && romCrc32(req.rom.path, *req.console, meta.crc, error) &&
-        req.db) {
+    } else if (hashesRoms(*req.console) &&
+               romCrc32(req.rom.path, *req.console, meta.crc, error, &romName) && req.db) {
         if (const GameInfo* info = req.db->find(meta.crc)) {
             meta.identified = true;
             meta.canonical = info->name;
         }
     }
 
+    // An identified game is under the database it was found in, whatever its
+    // extension; the extension only decides for the others.
+    const GameInfo* found = meta.identified && req.db ? req.db->find(meta.crc) : nullptr;
+    const Console& system = !found || found->system.empty() ? systemOf(*req.console, romName)
+                            : found->system == gameBoy().slug ? gameBoy()
+                                                              : *req.console;
+
     if (!enter(DataStep::Snap)) return out;
     if (meta.snap == PartState::Unknown)
-        meta.snap = fetchThumb(req, transport, ThumbKind::Snap, meta.canonical, out.stop);
+        meta.snap = fetchThumb(req, system, transport, ThumbKind::Snap, meta.canonical, out.stop);
     if (out.stop != DataStop::None) return out;
 
     if (!enter(DataStep::Title)) return out;
     if (meta.title == PartState::Unknown)
-        meta.title = fetchThumb(req, transport, ThumbKind::Title, meta.canonical, out.stop);
+        meta.title = fetchThumb(req, system, transport, ThumbKind::Title, meta.canonical, out.stop);
     if (out.stop != DataStop::None) return out;
 
     if (!enter(DataStep::Synopsis)) return out;
-    const int systemId = ssSystemId(*req.console);
+    const int systemId = ssSystemId(system);
     if (repair) {
         // The synopsis and the facts stay as they are.
     } else if (!ssConfigured(req.ss) || systemId == 0) {
