@@ -74,8 +74,8 @@ std::shared_ptr<const emu::GameDb> loadGameDb(const emu::Console& console) {
     std::shared_ptr<const emu::GameDb>& db = loaded[console.slug];
     if (!db) {
         auto fresh = std::make_shared<emu::GameDb>();
-        if (!fresh->loadFile(emu::gameDbPath(console)))
-            brls::Logger::warning("ConsoleShelf: no game database for {}", console.slug);
+        for (const std::string& path : fresh->loadFiles(emu::gameDbPaths(console)))
+            brls::Logger::warning("ConsoleShelf: no game database at {}", path);
         db = fresh;
     }
     return db;

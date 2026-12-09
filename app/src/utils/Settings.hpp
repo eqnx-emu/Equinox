@@ -332,6 +332,9 @@ class Settings : public Singleton<Settings> {
     // The Switch's video decoder always at its highest clock (DecoderClock).
     void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
     [[nodiscard]] bool decoder_clock_max() const { return m_decoder_clock_max; }
+    // CPU and GPU raised through sys-clk while streaming (StreamClock).
+    void set_sysclk_stream(bool on) { m_sysclk_stream = on; }
+    [[nodiscard]] bool sysclk_stream() const { return m_sysclk_stream; }
 
     void set_frames_queue_size(int frames_queue_size) { m_frames_queue_size = frames_queue_size; }
     [[nodiscard]] int frames_queue_size() const { return m_frames_queue_size; }
@@ -493,6 +496,7 @@ class Settings : public Singleton<Settings> {
     bool m_click_by_tap = false;
     int m_decoder_threads = 4;
     bool m_decoder_clock_max = false;
+    bool m_sysclk_stream = false;
     int m_frames_queue_size = 1;
     bool m_sops = false;
     VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;
