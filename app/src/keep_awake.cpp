@@ -4,6 +4,7 @@
 //
 
 #include "keep_awake.hpp"
+#include "lock_screen.hpp"
 
 #include "download_service.hpp"
 #include "install_service.hpp"
@@ -63,22 +64,32 @@ int64_t nowMs() {
         .count();
 }
 
+size_t lastTasks = 0;
+
+// Every line here goes to the card at once: they are few, and the ones a test
+// misses most when the app does not end cleanly.
 void say(Change change, const streamwarn::Active& active) {
+    if (change == Change::None)
+        return;
     if (change == Change::On)
         emu::liblog::note("keep-awake on: downloads={} install={}", active.downloads, active.install ? 1 : 0);
     else if (change == Change::Off)
         emu::liblog::write("keep-awake off: auto-sleep as before");
     else if (change == Change::Unavailable)
         emu::liblog::write("keep-awake unavailable: auto-sleep stays; the screen is kept on");
+    emu::liblog::flushSoon();
 }
 
 void sayBoost(Change change) {
+    if (change == Change::None)
+        return;
     if (change == Change::On)
         emu::liblog::write("cpu-boost on: an install runs");
     else if (change == Change::Off)
         emu::liblog::write("cpu-boost off");
     else if (change == Change::Unavailable)
         emu::liblog::write("cpu-boost unavailable");
+    emu::liblog::flushSoon();
 }
 
 }  // namespace
@@ -95,6 +106,11 @@ void frame() {
         installs = InstallService::instance().snapshot();
         active = keepawake::active(DownloadService::instance().overview(), TorrentService::instance().snapshot(),
                                    installs);
+        // A task ended: its last lines to the card, not each progress line.
+        const size_t count = tasks(active, installs);
+        if (count < lastTasks)
+            emu::liblog::flushSoon();
+        lastTasks = count;
     }
     say(guard.update(wanted(active, suspended), now), active);
     // A stream or a game: the boost goes at once (it holds the graphics low).
@@ -102,8 +118,13 @@ void frame() {
 }
 
 void shutdown() {
+    // The backlight of the lock mode, then the boost and auto-sleep.
+    lockscreen::shutdown();
     sayBoost(guard.releaseBoost());
     say(guard.release(), {});
+    // On this thread: the exit may crash right after (the forwarder's 0xD401),
+    // before a flush off the UI thread runs.
+    emu::liblog::flushNow();
 }
 
 }  // namespace keepawake

@@ -60,6 +60,17 @@ inline bool boostWanted(const std::vector<InstallStatus>& installs, bool suspend
     return false;
 }
 
+// How many tasks are under way: the downloads, and the installs that run or
+// wait their turn. One fewer than at the last look: a task ended, and what the
+// log holds goes to the card.
+inline size_t tasks(const streamwarn::Active& active, const std::vector<InstallStatus>& installs) {
+    size_t count = active.downloads;
+    for (const InstallStatus& install : installs)
+        if (install.state == InstallState::Running || install.state == InstallState::Queued)
+            count++;
+    return count;
+}
+
 // The console's calls. False: the call failed.
 class Applet {
   public:
@@ -140,6 +151,11 @@ class Guard {
     // Off only after kBoostOffAfterMs without wanting it (between two
     // packages, the install is not Running for a moment); releaseBoost() is
     // at once (a stream or a game, the exit).
+    // On the console, in handheld and on battery (7d6cee10 test), the system
+    // itself runs FastLoad as 60 s at 1785 MHz then 15 s at 1020 MHz, the GPU
+    // held at its lowest all the while: a cycle of 75.0 s, whatever we do. The
+    // 15 s call here does not shorten it; it only brings the boost back after
+    // HOME, which drops it to Normal.
     Change boost(bool want, int64_t nowMs) {
         if (!want) {
             boostUnavailableSaid_ = false;

@@ -21,13 +21,39 @@ constexpr int kMaxBugs = 30;
 
 std::mutex pendingLock;
 std::string pending;
+std::mutex fileLock;  // one writer to the card at a time
 std::atomic<bool> flushing{false};
+std::atomic<bool> asked{false};  // a flush was asked for and has not looked yet
 std::atomic<int> bugs{0};
-bool checkedSize = false; // only the flush that holds `flushing` touches it
+bool checkedSize = false; // only the holder of fileLock touches it
 
 int64_t startUs() {
     static const int64_t start = nowUs();
     return start;
+}
+
+// Everything pending to the card, also what is written while it writes.
+void writePending() {
+    std::lock_guard<std::mutex> file(fileLock);
+    if (!checkedSize) {
+        checkedSize = true;
+        struct stat info {};
+        if (stat(kFile, &info) == 0 && info.st_size > kMaxFileBytes)
+            std::remove(kFile);
+    }
+    for (;;) {
+        std::string out;
+        {
+            std::lock_guard<std::mutex> guard(pendingLock);
+            out.swap(pending);
+        }
+        if (out.empty())
+            return;
+        if (std::FILE* card = std::fopen(kFile, "a")) {
+            std::fwrite(out.data(), 1, out.size(), card);
+            std::fclose(card);
+        }
+    }
 }
 }  // namespace
 
@@ -47,29 +73,27 @@ void write(const std::string& line) {
         pending += stamped;
 }
 
+// A flush asked for while one writes is not lost: the one that writes looks
+// again before it ends (a line written just after its last look waited for the
+// next flush, which in the 7d6cee10 test never came).
 void flushSoon() {
+    asked = true;
     if (flushing.exchange(true))
         return;
     brls::async([] {
-        std::string out;
-        {
-            std::lock_guard<std::mutex> guard(pendingLock);
-            out.swap(pending);
+        for (;;) {
+            while (asked.exchange(false))
+                writePending();
+            flushing = false;
+            if (!asked.load() || flushing.exchange(true))
+                return;
         }
-        if (!checkedSize) {
-            checkedSize = true;
-            struct stat info {};
-            if (stat(kFile, &info) == 0 && info.st_size > kMaxFileBytes)
-                std::remove(kFile);
-        }
-        if (!out.empty()) {
-            if (std::FILE* file = std::fopen(kFile, "a")) {
-                std::fwrite(out.data(), 1, out.size(), file);
-                std::fclose(file);
-            }
-        }
-        flushing = false;
     });
+}
+
+void flushNow() {
+    asked = false;
+    writePending();
 }
 
 bool bugAllowed() {
