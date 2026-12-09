@@ -679,6 +679,8 @@ out:
                 slot_close(&r, &slot[k]);
             }
     stats->took_ms = (uint32_t)(now_ms() - r.began);
+    /* A first block in the start's millisecond counts as 1 ms. */
+    if (stats->took_ms < stats->first_block_ms) stats->took_ms = stats->first_block_ms;
     {
         char fails[512];
         size_t at = 0;

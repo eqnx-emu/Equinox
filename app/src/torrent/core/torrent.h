@@ -134,11 +134,25 @@ void torrent_set_seed_cache_limit(torrent_t *t, uint64_t bytes);
 void torrent_enter_upload_only(torrent_t *t);
 /* The port it listens on for peers, 0 when it does not. */
 uint16_t torrent_listen_port(const torrent_t *t);
+/* For the resume from a console sleep, at the next tick: closes every peer
+   and queues it again without a block, lifts the blocks set around the
+   sleep, opens the TCP and uTP sockets again on the same ports and asks the
+   tracker at once. Pieces and queue stay. Any thread; returns at once. The
+   engine also does it by itself after a tick gap of 10 s, and when peers
+   are queued and none connected for 60 s; a socket error that means the
+   socket is gone only opens that socket again. */
+void torrent_network_reset(torrent_t *t);
 
 /* Test hook: accept peers on 127.0.0.0/8. */
 void torrent_debug_loopback_peers(int on);
 /* Test hook: how long a peer that failed is blocked; 0 puts 60 s back. */
 void torrent_debug_blocklist_ms(uint32_t ms);
+/* Test hook: the last tick was `ms` earlier, as after a console sleep. */
+void torrent_debug_tick_gap(torrent_t *t, uint32_t ms);
+/* Test hook: closes the listening sockets under the engine. */
+void torrent_debug_break_sockets(torrent_t *t);
+/* Test hook: queued and none connected this long resets; 0 puts 60 s back. */
+void torrent_debug_no_peers_reset_ms(uint32_t ms);
 
 #ifdef __cplusplus
 }

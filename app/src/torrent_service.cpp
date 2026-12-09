@@ -42,6 +42,7 @@
 #if defined(PLATFORM_SWITCH)
 #include <malloc.h>
 #include <switch.h>
+extern "C" void equinox_log_socket_config(void);  // app/src/switch/app_init.c
 extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
 #endif
@@ -357,6 +358,26 @@ uint32_t peerCapNow() {
     return cap;
 }
 
+// Equinox: the console woke from sleep. The applet hook only counts the
+// wakes; the worker resets the network of the engine it ticks next.
+std::atomic<unsigned> g_resumes{0};
+#if defined(PLATFORM_SWITCH)
+AppletHookCookie g_resumeHook;
+bool g_resumeHooked = false;
+
+void onApplet(AppletHookType hook, void*) {
+    if (hook == AppletHookType_OnResume) g_resumes.fetch_add(1);
+}
+#endif
+
+// Once for each wake `seen` has not seen.
+void resetOnResume(torrent_t* engine, unsigned& seen) {
+    const unsigned resumes = g_resumes.load();
+    if (resumes == seen) return;
+    seen = resumes;
+    torrent_network_reset(engine);
+}
+
 bool isId(const std::string& id) {
     return id.size() == 40 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
@@ -580,6 +601,13 @@ void TorrentService::start(const std::string& stateDir) {
     dht_engine_set_cache_path(dhtCache.c_str());
     std::lock_guard<std::mutex> lock(mutex_);
     if (started_) return;
+#if defined(PLATFORM_SWITCH)
+    equinox_log_socket_config();
+    if (!g_resumeHooked) {
+        appletHook(&g_resumeHook, onApplet, nullptr);
+        g_resumeHooked = true;
+    }
+#endif
     stateDir_ = stateDir;
     load();
     started_ = true;
@@ -600,6 +628,12 @@ void TorrentService::shutdown() {
     // holds it to quit); the release lets a later start() use it again, and
     // with no session attached it starts nothing.
     if (dht_engine_shutdown()) dht_engine_hold(0);
+#if defined(PLATFORM_SWITCH)
+    if (g_resumeHooked) {
+        appletUnhook(&g_resumeHook);
+        g_resumeHooked = false;
+    }
+#endif
     flushLog(true);
     std::lock_guard<std::mutex> lock(mutex_);
     started_ = false;
@@ -1856,6 +1890,7 @@ void TorrentService::worker() {
     std::unique_lock<std::mutex> lock(mutex_);
     std::shared_ptr<Task> task;  // the one whose engine is open
     bool dhtHeld = false;
+    unsigned seedResumes = g_resumes.load(), taskResumes = seedResumes;
     for (;;) {
         const bool allowed = !quitting_ && suspended_ == 0;
         // The DHT is shared and outlives a torrent by its idle grace: while
@@ -1980,6 +2015,7 @@ void TorrentService::worker() {
                 }
                 torrent_t* engine = seed->seeder;
                 lock.unlock();
+                resetOnResume(engine, seedResumes);
                 const int result = torrent_tick(engine);
                 torrent_stat_t stat{};
                 torrent_stat(engine, &stat);
@@ -2076,6 +2112,7 @@ void TorrentService::worker() {
                 applySeedCache(*task);
             }
             const uint64_t tickAt = perf_on ? now_us() : 0;
+            resetOnResume(task->engine, taskResumes);
             const int result = torrent_tick(task->engine);
             if (tickAt)
                 perf_add(PERF_TORRENT_TICK, now_us() - tickAt, 0);
