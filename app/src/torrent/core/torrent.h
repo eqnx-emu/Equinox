@@ -40,6 +40,9 @@ typedef struct {
      */
     const uint8_t *have_bitfield;
     uint32_t have_bitfield_len;
+    /* Peers connected at once, dialed or accepted: 0 or above MAX_PEERS is
+       MAX_PEERS (peer.h). */
+    uint32_t max_peers;
 } torrent_options_t;
 
 typedef struct {
@@ -56,6 +59,10 @@ typedef struct {
     uint32_t num_pieces_verified;
     int      verifying;   /* startup or final verification is in progress */
     int      complete;    /* 1 when all pieces verified */
+    uint64_t uploaded;    /* payload bytes sent during this session */
+    uint64_t upload_bps;  /* updated ~1/sec */
+    uint64_t seed_cache_bytes;
+    uint32_t available_pieces; /* we can upload, counted ~1/sec */
 } torrent_stat_t;
 
 /*
@@ -115,8 +122,37 @@ int torrent_add_peer(torrent_t *t, uint32_t ip, uint16_t port);
    multicast. Network order. Any thread. */
 int torrent_peer_allowed(uint32_t ip, uint16_t port);
 
+/* Uploading, off by default: interested peers are unchoked, 4 at a time.
+   Off also drops the seed cache. */
+void torrent_set_upload_enabled(torrent_t *t, int enabled);
+/* RAM kept for verified pieces that are not on the card (SINK files), so
+   they can be uploaded: up to `bytes`, whole pieces. Only shrinks once set;
+   0 frees it. */
+void torrent_set_seed_cache_limit(torrent_t *t, uint64_t bytes);
+/* Stops downloading for good and uploads what it has: torrent_tick returns
+   1 from then on, never 0. */
+void torrent_enter_upload_only(torrent_t *t);
+/* The port it listens on for peers, 0 when it does not. */
+uint16_t torrent_listen_port(const torrent_t *t);
+/* For the resume from a console sleep, at the next tick: closes every peer
+   and queues it again without a block, lifts the blocks set around the
+   sleep, opens the TCP and uTP sockets again on the same ports and asks the
+   tracker at once. Pieces and queue stay. Any thread; returns at once. The
+   engine also does it by itself after a tick gap of 10 s, and when peers
+   are queued and none connected for 60 s; a socket error that means the
+   socket is gone only opens that socket again. */
+void torrent_network_reset(torrent_t *t);
+
 /* Test hook: accept peers on 127.0.0.0/8. */
 void torrent_debug_loopback_peers(int on);
+/* Test hook: how long a peer that failed is blocked; 0 puts 60 s back. */
+void torrent_debug_blocklist_ms(uint32_t ms);
+/* Test hook: the last tick was `ms` earlier, as after a console sleep. */
+void torrent_debug_tick_gap(torrent_t *t, uint32_t ms);
+/* Test hook: closes the listening sockets under the engine. */
+void torrent_debug_break_sockets(torrent_t *t);
+/* Test hook: queued and none connected this long resets; 0 puts 60 s back. */
+void torrent_debug_no_peers_reset_ms(uint32_t ms);
 
 #ifdef __cplusplus
 }

@@ -63,6 +63,7 @@ class SettingsView : public SettingsMenu {
     void screen();
     void accounts();
     void system();
+    void seedingRows();
     void image();
     void feel();
     void playing();
