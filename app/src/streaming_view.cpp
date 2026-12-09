@@ -14,6 +14,7 @@
 #include "DebugMode.hpp"
 #include "InputManager.hpp"
 #include "PcGames.hpp"
+#include "StreamClock.hpp"
 #include "click_gesture_recognizer.hpp"
 #include "helper.hpp"
 #include "ingame_overlay_view.hpp"
@@ -94,6 +95,8 @@ StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis
     addView(keyboardHolder);
 
     session = new MoonlightSession(host.preferred_address(), app.app_id);
+    if (streamclock::instance().begin(Settings::instance().sysclk_stream()))
+        brls::Logger::info("sys-clk: CPU and GPU raised for the stream");
     open();
 
     // Subscribed once here, not in onFocusGained, which runs again every time
@@ -396,6 +399,7 @@ void StreamingView::onWindowFocusChanged(bool focused) {
     }
 
     session->set_suspended(!focused);
+    streamclock::instance().windowFocus(focused, Settings::instance().sysclk_stream());
 }
 
 void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
@@ -414,6 +418,9 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
 
     MoonlightInputManager::instance().setControllerPollingActive(
         !tempInputLock && session->is_active() && this->focused && !intro.covers());
+
+    // The draw starts right after a screen refresh, which showed the last frame drawn.
+    MoonlightSession::input_latency().refreshed(LiGetMicroseconds());
 
 #ifdef __SWITCH__
     if (Settings::instance().frames_queue_size() <= 1)
@@ -605,6 +612,15 @@ std::string StreamingView::buildStatsText() {
         "Latency estimate: {:.1f} ms (host {:.1f} + net {:.1f} + recv {:.1f} + decode {:.1f} + queue {:.1f} + render {:.1f})\n",
         totalMs, ds.current_host_latency, networkMs, ds.current_receive_time,
         ds.current_decoding_time, queueMs, rs.rendering_time);
+    if (const auto& recent = session->input_latency_recent(); !recent.empty()) {
+        // Measured with Solstice: a floor, the game's own reaction is not in it.
+        const auto l = InputLatency::summarize(recent);
+        statistics += fmt::format(
+            "Command to screen (floor): {:.1f} ms, p95 {:.1f} (host wait {:.1f} + host send {:.1f} + net {:.1f} + "
+            "decode {:.1f} + queue {:.1f} + display {:.1f}; waited for screen {:.1f}, p95 {:.1f})\n",
+            l.total.median, l.total.p95, l.host_wait.median, l.host_send.median, l.network.median,
+            l.decode.median, l.queue.median, l.display.median, l.slack.median, l.slack.p95);
+    }
     if (ds.session_host_latency > 0) {
         statistics += fmt::format("Host capture and encode: {:.2f} | {:.2f} ms (peak {:.1f} ms)\n",
                                   ds.current_host_latency, ds.session_host_latency,
@@ -705,6 +721,7 @@ void StreamingView::terminate(bool terminateApp) {
     savePlay(true);
 
     session->stop(terminateApp);
+    streamclock::instance().end();
 
     int controllersCount = Application::getPlatform()->getInputManager()->getControllersConnectedCount();
     for (int i = 0; i < controllersCount; i++)
@@ -906,6 +923,12 @@ void StreamingView::postDebug() {
         s.hold_late = Settings::instance().hold_late_frame();
     s.render_ms = rs.rendering_time;
     s.poor = session->connection_status_is_poor();
+    if (const auto& recent = session->input_latency_recent(); !recent.empty()) {
+        const auto sum = InputLatency::summarize(
+            {recent.end() - std::min<size_t>(recent.size(), 10), recent.end()});
+        s.cmd_ms = sum.total.median;
+        s.slack_ms = sum.slack.median;
+    }
     DebugMode::instance().post(s);
 }
 
@@ -991,4 +1014,5 @@ StreamingView::~StreamingView() {
     savePlay(true);
     session->stop(false);
     MoonlightSession::release(session);
+    streamclock::instance().end();
 }

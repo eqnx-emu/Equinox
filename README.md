@@ -52,6 +52,8 @@ Moonlight-Switch uses, so existing pairings and favorites carry over.
 > [!TIP]
 > High bitrates, especially at 1080p, may need the console's CPU/GPU overclocked. See
 > [sys-clk](https://github.com/retronx-team/sys-clk). Overclocking is at your own risk.
+> With sys-clk 2.0.1 or later installed, *Settings > Video > Advanced > Overclock while
+> streaming* raises the clocks only while a game streams. It is off by default.
 
 ## Controls
 
