@@ -44,6 +44,17 @@ const std::vector<Console>& consoles() {
          0x0f2a2b,
          "GBC",
          0x7fd6c4},
+        // .fds is left out: Famicom Disk System games need the disks swapped by hand.
+        {"nes",
+         "NES",
+         {".nes", ".zip", ".7z"},
+         "Nintendo - Nintendo Entertainment System",
+         "eqnx-emu/equinox-fceumm",
+         1,
+         0x4a4848,
+         0x222121,
+         "NES",
+         0xe06a5c},
         // .bin and .img are the tracks a .cue lists, so they are not shown on their own.
         {"ps1",
          "PlayStation",

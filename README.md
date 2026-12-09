@@ -36,7 +36,7 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
   favorite games follow, from every PC, this Switch and every emulator.
   Press Y on a game to add it.
 - **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy, Game Boy Color,
-  PlayStation, Mega Drive, Master System and Game Gear games from the SD card, next to your PC games. See [Retro games](#retro-games).
+  NES, PlayStation, Mega Drive, Master System and Game Gear games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
 
@@ -89,6 +89,7 @@ Equinox can also run games on the console itself:
 | Super Nintendo | `snes` | `.sfc`, `.smc`, `.zip`, `.7z` | [snes9x](https://github.com/eqnx-emu/equinox-snes9x) |
 | Game Boy Advance | `gba` | `.gba`, `.zip`, `.7z` | [mGBA](https://github.com/eqnx-emu/equinox-mgba) |
 | Game Boy / Color | `gbc` | `.gbc`, `.gb`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
+| NES (Nintendo Entertainment System) | `nes` | `.nes`, `.zip`, `.7z` | [FCEUmm](https://github.com/eqnx-emu/equinox-fceumm) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
 | Mega Drive | `md` | `.md`, `.gen`, `.smd`, `.bin`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
 | Master System | `sms` | `.sms`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
