@@ -23,6 +23,9 @@ int64_t nowUs();
 void write(const std::string& line);
 // Writes what is pending to the card, off the UI thread.
 void flushSoon();
+// Writes what is pending to the card now, on this thread: at the exit, when
+// no flush off the UI thread may run any more.
+void flushNow();
 bool bugAllowed();
 // RAM this process uses, in MB. 0 where unknown.
 int usedMemoryMb();
