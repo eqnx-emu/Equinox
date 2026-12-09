@@ -25,15 +25,27 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 | `screenshots` | list of URLs | `http://` or `https://`. |
 | `description` | text | |
 | `title_id` | 16 hex digits | Lets the room mark what is already installed. |
+| `topic_id` | digits (text or number) | The game's number where the catalog comes from: what the statistics below are kept by. 1 to 19 digits. |
+| `info_dict` | text | The torrent's bencoded info dictionary, in base64 (standard alphabet, with padding). Used only when its SHA-1 is the magnet's info hash and it is 4 MiB or less once decoded: the file list is then ready without asking any peer. Anything else is ignored and the peers are asked. |
 
 An optional field with the wrong type is dropped. An entry without `title` or without a valid `magnet` is skipped, and the room says how many were skipped. A file that is cut short or is not a JSON list is refused whole.
 
 ## Limits
 
-- The catalog: 64 MiB and 50,000 entries; one entry, 256 KiB of JSON and 16 levels of lists and objects. Entries past the 50,000th and entries over those are skipped and counted.
+- The catalog: 64 MiB and 50,000 entries; one entry, 256 KiB of JSON plus room for an `info_dict` of 4 MiB in base64, and 16 levels of lists and objects. With `info_dict` on many games the 64 MiB of the whole catalog comes first. Entries past the 50,000th and entries over those are skipped and counted.
 - The file is read a piece at a time and never held whole in memory. Of each game the app keeps the title, the size, the year, the cover address, the title ID and the words the search looks in; the description, the screenshots, the languages and the magnet stay in the file and are read when the game is on the screen.
 - Each picture: 2 MiB. The picture cache on the card: 200 MiB, the oldest go first; the room has an option that clears it.
 - The room opens from the copy saved on the card and goes to the network only when you ask (+, "Update"). When an update fails, the saved copy stays.
+
+## File list
+
+A torrent's file list and size come from its info dictionary. The library asks for the lists of the games on the screen in the background, so Download shows the files at once: first the game whose details are open, then the focused one, then the rest of the page in its order, once the page's covers are here. Each comes:
+
+- from the card, where every list fetched before is kept (`torrents/state/meta`, the last 1,024 used, 64 MiB at most; the page on the screen is never trimmed);
+- else from the entry's `info_dict`, when it is the magnet's;
+- else from the peers the magnet names (its trackers, HTTP or UDP, and `x.pe`), one game at a time, up to 20 seconds a game, or 1 minute for the game whose details are open: opening the details of the game being asked gives that same fetch the minute, and closing them gives it back the 20 seconds, counted from when it began. No DHT, no peer exchange.
+
+Until a list comes, the details show the catalog's `size`. Another page forgets the games that still wait; the one being asked finishes and is kept. A game that failed is asked again when its page is entered again, or with the whole minute when its details are opened. Leaving the library, a stream or a game stops it, and a download that waits for its own file list goes first. `library.log` says where each list came from and how long the peers took.
 
 ## Sources
 
@@ -44,5 +56,26 @@ A card says how many sources (seeders) its game has, and its details say how man
 - nothing is asked for pages you do not open, or while a stream or a game runs;
 - a link without trackers, or trackers that do not answer or have no scrape, shows "—"; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
 - the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
+
+## Statistics
+
+Instead of asking the trackers, the sources of each game can come from a file of statistics, read with the catalog. Equinox ships no address for it:
+
+1. A URL you type in the room (X, "Statistics URL", under "Library URL"). Empty by default. Only `http://` and `https://`.
+2. Without one, a file beside the catalog on the card: `sdmc:/equinox/library/library_stats.json`, if it is there.
+
+It is a JSON object: each key is a `topic_id` as text, each value an object with `seeds` and, optionally, `leeches`, whole numbers from 0 to 2147483647. Made-up example:
+
+```json
+{
+  "100001": {"seeds": 42, "leeches": 3},
+  "100002": {"seeds": 0},
+  "100003": {"seeds": 7, "leeches": 12}
+}
+```
+
+- A game whose `topic_id` is in the file shows its `seeds` as its sources and its `leeches` as downloading, over what the catalog itself says, and its trackers are not asked. A game that is not in it goes on as above: its trackers, then the peers an announce gave ("N+ peers").
+- An entry whose key is not digits, or whose `seeds` is missing, negative, not whole or past 2147483647, is left out; `leeches` like that is not shown. A file that is not a JSON object is not used.
+- At most 16 MiB. From a URL it is downloaded when you update the catalog, or when the copy kept is a day old; the copy is kept on the card (`library/cache/stats.json`) and used when a download fails, for a week at most: past that its games go back to their trackers. Typing another address deletes the copy of the old one.
 
 X, "Sort by", "Most sources" orders by the values kept when you pick it: it does not wait for the trackers, and it does not move while they answer. Games without a value go last.
