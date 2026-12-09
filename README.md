@@ -9,7 +9,7 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 [Solstice](https://github.com/eqnx-emu/Solstice), and it also works with
 [Sunshine](https://github.com/LizardByte/Sunshine).
 
-![The PC screen of Equinox, with the games of a PC](site/assets/home.webp)
+![The PC screen of Equinox, with the games of a PC](site/assets/pc.webp)
 
 > [!NOTE]
 > Equinox is an unofficial fork of [Moonlight-Switch](https://github.com/XITRIX/Moonlight-Switch)
