@@ -7,6 +7,7 @@
 #include "DebugMode.hpp"
 
 #include "Settings.hpp"
+#include "StreamClock.hpp"
 #include "AVFrameHolder.hpp"
 #include "StreamCapacity.hpp"
 #include "Updater.hpp"
@@ -21,7 +22,10 @@
 #include "streaming_view.hpp"
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
+#include "pc_saves_service.hpp"
+#include "emu/Console.hpp"
 #include "qrcodegen.hpp"
+#include "seeding.hpp"
 #include "web_manager.hpp"
 #ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
@@ -217,6 +221,14 @@ SettingsView::SettingsView(const std::string& group, StreamingView* stream) : gr
         });
         watch.start(1000);
     }
+    if (group == "backup") {
+        seen = PcSavesService::instance().changes();
+        watch.setCallback([this] {
+            if (PcSavesService::instance().changes() != seen)
+                fill();
+        });
+        watch.start(500);
+    }
     if (group == "controls" && !stream) {
         registerAction("common/edit"_i18n, BUTTON_Y, [this](View*) {
             editLayout(Settings::instance().get_current_mapping_layout());
@@ -284,6 +296,8 @@ void SettingsView::build() {
 #endif
     else if (group == "web")
         webManager();
+    else if (group == "backup")
+        pcBackup();
     else
         system();
 }
@@ -424,6 +438,9 @@ void SettingsView::videoAdvanced() {
 #if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
     toggle("decoder_clock", "settings/decoder_clock_max"_i18n, s.decoder_clock_max(),
            [](bool on) { Settings::instance().set_decoder_clock_max(on); }, about("decoder_clock_max"));
+    if (streamclock::instance().available())
+        toggle("sysclk", "settings/sysclk_stream"_i18n, s.sysclk_stream(),
+               [](bool on) { Settings::instance().set_sysclk_stream(on); }, about("sysclk_stream"));
 #endif
 
     toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
@@ -782,11 +799,21 @@ void SettingsView::system() {
     if (!stream)
         add("web", "settings/groups/web/title"_i18n, s.web_manager() ? "hints/on"_i18n : "hints/off"_i18n,
             "settings/groups/web/summary"_i18n, [this] { open("web"); }, nullptr);
+    if (!stream)
+        add("backup", "settings/groups/backup/title"_i18n,
+            s.pc_backup_saves() || s.pc_backup_states() ? "hints/on"_i18n : "hints/off"_i18n,
+            "settings/groups/backup/summary"_i18n, [this] { open("backup"); }, nullptr);
     if (!stream) {
         section = "settings/downloads"_i18n;
+        const int at = s.lock_screen_minutes() == 0 ? 0 : s.lock_screen_minutes() == 5 ? 2 : 1;
+        choice("lock_screen", "settings/lock_screen"_i18n,
+               {"hints/off"_i18n, brls::getStr("lock/minutes", 1), brls::getStr("lock/minutes", 5)}, at,
+               [](int i) { Settings::instance().set_lock_screen_minutes(i == 0 ? 0 : i == 2 ? 5 : 1); },
+               "settings/lock_screen_note"_i18n);
         toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
                [](bool on) { Settings::instance().set_install_while_downloading(on); },
                "settings/install_while_note"_i18n);
+        seedingRows();
     }
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
@@ -801,6 +828,52 @@ void SettingsView::system() {
         return;
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
+}
+
+// Torrents once downloaded: whether they share, on which port and with how
+// much memory. Turning sharing off closes the seed at once; the port and
+// the memory apply from the next torrent engine.
+void SettingsView::seedingRows() {
+    Settings& s = Settings::instance();
+    toggle("live_seeding", "settings/live_seeding"_i18n, s.live_seeding(), [](bool on) {
+        Settings& s = Settings::instance();
+        s.set_live_seeding(on);
+        s.set_seeding_notice_ack(true);  // the choice is made: no notice after it
+        s.save();
+        seeding::apply();
+    }, "settings/live_seeding_note"_i18n);
+
+    const int port = s.listen_port();
+    std::shared_ptr<bool> token = alive;
+    add("listen_port", "settings/listen_port"_i18n,
+        port == 0 ? "settings/listen_port_auto"_i18n : std::to_string(port), "settings/listen_port_note"_i18n,
+        [this, token, port] {
+            Application::getImeManager()->openForNumber(
+                [this, token](long typed) {
+                    if (!seeding::validPort((int)std::clamp(typed, -1L, 65536L))) {
+                        Application::notify("settings/listen_port_bad"_i18n);
+                        return;
+                    }
+                    Settings& s = Settings::instance();
+                    s.set_listen_port((int)typed);
+                    s.save();
+                    seeding::apply();
+                    if (*token)
+                        fill();
+                },
+                "settings/listen_port"_i18n, "settings/listen_port_bad"_i18n, 5, std::to_string(port));
+        },
+        nullptr);
+
+    std::vector<std::string> caps;
+    for (int mb : seeding::cacheChoicesMb())
+        caps.push_back(mb == 0 ? "settings/seed_cache_auto"_i18n : std::to_string(mb) + " MiB");
+    choice("seed_cache", "settings/seed_cache"_i18n, caps, seeding::cacheIndex(s.seed_cache_mb()), [](int i) {
+        Settings& s = Settings::instance();
+        s.set_seed_cache_mb(seeding::cacheChoicesMb()[i]);
+        s.save();
+        seeding::apply();
+    }, "settings/seed_cache_note"_i18n);
 }
 
 // The browser manager: on, a page on the home network, its address as text
@@ -855,6 +928,174 @@ void SettingsView::webManager() {
         },
         nullptr);
     figures = true;
+}
+
+namespace {
+
+std::string outcomeText(pcsaves::Outcome outcome) {
+    switch (outcome) {
+    case pcsaves::Outcome::Done:
+        return "settings/backup/done"_i18n;
+    case pcsaves::Outcome::Unreachable:
+        return "settings/backup/unreachable"_i18n;
+    case pcsaves::Outcome::NotSupported:
+        return "settings/backup/not_supported"_i18n;
+    case pcsaves::Outcome::Busy:
+        return "settings/backup/busy"_i18n;
+    case pcsaves::Outcome::Cancelled:
+        return "settings/backup/paused"_i18n;
+    case pcsaves::Outcome::Failed:
+        break;
+    }
+    return "settings/backup/failed"_i18n;
+}
+
+std::string sizeText(uint64_t bytes) {
+    if (bytes < 1024 * 1024)
+        return fmt::format("{} KB", (bytes + 1023) / 1024);
+    return fmt::format("{:.1f} MB", bytes / (1024.0 * 1024.0));
+}
+
+// The host names a version "YYYYMMDD-HHMMSS-<hash>-<name>", in UTC.
+std::string versionText(const std::string& id) {
+    if (id.size() < 15 || id[8] != '-')
+        return id;
+    return brls::getStr("settings/backup/version", id.substr(6, 2) + "/" + id.substr(4, 2) + "/" + id.substr(0, 4),
+                        id.substr(9, 2) + ":" + id.substr(11, 2));
+}
+
+}  // namespace
+
+// Saves backup on a Solstice PC: what goes, to which PC, now, and bringing
+// a console's saves back.
+void SettingsView::pcBackup() {
+    Settings& s = Settings::instance();
+    PcSavesService& service = PcSavesService::instance();
+    seen = service.changes();
+    const PcSavesService::Status st = service.status();
+    section = "settings/groups/backup/title"_i18n;
+    toggle("backup_saves", "settings/backup/saves"_i18n, s.pc_backup_saves(),
+           [](bool on) { Settings::instance().set_pc_backup_saves(on); }, "settings/backup/saves_info"_i18n);
+    toggle("backup_states", "settings/backup/states"_i18n, s.pc_backup_states(),
+           [](bool on) { Settings::instance().set_pc_backup_states(on); }, "settings/backup/states_info"_i18n);
+
+    const std::vector<Host> hosts = s.hosts();
+    std::vector<std::string> names{"settings/backup/host_auto"_i18n};
+    int at = 0;
+    for (const Host& host : hosts) {
+        names.push_back(host.hostname.empty() ? host.preferred_address() : host.hostname);
+        if (!s.pc_backup_host().empty() && host.has_address(s.pc_backup_host()))
+            at = (int)names.size() - 1;
+    }
+    choice("backup_host", "settings/backup/host"_i18n, names, at,
+           [hosts](int i) {
+               Settings::instance().set_pc_backup_host(i <= 0 || i > (int)hosts.size()
+                                                           ? std::string()
+                                                           : hosts[i - 1].preferred_address());
+           },
+           "settings/backup/host_info"_i18n);
+
+    std::string now = "settings/backup/never"_i18n;
+    if (st.paused)
+        now = "settings/backup/paused"_i18n;
+    else if (st.running)
+        now = st.total > 0 ? brls::getStr("settings/backup/running", st.done, st.total)
+                           : "settings/backup/looking"_i18n;
+    else if (st.hasLast && st.last.outcome == pcsaves::Outcome::Done)
+        now = brls::getStr("settings/backup/result", st.last.uploaded, st.last.same);
+    else if (st.hasLast)
+        now = outcomeText(st.last.outcome);
+    else if (s.pc_backup_last() > 0) {
+        char when[32];
+        const std::time_t last = (std::time_t)s.pc_backup_last();
+        std::strftime(when, sizeof when, "%d/%m %H:%M", std::localtime(&last));
+        now = brls::getStr("settings/backup/last", when);
+    }
+    const bool off = !s.pc_backup_saves() && !s.pc_backup_states();
+    add("backup_now", "settings/backup/now"_i18n, now, "settings/backup/now_info"_i18n,
+        [off] {
+            if (off)
+                Application::notify("settings/backup/nothing_on"_i18n);
+            else
+                PcSavesService::instance().backupAll(true);
+        },
+        nullptr, st.running && st.total > 0 ? (float)st.done / st.total : -1.0f, st.running);
+
+    section = "settings/backup/restore_section"_i18n;
+    for (const emu::Console& console : emu::consoles())
+        add("restore_" + console.slug, console.name, "", "settings/backup/restore_info"_i18n,
+            [this, slug = console.slug] { restoreFrom(slug); }, nullptr);
+}
+
+// Restore: the console's files on the PC, then (one file) its versions, then
+// a confirmation. What is here is kept in saves/.before-restore first.
+void SettingsView::restoreFrom(const std::string& console) {
+    std::shared_ptr<bool> token = alive;
+    Application::notify("settings/backup/loading"_i18n);
+    PcSavesService::instance().list(
+        pcsaves::kSaves, console, [token, console](pcsaves::Outcome outcome, std::vector<pcsaves::Entry> files) {
+            if (!*token)
+                return;
+            if (outcome != pcsaves::Outcome::Done) {
+                Application::notify(outcomeText(outcome));
+                return;
+            }
+            if (files.empty()) {
+                Application::notify("settings/backup/empty"_i18n);
+                return;
+            }
+            auto confirm = [console](std::vector<pcsaves::Entry> chosen, std::string version, std::string what) {
+                auto* dialog = new Dialog(brls::getStr("settings/backup/confirm", what));
+                dialog->addButton("common/cancel"_i18n, [] {});
+                dialog->addButton("settings/backup/restore"_i18n, [console, chosen, version] {
+                    PcSavesService::instance().restore(
+                        {pcsaves::kSaves, console, chosen, version}, [](pcsaves::Outcome outcome, int restored) {
+                            Application::notify(outcome == pcsaves::Outcome::Done
+                                                    ? brls::getStr("settings/backup/restored", restored)
+                                                    : outcomeText(outcome));
+                        });
+                });
+                dialog->open();
+            };
+            std::vector<OptionsSheet::Item> items;
+            items.push_back({"settings/backup/all"_i18n,
+                             [confirm, files] {
+                                 confirm(files, "", brls::getStr("settings/backup/all_files", files.size()));
+                             },
+                             brls::getStr("settings/backup/all_files", files.size())});
+            for (const pcsaves::Entry& file : files) {
+                items.push_back(
+                    {file.path,
+                     [token, console, file, confirm] {
+                         PcSavesService::instance().versions(
+                             pcsaves::kSaves, console, file.path,
+                             [token, file, confirm](pcsaves::Outcome outcome, std::vector<pcsaves::Version> old) {
+                                 if (!*token)
+                                     return;
+                                 if (outcome != pcsaves::Outcome::Done) {
+                                     Application::notify(outcomeText(outcome));
+                                     return;
+                                 }
+                                 std::vector<OptionsSheet::Item> versions;
+                                 versions.push_back({"settings/backup/current"_i18n,
+                                                     [confirm, file] { confirm({file}, "", file.path); },
+                                                     sizeText(file.size)});
+                                 for (const pcsaves::Version& v : old) {
+                                     // The version's own sha ("" from an older host): checked after the copy.
+                                     pcsaves::Entry was = file;
+                                     was.size = v.size;
+                                     was.sha256 = v.sha256;
+                                     versions.push_back({versionText(v.id),
+                                                         [confirm, was, id = v.id] { confirm({was}, id, was.path); },
+                                                         sizeText(v.size)});
+                                 }
+                                 OptionsSheet::open(file.path, std::move(versions));
+                             });
+                     },
+                     sizeText(file.size)});
+            }
+            OptionsSheet::open("settings/backup/restore_section"_i18n, std::move(items));
+        });
 }
 
 #ifdef EQX_TAILSCALE

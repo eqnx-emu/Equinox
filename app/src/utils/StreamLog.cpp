@@ -23,7 +23,11 @@ std::string formatStreamSummary(const StreamSummary& s) {
                   s.decoder_mhz, s.decoder_top_percent, static_cast<unsigned>(s.rtt_ms), static_cast<unsigned>(s.rtt_max_ms),
                   s.upscaling ? "on" : "off", buffer.c_str(), s.host_ms, s.host_max_ms, s.poll_ms,
                   s.end.c_str());
-    return line;
+    if (s.input_latency.empty())
+        return line;
+    std::string withLatency = line;
+    withLatency.insert(withLatency.size() - 1, " " + s.input_latency);
+    return withLatency;
 }
 
 void StreamEvents::note(std::string_view message) {

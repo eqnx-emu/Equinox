@@ -35,8 +35,8 @@ Equinox is a game streaming client for the Nintendo Switch. It is built to pair 
 - **Home.** Equinox opens on the last game you played. Press A to continue it. Your
   favorite games follow, from every PC, this Switch and every emulator.
   Press Y on a game to add it.
-- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy Color and
-  PlayStation games from the SD card, next to your PC games. See [Retro games](#retro-games).
+- **Retro games.** Play your own Super Nintendo, Game Boy Advance, Game Boy, Game Boy Color,
+  NES, PlayStation, Mega Drive, Master System and Game Gear games from the SD card, next to your PC games. See [Retro games](#retro-games).
 
 # Installing
 
@@ -52,6 +52,8 @@ Moonlight-Switch uses, so existing pairings and favorites carry over.
 > [!TIP]
 > High bitrates, especially at 1080p, may need the console's CPU/GPU overclocked. See
 > [sys-clk](https://github.com/retronx-team/sys-clk). Overclocking is at your own risk.
+> With sys-clk 2.0.1 or later installed, *Settings > Video > Advanced > Overclock while
+> streaming* raises the clocks only while a game streams. It is off by default.
 
 ## Controls
 
@@ -86,8 +88,12 @@ Equinox can also run games on the console itself:
 |---|---|---|---|
 | Super Nintendo | `snes` | `.sfc`, `.smc`, `.zip`, `.7z` | [snes9x](https://github.com/eqnx-emu/equinox-snes9x) |
 | Game Boy Advance | `gba` | `.gba`, `.zip`, `.7z` | [mGBA](https://github.com/eqnx-emu/equinox-mgba) |
-| Game Boy Color | `gbc` | `.gbc`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
+| Game Boy / Color | `gbc` | `.gbc`, `.gb`, `.zip`, `.7z` | [Gambatte](https://github.com/eqnx-emu/equinox-gambatte) |
+| NES (Nintendo Entertainment System) | `nes` | `.nes`, `.zip`, `.7z` | [FCEUmm](https://github.com/eqnx-emu/equinox-fceumm) |
 | PlayStation | `ps1` | `.cue`, `.chd`, `.pbp`, `.m3u`, `.iso` | [PCSX ReARMed](https://github.com/eqnx-emu/equinox-pcsx-rearmed) |
+| Mega Drive | `md` | `.md`, `.gen`, `.smd`, `.bin`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
+| Master System | `sms` | `.sms`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
+| Game Gear | `gg` | `.gg`, `.zip`, `.7z` | [Genesis Plus GX](https://github.com/eqnx-emu/equinox-genesis-plus-gx) |
 
 1. Open **Emulators**, pick the console and choose **Add**. Equinox downloads the
    emulator to `sdmc:/equinox/emulators/<folder>/`.
@@ -98,6 +104,10 @@ Equinox can also run games on the console itself:
 Saves and save states live in `sdmc:/equinox/saves/<folder>/` and
 `sdmc:/equinox/states/<folder>/`. Games can be added to Home with Y, like PC games. Removing the console keeps your games, saves
 and covers on the SD card. Equinox does not provide games or BIOS files.
+
+Mega Drive, Master System and Game Gear share one emulator, but each console is added on
+its own and keeps its own folders. A Mega Drive `.bin` goes in `roms/md/`; PlayStation
+never lists `.bin` files on their own. Sega CD and 32X are not supported.
 
 PlayStation games are disc images: keep a `.cue` next to its `.bin` tracks, and list the
 discs of a multi-disc game in an `.m3u` to swap them from the pause menu; the game then

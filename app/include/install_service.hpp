@@ -99,6 +99,10 @@ class InstallService {
 
     std::vector<InstallStatus> snapshot() const;
     bool find(const std::string& id, InstallStatus& out) const;
+    // A stream `id` an earlier run left (Interrupted, Failed): the bytes it
+    // installed already, the packages done and the journal of the next. 0 when
+    // there is none.
+    uint64_t installedBytes(const std::string& id) const;
 
     int subscribe(std::function<void(const InstallEvent&)> listener);
     void unsubscribe(int token);

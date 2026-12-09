@@ -13,14 +13,16 @@
 
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryFetch.hpp"
+#include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
 #include "library_grid.hpp"
 #include "library_shots.hpp"
 #include "room_menu.hpp"
+#include "torrent_service.hpp"
 
 #include <borealis.hpp>
-#include <borealis/core/thread_pool.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -53,6 +55,8 @@ class LibrarySheet : public brls::Box {
                      std::function<void()> shots);
     // Closes the one that is open, then runs `then`.
     static void close(std::function<void()> then = nullptr);
+    // One is open and not leaving.
+    static bool isOpen();
 
     ~LibrarySheet() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -80,6 +84,14 @@ class LibraryView : public brls::Box {
     // Back in the room: the card, the console and the disks may have changed.
     void lookAgain();
 
+    // The address of the catalog (`catalog`) or of its statistics was saved
+    // elsewhere (the browser page): an open library reads again, as when it
+    // is typed here. UI thread.
+    static void urlChanged(bool catalog);
+    // "Hide games with up to N sources" was saved elsewhere (the browser
+    // page): an open library lists again, as when it is chosen here. UI thread.
+    static void hideFewChanged(int hideFew);
+
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -91,6 +103,9 @@ class LibraryView : public brls::Box {
         Image state = Image::Asked;
         std::string path;  // where it is kept
         std::shared_ptr<std::atomic<bool>> stop;  // still waiting, and no longer wanted
+        // The ImagePriority asked last: what it goes to the network at, once the card had not got it.
+        // -1: no longer wanted while the card was looked at; it does not go to the network.
+        std::shared_ptr<std::atomic<int>> priority;
     };
 
     RoomMenu* menu = nullptr;
@@ -139,16 +154,38 @@ class LibraryView : public brls::Box {
     // says so in a corner a while, never over a page whose covers were here.
     bool waiting = false;
     Clock::time_point waitSince{};
-    brls::ThreadPool fetcher{4};  // pictures downloaded at once
+    library::ImageQueue fetcher{4};  // pictures downloaded at once, the game focused first
+    // Looked for on the card first, on a thread of its own: a picture kept there never waits for a
+    // download. After `fetcher`: it is stopped first, as its jobs hand pictures to `fetcher`.
+    library::ImageQueue cards{1, 0};
+    bool aheadHeld = false;          // the next page's covers wait: a sheet is open
+    std::vector<std::string> focused;  // the pictures of the game focused or open
+    std::string focusedId;
+    unsigned focusTicket = 0;
     std::vector<std::string> sourcesOf;  // the games whose trackers were last asked for: the page shown
     unsigned sourcesSeen = 0;            // SourceFinder::version() as drawn
+    unsigned prefetchSeen = 0;           // TorrentService::prefetchVersion() as drawn
+    std::map<std::string, TorrentService::PrefetchState> fileLists;  // read when it changes
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
+    static std::vector<LibraryView*> views;  // the ones alive, for urlChanged()
+    // urlChanged() while the focus was outside the room (a sheet, the screenshots, a keyboard):
+    // applied once it is back. -1 none, 0 the statistics, 1 the catalog (which brings them too).
+    int urlPending = -1;
+    void applyUrl(bool catalog);
+    bool fewPending = false;  // hideFewChanged() so, likewise
+    void applyFew();
+    unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
+
     void load(bool refresh);
+    // Another catalog address, or none: what was shown is not its catalog.
+    void catalogChanged();
     void readConsole();
     // The queue again, and with it every badge; rows only when one changed.
     void remark(bool force);
-    void arrange();
+    // spare: what is on the screen stays listed whatever number came for it
+    // (not the user's doing: a badge changed); hidden at the next page or load.
+    void arrange(bool spare = false);
     // reset: the user changed what is listed, so page 1 and its first game.
     // Else the selected game stays selected, on whatever page it is now.
     void fill(bool reset = false);
@@ -180,8 +217,19 @@ class LibraryView : public brls::Box {
 
     // The file of a picture once it is on the card, or empty.
     std::string imageFile(const std::string& url) const;
-    void want(const std::string& url, long timeout);
-    void wantPictures(const library::Entry& entry);
+    void want(const std::string& url, long timeout, library::ImagePriority priority);
+    // A picture asked for and not here yet, to `priority`: only up, or (`exact`) up or down; on the
+    // card's queue or the network's, wherever it waits.
+    void reprioritize(const std::string& url, library::ImagePriority priority, bool exact);
+    // Out of both queues before it runs. False when it was not waiting.
+    bool dropImage(const std::string& url);
+    // The game the user stays on, or opened: its cover and every screenshot,
+    // first. The game focused before is no longer first.
+    void focus(const library::Entry& entry);
+    // In a while, if the same game is still focused (the grid).
+    void focusSoon();
+    // Asked for and not on the card yet.
+    bool coming(const std::string& url) const;
     void wantCovers();
     // Of the page after the one on the screen, once that one is whole.
     void wantAhead();
@@ -195,6 +243,13 @@ class LibraryView : public brls::Box {
     // The trackers of the page shown, when it is another page.
     void wantSources();
     std::string sourcesText(const library::Entry& entry, bool brief) const;
+    // Where the details of a game stand: its sources, and (with the torrent's
+    // prefetch) what else is fetched for it. The mark on its cover and row.
+    library::FetchState fetchOf(const library::Entry& entry) const;
+    // A row of the list: its badge, then its sources or the mark.
+    std::string rowValue(size_t index) const;
+    // The marks of the page drawn again: something fetched for it moved.
+    void refreshFetch();
     std::string loadingText(const library::Entry& entry) const;
 
     void act(size_t index);
@@ -203,12 +258,16 @@ class LibraryView : public brls::Box {
     void download(size_t index);
     void play(const library::Entry& entry);
     void openDetails();
+    // The file lists of the games on the screen, asked before Download.
+    void wantTorrents();
     // The screenshots of the selected game, full screen.
     void openShots();
     void openOptions();
     void openSort();
+    void openHideFew();
     void openSearch();
     void askUrl();
+    void askStatsUrl();
     void toggleView();
     void savePrefs();
 };

@@ -18,6 +18,7 @@
 #include "emu/ResumeState.hpp"
 #include "emu/SsCredentials.hpp"
 #include "emu/SteamGridDb.hpp"
+#include "pc_outbox_runner.hpp"
 
 #include <borealis.hpp>
 #include <curl/curl.h>
@@ -69,8 +70,8 @@ std::shared_ptr<const emu::GameDb> workerGameDb(const emu::Console& console) {
     std::shared_ptr<const emu::GameDb>& db = loaded[console.slug];
     if (!db) {
         auto fresh = std::make_shared<emu::GameDb>();
-        if (!fresh->loadFile(emu::gameDbPath(console)))
-            brls::Logger::warning("DownloadService: no game database for {}", console.slug);
+        for (const std::string& path : fresh->loadFiles(emu::gameDbPaths(console)))
+            brls::Logger::warning("DownloadService: no game database at {}", path);
         emu::ensureFolders(emu::pathsFor(console));
         db = fresh;
     }
@@ -219,6 +220,9 @@ void DownloadService::start() {
     };
     runners_[emu::DlKind::Port] = [this](const emu::DlTask& task, DlContext& context) {
         return runPort(task, context);
+    };
+    runners_[emu::DlKind::PcFile] = [](const emu::DlTask& task, DlContext& context) {
+        return pcoutbox::run(task, context);
     };
     started_ = true;
     thread_ = std::thread([this] { worker(); });

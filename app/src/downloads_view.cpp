@@ -9,6 +9,7 @@
 
 #include "download_service.hpp"
 #include "emu/Console.hpp"
+#include "lock_screen.hpp"
 #include "emu/RunnerInstaller.hpp"
 
 #include <algorithm>
@@ -39,13 +40,17 @@ const char* kindKey(emu::DlKind kind) {
         return "media";
     case emu::DlKind::Port:
         return "port";
+    case emu::DlKind::PcFile:
+        return "pc_file";
     }
     return "media";
 }
 
-// One task at a time: progress is its percent, not a count.
+// One task at a time: progress is its percent, not a count. A file from the
+// PC can be gigabytes: its own percent says more than a count of files.
 bool singleTask(emu::DlKind kind) {
-    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate || kind == emu::DlKind::Port;
+    return kind == emu::DlKind::Runner || kind == emu::DlKind::AppUpdate || kind == emu::DlKind::Port ||
+           kind == emu::DlKind::PcFile;
 }
 
 std::string groupKey(const emu::DlGroup& group) {
@@ -63,6 +68,9 @@ std::string sectionName(const emu::DlGroup& group) {
     if (const ports::Port* port = ports::find(group.group))
         return port->title;
     const emu::Console* console = emu::findConsole(group.group);
+    // A package from the PC is the console's own, not an emulated one's.
+    if (!console && group.kind == emu::DlKind::PcFile)
+        return "downloads/switch"_i18n;
     return console ? console->name : group.group;
 }
 
@@ -303,6 +311,12 @@ DownloadsView::DownloadsView() : refresher([this] { fill(); }), torrents([this] 
         }
         return true;
     });
+    // While something downloads or installs: the black screen, + held to
+    // come back.
+    registerAction("lock/action"_i18n, BUTTON_START, [](View*) {
+        lockscreen::lock();
+        return true;
+    });
     onMove = [this] { applyActions(); };
     refresher.now();
 }
@@ -315,6 +329,12 @@ void DownloadsView::reveal(const std::string& key) {
 void DownloadsView::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                          FrameContext* ctx) {
     refresher.tick();
+    // Locking by itself needs this room open and in front.
+    if (Activity* own = getParentActivity()) {
+        const std::vector<Activity*> stack = Application::getActivitiesStack();
+        if (!stack.empty() && stack.back() == own)
+            lockscreen::roomShown();
+    }
     RoomMenu::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -345,6 +365,7 @@ void DownloadsView::applyActions() {
     else
         updateActionHint(BUTTON_RT, "downloads/action/retry_one"_i18n);
     setActionAvailable(BUTTON_RT, group && group->failed > 0 && phaseOf(*group) != Phase::Failed);
+    setActionAvailable(BUTTON_START, lockscreen::busy());
 }
 
 void DownloadsView::fill() {

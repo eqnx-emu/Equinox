@@ -2,11 +2,13 @@
 
 #include "BitrateAdapter.hpp"
 #include "GameStreamClient.hpp"
+#include "InputLatency.hpp"
 #include "MoonlightSessionDecoderAndRenderProvider.hpp"
 #include "StreamCapacity.hpp"
 #include <nanovg.h>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -29,6 +31,11 @@ class MoonlightSession {
     // Deletes the session, or, while a start runs on its behalf, ends that
     // start and lets its last callback delete it. Never waits.
     static void release(MoonlightSession* session);
+
+    // Command-to-screen marks of the stream (Solstice only), any thread.
+    static InputLatency& input_latency();
+    // The last measured commands, newest last. UI thread.
+    const std::vector<InputLatency::Sample>& input_latency_recent() const { return m_latency_recent; }
 
     void start(ServerCallback<bool> callback, bool is_sunshine);
     void stop(int terminate_app);
@@ -123,6 +130,9 @@ class MoonlightSession {
                                            uint16_t leftTriggerMotor, uint16_t rightTriggerMotor);
     static void connection_status_update(int);
     static void connection_set_hdr_mode(bool);
+    static void connection_input_latency_report(uint32_t frameNumber, uint64_t markSentUs,
+                                                uint32_t hostWaitUs, uint32_t hostSendUs);
+    void collect_input_latency();
 
     static int video_decoder_setup(int, int, int, int, void*, int);
     static void video_decoder_start();
@@ -179,6 +189,9 @@ class MoonlightSession {
     uint64_t m_last_stats_update_ms = 0;
     std::atomic<bool> m_log_due{false};  // connected and not in stream.log yet
     uint32_t m_rtt_ms = 0, m_rtt_max_ms = 0;
+    std::vector<InputLatency::Sample> m_latency_recent;   // the last 50
+    std::vector<InputLatency::Sample> m_latency_session;  // for stream.log
+    std::mutex m_latency_session_lock;  // log_stream also runs on the connection thread
     bool m_debug_started = false;  // debug mode has a session for this stream
     std::string m_debug_end = "stopped";
 };

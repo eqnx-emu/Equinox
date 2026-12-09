@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include "SeedingPrefs.hpp"
 #include "web/HttpServer.hpp"
 #include "web/Multipart.hpp"
 #include "web/WebApi.hpp"
@@ -333,6 +334,51 @@ TEST_CASE("settings: every field has a group and a sane range") {
         if (f.kind == config::Kind::Int)
             CHECK(f.min < f.max);
     }
+}
+
+TEST_CASE("settings: seeding port and cache") {
+    config::Limits limits;
+    config::Values current, out;
+    std::string error;
+    const auto all = config::fields(limits);
+    REQUIRE(config::find(all, "live_seeding"));
+    REQUIRE(config::find(all, "listen_port"));
+    REQUIRE(config::find(all, "seed_cache"));
+    CHECK(config::find(all, "seeding_notice_ack") == nullptr);  // only the notice answers it
+
+    CHECK(config::validate(R"({"live_seeding":false,"listen_port":0,"seed_cache":64})", current, limits, out,
+                           error));
+    CHECK(!out["live_seeding"].on);
+    CHECK(out["listen_port"].number == 0);
+    CHECK(out["seed_cache"].number == 64);
+    CHECK(config::validate(R"({"listen_port":1024})", current, limits, out, error));
+    CHECK(config::validate(R"({"listen_port":65535})", current, limits, out, error));
+    CHECK(!config::validate(R"({"listen_port":80})", current, limits, out, error));
+    CHECK(error == "listen_port: reserved_port");
+    CHECK(out.empty());
+    CHECK(!config::validate(R"({"listen_port":65536})", current, limits, out, error));
+    CHECK(error == "listen_port: out_of_range");
+    CHECK(!config::validate(R"({"listen_port":null})", current, limits, out, error));
+    CHECK(error == "listen_port: not_integer");
+    CHECK(!config::validate(R"({"seed_cache":100})", current, limits, out, error));
+    CHECK(error == "seed_cache: not_a_choice");
+    CHECK(!config::validate(R"({"seeding_notice_ack":true})", current, limits, out, error));
+    CHECK(error == "seeding_notice_ack: unknown");
+}
+
+TEST_CASE("seeding: what settings.json may hold") {
+    CHECK(seeding::validPort(0));
+    CHECK(seeding::validPort(51413));
+    CHECK(!seeding::validPort(1023));
+    CHECK(!seeding::validPort(-1));
+    CHECK(!seeding::validPort(65536));
+    CHECK(seeding::cleanPort(443) == seeding::kDefaultPort);
+    CHECK(seeding::cleanPort(0) == 0);
+    CHECK(seeding::cleanCacheMb(128) == 128);
+    CHECK(seeding::cleanCacheMb(100) == 0);  // not offered: Auto
+    CHECK(seeding::cacheBytes(0) == 0);
+    CHECK(seeding::cacheBytes(32) == 32ull * 1024 * 1024);
+    CHECK(seeding::cacheIndex(256) == 4);
 }
 
 // MARK: - Zip
@@ -693,6 +739,30 @@ class FakeBackend : public Backend {
     }
     void cancelInstall(const std::string&) override {}
     std::string installs() override { return "[]"; }
+    std::string libraryUrl, statsUrl;  // as the console keeps them
+    int hideFew = 3;
+    int librarySaves = 0;
+    bool libraryBusy = false;
+    bool library(Library& now) override {
+        if (libraryBusy)
+            return false;
+        now = {libraryUrl, statsUrl, hideFew};
+        return true;
+    }
+    bool setLibrary(const LibraryChange& change, std::string& error) override {
+        if (libraryBusy) {
+            error = "busy";
+            return false;
+        }
+        librarySaves++;
+        if (change.url)
+            libraryUrl = *change.url;
+        if (change.statsUrl)
+            statsUrl = *change.statsUrl;
+        if (change.hideFew)
+            hideFew = *change.hideFew;
+        return true;
+    }
     void did(const std::string& action) override { actions.push_back(action); }
 };
 
@@ -816,6 +886,90 @@ TEST_CASE("routes: settings need a confirmation and valid values") {
     CHECK(c.ask("PUT", "/api/settings", R"({"values":{"fps":60},"confirm":true})", session).status == 200);
     CHECK(run.backend.applied == R"({"fps":60})");
     CHECK(c.ask("POST", "/api/settings", "{}", session).status == 405);
+}
+
+TEST_CASE("routes: the library's two addresses, read and saved as the console's keyboard takes them") {
+    Running run;
+    run.backend.libraryUrl = "http://192.168.1.20:8000/catalog.json";
+    Client c(run.server.port());
+    CHECK(c.ask("GET", "/api/library").status == 401);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})").status == 403);
+    const std::string session = run.login(c);
+
+    Response now = c.ask("GET", "/api/library", "", session);
+    CHECK(now.status == 200);
+    CHECK(now.body ==
+          R"({"url":"http://192.168.1.20:8000/catalog.json","stats_url":"","max":1024,"hide_few":3,"hide_few_max":1000})");
+
+    // Valid: spaces around are dropped, as on the console; the other one stays.
+    Response saved = c.ask("PUT", "/api/library",
+                           R"({"values":{"stats_url":"  https://stats.example/s.json\n"},"confirm":true})", session);
+    CHECK(saved.status == 200);
+    CHECK(saved.body.find(R"("stats_url":"https://stats.example/s.json")") != std::string::npos);
+    CHECK(run.backend.statsUrl == "https://stats.example/s.json");
+    CHECK(run.backend.libraryUrl == "http://192.168.1.20:8000/catalog.json");
+    CHECK(run.backend.actions.back() == "library");
+    // Empty forgets it.
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 200);
+    CHECK(run.backend.libraryUrl.empty());
+    CHECK(run.backend.librarySaves == 2);
+
+    // Invalid: nothing saved, the field named.
+    const auto refused = [&](const std::string& body, const std::string& field) {
+        Response r = c.ask("PUT", "/api/library", body, session);
+        CHECK(r.status == 422);
+        CHECK(r.body == "{\"error\":\"invalid\",\"field\":\"" + field + "\"}");
+    };
+    refused(R"({"values":{"url":"ftp://files.example/catalog.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"sdmc:/library.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"https://a.example/x y.json"},"confirm":true})", "url");
+    refused(R"({"values":{"url":"https://a.example/a\u0001.json"},"confirm":true})", "url");
+    refused(R"({"values":{"stats_url":"https://"},"confirm":true})", "stats_url");
+    refused(R"({"values":{"stats_url":42},"confirm":true})", "stats_url");
+    refused(R"({"values":{"url":"https://a.example/ok.json","stats_url":"nope"},"confirm":true})", "stats_url");
+    refused(R"({"values":{"other":"https://a.example/"},"confirm":true})", "other");
+    refused("{\"values\":{\"url\":\"https://a.example/" + std::string(1024, 'a') + "\"},\"confirm\":true}", "url");
+    CHECK(run.backend.librarySaves == 2);
+    CHECK(run.backend.libraryUrl.empty());
+
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":"https://a.example/c.json"}})", session).status == 409);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{},"confirm":true})", session).status == 400);
+    CHECK(c.ask("PUT", "/api/library", "not json", session).status == 400);
+    CHECK(c.ask("POST", "/api/library", "{}", session).status == 405);
+    run.backend.libraryBusy = true;
+    CHECK(c.ask("GET", "/api/library", "", session).status == 503);
+    CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 503);
+    CHECK(run.backend.librarySaves == 2);
+}
+
+TEST_CASE("routes: the library's limit of sources, a whole number from 0 (off)") {
+    Running run;
+    Client c(run.server.port());
+    const std::string session = run.login(c);
+    const auto put = [&](const std::string& values) {
+        return c.ask("PUT", "/api/library", "{\"values\":" + values + ",\"confirm\":true}", session);
+    };
+    Response saved = put(R"({"hide_few":5})");
+    CHECK(saved.status == 200);
+    CHECK(saved.body.find(R"("hide_few":5)") != std::string::npos);
+    CHECK(run.backend.hideFew == 5);
+    CHECK(put(R"({"hide_few":0})").status == 200);
+    CHECK(run.backend.hideFew == 0);
+    // With an address: both or none.
+    CHECK(put(R"({"hide_few":2,"url":"https://a.example/c.json"})").status == 200);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(run.backend.libraryUrl == "https://a.example/c.json");
+    const int saves = run.backend.librarySaves;
+    for (const char* bad : {R"({"hide_few":-1})", R"({"hide_few":1001})", R"({"hide_few":2.5})", R"({"hide_few":"3"})",
+                            R"({"hide_few":true})", R"({"hide_few":null})", R"({"hide_few":4,"url":"nope"})"}) {
+        Response r = put(bad);
+        CHECK(r.status == 422);
+        CHECK(r.body.find("\"field\":") != std::string::npos);
+    }
+    CHECK(run.backend.librarySaves == saves);
+    CHECK(run.backend.hideFew == 2);
+    CHECK(put(R"({"hide_few":1000})").status == 200);
+    CHECK(run.backend.hideFew == 1000);
 }
 
 TEST_CASE("routes: a route that fails answers 500 with the reason, the server goes on") {

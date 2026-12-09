@@ -1,5 +1,6 @@
 #include "emu/Console.hpp"
 
+#include <cctype>
 #include <filesystem>
 #include <system_error>
 
@@ -34,8 +35,8 @@ const std::vector<Console>& consoles() {
          "GBA",
          0xa6a8f0},
         {"gbc",
-         "Game Boy Color",
-         {".gbc", ".zip", ".7z"},
+         "Game Boy / Color",
+         {".gbc", ".gb", ".zip", ".7z"},
          "Nintendo - Game Boy Color",
          "eqnx-emu/equinox-gambatte",
          1,
@@ -43,6 +44,17 @@ const std::vector<Console>& consoles() {
          0x0f2a2b,
          "GBC",
          0x7fd6c4},
+        // .fds is left out: Famicom Disk System games need the disks swapped by hand.
+        {"nes",
+         "NES",
+         {".nes", ".zip", ".7z"},
+         "Nintendo - Nintendo Entertainment System",
+         "eqnx-emu/equinox-fceumm",
+         1,
+         0x4a4848,
+         0x222121,
+         "NES",
+         0xe06a5c},
         // .bin and .img are the tracks a .cue lists, so they are not shown on their own.
         {"ps1",
          "PlayStation",
@@ -54,6 +66,39 @@ const std::vector<Console>& consoles() {
          0x1a1b23,
          "PS1",
          0xc4c8d8},
+        // Mega Drive, Master System and Game Gear share one runner (Genesis Plus GX), whose
+        // manifest lists all three. Each keeps its own folders and its own runner.bin.
+        // A PS1 .bin is never listed: PS1 shows only .cue and the other disc files.
+        {"md",
+         "Mega Drive",
+         {".md", ".gen", ".smd", ".bin", ".zip", ".7z"},
+         "Sega - Mega Drive - Genesis",
+         "eqnx-emu/equinox-genesis-plus-gx",
+         1,
+         0x2e2e38,
+         0x15151b,
+         "MD",
+         0xd0d0dc},
+        {"sms",
+         "Master System",
+         {".sms", ".zip", ".7z"},
+         "Sega - Master System - Mark III",
+         "eqnx-emu/equinox-genesis-plus-gx",
+         1,
+         0x24406e,
+         0x111e33,
+         "SMS",
+         0x9cbcf0},
+        {"gg",
+         "Game Gear",
+         {".gg", ".zip", ".7z"},
+         "Sega - Game Gear",
+         "eqnx-emu/equinox-genesis-plus-gx",
+         1,
+         0x3c3e47,
+         0x1b1c21,
+         "GG",
+         0xc9ccd6},
     };
 #if defined(EQX_FAKE_EMU)
     // Desktop testing: runners that are never fetched (no repo) and never
@@ -69,6 +114,19 @@ const std::vector<Console>& consoles() {
 }
 
 bool hashesRoms(const Console& console) { return console.slug != "ps1"; }
+
+const Console& gameBoy() {
+    static const Console gb = {"gb", "Game Boy", {".gb"}, "Nintendo - Game Boy"};
+    return gb;
+}
+
+const Console& systemOf(const Console& console, const std::string& romName) {
+    const size_t dot = romName.rfind('.');
+    if (console.slug != "gbc" || dot == std::string::npos) return console;
+    std::string ext = romName.substr(dot);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".gb" ? gameBoy() : console;
+}
 
 const Console* findConsole(const std::string& slug) {
     for (const Console& c : consoles())

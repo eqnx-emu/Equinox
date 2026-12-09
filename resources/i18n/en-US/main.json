@@ -179,6 +179,40 @@
         "title": "Mouse input mode"
     },
     "settings": {
+        "backup": {
+            "saves": "Game saves",
+            "saves_info": "Copies the console games' saves to the PC: when you come back from a game, once a day when Equinox opens and when you ask. Needs a PC paired with Solstice. The PC keeps the 10 previous versions of each file.",
+            "states": "Save states",
+            "states_info": "Also copies the save states. They are bigger and change with every game, so they stay off until you turn them on.",
+            "host": "PC",
+            "host_auto": "Automatic",
+            "host_info": "Which PC the backups go to. Automatic uses the first PC paired with Solstice that answers.",
+            "now": "Back up now",
+            "now_info": "Sends what changed now. Pauses while streaming or playing and goes on afterwards.",
+            "never": "Never done",
+            "looking": "Looking for the PC…",
+            "running": "Sending {}/{}",
+            "result": "{} sent, {} already there",
+            "last": "Last: {}",
+            "paused": "Paused",
+            "done": "Done",
+            "unreachable": "No paired PC answered",
+            "not_supported": "This PC's Solstice does not take saves yet: update it",
+            "busy": "The PC is streaming now: try later",
+            "failed": "Some files were not sent",
+            "nothing_on": "Turn on Game saves or Save states first",
+            "restore_section": "Restore from the PC",
+            "restore_info": "Brings back this console's saves kept on the PC. The files on the console go to saves/.before-restore first.",
+            "loading": "Looking on the PC…",
+            "empty": "The PC has no saves of this console",
+            "all": "All",
+            "all_files": "{} file(s)",
+            "current": "Latest",
+            "version": "{} {} (UTC)",
+            "confirm": "Restore {} from the PC? What is on the console now is kept in saves/.before-restore.",
+            "restore": "Restore",
+            "restored": "{} file(s) restored"
+        },
         "web": {
             "title": "Manage from the browser",
             "info": "Opens a page on your home network to change the settings, see and remove installed games, install games by dropping files and back up saves. It runs while Equinox is open and pauses during a stream or a game. No HTTPS: use it only on your own network.",
@@ -209,7 +243,8 @@
                 "backup_all": "every save backed up",
                 "remove": "game deleted",
                 "remove_content": "update or DLC deleted",
-                "install": "install sent"
+                "install": "install sent",
+                "library": "library settings saved"
             }
         },
         "away": {
@@ -243,6 +278,7 @@
             "usops": "Changes the PC monitor's resolution to the stream's while you play.\n\nWith the virtual display this always happens.",
             "codec": "The format the PC uses to compress the video before sending it.\n\nH.264 works everywhere. HEVC (H.265) gives the same quality with less bitrate, which helps on Wi-Fi.\n\nIf the picture breaks up or the stream won't start, go back to H.264.",
             "decoder_clock_max": "Keeps the Switch's video decoder at its highest speed for the whole game. Each frame is ready sooner, which can lower the delay, and the battery lasts less.\n\nOff, Equinox slows the decoder down when the stream allows it.\n\nApplies from the next game.",
+            "sysclk_stream": "While a game streams, sys-clk raises the CPU to 1785 MHz and the GPU to 921 MHz, which helps decode high bitrates at 1080p60. They go back when the stream ends. The console runs warmer and the battery lasts less; in handheld mode sys-clk keeps the GPU lower.\n\nOverclocking is at your own risk. Equinox leaves the clocks alone when sys-clk already has a profile for this title or a clock you set.\n\nApplies from the next game.",
             "use_hw_decoding": "Uses the device's video chip to decode the stream instead of the processor. Everything runs lighter and with less delay.",
             "bitrate": "How much data the PC sends each second.\n\nA higher bitrate gives a cleaner picture, especially in fast scenes, but needs a better network. If the stream stutters or drops frames, lower it.\n\nThe recommended minimum for your resolution and FPS is shown next to the title.",
             "dithering": "Adds a very fine noise over the picture to hide color banding, common in skies and dark gradients.\n\nThe slider sets the strength.",
@@ -322,6 +358,7 @@
         "hold_late_frame": "Show late frames (test)",
         "debug_marked": "Moment marked in the debug log",
         "decoder_clock_max": "Decoder at full speed",
+        "sysclk_stream": "Overclock while streaming (sys-clk)",
         "frame_pacing": "Frame pacing",
         "frame_pacing_balanced": "Balanced",
         "frame_pacing_latency": "Lowest latency",
@@ -397,6 +434,10 @@
                 "title": "General",
                 "summary": "Controls, audio, keyboard, accounts, game screen and system"
             },
+            "backup": {
+                "title": "Backup on the PC",
+                "summary": "Console games' saves kept on the PC with Solstice"
+            },
             "web": {
                 "title": "Manage from the browser",
                 "summary": "Settings, games, saves and installs from a PC or phone"
@@ -438,9 +479,20 @@
         "pc_own": "Own settings",
         "warn_stream_pause": "Stream pause warning",
         "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running.",
+        "lock_screen": "Lock screen during downloads",
+        "lock_screen_note": "With the downloads room open and a download or an installation running, the screen goes black and the backlight down after this time without input. Hold + to unlock.",
         "downloads": "Downloads",
         "install_while": "Install while downloading",
-        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again."
+        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again.",
+        "live_seeding": "Share torrent pieces",
+        "live_seeding_note": "Once a download is complete, Equinox sends its pieces to other players while the app is open. It stops during a game and when another download starts.",
+        "listen_port": "Torrent port",
+        "listen_port_note": "The port other players connect to. 0 lets the system pick a free one. Takes effect from the next torrent.",
+        "listen_port_auto": "Automatic",
+        "listen_port_bad": "Use 0 or a port from 1024 to 65535.",
+        "seed_cache": "Memory for sharing",
+        "seed_cache_note": "How much memory keeps pieces to send. Auto uses what is left after the download.",
+        "seed_cache_auto": "Auto"
     },
     "streaming": {
         "intro_opening": "Opening {}…",
@@ -469,6 +521,17 @@
             "continue": "Continue",
             "never": "Don't warn again"
         }
+    },
+    "lock": {
+        "action": "Lock screen",
+        "hold": "Hold + to unlock",
+        "downloading": "Downloading",
+        "installing": "Installing",
+        "eta": "{} left",
+        "hours": "{} h {} min",
+        "minutes": "{} min",
+        "seconds": "{} s",
+        "others": "+{} more"
     },
     "tabs": {
         "favorites": "Favorites",
@@ -535,6 +598,8 @@
         "played_today": "played today",
         "played_yesterday": "played yesterday",
         "played_days": "played {} days ago",
+        "played_hours": "{} h played",
+        "played_minutes": "{} min played",
         "recent": "Played recently. Press Y to add to favorites.",
         "settings": "Settings",
         "about": "About",
@@ -743,6 +808,9 @@
         }
     },
     "downloads": {
+        "switch": "Nintendo Switch",
+        "pc_received": "{} arrived from the PC",
+        "pc_installed": "{} from the PC is installed",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -750,7 +818,8 @@
             "game_data": "Game data",
             "runner": "Emulator",
             "app_update": "Equinox update",
-            "media": "Media"
+            "media": "Media",
+            "pc_file": "From the PC"
         },
         "unit": {
             "cover": "covers",
@@ -758,7 +827,9 @@
             "game_data": "games",
             "game_data_one": "game",
             "media": "items",
-            "media_one": "item"
+            "media_one": "item",
+            "pc_file": "files",
+            "pc_file_one": "file"
         },
         "state": {
             "running": "Downloading",
@@ -817,6 +888,13 @@
             "failed": "Failed",
             "fetching": "Fetching information",
             "choosing": "Choose the files"
+        },
+        "seeding": {
+            "notice": "After a torrent downloads, Equinox shares its pieces with other players while the app is open. It helps everyone's downloads and uses your connection. You can change it later in Settings → General → System.",
+            "understood": "Understood",
+            "turn_off": "Turn off sharing",
+            "status": "Sharing",
+            "stats": "↑ {}  ·  Shared {}"
         },
         "speed": "{}/s",
         "peers": "{} peers",
@@ -941,7 +1019,9 @@
             "one": "1 source",
             "many": "{} sources",
             "leechers": "{} downloading",
-            "loading": "Looking…"
+            "loading": "Looking…",
+            "peers": "{}+ peers",
+            "no_peers": "0 peers"
         },
         "shots": {
             "see": "See pictures",
@@ -962,6 +1042,9 @@
         "clear_search": "Clear the search",
         "show_all": "Show all games",
         "fits_only": "Only what fits",
+        "hide_few": "Hide games with few sources",
+        "hide_few_up_to": "Up to {} sources",
+        "show_few": "Show the ones with few sources",
         "on": "On",
         "off": "Off",
         "refresh": "Update the catalog",
@@ -975,6 +1058,8 @@
         "url_hint": "An address that starts with http:// or https://",
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
+        "stats_url": "Statistics URL",
+        "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",
         "clear_images_sub": "Covers and screenshots, up to {}",
@@ -985,6 +1070,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
             "network": "The address of the library did not answer.",
@@ -1015,7 +1101,8 @@
         "top": {
             "search": "search: {}",
             "fits": "only what fits",
-            "no_size": "{} without a size"
+            "no_size": "{} without a size",
+            "few_hidden": "{} hidden (few sources)"
         },
         "badge": {
             "downloading": "Downloading {}%",
@@ -1140,6 +1227,14 @@
         "takes_later": "These take effect in the next game.",
         "confirm": "Confirm",
         "cancel_button": "Back",
-        "http_note": "No HTTPS: use this page only on your own network."
+        "http_note": "No HTTPS: use this page only on your own network.",
+        "library_title": "Library",
+        "library_text": "The addresses the console's Library uses. Leave one empty to use none. An open Library reads again.",
+        "library_url": "Catalog URL",
+        "library_stats_url": "Statistics URL",
+        "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
+        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one.",
+        "library_hide_few": "Hide games with up to N sources",
+        "library_hide_few_info": "0 shows them all. Games a tracker says have 0 peers are hidden too. Games without a number, downloading, queued or installed never go."
     }
 }

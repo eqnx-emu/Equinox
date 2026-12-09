@@ -26,6 +26,13 @@ struct ConsolePaths {
 
 const std::vector<Console>& consoles();
 const Console* findConsole(const std::string& slug);
+// Game Boy games live with the Game Boy Color's (folder, runner), but their
+// images and data are listed under the Game Boy. Not in consoles().
+const Console& gameBoy();
+// The system a ROM's images and data are under: the Game Boy for a .gb on the
+// Game Boy Color, else the console. `romName` is the file or, in an archive,
+// its ROM.
+const Console& systemOf(const Console& console, const std::string& romName);
 // False when the console's games are disc images of hundreds of MB: hashing one
 // on the Switch takes too long, so its game data is looked up by file name only.
 bool hashesRoms(const Console& console);

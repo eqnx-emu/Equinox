@@ -182,6 +182,24 @@ TEST_CASE("the fourth consecutive failure marks the task Failed") {
     CHECK(q.next(now + 100000) == nullptr);
 }
 
+TEST_CASE("Later backs the host off but never fails the task") {
+    DownloadQueue q;
+    q.submit(task("a"));
+    int64_t now = kNow;
+    for (int i = 0; i < 10; ++i) {  // a PC asleep for a long time
+        q.next(now);
+        q.finish("a", DlResult::Later, kHostLibretro, now);
+        CHECK(get(q, "a")->state == DlState::Queued);
+        CHECK(q.next(now + 1) == nullptr);  // the host's backoff holds it
+        now += 1000;
+    }
+    CHECK(get(q, "a")->failures == 0);
+    q.next(now);
+    q.finish("a", DlResult::Transient, kHostLibretro, now);
+    CHECK(get(q, "a")->failures == 1);  // only the real failure counts
+    CHECK(get(q, "a")->state == DlState::Queued);
+}
+
 TEST_CASE("Done resets the host backoff") {
     DownloadQueue q;
     q.submit(task("a"));

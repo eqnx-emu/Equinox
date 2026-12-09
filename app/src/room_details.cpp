@@ -5,6 +5,8 @@
 
 #include "room_details.hpp"
 
+#include "DecodedCache.hpp"
+#include "emu/LibraryLog.hpp"
 #include "Settings.hpp"
 #include "image_viewer.hpp"
 #include "launch_intro.hpp"
@@ -171,15 +173,55 @@ void RoomDetails::load(Picture& picture, const std::string& path, int flags, flo
         return;
     }
     const int minW = (int)(std::max(width, kShotWidth) * Application::windowScale);
+    // Seen a moment ago: in this frame, from memory, with no read and no
+    // decode. Whether the file is still the same is checked off the UI thread.
+    const std::string key = read ? "" : decodedKey(path, minW);
+    const CachedPixels kept = key.empty() ? CachedPixels{} : DecodedCache::shared().get(key);
+    if (kept.pixels) {
+        release(picture.texture);
+        picture.texture =
+            nvgCreateImageRGBA(Application::getNVGContext(), kept.width, kept.height, flags, kept.pixels.get());
+        picture.width = kept.width;
+        picture.height = kept.height;
+    }
     std::shared_ptr<bool> token = alive;
     Picture* target = &picture;
-    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read] {
+    async([token, target, ticket = picture.ticket, wanted, path, minW, flags, read, key, stamp = kept.stamp,
+           hit = kept.pixels != nullptr] {
         DecodedImage image;
-        if (!read)
-            image = decodeIfWanted(ticket, wanted, path, minW, 1);
-        else if (ticket->load() == wanted)
+        std::string now;
+        if (!read) {
+            now = fileStamp(path);
+            // The same file as the pixels shown: nothing to do.
+            const bool same = hit && !now.empty() && now == stamp;
+            const int64_t start = emu::liblog::nowUs();
+            if (!same)
+                image = decodeIfWanted(ticket, wanted, path, minW, 1);
+            // Its file's name only, short.
+            try {
+                const DecodedCache& cache = DecodedCache::shared();
+                emu::liblog::note("Details: picture {} {}{}, decoded cache {} pictures, {} KB",
+                                  path.substr(path.find_last_of("/\\") + 1, 8),
+                                  same            ? "hit"
+                                  : !image.pixels ? "miss: not decoded (no longer shown, or unreadable)"
+                                  : hit           ? "hit, file changed: decoded again"
+                                                  : "miss: decoded",
+                                  same ? std::string() : fmt::format(" in {} ms", (emu::liblog::nowUs() - start) / 1000),
+                                  cache.count(), cache.bytes() / 1024);
+                emu::liblog::flushSoon();
+            } catch (...) {
+            }
+            if (same)
+                return;
+        } else if (ticket->load() == wanted) {
             image = decodeImageData(read(), minW, 1);
-        sync([token, target, ticket, wanted, image, flags] {
+        }
+        sync([token, target, ticket, wanted, image, flags, key, now] {
+            // Kept even when no longer wanted here: the next look at it is instant.
+            if (!key.empty() && image.pixels && !now.empty())
+                DecodedCache::shared().put(key, {image.pixels, image.width, image.height, now});
+            else if (!key.empty() && now.empty())
+                DecodedCache::shared().erase(key);  // the file is gone
             if (!*token || ticket->load() != wanted)
                 return;
             // The old picture stays until the new one is ready.
@@ -302,7 +344,7 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             const float boxW = hasShot ? kCoverWidth : 420, boxH = hasShot ? kCoverHeight : kBottom - kTop;
             const float k = std::min(boxW / cover.width, boxH / cover.height);
             picture(cover, {kLeft - slide, kBottom - cover.height * k, cover.width * k, cover.height * k});
-        } else if (info.cover.empty() && !info.placeholder.empty()) {
+        } else if (info.cover.empty() && !info.placeholder.empty() && !(info.coming && !hasShot)) {
             const Frame f = hasShot ? Frame{kLeft, kBottom - 210, 210, 210} : Frame{kLeft, kTop, 300, kBottom - kTop};
             look::rect(vg, f.x + 12, f.y + 12, f.w, f.h, a(look::fade(c.floor, in)));
             look::rect(vg, f.x, f.y, f.w, f.h, ink(1));
@@ -326,8 +368,9 @@ void RoomDetails::draw(NVGcontext* vg, float x, float y, float, float, Style, Fr
             const float k = std::min(boxW / shot.width, boxH / shot.height), w = shot.width * k, h = shot.height * k;
             picture(shot, {(beside ? kRight - w : kLeft) + slide, kBottom - h, w, h});
         }
-        // A picture still being decoded: say so where it will stand, not an empty side.
-        const bool waiting = (!info.cover.empty() && !hasCover) || (!info.shots.empty() && !hasShot);
+        // A picture still downloading or being decoded: say so where it will stand, not an empty side.
+        const bool waiting =
+            info.coming || (!info.cover.empty() && !hasCover) || (!info.shots.empty() && !hasShot);
         if (waiting && !hasCover && !hasShot)
             look::text(vg, brls::getStr("library/details/loading"), kLeft + slide, (kTop + kBottom) / 2, 24,
                        look::textFont(), still(0.6f));

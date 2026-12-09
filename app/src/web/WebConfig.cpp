@@ -5,6 +5,8 @@
 
 #include "WebConfig.hpp"
 
+#include "SeedingPrefs.hpp"
+
 #include <jansson.h>
 
 #include <memory>
@@ -109,6 +111,10 @@ std::vector<Field> fields(const Limits& limits) {
     all.push_back(toggle("stream_pause", "system", Takes::Now));
     all.push_back(toggle("log", "system", Takes::Now));
     all.push_back(toggle("debug_mode", "system", Takes::Now));
+    // Downloads: in System, as on the console. The notice's answer is not here.
+    all.push_back(toggle("live_seeding", "system", Takes::Now));
+    all.push_back(range("listen_port", "system", 0, 65535, Takes::Now));
+    all.push_back(choice("seed_cache", "system", seeding::cacheChoicesMb(), Takes::Now));
     return all;
 }
 
@@ -162,6 +168,8 @@ bool validate(const std::string& json, const Values& current, const Limits& limi
                     return bad("not_a_choice");
             } else if (n < field->min || n > field->max) {
                 return bad("out_of_range");
+            } else if (field->key == "listen_port" && !seeding::validPort((int)n)) {
+                return bad("reserved_port");
             }
             v.number = (int)n;
             break;

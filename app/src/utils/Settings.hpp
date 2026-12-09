@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Host.hpp"
+#include "SeedingPrefs.hpp"
 #include "VideoCodec.hpp"
 #include "SwitchFavorites.hpp"
 #include "emu/LocalFavorites.hpp"
@@ -139,6 +140,10 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] const std::map<std::string, std::map<std::string, int64_t>>& played() const {
         return m_local_played;
     }
+    // For how long, in seconds, by the same keys: "local_play_seconds". Not
+    // the Switch's games: the console counts those.
+    int64_t play_seconds(const std::string& source, const std::string& game) const;
+    void add_play_seconds(const std::string& source, const std::string& game, int64_t seconds);
 
     // Library layout: 0 cartridge shelf, 1 list.
     [[nodiscard]] int library_view() const { return m_library_view; }
@@ -156,10 +161,28 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool warn_stream_pause() const { return m_warn_stream_pause; }
     void set_warn_stream_pause(bool warn) { m_warn_stream_pause = warn; }
 
+    // The downloads room locks the screen by itself after this many minutes
+    // without input while something downloads or installs; 0 never.
+    [[nodiscard]] int lock_screen_minutes() const { return m_lock_screen_minutes; }
+    void set_lock_screen_minutes(int minutes) { m_lock_screen_minutes = minutes; }
+
     // What the download sheet offers first for a torrent with packages:
     // installed as it downloads, or downloaded and then installed.
     [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
     void set_install_while_downloading(bool on) { m_install_while_downloading = on; }
+
+    // Torrents: once one is downloaded, its pieces go on to other peers while
+    // the app is open. The notice about it is shown once, before the first.
+    [[nodiscard]] bool live_seeding() const { return m_live_seeding; }
+    void set_live_seeding(bool on) { m_live_seeding = on; }
+    [[nodiscard]] bool seeding_notice_ack() const { return m_seeding_notice_ack; }
+    void set_seeding_notice_ack(bool seen) { m_seeding_notice_ack = seen; }
+    // The port torrents listen on: 0, one the system picks, or 1024-65535.
+    [[nodiscard]] int listen_port() const { return m_listen_port; }
+    void set_listen_port(int port) { m_listen_port = seeding::cleanPort(port); }
+    // The seed cache's cap in MiB, 0 for Auto (seeding::cacheChoicesMb).
+    [[nodiscard]] int seed_cache_mb() const { return m_seed_cache_mb; }
+    void set_seed_cache_mb(int mb) { m_seed_cache_mb = seeding::cleanCacheMb(mb); }
 
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
@@ -171,6 +194,18 @@ class Settings : public Singleton<Settings> {
     // The browser manager (web_manager.hpp): serves while on and the app is open.
     [[nodiscard]] bool web_manager() const { return m_web_manager; }
     void set_web_manager(bool on) { m_web_manager = on; }
+
+    // Saves backup on a Solstice PC (pc_saves_service.hpp). States are big: off by default.
+    [[nodiscard]] bool pc_backup_saves() const { return m_pc_backup_saves; }
+    void set_pc_backup_saves(bool on) { m_pc_backup_saves = on; }
+    [[nodiscard]] bool pc_backup_states() const { return m_pc_backup_states; }
+    void set_pc_backup_states(bool on) { m_pc_backup_states = on; }
+    // The PC's address; empty: the first paired Solstice that answers.
+    [[nodiscard]] const std::string& pc_backup_host() const { return m_pc_backup_host; }
+    void set_pc_backup_host(const std::string& address) { m_pc_backup_host = address; }
+    // When the last backup of every console reached the PC, seconds since 1970.
+    [[nodiscard]] int64_t pc_backup_last() const { return m_pc_backup_last; }
+    void set_pc_backup_last(int64_t when) { m_pc_backup_last = when; }
 
     [[nodiscard]] const std::string& screenscraper_user() const { return m_screenscraper_user; }
     void set_screenscraper_user(const std::string& user) { m_screenscraper_user = user; }
@@ -297,6 +332,9 @@ class Settings : public Singleton<Settings> {
     // The Switch's video decoder always at its highest clock (DecoderClock).
     void set_decoder_clock_max(bool max) { m_decoder_clock_max = max; }
     [[nodiscard]] bool decoder_clock_max() const { return m_decoder_clock_max; }
+    // CPU and GPU raised through sys-clk while streaming (StreamClock).
+    void set_sysclk_stream(bool on) { m_sysclk_stream = on; }
+    [[nodiscard]] bool sysclk_stream() const { return m_sysclk_stream; }
 
     void set_frames_queue_size(int frames_queue_size) { m_frames_queue_size = frames_queue_size; }
     [[nodiscard]] int frames_queue_size() const { return m_frames_queue_size; }
@@ -416,16 +454,26 @@ class Settings : public Singleton<Settings> {
 
     std::vector<Host> m_hosts;
     std::map<std::string, std::map<std::string, int64_t>> m_local_played;
+    std::map<std::string, std::map<std::string, int64_t>> m_play_seconds;
     std::vector<LocalFavorite> m_local_favorites;
     std::vector<SwitchFavorite> m_switch_favorites;
     int m_library_view = 0;
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    int m_lock_screen_minutes = 1;
     bool m_warn_stream_pause = true;
     bool m_install_while_downloading = false;
+    bool m_live_seeding = true;
+    bool m_seeding_notice_ack = false;
+    int m_listen_port = seeding::kDefaultPort;
+    int m_seed_cache_mb = 0;
     bool m_away_from_home = false;
     bool m_web_manager = false;
+    bool m_pc_backup_saves = true;
+    bool m_pc_backup_states = false;
+    std::string m_pc_backup_host;
+    int64_t m_pc_backup_last = 0;
     std::string m_screenscraper_user;
     std::string m_screenscraper_password;
     std::string m_steamgriddb_key;
@@ -448,6 +496,7 @@ class Settings : public Singleton<Settings> {
     bool m_click_by_tap = false;
     int m_decoder_threads = 4;
     bool m_decoder_clock_max = false;
+    bool m_sysclk_stream = false;
     int m_frames_queue_size = 1;
     bool m_sops = false;
     VirtualDisplay m_virtual_display = VIRTUAL_DISPLAY_DEFAULT;

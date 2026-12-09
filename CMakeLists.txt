@@ -44,7 +44,7 @@ project(Moonlight)
 include(GNUInstallDirs)
 
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "19")
+set(VERSION_MINOR "20")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "7")
 set(PACKAGE_NAME "ru.xitrix.Moonlight")
@@ -91,6 +91,7 @@ file(GLOB MAIN_SRC CONFIGURE_DEPENDS
     app/src/streaming/switch/*.cpp
     app/src/utils/*.cpp
     app/src/torrent/core/*.c
+    app/src/torrent/vendor/dht/dht.c
     app/src/install/*.cpp
     app/src/utils/emu/*.cpp
     app/src/web/*.cpp
@@ -105,7 +106,7 @@ if (PLATFORM_SWITCH)
         nx m
     )
     list(APPEND MAIN_SRC
-            ${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c
+            app/src/switch/app_init.c
             app/src/switch/wrapper.c
             extern/libnx-ipcext/source/es.c
             extern/libnx-ipcext/source/ns-ext.c
@@ -119,6 +120,11 @@ else ()
             ${CMAKE_BINARY_DIR}/resource.rc
             app/src/streaming/video/D3D11/D3D11VideoRenderer.cpp)
 endif ()
+
+# jech's DHT (MIT, app/src/torrent/vendor/dht): its tables capped for the
+# Switch's memory. See app/src/torrent/core/dht.h.
+set_source_files_properties(app/src/torrent/vendor/dht/dht.c PROPERTIES
+    COMPILE_DEFINITIONS "DHT_MAX_HASHES=128;DHT_MAX_PEERS=64;DHT_MAX_SEARCHES=32")
 
 # building target
 program_target(${PROJECT_NAME} "${MAIN_SRC}")
@@ -274,6 +280,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         borealis
         moonlight-common-c
         mdns
+        libutp
         Jansson::Jansson
         ${ARCHIVE_LIBRARY}
         EXPAT::EXPAT

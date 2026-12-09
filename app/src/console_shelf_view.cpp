@@ -74,8 +74,8 @@ std::shared_ptr<const emu::GameDb> loadGameDb(const emu::Console& console) {
     std::shared_ptr<const emu::GameDb>& db = loaded[console.slug];
     if (!db) {
         auto fresh = std::make_shared<emu::GameDb>();
-        if (!fresh->loadFile(emu::gameDbPath(console)))
-            brls::Logger::warning("ConsoleShelf: no game database for {}", console.slug);
+        for (const std::string& path : fresh->loadFiles(emu::gameDbPaths(console)))
+            brls::Logger::warning("ConsoleShelf: no game database at {}", path);
         db = fresh;
     }
     return db;
@@ -760,6 +760,9 @@ emu::LibraryItem ConsoleShelfView::itemFor(const Game& game) const {
 RoomInfo ConsoleShelfView::infoToShow(size_t index) const {
     const Game& game = games[index];
     RoomInfo out = roomInfo(paths, game, db.get());
+    const std::string time = playTimeText(Settings::instance().play_seconds(consoleRef.slug, game.rom.fileName));
+    if (!time.empty())
+        out.facts += (out.facts.empty() ? "" : "  ·  ") + time;
     const bool downloading = dataQueue && dataQueue->current() == index;
     if (downloading && dataStep)
         out.note = stepText(*dataStep) + "  " +

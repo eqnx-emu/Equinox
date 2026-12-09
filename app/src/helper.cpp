@@ -6,6 +6,7 @@
 //
 
 #include "helper.hpp"
+#include "Played.hpp"
 
 #include <utility>
 
@@ -78,4 +79,11 @@ brls::Dialog* createLoadingDialog(
 
 bool isHiddenApp(const std::string& name) {
     return name == "Solstice Network Test";
+}
+
+std::string playTimeText(int64_t seconds) {
+    const std::optional<PlayTime> time = playTime(seconds);
+    if (!time)
+        return "";
+    return brls::getStr(time->hours ? "home/played_hours" : "home/played_minutes", std::to_string(time->amount));
 }

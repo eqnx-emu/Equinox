@@ -3,6 +3,7 @@
 #endif
 
 #include "Settings.hpp"
+#include "Played.hpp"
 #include "StreamProfile.hpp"
 #include <jansson.h>
 #include <algorithm>
@@ -274,6 +275,19 @@ void Settings::set_last_played(const std::string& source, const std::string& gam
     m_local_played[source][game] = when;
 }
 
+int64_t Settings::play_seconds(const std::string& source, const std::string& game) const {
+    auto it = m_play_seconds.find(source);
+    if (it == m_play_seconds.end())
+        return 0;
+    auto found = it->second.find(game);
+    return found == it->second.end() ? 0 : found->second;
+}
+
+void Settings::add_play_seconds(const std::string& source, const std::string& game, int64_t seconds) {
+    if (seconds > 0)
+        m_play_seconds[source][game] += seconds;
+}
+
 void Settings::load() {
     loadBaseLayouts();
 
@@ -368,22 +382,8 @@ void Settings::load() {
 #else
             merged = merge_stream_profiles(settings, false);
 #endif
-            if (json_t* played = json_object_get(settings, "local_played")) {
-                if (json_typeof(played) == JSON_OBJECT) {
-                    const char* console;
-                    json_t* games;
-                    json_object_foreach(played, console, games) {
-                        if (json_typeof(games) != JSON_OBJECT)
-                            continue;
-                        const char* file;
-                        json_t* when;
-                        json_object_foreach(games, file, when) {
-                            if (json_typeof(when) == JSON_INTEGER)
-                                m_local_played[console][file] = (int64_t)json_integer_value(when);
-                        }
-                    }
-                }
-            }
+            readPlayMap(json_object_get(settings, "local_played"), m_local_played);
+            readPlayMap(json_object_get(settings, "local_play_seconds"), m_play_seconds);
 
             if (json_t* resolution = json_object_get(settings, "resolution")) {
                 if (json_typeof(resolution) == JSON_INTEGER) {
@@ -527,8 +527,36 @@ void Settings::load() {
                 m_dark_rooms = json_typeof(dark_rooms) == JSON_TRUE;
             }
 
+            if (json_t* lock = json_object_get(settings, "lock_screen_minutes")) {
+                const json_int_t minutes = json_integer_value(lock);
+                if (json_is_integer(lock) && (minutes == 0 || minutes == 1 || minutes == 5))
+                    m_lock_screen_minutes = (int)minutes;
+            }
+
             if (json_t* stream = json_object_get(settings, "install_while_downloading")) {
                 m_install_while_downloading = json_typeof(stream) == JSON_TRUE;
+            }
+
+            if (json_t* seed = json_object_get(settings, "live_seeding")) {
+                m_live_seeding = json_typeof(seed) != JSON_FALSE;
+            }
+
+            if (json_t* ack = json_object_get(settings, "seeding_notice_ack")) {
+                m_seeding_notice_ack = json_typeof(ack) == JSON_TRUE;
+            }
+
+            if (json_t* port = json_object_get(settings, "listen_port")) {
+                m_listen_port = json_is_integer(port) && json_integer_value(port) >= 0 &&
+                                        json_integer_value(port) <= 65535
+                                    ? seeding::cleanPort((int)json_integer_value(port))
+                                    : seeding::kDefaultPort;
+            }
+
+            if (json_t* cache = json_object_get(settings, "seed_cache_mb")) {
+                m_seed_cache_mb = json_is_integer(cache) && json_integer_value(cache) >= 0 &&
+                                          json_integer_value(cache) <= 65536
+                                      ? seeding::cleanCacheMb((int)json_integer_value(cache))
+                                      : 0;
             }
 
             if (json_t* warn = json_object_get(settings, "warn_stream_pause")) {
@@ -542,6 +570,15 @@ void Settings::load() {
             if (json_t* web = json_object_get(settings, "web_manager")) {
                 m_web_manager = json_typeof(web) == JSON_TRUE;
             }
+
+            if (json_t* on = json_object_get(settings, "pc_backup_saves"))
+                m_pc_backup_saves = json_typeof(on) != JSON_FALSE;
+            if (json_t* on = json_object_get(settings, "pc_backup_states"))
+                m_pc_backup_states = json_typeof(on) == JSON_TRUE;
+            if (json_t* host = json_object_get(settings, "pc_backup_host"); host && json_is_string(host))
+                m_pc_backup_host = json_string_value(host);
+            if (json_t* last = json_object_get(settings, "pc_backup_last"); last && json_is_integer(last))
+                m_pc_backup_last = (int64_t)json_integer_value(last);
 
             if (json_t* ss_user = json_object_get(settings, "screenscraper_user")) {
                 if (json_typeof(ss_user) == JSON_STRING)
@@ -561,6 +598,9 @@ void Settings::load() {
             if (json_t* clock_max = json_object_get(settings, "decoder_clock_max")) {
                 m_decoder_clock_max = json_typeof(clock_max) == JSON_TRUE;
             }
+
+            if (json_t* sysclk = json_object_get(settings, "sysclk_stream"))
+                m_sysclk_stream = json_typeof(sysclk) == JSON_TRUE;
 
             if (json_t* show_metrics = json_object_get(settings, "show_metrics")) {
                 m_show_metrics = json_typeof(show_metrics) == JSON_TRUE;
@@ -833,6 +873,7 @@ void Settings::save() {
             json_object_set_new(settings, "single_profile", json_true());
             json_object_set_new(settings, "decoder_threads", json_integer(m_decoder_threads));
             json_object_set_new(settings, "decoder_clock_max", m_decoder_clock_max ? json_true() : json_false());
+            json_object_set_new(settings, "sysclk_stream", m_sysclk_stream ? json_true() : json_false());
             json_object_set_new(settings, "frames_queue_size", json_integer(m_frames_queue_size));
             json_object_set_new(settings, "enable_hdr", m_enable_hdr ? json_true() : json_false());
             json_object_set_new(settings, "enable_upscaling", upscaling() ? json_true() : json_false());
@@ -854,10 +895,19 @@ void Settings::save() {
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());
             json_object_set_new(settings, "dark_rooms", m_dark_rooms ? json_true() : json_false());
             json_object_set_new(settings, "warn_stream_pause", m_warn_stream_pause ? json_true() : json_false());
+            json_object_set_new(settings, "lock_screen_minutes", json_integer(m_lock_screen_minutes));
             json_object_set_new(settings, "install_while_downloading",
                                 m_install_while_downloading ? json_true() : json_false());
+            json_object_set_new(settings, "live_seeding", m_live_seeding ? json_true() : json_false());
+            json_object_set_new(settings, "seeding_notice_ack", m_seeding_notice_ack ? json_true() : json_false());
+            json_object_set_new(settings, "listen_port", json_integer(m_listen_port));
+            json_object_set_new(settings, "seed_cache_mb", json_integer(m_seed_cache_mb));
             json_object_set_new(settings, "away_from_home", m_away_from_home ? json_true() : json_false());
             json_object_set_new(settings, "web_manager", m_web_manager ? json_true() : json_false());
+            json_object_set_new(settings, "pc_backup_saves", json_boolean(m_pc_backup_saves));
+            json_object_set_new(settings, "pc_backup_states", json_boolean(m_pc_backup_states));
+            json_object_set_new(settings, "pc_backup_host", json_string(m_pc_backup_host.c_str()));
+            json_object_set_new(settings, "pc_backup_last", json_integer((json_int_t)m_pc_backup_last));
             json_object_set_new(settings, "screenscraper_user", json_string(m_screenscraper_user.c_str()));
             json_object_set_new(settings, "screenscraper_password", json_string(m_screenscraper_password.c_str()));
             json_object_set_new(settings, "steamgriddb_key", json_string(m_steamgriddb_key.c_str()));
@@ -907,17 +957,8 @@ void Settings::save() {
                 json_object_set_new(settings, "guide_key_buttons", guideKeyButtons);
             }
             
-            if (json_t* played = json_object()) {
-                for (const auto& console : m_local_played) {
-                    json_t* games = json_object();
-                    if (!games)
-                        continue;
-                    for (const auto& game : console.second)
-                        json_object_set_new(games, game.first.c_str(), json_integer((json_int_t)game.second));
-                    json_object_set_new(played, console.first.c_str(), games);
-                }
-                json_object_set_new(settings, "local_played", played);
-            }
+            json_object_set_new(settings, "local_played", writePlayMap(m_local_played));
+            json_object_set_new(settings, "local_play_seconds", writePlayMap(m_play_seconds));
 
             json_object_set_new(root, "settings", settings);
         }

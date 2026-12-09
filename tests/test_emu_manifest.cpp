@@ -50,6 +50,26 @@ TEST_CASE("parseManifest rejects bad input") {
     CHECK_FALSE(parseManifest(R"({"id":"a","console":"snes","version":"1.0.0","protocol":1,"asset":"x","sha256":"y"})").has_value());
 }
 
+TEST_CASE("parseManifest reads the optional consoles list") {
+    auto one = parseManifest(kRealManifest);
+    REQUIRE(one.has_value());
+    CHECK(one->consoles.empty());
+    CHECK(manifestPlays(*one, "snes"));
+    CHECK_FALSE(manifestPlays(*one, "md"));
+
+    auto many = parseManifest(
+        R"({"id":"genesis-plus-gx","console":"md","consoles":["md","sms","gg"],"version":"1.0.0","protocol":1,"asset":"equinox-genesis-plus-gx.nro","size":1,"sha256":"y"})");
+    REQUIRE(many.has_value());
+    CHECK(many->consoles == std::vector<std::string>{"md", "sms", "gg"});
+    CHECK(manifestPlays(*many, "md"));
+    CHECK(manifestPlays(*many, "sms"));
+    CHECK(manifestPlays(*many, "gg"));
+    CHECK_FALSE(manifestPlays(*many, "snes"));
+
+    CHECK_FALSE(parseManifest(R"({"id":"a","console":"md","consoles":"sms","version":"1.0.0","protocol":1,"asset":"x","size":1,"sha256":"y"})").has_value());
+    CHECK_FALSE(parseManifest(R"({"id":"a","console":"md","consoles":["sms",2],"version":"1.0.0","protocol":1,"asset":"x","size":1,"sha256":"y"})").has_value());
+}
+
 TEST_CASE("compareVersions") {
     CHECK(compareVersions("1.10.0", "1.9.2") == 1);
     CHECK(compareVersions("1.9.2", "1.10.0") == -1);

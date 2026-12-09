@@ -2,7 +2,8 @@
 """Build resources/gamedb/<slug>.tsv from libretro-database.
 
 Usage: gamedb.py <libretro-database commit> <output.tsv>
-The output's file name picks the console: snes.tsv, gba.tsv or gbc.tsv.
+The output's file name picks the console: snes.tsv, gba.tsv, gbc.tsv, gb.tsv, nes.tsv,
+md.tsv, sms.tsv or gg.tsv.
 """
 import os
 import re
@@ -16,6 +17,11 @@ DATS = {
     "snes": "Nintendo - Super Nintendo Entertainment System.dat",
     "gba": "Nintendo - Game Boy Advance.dat",
     "gbc": "Nintendo - Game Boy Color.dat",
+    "gb": "Nintendo - Game Boy.dat",
+    "nes": "Nintendo - Nintendo Entertainment System.dat",
+    "md": "Sega - Mega Drive - Genesis.dat",
+    "sms": "Sega - Master System - Mark III.dat",
+    "gg": "Sega - Game Gear.dat",
 }
 
 # (folder, DAT field, output column)

@@ -12,3 +12,5 @@ add_subdirectory(moonlight-common-c)
 
 set(MDNS_BUILD_EXAMPLE OFF)
 add_subdirectory(mdns)
+
+add_subdirectory(libutp)

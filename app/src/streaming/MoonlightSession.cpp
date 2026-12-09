@@ -106,6 +106,11 @@ void MoonlightSession::log_stream(const std::string& end) {
     s.decoder_top_percent = ds.session_decoder_top_percent;
     s.rtt_ms = m_rtt_ms;
     s.rtt_max_ms = m_rtt_max_ms;
+    {
+        std::lock_guard<std::mutex> guard(m_latency_session_lock);
+        if (!m_latency_session.empty())
+            s.input_latency = formatInputLatency(InputLatency::summarize(m_latency_session));
+    }
     s.upscaling = m_session_stats.video_render_stats.upscaled_frames > 0;
     s.receive_buffer = s_stream_events.receive_buffer;
 
@@ -115,6 +120,37 @@ void MoonlightSession::log_stream(const std::string& end) {
         if (!appendCapped(std::string(emu::kDataRoot) + "/stream.log", line, 128 * 1024))
             brls::Logger::warning("MoonlightSession: could not write stream.log");
     });
+}
+
+InputLatency& MoonlightSession::input_latency() {
+    static InputLatency latency;
+    return latency;
+}
+
+void MoonlightSession::connection_input_latency_report(uint32_t frameNumber, uint64_t markSentUs,
+                                                       uint32_t hostWaitUs, uint32_t hostSendUs) {
+    input_latency().report(frameNumber, markSentUs, hostWaitUs, hostSendUs);
+}
+
+// Moves the measured commands to the overlay window, the session total and
+// the debug log, one event per command so the slack can be followed in time.
+void MoonlightSession::collect_input_latency() {
+    constexpr size_t kRecent = 50, kSession = 36000;
+    for (const InputLatency::Sample& s : input_latency().take()) {
+        if (m_latency_recent.size() >= kRecent)
+            m_latency_recent.erase(m_latency_recent.begin());
+        m_latency_recent.push_back(s);
+        {
+            std::lock_guard<std::mutex> guard(m_latency_session_lock);
+            if (m_latency_session.size() < kSession)
+                m_latency_session.push_back(s);
+        }
+        char text[160];
+        std::snprintf(text, sizeof text,
+                      "total=%.2f host_wait=%.2f host_send=%.2f network=%.2f decode=%.2f queue=%.2f display=%.2f",
+                      s.total, s.host_wait, s.host_send, s.network, s.decode, s.queue, s.display);
+        DebugMode::instance().event("cmd_to_screen", text);
+    }
 }
 
 // Sessions alive. The UI sounds hold audren, which a stream renders its
@@ -435,6 +471,12 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
+    m_latency_recent.clear();
+    {
+        std::lock_guard<std::mutex> guard(m_latency_session_lock);
+        m_latency_session.clear();
+    }
+    input_latency().reset();
 
     LiInitializeStreamConfiguration(&m_config);
 
@@ -502,6 +544,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_connection_callbacks.rumbleTriggers = connection_rumble_triggers;
     m_connection_callbacks.connectionStatusUpdate = connection_status_update;
     m_connection_callbacks.setHdrMode = connection_set_hdr_mode;
+    m_connection_callbacks.inputLatencyReport = connection_input_latency_report;
 
     LiInitializeVideoCallbacks(&m_video_callbacks);
     m_video_callbacks.setup = video_decoder_setup;
@@ -802,6 +845,8 @@ void MoonlightSession::draw(NVGcontext* vg, int width, int height) {
 
         AVFrameHolder::instance().get(
             [this, vg, width, height](AVFrame* frame) {
+                if (frame->pts != AV_NOPTS_VALUE)
+                    input_latency().picked((uint32_t)frame->pts, LiGetMicroseconds());
                 m_video_renderer->setTargetRect(m_video_rect[0], m_video_rect[1],
                                                 m_video_rect[2], m_video_rect[3]);
                 m_video_renderer->draw(vg, width, height, frame, m_video_format);
@@ -815,6 +860,7 @@ void MoonlightSession::draw(NVGcontext* vg, int width, int height) {
             m_session_stats.video_render_stats =
                 *m_video_renderer->video_render_stats();
             m_last_stats_update_ms = now;
+            collect_input_latency();
             uint32_t rtt = 0;
             if (LiGetEstimatedRttInfo(&rtt, nullptr)) {
                 m_rtt_ms = rtt;
