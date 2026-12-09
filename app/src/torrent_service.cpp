@@ -11,6 +11,7 @@
 #include "install/stream_buffer.hpp"
 #include "install_service.hpp"
 #include "torrent/core/client_identity.h"
+#include "torrent/core/dht.h"
 #include "torrent/core/magnet.h"
 #include "torrent/core/metadata_fetch.h"
 #include "torrent/core/torrent.h"
@@ -595,6 +596,9 @@ void TorrentService::start(const std::string& stateDir) {
     curl_global_init(CURL_GLOBAL_ALL);
     setLogPath(stateDir);
     log_set_sink(logLine);
+    // The DHT's known nodes, for a warm start: with the app's other data.
+    static const std::string dhtCache = std::string(emu::kDataRoot) + "/dht.cache";
+    dht_engine_set_cache_path(dhtCache.c_str());
     std::lock_guard<std::mutex> lock(mutex_);
     if (started_) return;
 #if defined(PLATFORM_SWITCH)
@@ -619,6 +623,11 @@ void TorrentService::shutdown() {
         wake_.notify_all();
     }
     thread_.join();
+    // Every torrent and fetch is gone with the worker: the DHT's thread and
+    // socket go too, its idle grace with them. The worker left it held (it
+    // holds it to quit); the release lets a later start() use it again, and
+    // with no session attached it starts nothing.
+    if (dht_engine_shutdown()) dht_engine_hold(0);
 #if defined(PLATFORM_SWITCH)
     if (g_resumeHooked) {
         appletUnhook(&g_resumeHook);
@@ -1436,7 +1445,9 @@ bool TorrentService::stepFetch(std::unique_lock<std::mutex>& lock) {
             }
             const metadata_stats_t& stats = job->stats;
             note("metadata " + job->id.substr(0, 8) + ": " + std::to_string(job->slots) + " at once, " +
-                 std::to_string(stats.peers_tried) + " of " + std::to_string(stats.peers_found) + " peers tried, " +
+                 std::to_string(stats.peers_tried) + " of " + std::to_string(stats.peers_found) + " peers tried (" +
+                 std::to_string(stats.tracker_peers) + " from trackers, " + std::to_string(stats.dht_peers) +
+                 " from dht), " +
                  std::to_string(stats.peers_connected) + " connected, " + std::to_string(stats.peers_ut_metadata) +
                  " with ut_metadata, first block " +
                  (stats.first_block_ms ? std::to_string(stats.first_block_ms) + " ms" : std::string("none")) +
@@ -1878,9 +1889,21 @@ TorrentService::StreamStep TorrentService::stepStream(Task& task, std::string& e
 void TorrentService::worker() {
     std::unique_lock<std::mutex> lock(mutex_);
     std::shared_ptr<Task> task;  // the one whose engine is open
+    bool dhtHeld = false;
     unsigned seedResumes = g_resumes.load(), taskResumes = seedResumes;
     for (;;) {
         const bool allowed = !quitting_ && suspended_ == 0;
+        // The DHT is shared and outlives a torrent by its idle grace: while
+        // suspended (a stream, a runner) or quitting it stops, here and not
+        // on the UI thread (it joins its thread and saves its nodes), before
+        // the waiters below are told the network is quiet.
+        if (allowed == dhtHeld) {
+            dhtHeld = !allowed;
+            lock.unlock();
+            dht_engine_hold(dhtHeld ? 1 : 0);
+            lock.lock();
+            continue;
+        }
         if (task && !(allowed && !task->cancelled && running(task->status.state))) {
             const bool checkpoint = !task->cancelled;
             lock.unlock();

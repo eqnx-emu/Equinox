@@ -143,6 +143,12 @@ typedef struct peer {
     uint64_t last_piece_ms;
     uint64_t downloaded;
 
+    /* BEP 5: the DHT bit of its handshake, and the UDP port of its DHT node
+       from a PORT message (host order, 0 = none; torrent.c takes it). */
+    int      supports_dht;
+    uint16_t dht_port;
+    uint8_t  dht_port_seen; /* only its first PORT counts */
+
     /* BEP 10 */
     int      supports_ext;
     uint8_t  peer_ext_pex;    /* the peer's id for ut_pex, 0 = none */
@@ -212,6 +218,10 @@ typedef struct {
     const uint8_t *our_bf;    /* the pieces we can upload */
     const uint8_t *have_bf;   /* the pieces we verified, uploadable or not */
     uint16_t       listen_port;
+    /* Our DHT node's UDP port: the DHT bit of the handshake and a PORT
+       message to peers that set theirs. 0 = no DHT (private torrent, or the
+       DHT is off): neither, and their PORT is ignored. */
+    uint16_t       dht_port;
     uint32_t       piece_length;
     uint64_t       total_length;
     int            use_mse;   /* dial with the MSE handshake */

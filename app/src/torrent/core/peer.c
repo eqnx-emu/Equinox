@@ -187,6 +187,8 @@ static void build_handshake(uint8_t hs[BT_HANDSHAKE_LEN], const peer_ctx_t *ctx)
     memset(hs+20, 0, 8);
     hs[25] = 0x10;  /* the extension protocol (BEP 10) */
     hs[27] = 0x04;  /* the fast extension (BEP 6) */
+    if (ctx->dht_port)
+        hs[27] |= 0x01; /* a DHT node (BEP 5) */
     memcpy(hs+28, ctx->info_hash, 20);
     memcpy(hs+48, ctx->peer_id,   20);
 }
@@ -460,6 +462,7 @@ static int process_handshake(peer_t *p, const peer_ctx_t *ctx) {
     }
     p->supports_ext = (hs[25] & 0x10) != 0;
     p->supports_fast = (hs[27] & 0x04) != 0;
+    p->supports_dht = (hs[27] & 0x01) != 0;
     /* Consume handshake */
     p->rbuf_head += BT_HANDSHAKE_LEN;
     p->state = PS_ACTIVE;
@@ -685,8 +688,16 @@ static int process_message(peer_t *p, const peer_ctx_t *ctx,
                 parse_pex(p, ctx, payload + 1, plen - 1);
         }
         break;
+    case MSG_PORT:
+        /* BEP 5: its DHT node. Kept for torrent.c, which pings it; only
+           the first, so a peer cannot make us ping again and again. */
+        if (ctx->dht_port && plen == 2 && !p->dht_port_seen) {
+            p->dht_port_seen = 1;
+            p->dht_port = (uint16_t)((payload[0] << 8) | payload[1]);
+        }
+        break;
     default:
-        /* PORT (DHT) and unknown messages: ignored. */
+        /* Unknown messages: ignored. */
         break;
     }
 
@@ -756,6 +767,11 @@ int peer_process(peer_t *p, const peer_ctx_t *ctx,
             peer_send_bitfield(p, ctx->our_bf, ctx->bf_bytes);
             if (p->supports_ext)
                 peer_send_ext_handshake(p, ctx->listen_port);
+            if (ctx->dht_port && p->supports_dht) {
+                uint8_t port_msg[3] = {MSG_PORT, (uint8_t)(ctx->dht_port >> 8),
+                                       (uint8_t)ctx->dht_port};
+                send_msg(p, port_msg, sizeof(port_msg));
+            }
             peer_set_interested(p, !p->upload_only);
         }
     }

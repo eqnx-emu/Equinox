@@ -1,11 +1,11 @@
 /*
  * Equinox. Fetches the info dictionary of a magnet link from peers: the
  * extension protocol (BEP 10) and ut_metadata (BEP 9). Peers come from the
- * trackers of the link and from its x.pe addresses only: no DHT, no peer
- * exchange. The flow follows the magnet resolver of PiPEnx
- * (https://github.com/i3sey/pipensx, commit 5f1bcae, GPL-3.0,
- * src/app/magnet_resolver.cpp); the code is Equinox's, without its DHT, PEX
- * and MSE.
+ * trackers of the link, from its x.pe addresses and from the DHT (dht.h, a
+ * lookup without announce); no peer exchange. The flow follows the magnet
+ * resolver of PiPEnx (https://github.com/i3sey/pipensx, commit 5f1bcae,
+ * GPL-3.0, src/app/magnet_resolver.cpp); the code is Equinox's, without its
+ * PEX and MSE.
  */
 #pragma once
 
@@ -41,6 +41,7 @@ typedef struct {
     uint32_t hash_mismatches;   /* sent a dictionary of another hash */
     tracker_scrape_t swarm;     /* what the trackers' announces said of the swarm */
     uint32_t tracker_peers;     /* the peers the trackers gave, each once, not known before */
+    uint32_t dht_peers;         /* the peers the DHT gave, each once, not known before */
     uint32_t first_block_ms;    /* from the start to the first block of it; 0: none came */
     uint32_t took_ms;
 } metadata_stats_t;
