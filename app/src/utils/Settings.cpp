@@ -527,6 +527,12 @@ void Settings::load() {
                 m_dark_rooms = json_typeof(dark_rooms) == JSON_TRUE;
             }
 
+            if (json_t* lock = json_object_get(settings, "lock_screen_minutes")) {
+                const json_int_t minutes = json_integer_value(lock);
+                if (json_is_integer(lock) && (minutes == 0 || minutes == 1 || minutes == 5))
+                    m_lock_screen_minutes = (int)minutes;
+            }
+
             if (json_t* stream = json_object_get(settings, "install_while_downloading")) {
                 m_install_while_downloading = json_typeof(stream) == JSON_TRUE;
             }
@@ -876,6 +882,7 @@ void Settings::save() {
             json_object_set_new(settings, "reduce_motion", m_reduce_motion ? json_true() : json_false());
             json_object_set_new(settings, "dark_rooms", m_dark_rooms ? json_true() : json_false());
             json_object_set_new(settings, "warn_stream_pause", m_warn_stream_pause ? json_true() : json_false());
+            json_object_set_new(settings, "lock_screen_minutes", json_integer(m_lock_screen_minutes));
             json_object_set_new(settings, "install_while_downloading",
                                 m_install_while_downloading ? json_true() : json_false());
             json_object_set_new(settings, "live_seeding", m_live_seeding ? json_true() : json_false());

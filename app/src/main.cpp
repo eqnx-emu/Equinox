@@ -26,6 +26,8 @@
 #include "LibrarySources.hpp"
 #include "web_manager.hpp"
 #include "perf_log.hpp"
+#include "keep_awake.hpp"
+#include "lock_screen.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
@@ -239,14 +241,19 @@ int main(int argc, char* argv[]) {
     watchDiskStops();
     watchTorrentDiskStops();
 #endif
+    lockscreen::start();
 
     // Run the app.
     while (brls::Application::mainLoop()) {
         perflog::frame();
+        keepawake::frame();
     }
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    // The lock mode's backlight, auto-sleep and the processor's boost first,
+    // while the applet service is surely open: whatever follows may fail.
+    keepawake::shutdown();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();

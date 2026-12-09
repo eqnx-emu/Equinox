@@ -329,8 +329,12 @@ if(CURL_LIB)
     # The torrent engine (C, ported from PiPEnx) and the service on top of it.
     # torrent_fetch is a manual tool: it downloads a real torrent.
     file(GLOB TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/core/*.c")
+    list(APPEND TORRENT_CORE_SRC "${MOONLIGHT_ROOT}/app/src/torrent/vendor/dht/dht.c")
+    set_source_files_properties("${MOONLIGHT_ROOT}/app/src/torrent/vendor/dht/dht.c" PROPERTIES
+        COMPILE_DEFINITIONS "DHT_MAX_HASHES=128;DHT_MAX_PEERS=64;DHT_MAX_SEARCHES=32")
     add_library(torrent_core STATIC ${TORRENT_CORE_SRC})
-    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test")
+    # The DHT stays off the network in the tests that do not test it.
+    target_compile_definitions(torrent_core PRIVATE APP_VERSION="test" EQX_DHT_OFF_BY_DEFAULT)
     add_subdirectory("${MOONLIGHT_ROOT}/extern/libutp" "${CMAKE_BINARY_DIR}/libutp")
     target_link_libraries(torrent_core PUBLIC ${CURL_LIB} ${MBEDCRYPTO_LIB} libutp)
     if(WIN32)
@@ -343,6 +347,12 @@ if(CURL_LIB)
     target_link_libraries(test_torrent_core PRIVATE torrent_core)
     # libutp's header brings windows.h, whose min and max break std::min.
     target_compile_definitions(test_torrent_core PRIVATE NOMINMAX)
+    add_executable(test_torrent_dht test_torrent_dht.cpp)
+    target_include_directories(test_torrent_dht PRIVATE
+        "${MOONLIGHT_ROOT}/app/src"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_torrent_dht PRIVATE torrent_core)
+    target_compile_definitions(test_torrent_dht PRIVATE NOMINMAX)
     # The torrent service starts installs as it downloads: the installer too.
     find_library(ZSTD_LIB zstd REQUIRED)
     foreach(target test_torrent_service torrent_fetch)
@@ -386,6 +396,22 @@ if(CURL_LIB)
     # Whether opening a stream warns about what it pauses.
     add_executable(test_stream_warning test_stream_warning.cpp)
     target_include_directories(test_stream_warning PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+
+    # Whether the console is kept awake while a game downloads or installs.
+    add_executable(test_keep_awake test_keep_awake.cpp)
+    target_include_directories(test_keep_awake PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+
+    # The lock mode of a long download: its policy, with a fake backlight.
+    add_executable(test_lock_screen test_lock_screen.cpp)
+    target_include_directories(test_lock_screen PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/stubs"
         "${MOONLIGHT_ROOT}/app/include"
         "${MOONLIGHT_ROOT}/app/src/utils"

@@ -157,6 +157,11 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] bool warn_stream_pause() const { return m_warn_stream_pause; }
     void set_warn_stream_pause(bool warn) { m_warn_stream_pause = warn; }
 
+    // The downloads room locks the screen by itself after this many minutes
+    // without input while something downloads or installs; 0 never.
+    [[nodiscard]] int lock_screen_minutes() const { return m_lock_screen_minutes; }
+    void set_lock_screen_minutes(int minutes) { m_lock_screen_minutes = minutes; }
+
     // What the download sheet offers first for a torrent with packages:
     // installed as it downloads, or downloaded and then installed.
     [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
@@ -436,6 +441,7 @@ class Settings : public Singleton<Settings> {
     int m_library_sort = 0;
     bool m_reduce_motion = false;
     bool m_dark_rooms = false;
+    int m_lock_screen_minutes = 1;
     bool m_warn_stream_pause = true;
     bool m_install_while_downloading = false;
     bool m_live_seeding = true;

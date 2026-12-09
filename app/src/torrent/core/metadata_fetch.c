@@ -3,6 +3,7 @@
 
 #include "bencode.h"
 #include "client_identity.h"
+#include "dht.h"
 #include "net.h"
 #include "sha1.h"
 #include "torrent.h"
@@ -476,6 +477,26 @@ uint8_t *metadata_build_torrent(const magnet_t *magnet, const uint8_t *info, siz
     return out;
 }
 
+static uint32_t add_peers(uint8_t *known, uint32_t count, const uint8_t *compact, uint32_t n);
+
+/* Equinox: the peers the DHT found since the last call, each once. */
+static uint32_t take_dht(dht_session_t *dht, uint8_t *known, uint32_t count,
+                         metadata_stats_t *stats) {
+    if (!dht) return count;
+    uint8_t found[32][6];
+    const int n = dht_session_poll(dht, found, 32);
+    if (n <= 0) return count;
+    const uint32_t before = count;
+    count = add_peers(known, count, found[0], (uint32_t)n);
+    stats->dht_peers += count - before;
+    for (uint32_t i = before; i < count; i++) {
+        const uint8_t *a = known + i * 6;
+        log_msg("[metadata] peer %u.%u.%u.%u:%u from dht\n", a[0], a[1], a[2], a[3],
+                (unsigned)((a[4] << 8) | a[5]));
+    }
+    return count;
+}
+
 static uint32_t add_peers(uint8_t *known, uint32_t count, const uint8_t *compact, uint32_t n) {
     for (uint32_t i = 0; i < n && count < MAX_KNOWN_PEERS; i++) {
         const uint8_t *peer = compact + i * 6;
@@ -521,6 +542,9 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
     slot_t *slot = calloc(slots, sizeof(*slot));
     struct pollfd *pfds = calloc(slots, sizeof(*pfds));
     uint32_t *pfd_slot = calloc(slots, sizeof(*pfd_slot));
+    /* A lookup on the shared DHT, without announce: the link has no port of
+       ours to give. NULL when the engine cannot start: trackers only. */
+    dht_session_t *dht = dht_attach(magnet->info_hash, 0);
     metadata_result_t result = METADATA_NO_MEMORY;
     if (!mi || !known || !tried || !found || !slot || !pfds || !pfd_slot) goto out;
     for (uint32_t k = 0; k < slots; k++) slot[k].fd = INVALID_SOCK;
@@ -530,9 +554,14 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
     memcpy(mi->trackers, magnet->trackers, sizeof(mi->trackers));
 
     uint32_t count = 0;
-    for (uint8_t round = 1;; round++) {
-        count = add_peers(known, count, magnet->peers, magnet->num_peers);
-        if (mi->num_trackers > 0 && !stopped(&r.f)) {
+    uint64_t pause = 0; /* the end of the pause between rounds */
+    /* more: the pause ended early for new DHT peers. They are asked in the
+       same round, without announcing to the trackers again before the pause
+       is over and without a second try for the peers that failed. */
+    int more = 0;
+    for (uint32_t round = 1;;) {
+        if (!more) count = add_peers(known, count, magnet->peers, magnet->num_peers);
+        if (!more && mi->num_trackers > 0 && !stopped(&r.f)) {
             /* left is unknown before the metadata: any non-zero value. */
             const uint32_t n = tracker_announce_stats(mi, peer_id, 6881, 0, 1, 0, found,
                                                       MAX_KNOWN_PEERS, TRACKER_EVENT_NONE,
@@ -546,6 +575,8 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
         /* Each peer once a round, twice at most; up to `slots` at once. */
         uint32_t next = 0;
         while (!stopped(&r.f)) {
+            count = take_dht(dht, known, count, stats);
+            stats->peers_found = count;
             for (uint32_t k = 0; k < slots; k++) {
                 while (slot[k].state == SLOT_FREE && next < count) {
                     const uint32_t i = next++;
@@ -614,8 +645,17 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
             }
 
         /* Nobody had it: a pause, then the sources again until the deadline. */
-        const uint64_t pause = now_ms() + ROUND_PAUSE_MS;
+        if (!more) pause = now_ms() + ROUND_PAUSE_MS;
+        more = 0;
         while (!stopped(&r.f) && now_ms() < pause) {
+            /* New peers from the DHT end the pause: they were not asked yet. */
+            const uint32_t before = count;
+            count = take_dht(dht, known, count, stats);
+            stats->peers_found = count;
+            if (count != before) {
+                more = 1;
+                break;
+            }
 #ifdef _WIN32
             Sleep(50);
 #else
@@ -626,10 +666,12 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
 #endif
         }
         if (stopped(&r.f)) break;
+        if (!more) round++;
     }
     result = r.f.cancelled ? METADATA_CANCELLED : count == 0 ? METADATA_NO_PEERS : METADATA_NO_ANSWER;
 
 out:
+    dht_detach(dht);
     if (slot)
         for (uint32_t k = 0; k < slots; k++)
             if (slot[k].state != SLOT_FREE) {

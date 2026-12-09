@@ -11,17 +11,28 @@ Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb
 
 `app/src/torrent/core/` is a port of the BitTorrent core of PiPEnx (`src/core` and
 `src/platform/storage.c`): `bencode`, `metainfo`, `sha1`, `piece`, `peer`, `tracker`, `net`,
-`util`, `storage`, `torrent`, `mse` and `seed_cache`. Copyright the PiPEnx authors. Licensed under the GNU General
+`util`, `storage`, `torrent`, `mse`, `seed_cache` and `dht` (the glue over jech's DHT, below). Copyright the PiPEnx authors. Licensed under the GNU General
 Public License v3.0, the same license as Equinox.
 
-Changed by Equinox (December 2026): the DHT, holepunch, magnet links, web seeds, UPnP,
+Changed by Equinox (December 2026): holepunch, magnet links, web seeds, UPnP,
 the peer handoff, the log file and the telemetry switch were removed; the buffer limits were
 lowered; a Winsock branch and UTF-8 path handling were added for the desktop build; MSE uses
 mbedTLS on every target and gained the receiving side, for peers that dial in. Each file names its origin in its first
 comment.
 
+The DHT came back later in December 2026, with its tables capped for the Switch's memory and a
+hold that stops it during a stream or while a runner is open.
+
 `sha1.c` contains, for platforms other than the Switch, a public domain SHA-1 implementation
 based on Steve Reid's code.
+
+## DHT
+
+Source: <https://github.com/jech/dht>, as embedded in PiPEnx (`vendor/dht`, same commit as
+above).
+
+`app/src/torrent/vendor/dht/` is copyright Juliusz Chroboczek and licensed under the MIT
+license. Its source files are unchanged and retain the full notice.
 
 ## PiPEnx package installer
 

@@ -785,6 +785,11 @@ void SettingsView::system() {
             "settings/groups/web/summary"_i18n, [this] { open("web"); }, nullptr);
     if (!stream) {
         section = "settings/downloads"_i18n;
+        const int at = s.lock_screen_minutes() == 0 ? 0 : s.lock_screen_minutes() == 5 ? 2 : 1;
+        choice("lock_screen", "settings/lock_screen"_i18n,
+               {"hints/off"_i18n, brls::getStr("lock/minutes", 1), brls::getStr("lock/minutes", 5)}, at,
+               [](int i) { Settings::instance().set_lock_screen_minutes(i == 0 ? 0 : i == 2 ? 5 : 1); },
+               "settings/lock_screen_note"_i18n);
         toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
                [](bool on) { Settings::instance().set_install_while_downloading(on); },
                "settings/install_while_note"_i18n);

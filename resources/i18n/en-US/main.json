@@ -439,6 +439,8 @@
         "pc_own": "Own settings",
         "warn_stream_pause": "Stream pause warning",
         "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running.",
+        "lock_screen": "Lock screen during downloads",
+        "lock_screen_note": "With the downloads room open and a download or an installation running, the screen goes black and the backlight down after this time without input. Hold + to unlock.",
         "downloads": "Downloads",
         "install_while": "Install while downloading",
         "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again.",
@@ -479,6 +481,17 @@
             "continue": "Continue",
             "never": "Don't warn again"
         }
+    },
+    "lock": {
+        "action": "Lock screen",
+        "hold": "Hold + to unlock",
+        "downloading": "Downloading",
+        "installing": "Installing",
+        "eta": "{} left",
+        "hours": "{} h {} min",
+        "minutes": "{} min",
+        "seconds": "{} s",
+        "others": "+{} more"
     },
     "tabs": {
         "favorites": "Favorites",
