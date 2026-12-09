@@ -163,7 +163,9 @@ inline Marked markAll(const Catalog& catalog, const std::set<uint64_t>& installe
         }
         const bool here = entry.titleId && installed.count(entry.titleId);
         out.badges.push_back(here ? Badge::Installed : Badge::None);
-        out.fits.push_back(here ? Fitting{Fit::NotNeeded, 0} : fitOf(entry.bytes, entry.bytes, committed, space));
+        // Only details: there is no download to fit.
+        out.fits.push_back(here || entry.id.empty() ? Fitting{Fit::NotNeeded, 0}
+                                                   : fitOf(entry.bytes, entry.bytes, committed, space));
     }
     return out;
 }

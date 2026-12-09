@@ -976,6 +976,20 @@ TEST_CASE("fits: with the queue as it is") {
     CHECK(library::fittingOf(ten, Badge::Fetching, queue, {10 * kGiB - 1, false, 0}).fit == Fit::No);
 }
 
+TEST_CASE("marks: an entry without a magnet is never marked as a download") {
+    library::Catalog catalog;
+    REQUIRE(library::parse(R"([{"title": "Only details", "size": "10 GiB"},{"title": "With a magnet", "magnet": ")" +
+                                magnet(kHashA) + R"(", "size": "10 GiB"}])",
+                            catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 2);
+    // The download fits on the card but not the install: the one with a magnet is
+    // "download only", the other has nothing to fit.
+    const library::Marked marked = library::markAll(catalog, {}, {}, {}, {11 * kGiB, false, 0});
+    REQUIRE(marked.fits.size() == 2);
+    CHECK(marked.fits[0].fit == library::Fit::NotNeeded);
+    CHECK(marked.fits[1].fit == library::Fit::DownloadOnly);
+}
+
 TEST_CASE("marks: every entry at once says what each says alone") {
     library::Catalog catalog;
     std::string text = "[";
