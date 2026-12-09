@@ -66,6 +66,11 @@ target_include_directories(test_bitrate_control PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_stream_clock test_stream_clock.cpp)
+target_include_directories(test_stream_clock PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_shown_frames test_shown_frames.cpp)
 target_include_directories(test_shown_frames PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"

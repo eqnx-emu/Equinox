@@ -47,6 +47,7 @@
 #include "MoonlightSession.hpp"
 #include "DebugMode.hpp"
 #include "BitrateAdapter.hpp"
+#include "StreamClock.hpp"
 #ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
 #endif
@@ -162,6 +163,7 @@ int main(int argc, char* argv[]) {
     Settings::instance().set_working_dir(home);
     Settings::instance().set_launch_path(argc > 0 ? argv[0] : "");
     Updater::recoverInstall();
+    streamclock::instance().recover();
     brls::Logger::info("Working dir, {}", home);
 
     // Have the application register an action on every activity that will quit
@@ -270,6 +272,8 @@ int main(int argc, char* argv[]) {
     // The lock mode's backlight, auto-sleep and the processor's boost first,
     // while the applet service is surely open: whatever follows may fail.
     keepawake::shutdown();
+    // Then our clock override, before the slow shutdowns below.
+    streamclock::instance().end();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
