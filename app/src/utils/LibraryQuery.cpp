@@ -85,12 +85,28 @@ bool matches(const Entry& entry, const std::string& search) {
     return search.empty() || entry.key.find(search) != std::string::npos;
 }
 
+bool fewSources(const Mark& mark, int limit) {
+    if (limit <= 0 || mark.installed || mark.queued) return false;
+    if (mark.seeders >= 0) return mark.seeders <= limit;
+    return mark.peers == 0;
+}
+
 Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Query& query) {
     Arranged out;
     const std::string search = fold(query.search);
     const auto markOf = [&](size_t i) { return i < marks.size() ? marks[i] : Mark{}; };
     for (size_t i = 0; i < catalog.entries.size(); i++) {
         if (!matches(catalog.entries[i], search)) continue;
+        if (query.hideFew > 0) {
+            const Mark mark = markOf(i);
+            if (fewSources(mark, query.hideFew)) {
+                if (!mark.spared) {
+                    out.fewHidden++;
+                    continue;
+                }
+                out.spared++;
+            }
+        }
         if (query.fitsOnly) {
             const Mark mark = markOf(i);
             if (mark.fit == Fit::Unknown) out.noSize++;
