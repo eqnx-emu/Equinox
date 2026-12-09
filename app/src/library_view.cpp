@@ -404,7 +404,7 @@ LibraryView::LibraryView() {
     grid->card = [this](size_t i) { return i < shown.count ? cardOf(onPage(i)) : GridCard{}; };
     grid->onMove = [this](size_t i) {
         if (i < shown.count)
-            selectedId = loaded.catalog.entries[onPage(i)].id;
+            selectedId = library::entryKey(loaded.catalog.entries[onPage(i)]);
         applyActions();
         focusSoon();
     };
@@ -564,7 +564,7 @@ void LibraryView::load(bool refresh) {
             loading = updating = false;
             size_t added = 0;
             for (const library::Entry& entry : result->catalog.entries)
-                added += byId.count(entry.id) ? 0 : 1;
+                added += byId.count(library::entryKey(entry)) ? 0 : 1;
             const bool first = byId.empty();
             loaded = std::move(*result);
             const size_t games = loaded.catalog.entries.size();
@@ -581,7 +581,7 @@ void LibraryView::load(bool refresh) {
             byId.clear();
             byId.reserve(games);
             for (size_t i = 0; i < games; i++)
-                byId[loaded.catalog.entries[i].id] = i;
+                byId[library::entryKey(loaded.catalog.entries[i])] = i;
             detailsId.clear();
             // The pictures on the card were just trimmed: each is looked for again.
             forgetImages();
@@ -721,15 +721,19 @@ const library::Entry* LibraryView::selectedEntry() const { return entryAt(indexO
 // From the file, once for the game on the screen. Empty when the file is no
 // longer the one the catalog was read from: the next read of the room fixes it.
 const library::Details& LibraryView::detailsOf(const library::Entry& entry) const {
-    if (detailsId != entry.id) {
+    // The key, not the id: entries without a magnet all have an empty id.
+    const std::string key = library::entryKey(entry);
+    if (detailsId != key) {
         details = {};
         library::readDetails(loaded.file, entry, details);
-        detailsId = entry.id;
+        detailsId = key;
     }
     return details;
 }
 
 const TorrentStatus* LibraryView::torrentOf(const library::Entry& entry) const {
+    // Only details: no torrent is called by an empty id.
+    if (entry.id.empty()) return nullptr;
     const auto found = queued.find(entry.id);
     return found == queued.end() ? nullptr : &torrents[found->second];
 }
@@ -876,6 +880,8 @@ std::string LibraryView::actionHint(size_t index) const {
         return "torrents/choose"_i18n;
     case library::Act::Follow:
         return "catalog/see_downloads"_i18n;
+    case library::Act::None:
+        return "catalog/only_details"_i18n;
     case library::Act::Download:
         break;
     }
@@ -934,7 +940,7 @@ GridCard LibraryView::cardOf(size_t index) const {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return card;
-    card.key = entry->id;
+    card.key = library::entryKey(*entry);
     card.title = entry->title;
     card.cover = imageFile(entry->cover);
     card.badge = badgeText(index, true);
@@ -958,11 +964,12 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return content;
-    content.key = entry->id;
+    content.key = library::entryKey(*entry);
     content.title = entry->title;
     content.state = joined(badgeText(index, false), loadingText(*entry));
     content.info = infoOf(index, true);
-    content.action = actionHint(index);
+    // Only details: A has nothing to do, so it is not offered.
+    content.action = actAt(index) == library::Act::None ? "" : actionHint(index);
     content.shots = !detailsOf(*entry).screenshots.empty();
     return content;
 }
@@ -970,6 +977,8 @@ LibrarySheet::Content LibraryView::sheetOf(size_t index) const {
 // "3 sources" on a card, nothing there without a value; "Sources: 3 · 5
 // downloading" in the details, "—" without.
 std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) const {
+    // Only details: no magnet, so no tracker is asked, and there is nothing to wait for.
+    if (entry.id.empty() && entry.seeders < 0) return brief ? "" : "—";
     // What the catalog says first: at once, and no tracker is asked for it.
     library::Sources sources = library::SourceFinder::instance().get(entry.id);
     if (entry.seeders >= 0)
@@ -1002,6 +1011,8 @@ std::string LibraryView::sourcesText(const library::Entry& entry, bool brief) co
 }
 
 library::FetchState LibraryView::fetchOf(const library::Entry& entry) const {
+    // Only details: nothing is fetched and nothing is asked, only what it says.
+    if (entry.id.empty()) return entry.seeders >= 0 ? library::FetchState::Ready : library::FetchState::Unknown;
     // Its file list, fetched ahead (TorrentService::prefetch), with its sources.
     library::FetchState list = library::FetchState::Unknown;
     const auto found = fileLists.find(entry.id);
@@ -1040,14 +1051,15 @@ void LibraryView::refreshFetch() {
     }
     for (size_t at = 0; !arranged.order.empty() && at < shown.count; at++)
         if (const library::Entry* entry = entryAt(onPage(at)))
-            menu->setValue(entry->id, rowValue(onPage(at)));
+            menu->setValue(library::entryKey(*entry), rowValue(onPage(at)));
     menu->refresh();
 }
 
 // "Loading details…" while its cover, a screenshot or its sources are still
 // asked for: without it the details look final while parts are on the way.
 std::string LibraryView::loadingText(const library::Entry& entry) const {
-    bool waiting = coming(entry.cover) || library::SourceFinder::instance().asking(entry.id);
+    bool waiting = coming(entry.cover) ||
+                   (!entry.id.empty() && library::SourceFinder::instance().asking(entry.id));
     for (const std::string& shot : detailsOf(entry).screenshots)
         waiting = waiting || coming(shot);
     return waiting ? "catalog/details_loading"_i18n : "";
@@ -1278,7 +1290,7 @@ void LibraryView::focus(const library::Entry& entry) {
         }
     }
     focused = urls;
-    focusedId = entry.id;
+    focusedId = library::entryKey(entry);
     want(entry.cover, kCoverTimeout, library::ImagePriority::Now);
     for (const std::string& shot : detailsOf(entry).screenshots)
         want(shot, kImageTimeout, library::ImagePriority::Now);
@@ -1294,7 +1306,7 @@ void LibraryView::focusSoon() {
     brls::delay(kFocusSettleMs, [this, token, ticket] {
         if (!*token || ticket != focusTicket)
             return;
-        if (const library::Entry* entry = selectedEntry(); entry && entry->id != focusedId)
+        if (const library::Entry* entry = selectedEntry(); entry && library::entryKey(*entry) != focusedId)
             focus(*entry);
     });
 }
@@ -1430,7 +1442,7 @@ bool LibraryView::turnPage(int direction, bool back) {
     if (arranged.order.empty() || (direction < 0 ? shown.page == 0 : shown.page + 1 >= shown.pages))
         return false;
     const library::Page next = library::pageAt(arranged.order.size(), perPage(), shown.page + direction);
-    selectedId = loaded.catalog.entries[arranged.order[back ? next.first + next.count - 1 : next.first]].id;
+    selectedId = library::entryKey(loaded.catalog.entries[arranged.order[back ? next.first + next.count - 1 : next.first]]);
     // Numbers that came since the list was made hide their games now, between
     // pages: the page asked for is the one of the game it starts (or ends) with.
     if (prefs.hideFew > 0 && (arranged.spared > 0 || sourcesArranged != library::SourceFinder::instance().version())) {
@@ -1441,7 +1453,7 @@ bool LibraryView::turnPage(int direction, bool back) {
         // That game hidden: the nearest one listed the way the user goes.
         for (size_t at = from; at < before.size(); direction > 0 ? at++ : at--) {
             if (listed.count(before[at])) {
-                selectedId = loaded.catalog.entries[before[at]].id;
+                selectedId = library::entryKey(loaded.catalog.entries[before[at]]);
                 break;
             }
             if (direction < 0 && at == 0)
@@ -1462,7 +1474,7 @@ void LibraryView::fill(bool reset) {
     linesStale = true;
     grid->refresh();
     if (any)
-        selectedId = entries[arranged.order[place.position]].id;
+        selectedId = library::entryKey(entries[arranged.order[place.position]]);
     wantSources();
 
     if (any && prefs.grid) {
@@ -1497,7 +1509,7 @@ void LibraryView::fill(bool reset) {
         rows.reserve(shown.count);
         for (size_t at = 0; at < shown.count; at++) {
             const size_t index = onPage(at);
-            rows.push_back({entries[index].id,
+            rows.push_back({library::entryKey(entries[index]),
                             {entries[index].title, "", rowValue(index), false, true},
                             actionHint(index),
                             [this, index] { act(index); },
@@ -1583,10 +1595,15 @@ void LibraryView::act(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return;
-    if (actAt(index) == library::Act::Play)
+    switch (actAt(index)) {
+    case library::Act::Play:
         play(*entry);
-    else
+        break;
+    case library::Act::None:
+        break;
+    default:
         download(index);
+    }
 }
 
 // The same way as from the room of the Switch. Opening it closes Equinox, and
@@ -1607,6 +1624,9 @@ void LibraryView::play(const library::Entry& entry) {
 void LibraryView::download(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
+        return;
+    // Only details: no link to download, and nothing to read again for one.
+    if (entry->id.empty())
         return;
     const TorrentStatus* torrent = torrentOf(*entry);
     if (!torrent) {
@@ -1738,8 +1758,10 @@ void LibraryView::openOptions() {
     if (const library::Entry* entry = entryAt(index); entry && actAt(index) == library::Act::Play) {
         const SwitchFavorite favorite{entry->titleId, entry->title};
         // Still in the queue, downloaded: it is there that it is taken out or installed again.
-        items.push_back({torrentOf(*entry) ? "catalog/see_downloads"_i18n : "catalog/download_again"_i18n,
-                         [this, index] { download(index); }, entry->title});
+        // Only details, with no magnet: there is no download to offer.
+        if (!entry->id.empty())
+            items.push_back({torrentOf(*entry) ? "catalog/see_downloads"_i18n : "catalog/download_again"_i18n,
+                             [this, index] { download(index); }, entry->title});
         items.push_back({Settings::instance().is_switch_favorite(favorite.id) ? "app_list/unstar"_i18n
                                                                               : "app_list/star"_i18n,
                          [favorite] { Settings::instance().toggle_switch_favorite(favorite); }, entry->title});

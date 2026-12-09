@@ -203,7 +203,8 @@ Sources SourceFinder::get(const std::string& id) const {
 
 bool SourceFinder::asking(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stop_ || suspended_)
+    // Nothing is asked for an entry without a magnet.
+    if (id.empty() || stop_ || suspended_)
         return false;
     if (const auto found = kept_.find(id); found != kept_.end() && found->second.at > 0)
         return false;
@@ -263,6 +264,8 @@ void SourceFinder::run() {
         const std::time_t now = std::time(nullptr);
         std::vector<Asked> asked;
         for (const Entry& entry : page) {
+            // Only details: no magnet, so no trackers to ask.
+            if (entry.id.empty()) continue;
             // The catalog says them already.
             if (entry.seeders >= 0) continue;
             const auto found = kept.find(entry.id);

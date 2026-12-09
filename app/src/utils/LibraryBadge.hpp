@@ -88,6 +88,7 @@ inline int streamPercent(const TorrentStatus& torrent, const InstallStatus* inst
 
 // What A does on an entry.
 enum class Act {
+    None,      // only details: nothing to download or open
     Download,  // opens the download sheet
     Choose,    // back to the sheet of a link that waits for its files
     Follow,    // in the queue: shown in the downloads room
@@ -97,8 +98,10 @@ enum class Act {
 // The queue first, as in its badge: a game that is installed and downloads or
 // installs again is followed, and played once that is over. Only a title ID of
 // the console is played: what the installer says it installed has none to open.
+// An entry without a magnet has nothing to download: only details.
 inline Act actOf(const Entry& entry, Badge badge, const std::set<uint64_t>& installed, const TorrentStatus* torrent) {
     if (badge == Badge::Installed && entry.titleId && installed.count(entry.titleId)) return Act::Play;
+    if (entry.id.empty()) return Act::None;
     if (!torrent) return Act::Download;
     return torrent->state == TorrentState::Choosing ? Act::Choose : Act::Follow;
 }
@@ -116,6 +119,8 @@ inline uint64_t leftOf(const TorrentStatus& torrent) {
 inline Fitting fittingOf(const Entry& entry, Badge badge, const std::vector<TorrentStatus>& torrents,
                          const Space& space) {
     if (badge == Badge::Installed) return {Fit::NotNeeded, 0};
+    // Only details: there is no download to fit.
+    if (entry.id.empty()) return {Fit::NotNeeded, 0};
     const uint64_t size = entry.bytes;
     uint64_t toDownload = size, committed = 0;
     for (const TorrentStatus& torrent : torrents) {
@@ -148,7 +153,7 @@ inline Marked markAll(const Catalog& catalog, const std::set<uint64_t>& installe
     out.badges.reserve(catalog.entries.size());
     out.fits.reserve(catalog.entries.size());
     for (const Entry& entry : catalog.entries) {
-        const auto found = queued.find(entry.id);
+        const auto found = entry.id.empty() ? queued.end() : queued.find(entry.id);
         // The few entries in the queue the long way; the rest by what they are.
         if (found != queued.end() || !installs.empty()) {
             const Badge badge = badgeOf(entry, installed, torrents, installs);
