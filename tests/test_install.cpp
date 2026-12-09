@@ -460,6 +460,162 @@ TEST_CASE("space: a content that does not fit still fails") {
     CHECK_FALSE(pkg::placeholderFits(0, 1, false));
 }
 
+// Only the PFS0 header of a package, with the sizes its entries say: what the
+// first piece of a download brings.
+std::vector<uint8_t> pfs0Header(const std::vector<std::pair<std::string, uint64_t>>& entries) {
+    std::vector<uint8_t> strings;
+    std::vector<uint32_t> nameAt;
+    for (const auto& entry : entries) {
+        nameAt.push_back(static_cast<uint32_t>(strings.size()));
+        strings.insert(strings.end(), entry.first.begin(), entry.first.end());
+        strings.push_back(0);
+    }
+    while (strings.size() % 16) strings.push_back(0);
+    std::vector<uint8_t> out = {'P', 'F', 'S', '0'};
+    put32(out, static_cast<uint32_t>(entries.size()));
+    put32(out, static_cast<uint32_t>(strings.size()));
+    put32(out, 0);
+    uint64_t at = 0;
+    for (size_t i = 0; i < entries.size(); i++) {
+        put64(out, at);
+        put64(out, entries[i].second);
+        put32(out, nameAt[i]);
+        put32(out, 0);
+        at += entries[i].second;
+    }
+    append(out, strings);
+    return out;
+}
+
+// The real case: a 9.06 GB NCA, a 184 KB one, the CNMT, ticket and certificate.
+// Names are made up.
+const std::vector<std::pair<std::string, uint64_t>> kRealCase = {
+    {contentName('a', ".nca"), 9060777984},
+    {contentName('b', ".nca"), 184832},
+    {contentName('c', ".cnmt.nca"), 4096},
+    {std::string(32, 'd') + ".tik", 704},
+    {std::string(32, 'd') + ".cert", 1792},
+};
+const uint64_t kRealCaseNcas = 9060777984ull + 184832 + 4096;
+
+TEST_CASE("space up front: the header of the first piece adds up the NCAs not installed") {
+    const std::vector<uint8_t> header = pfs0Header(kRealCase);
+    std::vector<pkg::PackageEntryInfo> seen;
+    int headers = 0, files = 0;
+    pkg::PackageCallbacks callbacks;
+    callbacks.beginFile = [&](const std::string&, uint64_t) { files++; return true; };
+    callbacks.setFileSize = [](uint64_t) { return true; };
+    callbacks.writeFile = [](const uint8_t*, size_t) { return true; };
+    callbacks.endFile = [] { return true; };
+    callbacks.headerParsed = [&](const std::vector<pkg::PackageEntryInfo>& entries) {
+        headers++;
+        seen = entries;
+        return true;
+    };
+    pkg::PackageStream stream(false, std::move(callbacks));
+    REQUIRE(stream.write(header.data(), header.size()));
+    CHECK(headers == 1);
+    CHECK(files == 1);  // the first file only begins: none of its data came
+    REQUIRE(seen.size() == kRealCase.size());
+    CHECK(seen[0].name == kRealCase[0].first);
+    CHECK(seen[0].size == 9060777984ull);
+
+    const auto none = [](const std::string&) { return false; };
+    CHECK(pkg::packageContentNeed(seen, none) == kRealCaseNcas);
+    // An NCA already on the console takes no new placeholder.
+    const std::string installed = kRealCase[1].first;
+    CHECK(pkg::packageContentNeed(seen, [&](const std::string& n) { return n == installed; }) ==
+          kRealCaseNcas - 184832);
+    // The same rule as each placeholder: fits in 16.87 GB of NAND, not in 7.81 GB.
+    CHECK(pkg::placeholderFits(16873865216, kRealCaseNcas, true));
+    CHECK_FALSE(pkg::placeholderFits(7813087232, kRealCaseNcas, true));
+    CHECK_FALSE(pkg::placeholderFits(7813087232, kRealCaseNcas, false));
+}
+
+TEST_CASE("space up front: names and sizes the check leaves out") {
+    const std::vector<pkg::PackageEntryInfo> entries = {
+        {"0123456789abcdef0123456789ABCDEF.NCA", 10},
+        {"0123456789abcdef0123456789abcdef.ncz", 1000},  // NSZ: size unknown yet
+        {"ticket.tik", 1000},
+        {"a.cert", 1000},
+        {"nca", 1000},
+        {"big.nca", UINT64_MAX},
+        {"more.nca", 5},
+    };
+    CHECK(pkg::packageContentNeed(entries, [](const std::string&) { return false; }) == UINT64_MAX);
+    CHECK(pkg::packageContentNeed(entries, [](const std::string& n) { return n == "big.nca"; }) == 15);
+    CHECK_FALSE(pkg::placeholderFits(INT64_MAX, UINT64_MAX, false));
+}
+
+TEST_CASE("space up front: a package that does not fit stops at the header, before any file") {
+    const std::vector<uint8_t> header = pfs0Header(kRealCase);
+    int files = 0;
+    pkg::PackageCallbacks callbacks;
+    callbacks.beginFile = [&](const std::string&, uint64_t) { files++; return true; };
+    callbacks.setFileSize = [](uint64_t) { return true; };
+    callbacks.writeFile = [](const uint8_t*, size_t) { return true; };
+    callbacks.endFile = [] { return true; };
+    callbacks.headerParsed = [](const std::vector<pkg::PackageEntryInfo>& entries) {
+        const uint64_t need = pkg::packageContentNeed(entries, [](const std::string&) { return false; });
+        return pkg::placeholderFits(7813087232, need, true);
+    };
+    pkg::PackageStream stream(false, std::move(callbacks));
+    CHECK_FALSE(stream.write(header.data(), header.size()));
+    CHECK(files == 0);
+    CHECK(!stream.error().empty());
+    const uint8_t more[16] = {};
+    CHECK_FALSE(stream.write(more, sizeof(more)));  // stays failed
+}
+
+TEST_CASE("space up front: the PC backend refuses the whole package from its header") {
+    const fs::path root = freshDir("install_space_precheck");
+    std::vector<pkg::PackageEntryInfo> entries;
+    for (const auto& entry : kRealCase) entries.push_back({entry.first, entry.second});
+    auto backend = pkg::createInstallBackend(root.generic_string());
+    REQUIRE(backend->beginPackage("precheck", "game.nsp"));
+    pkg::debugInstallRoom(7813087232);
+    CHECK_FALSE(backend->checkPackageSpace(entries));
+    CHECK(backend->error() == "not enough space on the console");
+    pkg::debugInstallRoom(16873865216);
+    CHECK(backend->checkPackageSpace(entries));
+    pkg::debugInstallRoom(0);
+    CHECK(backend->checkPackageSpace(entries));
+    backend->rollbackPackage();
+}
+
+TEST_CASE("space up front: an update is left to the check of each NCA") {
+    // Made-up rights ids: title id (16 hex) + key generation.
+    const std::string base = "0100abcd12340000" "0000000000000012" ".tik";
+    const std::string update = "0100ABCD12340800" "0000000000000012" ".TIK";
+    const auto withTicket = [](const std::string& ticket) {
+        std::vector<pkg::PackageEntryInfo> entries;
+        for (const auto& entry : kRealCase)
+            if (entry.first.size() < 4 || entry.first.substr(entry.first.size() - 4) != ".tik")
+                entries.push_back({entry.first, entry.second});
+        entries.push_back({ticket, 704});
+        return entries;
+    };
+    CHECK(pkg::packageIsUpdate(withTicket(update)));
+    CHECK_FALSE(pkg::packageIsUpdate(withTicket(base)));
+    // No ticket, or one whose name is not a rights id: the check goes on.
+    std::vector<pkg::PackageEntryInfo> noTicket;
+    for (const auto& entry : kRealCase)
+        if (entry.first.substr(entry.first.size() - 4) == ".nca") noTicket.push_back({entry.first, entry.second});
+    CHECK_FALSE(pkg::packageIsUpdate(noTicket));
+    CHECK_FALSE(pkg::packageIsUpdate({{"0100abcd1234080z0000000000000012.tik", 704}}));
+    CHECK_FALSE(pkg::packageIsUpdate({{"update800.tik", 704}}));
+
+    // An update that would not fit in the sum is let through; a base still is not.
+    const fs::path root = freshDir("install_space_precheck_update");
+    auto backend = pkg::createInstallBackend(root.generic_string());
+    REQUIRE(backend->beginPackage("precheck-update", "game.nsp"));
+    pkg::debugInstallRoom(7813087232);
+    CHECK(backend->checkPackageSpace(withTicket(update)));
+    CHECK_FALSE(backend->checkPackageSpace(withTicket(base)));
+    pkg::debugInstallRoom(0);
+    backend->rollbackPackage();
+}
+
 TEST_CASE("streamed: the pieces as they come, out of order, install byte for byte under the limit") {
     const fs::path dir = freshDir("install_streamed");
     const Package base = nsz(6 * 1024 * 1024 + 99, 16, 501), update = plainNsp(3 * 1024 * 1024 + 7, 511);

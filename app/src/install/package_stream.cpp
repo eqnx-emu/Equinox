@@ -1269,6 +1269,16 @@ private:
             "event=header entries=%u header_bytes=%zu parse_us=%llu",
             count, header,
             (unsigned long long)(parseStartedUs ? now_us() - parseStartedUs : 0));
+        if (callbacks_.headerParsed) {
+            std::vector<PackageEntryInfo> listed;
+            listed.reserve(entries_.size());
+            for (const auto& entry : entries_)
+                listed.push_back({entry.name, entry.size});
+            if (!callbacks_.headerParsed(listed)) {
+                error_ = "Installer rejected the package.";
+                return fail();
+            }
+        }
         return true;
     }
 

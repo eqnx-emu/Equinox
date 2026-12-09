@@ -5,10 +5,14 @@
 
 #pragma once
 
+#include "package_stream.hpp"
+
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace pkg {
 
@@ -40,6 +44,51 @@ inline bool placeholderFits(int64_t freeSpace, uint64_t size, bool nand) {
            static_cast<uint64_t>(freeSpace) >= placeholderSpaceNeed(size, nand);
 }
 
+// Bytes the .nca entries of a package's PFS0 need as placeholders, leaving
+// out the ones `installed` says are there already (or are not installed at
+// all). Tickets, certificates and other files take no placeholder. NSZ
+// entries (.ncz) are not counted: their real size is only known once each
+// one is decoded. Saturates instead of wrapping on absurd headers.
+// Whether the PFS0 is an update, read from its ticket's name: a rights id of
+// 32 hex digits whose first 16 are the title id, and update title ids end in
+// 800. False when there is no ticket or its name cannot be read.
+inline bool packageIsUpdate(const std::vector<PackageEntryInfo>& entries) {
+    for (const auto& entry : entries) {
+        const std::string& name = entry.name;
+        if (name.size() != 36)
+            continue;
+        std::string lowered = name;
+        for (char& c : lowered)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lowered.compare(32, 4, ".tik") != 0)
+            continue;
+        bool hex = true;
+        for (size_t i = 0; i < 32; ++i)
+            hex = hex && std::isxdigit(static_cast<unsigned char>(lowered[i]));
+        if (hex)
+            return lowered.compare(13, 3, "800") == 0;
+    }
+    return false;
+}
+
+template <class Installed>
+uint64_t packageContentNeed(const std::vector<PackageEntryInfo>& entries,
+                            Installed&& installed) {
+    uint64_t total = 0;
+    for (const auto& entry : entries) {
+        const std::string& name = entry.name;
+        if (name.size() < 4)
+            continue;
+        std::string tail = name.substr(name.size() - 4);
+        for (char& c : tail)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (tail != ".nca" || installed(name))
+            continue;
+        total = entry.size > UINT64_MAX - total ? UINT64_MAX : total + entry.size;
+    }
+    return total;
+}
+
 class InstallBackend {
 public:
     virtual ~InstallBackend() = default;
@@ -51,6 +100,13 @@ public:
     virtual bool shouldSkipFile(const std::string& name) const {
         (void)name;
         return false;
+    }
+    // Called once with the PFS0 entries, before any file of a new package:
+    // false (with error() set) when its contents cannot fit, so the install
+    // stops before the rest is downloaded. Default: no up-front check.
+    virtual bool checkPackageSpace(const std::vector<PackageEntryInfo>& entries) {
+        (void)entries;
+        return true;
     }
     virtual bool beginFile(const std::string& name, uint64_t size) = 0;
     virtual bool setFileSize(uint64_t size) = 0;
