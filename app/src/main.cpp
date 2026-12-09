@@ -39,6 +39,9 @@
 #include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
+#include "Played.hpp"
+#include "Settings.hpp"
+#include "SwitchGames.hpp"
 #endif
 
 #include "MoonlightSession.hpp"
@@ -194,6 +197,19 @@ int main(int argc, char* argv[]) {
     if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
             token->play = play;
+            // Back from the runner, not opened from a shortcut.
+            if (!play) {
+                Settings& settings = Settings::instance();
+                // The runner runs in Equinox's place: the time since the game
+                // opened, less what the console logged out of focus or asleep.
+                const int64_t opened = settings.last_played(token->console, token->romFile);
+                const auto events = switchgames::focusSince(opened);
+                const int64_t seconds = events ? activeSeconds(*events, opened, switchgames::consoleTime()) : 0;
+                if (seconds > 0) {
+                    settings.add_play_seconds(token->console, token->romFile, seconds);
+                    settings.save();
+                }
+            }
             emu::setPendingResume(*token);
             resuming = true;
         } else {

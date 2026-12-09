@@ -140,6 +140,10 @@ class Settings : public Singleton<Settings> {
     [[nodiscard]] const std::map<std::string, std::map<std::string, int64_t>>& played() const {
         return m_local_played;
     }
+    // For how long, in seconds, by the same keys: "local_play_seconds". Not
+    // the Switch's games: the console counts those.
+    int64_t play_seconds(const std::string& source, const std::string& game) const;
+    void add_play_seconds(const std::string& source, const std::string& game, int64_t seconds);
 
     // Library layout: 0 cartridge shelf, 1 list.
     [[nodiscard]] int library_view() const { return m_library_view; }
@@ -435,6 +439,7 @@ class Settings : public Singleton<Settings> {
 
     std::vector<Host> m_hosts;
     std::map<std::string, std::map<std::string, int64_t>> m_local_played;
+    std::map<std::string, std::map<std::string, int64_t>> m_play_seconds;
     std::vector<LocalFavorite> m_local_favorites;
     std::vector<SwitchFavorite> m_switch_favorites;
     int m_library_view = 0;

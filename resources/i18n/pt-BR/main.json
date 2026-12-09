@@ -558,6 +558,8 @@
         "played_today": "jogado hoje",
         "played_yesterday": "jogado ontem",
         "played_days": "jogado há {} dias",
+        "played_hours": "{} h jogadas",
+        "played_minutes": "{} min jogados",
         "recent": "Jogados recentemente. Y favorita o jogo.",
         "settings": "Configurações",
         "about": "Sobre",

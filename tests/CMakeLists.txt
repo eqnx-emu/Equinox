@@ -302,6 +302,7 @@ add_executable(test_played
 target_include_directories(test_played PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
+target_link_libraries(test_played PRIVATE ${JANSSON_LIB})
 
 add_executable(test_switch_favorites
     test_switch_favorites.cpp
