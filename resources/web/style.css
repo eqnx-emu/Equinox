@@ -9,6 +9,7 @@
 /* Rooms: wall, letters (the wall a little lighter), floor, ink. */
 :root, [data-room=pc] { --wall: #d63a22; --letters: #e04e36; --floor: #b02c17; --wall-ink: #fff; }
 [data-room=hosts] { --wall: #ff9d42; --letters: #ffad60; --floor: #e58125; --wall-ink: #2d1100; }
+[data-room=library] { --wall: #8a2846; --letters: #9a3856; --floor: #6e1d36; --wall-ink: #fff; }
 [data-room=settings] { --wall: #b9a5f3; --letters: #c7b7f7; --floor: #9d87e2; --wall-ink: #1b0e44; }
 
 :root {
@@ -129,6 +130,9 @@ legend + * { clear: both; }
 .field input[type=checkbox] { justify-self: end; width: 26px; height: 26px; accent-color: var(--accent); }
 .field .range { display: flex; align-items: center; gap: 10px; }
 .field .range input { flex: 1; min-height: var(--touch); accent-color: var(--accent); }
+/* A long value (an address): the label over a field of the whole width. */
+.field.wide { grid-template-columns: 1fr; }
+.field.wide input { width: 100%; min-height: var(--touch); padding: 6px 10px; border: 2px solid var(--line); border-radius: 0; background: var(--bg); }
 .field .range output { min-width: 5em; text-align: right; font-variant-numeric: tabular-nums; }
 
 dialog { max-width: 460px; width: calc(100% - 32px); padding: 18px; border: 0; border-top: 8px solid var(--danger); border-radius: 0;

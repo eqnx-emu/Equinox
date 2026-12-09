@@ -49,6 +49,15 @@ static int path_is_dir(const char *path) {
     return attrs != INVALID_FILE_ATTRIBUTES &&
            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
+static int64_t path_size(const char *path) {
+    wchar_t wpath[1024];
+    struct _stat64 st;
+    if (!wide_path(path, wpath, 1024) || _wstat64(wpath, &st) != 0)
+        return -1;
+    return (int64_t)st.st_size;
+}
+#  include <io.h>
+#  define file_sync(fp) (_commit(_fileno(fp)) == 0)
 #  define file_seek(fp, offset) _fseeki64((fp), (offset), SEEK_SET)
 #else
 #  include <unistd.h>
@@ -59,6 +68,12 @@ static int path_is_dir(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
+static int64_t path_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (int64_t)st.st_size : -1;
+}
+/* libnx maps fsync to fsFileFlush. */
+#  define file_sync(fp) (fsync(fileno(fp)) == 0)
 #  define file_seek(fp, offset) fseeko((fp), (off_t)(offset), SEEK_SET)
 #endif
 
@@ -329,7 +344,7 @@ static int split_create(struct file_handle *fh, storage_t *s) {
         if (!ok)
             return 0;
     }
-    log_msg("[storage] split '%s' into %u parts\n", fh->path, fh->num_parts);
+    log_msg("[storage] split a file into %u parts\n", fh->num_parts);
     return 1;
 }
 
@@ -345,8 +360,8 @@ static FILE *split_part_open(struct file_handle *fh, uint32_t idx) {
     char ppath[STORAGE_PATH_MAX + 16];
     if (!split_part_path(fh, idx, ppath, sizeof(ppath)))
         return NULL;
-    FILE *p = path_fopen(ppath, "r+b");
-    if (!p) {
+    FILE *p = path_fopen(ppath, fh->config.read_only ? "rb" : "r+b");
+    if (!p && !fh->config.read_only) {
         /* Missing part (deleted mid-resume): recreate preallocated; piece
            hashes re-download whatever it held. */
         p = path_fopen(ppath, "w+b");
@@ -363,13 +378,18 @@ static FILE *split_part_open(struct file_handle *fh, uint32_t idx) {
 }
 
 static int open_disk_file(struct file_handle *fh, storage_t *s) {
-    fh->fp = path_fopen(fh->path, "r+b");
+    fh->fp = path_fopen(fh->path, fh->config.read_only ? "rb" : "r+b");
     if (fh->fp)
         return 1;
 
     /* Previous session's split folder? */
     if (path_is_dir(fh->path))
         return split_open(fh);
+    if (fh->config.read_only) {
+        if (s)
+            set_path_errno(s, fh->path, "cannot open file");
+        return 0;
+    }
 
     fh->fp = path_fopen(fh->path, "w+b");
     if (!fh->fp) {
@@ -472,8 +492,8 @@ static int ensure_disk_file_open(struct file_handle *fh, storage_t *s) {
         set_path_errno(s, fh->path, "cannot mkdir for");
     }
 
-    if (strstr(fh->path, "/_files/") || !s || !s->mi || !s->outdir ||
-        use_flat_file_layout(s->mi))
+    if (fh->config.read_only || strstr(fh->path, "/_files/") || !s || !s->mi ||
+        !s->outdir || use_flat_file_layout(s->mi))
         return 0;
 
     const uint32_t index = (uint32_t)(fh - s->files);
@@ -493,7 +513,7 @@ static int ensure_disk_file_open(struct file_handle *fh, storage_t *s) {
     if (!open_disk_file(fh, s))
         return 0;
 
-    log_msg("[storage] open failed, remapped to '%s'\n", fh->path);
+    log_msg("[storage] open failed, remapped to the fallback path\n");
     return 1;
 }
 
@@ -529,10 +549,9 @@ storage_t *storage_open_ex(const metainfo_t *mi, const char *outdir,
            exist before the first write (tests + split resume). */
         if (fh->config.force_split) {
             if (!ensure_disk_file_open(fh, s)) {
+                log_msg("[storage] cannot open file %u: %s\n", i, strerror(errno));
                 if (!s->error[0])
                     set_path_errno(s, fh->path, "cannot open output file");
-                log_msg("[storage] cannot open '%s': %s\n",
-                        fh->path, s->error[0] ? s->error : strerror(errno));
                 copy_open_error(s);
                 storage_close(s);
                 return NULL;
@@ -541,10 +560,9 @@ storage_t *storage_open_ex(const metainfo_t *mi, const char *outdir,
         }
         if (path_is_dir(fh->path)) {
             if (!ensure_disk_file_open(fh, s)) {
+                log_msg("[storage] cannot open file %u: %s\n", i, strerror(errno));
                 if (!s->error[0])
                     set_path_errno(s, fh->path, "cannot open output file");
-                log_msg("[storage] cannot open '%s': %s\n",
-                        fh->path, s->error[0] ? s->error : strerror(errno));
                 copy_open_error(s);
                 storage_close(s);
                 return NULL;
@@ -825,6 +843,64 @@ int storage_range_readable(storage_t *s, int64_t offset, size_t len) {
     return range_has_mode(s, offset, len, STORAGE_FILE_DISK);
 }
 
+/* Equinox: the bytes [local_off, end) of a DISK file exist on disk. */
+static int disk_bytes_present(const struct file_handle *fh, int64_t local_off,
+                              int64_t end) {
+    if (!path_is_dir(fh->path))
+        return path_size(fh->path) >= end;
+    const int64_t part = SPLIT_PART_SIZE;
+    for (int64_t idx = local_off / part; idx * part < end; idx++) {
+        char ppath[STORAGE_PATH_MAX + 16];
+        struct file_handle tmp = *fh;
+        if (!tmp.split) {
+            tmp.part_size = (uint32_t)part;
+            tmp.num_parts = (uint32_t)((fh->length + part - 1) / part);
+        }
+        if (!split_part_path(&tmp, (uint32_t)idx, ppath, sizeof(ppath)))
+            return 0;
+        int64_t need = end - idx * part;
+        if (need > part)
+            need = part;
+        if (path_size(ppath) < need)
+            return 0;
+    }
+    return 1;
+}
+
+int storage_range_present(storage_t *s, int64_t offset, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        struct file_handle *fh;
+        int64_t local_off;
+        if (!find_file(s, offset + (int64_t)done,
+                       (int64_t)(len - done), &fh, &local_off))
+            return 0;
+        if (fh->config.mode != STORAGE_FILE_DISK)
+            return 0;
+        size_t count = (size_t)(fh->length - local_off);
+        if (count > len - done)
+            count = len - done;
+        if (!disk_bytes_present(fh, local_off, local_off + (int64_t)count))
+            return 0;
+        done += count;
+    }
+    return 1;
+}
+
+int storage_sync(storage_t *s) {
+    if (!flush_all(s))
+        return 0;
+    for (uint32_t i = 0; i < s->num_files; i++) {
+        struct file_handle *fh = &s->files[i];
+        if (fh->config.mode != STORAGE_FILE_DISK)
+            continue;
+        FILE *fp = fh->split ? fh->part_fp : fh->fp;
+        if (fp && !file_sync(fp))
+            return 0;
+    }
+    return 1;
+}
+
 int storage_range_skipped(storage_t *s, int64_t offset, size_t len) {
     size_t done = 0;
     while (done < len) {
@@ -875,7 +951,7 @@ void storage_finalize(storage_t *s) {
         /* DBI archive trick: HOS then reads the whole folder as one file
            (concatenating 00..NN in name order). */
         Result rc = fsdevSetConcatenationFileAttribute(fh->path);
-        log_msg("[storage] concat attribute '%s': 0x%08x\n", fh->path, rc);
+        log_msg("[storage] concat attribute: 0x%08x\n", rc);
 #else
         (void)fh;
 #endif

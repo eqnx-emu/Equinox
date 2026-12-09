@@ -316,10 +316,13 @@ Played FavoritesWall::playedOf(const Game& game) const {
     if (game.from == From::Switch)
         return {settings.last_played("switch", switchGameKey(game.id))};
     if (game.from == From::Emulator)
-        return {settings.last_played(game.console->slug, game.rom.fileName)};
+        return {settings.last_played(game.console->slug, game.rom.fileName), false,
+                settings.play_seconds(game.console->slug, game.rom.fileName)};
     const HostLink* link = linkOf(game);
-    return {settings.last_played("pc", PcGames::keyOf(game.host, game.app.app_id)),
-            link && link->getState() == HostState::RUNNING && link->getRunningApp().app_id == game.app.app_id};
+    const std::string key = PcGames::keyOf(game.host, game.app.app_id);
+    return {settings.last_played("pc", key),
+            link && link->getState() == HostState::RUNNING && link->getRunningApp().app_id == game.app.app_id,
+            settings.play_seconds("pc", key)};
 }
 
 bool FavoritesWall::starred(const Game& game) const {
@@ -340,6 +343,9 @@ std::string FavoritesWall::aboutOf(const Tile& tile) const {
         add(*days == 0   ? "home/played_today"_i18n
             : *days == 1 ? "home/played_yesterday"_i18n
                          : brls::getStr("home/played_days", *days));
+    const std::string time = playTimeText(tile.from == From::Switch ? tile.switchSeconds : tile.played.seconds);
+    if (!time.empty())
+        add(time);
     if (tile.gone)
         add(tile.from == From::Switch ? "switch/missing"_i18n : "favorites/rom_gone"_i18n);
     const HostLink* link = tile.from == From::Pc ? linkOf(tile) : nullptr;
@@ -578,12 +584,14 @@ void FavoritesWall::read(Tile& tile) {
             return;
         DecodedImage image;
         bool gone = false, missed = false;
+        int64_t seconds = 0;
         if (!installed)
             image = decodeImageFile(path, 1, height);
 #if defined(EQX_EMU_UI)
         if (installed) {
             image = decodeImageData(switchgames::icon(id), 1, height);
             gone = !switchgames::isPlayable(id);
+            seconds = switchgames::playSeconds(id);
         }
         if (console) {
             std::error_code ec;
@@ -593,9 +601,10 @@ void FavoritesWall::read(Tile& tile) {
         }
 #endif
         // The ticket moves on before the tile goes away.
-        brls::sync([this, target, ticket, wanted, image, gone, missed] {
+        brls::sync([this, target, ticket, wanted, image, gone, missed, seconds] {
             if (ticket->load() != wanted)
                 return;
+            target->switchSeconds = seconds;
             NVGcontext* vg = Application::getNVGContext();
             if (target->texture > 0)
                 nvgDeleteImage(vg, target->texture);

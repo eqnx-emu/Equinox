@@ -11,17 +11,28 @@ Source: <https://github.com/i3sey/pipensx>, commit `5f1bcae52635ab3fe1efc18167fb
 
 `app/src/torrent/core/` is a port of the BitTorrent core of PiPEnx (`src/core` and
 `src/platform/storage.c`): `bencode`, `metainfo`, `sha1`, `piece`, `peer`, `tracker`, `net`,
-`util`, `storage` and `torrent`. Copyright the PiPEnx authors. Licensed under the GNU General
+`util`, `storage`, `torrent`, `mse`, `seed_cache` and `dht` (the glue over jech's DHT, below). Copyright the PiPEnx authors. Licensed under the GNU General
 Public License v3.0, the same license as Equinox.
 
-Changed by Equinox (December 2026): the DHT, uTP, MSE/RC4 encryption, peer exchange,
-holepunch, magnet links, web seeds, UPnP, seeding and uploading, the log file and the
-telemetry switch were removed; the peer and buffer limits were lowered; a Winsock branch and
-UTF-8 path handling were added for the desktop build. Each file names its origin in its first
+Changed by Equinox (December 2026): holepunch, magnet links, web seeds, UPnP,
+the peer handoff, the log file and the telemetry switch were removed; the buffer limits were
+lowered; a Winsock branch and UTF-8 path handling were added for the desktop build; MSE uses
+mbedTLS on every target and gained the receiving side, for peers that dial in. Each file names its origin in its first
 comment.
+
+The DHT came back later in December 2026, with its tables capped for the Switch's memory and a
+hold that stops it during a stream or while a runner is open.
 
 `sha1.c` contains, for platforms other than the Switch, a public domain SHA-1 implementation
 based on Steve Reid's code.
+
+## DHT
+
+Source: <https://github.com/jech/dht>, as embedded in PiPEnx (`vendor/dht`, same commit as
+above).
+
+`app/src/torrent/vendor/dht/` is copyright Juliusz Chroboczek and licensed under the MIT
+license. Its source files are unchanged and retain the full notice.
 
 ## PiPEnx package installer
 
@@ -39,6 +50,19 @@ were removed; the telemetry calls compile to nothing; off the Switch, AES comes 
 and the PC backend uses `std::filesystem`; a write-ahead ledger of what an install creates on
 the console was added to the Switch backend. Each file names its origin in its first comment.
 `parted_file.hpp` is Equinox's own.
+
+## libutp
+
+Source: the copy in `vendor/libutp` of PiPEnx (<https://github.com/i3sey/pipensx>, commit
+`5f1bcae52635ab3fe1efc18167fb86e1d8d31659`), which is BitTorrent's libutp
+(<https://github.com/bittorrent/libutp>).
+
+`extern/libutp/` holds those sources: the uTP transport (BEP 29) of the torrent engine.
+Copyright (c) 2010-2013 BitTorrent, Inc. MIT License, in `extern/libutp/LICENSE`.
+
+Changed by Equinox (December 2026): `CMakeLists.txt` was added; `utp_types.h` no longer defines
+`bool` where C already has it (C23); destroying a context frees the sockets still open
+(`utp_free_sockets`). Each change is marked "Equinox" in the source.
 
 ## libnx-ipcext
 

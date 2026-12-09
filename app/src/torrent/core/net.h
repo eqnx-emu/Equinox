@@ -40,8 +40,8 @@ int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out);
 /* Create nonblocking TCP socket and start connecting */
 socket_t net_tcp_connect(const struct sockaddr_in *addr);
 
-/* Request the TCP receive buffer after the remote handshake succeeds.
-   If the full request exhausts the socket-buffer pool, retry once with the
+/* Request the TCP receive buffer on a new peer socket, before it connects,
+   so a dial does not hold the larger system default. If the full request exhausts the socket-buffer pool, retry once with the
    fallback size. Best-effort: failure leaves the socket usable as-is. */
 int net_set_tcp_receive_buffer(socket_t fd);
 
@@ -71,6 +71,21 @@ int net_would_block(void);
 
 /* Pending error of a socket (SO_ERROR), 0 when there is none. */
 int net_socket_error(socket_t fd);
+
+/* The error of the last socket call on this thread (errno or WSA). */
+int net_last_error(void);
+
+/* The error is a refused connection (an RST to the SYN). */
+int net_refused(int err);
+
+/* Equinox: the socket is gone for good (EPIPE on every send after the
+   console slept, the network went down): only a new socket helps. A refused
+   or reset datagram is not this. */
+int net_socket_broken(int err);
+
+/* Equinox: the socket buffer pool ran out (ENOBUFS): no new socket until
+   others close. On the Switch the pool is shared by every socket. */
+int net_no_buffers(int err);
 
 /* Portable send/recv wrappers (handle EINTR).
    net_send writes as much as the socket accepts without blocking:

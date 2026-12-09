@@ -725,6 +725,10 @@ InstallService::Outcome InstallService::installPackage(const std::shared_ptr<Ent
         };
         callbacks.endFile = [&] { return timed(0, [&] { return backend->endFile(); }); };
         callbacks.skipFile = [&](const std::string& entryName) { return backend->shouldSkipFile(entryName); };
+        // The whole package's space, from the header of the first piece.
+        callbacks.headerParsed = [&](const std::vector<pkg::PackageEntryInfo>& entries) {
+            return backend->checkPackageSpace(entries);
+        };
         return std::make_unique<pkg::PackageStream>(compressed, std::move(callbacks));
     };
     std::unique_ptr<pkg::PackageStream> stream = makeStream();

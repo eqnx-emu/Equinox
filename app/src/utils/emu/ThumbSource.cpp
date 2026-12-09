@@ -98,6 +98,9 @@ std::string knownThumb(const Console& console) {
     if (console.slug == "gba") return "Pokemon - Emerald Version (USA, Europe)";
     if (console.slug == "gbc") return "Wario Land 3 (World) (En,Ja)";
     if (console.slug == "ps1") return "Crash Bandicoot (USA)";
+    if (console.slug == "md") return "Sonic The Hedgehog (USA, Europe)";
+    if (console.slug == "sms") return "Alex Kidd in Miracle World (USA, Europe)";
+    if (console.slug == "gg") return "Sonic The Hedgehog (World) (Rev A)";
     return {};
 }
 
