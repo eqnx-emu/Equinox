@@ -31,3 +31,6 @@ brls::Dialog* createLoadingDialog(
 // Apps the host lists that are not games (Solstice's network test): hidden
 // from the library, favorites and the game counts.
 bool isHiddenApp(const std::string& name);
+
+// "12 h played", "25 min played", or empty under a minute.
+std::string playTimeText(int64_t seconds);

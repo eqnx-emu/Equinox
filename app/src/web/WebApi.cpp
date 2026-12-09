@@ -6,6 +6,7 @@
 #include "WebApi.hpp"
 #include "WebText.hpp"
 
+#include "LibraryCatalog.hpp"
 #include "LibraryUrl.hpp"
 #include "Multipart.hpp"
 #include "emu/PathUtf8.hpp"
@@ -365,16 +366,20 @@ HttpReply WebApi::route(const HttpRequest& request) {
 
 // MARK: - My library
 
-// GET: {"url":…, "stats_url":…, "max":…}. PUT {"values":{"url":…, "stats_url":…},
-// "confirm":true}: either one, as typed; empty forgets it. Each is checked as
-// the console's keyboard checks it, and none is saved when one is not a URL.
+// GET: {"url":…, "stats_url":…, "max":…, "hide_few":…, "hide_few_max":…}.
+// PUT {"values":{"url":…, "stats_url":…, "hide_few":…}, "confirm":true}: any
+// of them. An address as typed, empty forgets it, checked as the console's
+// keyboard checks it; the limit a whole number from 0 (off) to hide_few_max.
+// Nothing is saved when one is refused.
 HttpReply WebApi::library(const HttpRequest& request) {
     const auto current = [this]() {
-        std::string url, statsUrl;
-        if (!backend_.libraryUrls(url, statsUrl))
+        Backend::Library now;
+        if (!backend_.library(now))
             return HttpReply::error(503, "console");
-        return HttpReply::json(200, "{\"url\":" + jsonString(url) + ",\"stats_url\":" + jsonString(statsUrl) +
-                                        ",\"max\":" + std::to_string(library::kMaxUrl) + "}");
+        return HttpReply::json(200, "{\"url\":" + jsonString(now.url) + ",\"stats_url\":" + jsonString(now.statsUrl) +
+                                        ",\"max\":" + std::to_string(library::kMaxUrl) +
+                                        ",\"hide_few\":" + std::to_string(now.hideFew) +
+                                        ",\"hide_few_max\":" + std::to_string(library::kMaxHideFew) + "}");
     };
     if (request.method == "GET")
         return current();
@@ -386,21 +391,33 @@ HttpReply WebApi::library(const HttpRequest& request) {
         return HttpReply::error(400, "values");
     if (!json_is_true(json_object_get(body.get(), "confirm")))
         return HttpReply::error(409, "confirm");
-    std::optional<std::string> url, statsUrl;
+    Backend::LibraryChange change;
     const char* key;
     json_t* value;
     json_object_foreach(values, key, value) {
         const std::string name = key;
-        std::optional<std::string>* into = name == "url" ? &url : name == "stats_url" ? &statsUrl : nullptr;
+        const auto refused = [&name] {
+            return HttpReply::json(422, "{\"error\":\"invalid\",\"field\":" + jsonString(name) + "}");
+        };
+        if (name == "hide_few") {
+            if (!json_is_integer(value) || json_integer_value(value) < 0 ||
+                json_integer_value(value) > library::kMaxHideFew)
+                return refused();
+            change.hideFew = static_cast<int>(json_integer_value(value));
+            continue;
+        }
+        std::optional<std::string>* into = name == "url"         ? &change.url
+                                           : name == "stats_url" ? &change.statsUrl
+                                                                 : nullptr;
         std::string typed;
         // Read to its length: a NUL inside would be refused, not cut there.
         if (!into || !json_is_string(value) ||
             !library::typedUrl(std::string(json_string_value(value), json_string_length(value)), typed))
-            return HttpReply::json(422, "{\"error\":\"invalid\",\"field\":" + jsonString(name) + "}");
+            return refused();
         *into = typed;
     }
     std::string error;
-    if (!backend_.setLibraryUrls(url, statsUrl, error))
+    if (!backend_.setLibrary(change, error))
         return error == "busy" ? HttpReply::error(503, "console")
                                : HttpReply::json(500, "{\"error\":" + jsonString(error) + "}");
     backend_.did("library");

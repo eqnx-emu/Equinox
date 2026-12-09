@@ -15,6 +15,7 @@
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "options_sheet.hpp"
+#include "seeding.hpp"
 
 #include <fmt/format.h>
 
@@ -157,6 +158,16 @@ std::string streamFacts(const TorrentStatus& torrent, const InstallStatus* insta
     return kBetween + speedText(torrent.downBps) + kBetween + peersText(torrent.peers);
 }
 
+// A finished one sending to other peers: "Sharing · ↑ 1,2 MB/s · Shared 40 MB".
+std::string sharingFacts(const TorrentStatus& torrent) {
+    const seeding::Sharing sharing = seeding::sharingOf(torrent);
+    if (!sharing.on)
+        return "";
+    return kBetween + "torrents/seeding/status"_i18n + kBetween +
+           brls::getStr("torrents/seeding/stats", speedText((uint64_t)std::max<int64_t>(0, sharing.upBps)),
+                        sizeText((uint64_t)std::max<int64_t>(0, sharing.sentBytes)));
+}
+
 // What a row says under its name: "Downloading · 61% · 5,2 MB/s · 4 peers",
 // or, once it is being installed, "Installing · 43% · 12,1 MB/s", or both at
 // once: "Downloading and installing · 42% · 5,2 MB/s · 4 peers".
@@ -173,10 +184,12 @@ std::string rowState(const TorrentStatus& torrent, const InstallStatus* install)
             line += kBetween + brls::getStr("downloads/percent", installPercent(*install));
         if (install->state == InstallState::Running && install->writeBps > 0)
             line += kBetween + speedText(install->writeBps);
-        return line;
+        return line + sharingFacts(torrent);
     }
     std::string line = stateText(torrent.state);
-    if (torrent.state == TorrentState::Done || listless(torrent.state) || torrent.bytesTotal == 0)
+    if (torrent.state == TorrentState::Done)
+        return line + sharingFacts(torrent);
+    if (listless(torrent.state) || torrent.bytesTotal == 0)
         return line;
     if (torrent.bytesDone > 0 || active(torrent.state))
         line += kBetween + percentText(torrent);
@@ -299,18 +312,21 @@ std::vector<std::string> downloadedOf(const std::string& id) {
 }
 
 // The installed game stays; the torrent leaves the list with its files, and
-// the folders they leave empty go too.
+// the folders they leave empty go too. The torrent leaves first: while it
+// shares, its files are open, and the Switch removes no open file.
 void deleteDownloaded(const InstallStatus& install) {
     const fs::path top = fs::path(emu::fromUtf8(TorrentService::downloadsFolder())).lexically_normal();
+    const std::vector<std::string> paths = downloadedOf(install.id);
+    // Its seed has the files open: clear() returns once it closed them.
+    InstallService::instance().remove(install.id);
+    TorrentService::instance().clear(install.id);
     std::error_code ec;
-    for (const std::string& path : downloadedOf(install.id)) {
+    for (const std::string& path : paths) {
         fs::path at = fs::path(emu::fromUtf8(path)).lexically_normal();
         fs::remove_all(at, ec);
         for (at = at.parent_path(); at != top && at.has_relative_path() && fs::remove(at, ec);)
             at = at.parent_path();
     }
-    InstallService::instance().remove(install.id);
-    TorrentService::instance().clear(install.id);
 }
 
 void confirmDelete(const InstallStatus& install) {

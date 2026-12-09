@@ -51,6 +51,28 @@ int net_socket_error(socket_t fd) {
     return err;
 }
 
+int net_last_error(void) { return last_error(); }
+
+int net_refused(int err) {
+#ifdef _WIN32
+    return err == WSAECONNREFUSED;
+#else
+    return err == ECONNREFUSED;
+#endif
+}
+
+int net_socket_broken(int err) {
+#ifdef _WIN32
+    return err == WSAENOTSOCK || err == WSAENETDOWN || err == WSAENETRESET ||
+           err == WSAESHUTDOWN || err == WSAEBADF;
+#else
+    return err == EPIPE || err == EBADF || err == ENOTSOCK ||
+           err == ENETDOWN || err == ENETRESET;
+#endif
+}
+
+int net_no_buffers(int err) { return err == NET_ENOBUFS; }
+
 int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out) {
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof(hints));
@@ -103,6 +125,7 @@ socket_t net_tcp_connect(const struct sockaddr_in *addr) {
     socket_t fd = (socket_t)socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return INVALID_SOCK;
     net_set_nonblock(fd);
+    net_set_tcp_receive_buffer(fd);
     int r = connect(fd, (struct sockaddr*)addr, sizeof(*addr));
     if (r < 0 && last_error() != NET_EINPROGRESS) {
         close_socket(fd);
@@ -164,6 +187,7 @@ socket_t net_accept(socket_t listener, struct sockaddr_in *peer) {
     } while (fd < 0 && last_error() == NET_EINTR);
     if (fd < 0) return INVALID_SOCK;
     net_set_nonblock(fd);
+    net_set_tcp_receive_buffer(fd);
     if (peer) *peer = tmp;
     return fd;
 }

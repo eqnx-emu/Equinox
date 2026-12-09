@@ -1144,6 +1144,114 @@ TEST_CASE("only what fits: with the search and the order, and the ones without a
     CHECK(arranged.noSize == 0);
 }
 
+TEST_CASE("few sources: the limit, off at 0, unknown counts listed, the queue and the console never hidden") {
+    using library::Mark;
+    const auto seeds = [](int n) {
+        Mark mark;
+        mark.seeders = n;
+        return mark;
+    };
+    // The limit: at most that many seeds.
+    CHECK(library::fewSources(seeds(0), 3));
+    CHECK(library::fewSources(seeds(3), 3));
+    CHECK(!library::fewSources(seeds(4), 3));
+    CHECK(library::fewSources(seeds(1), 1));
+    CHECK(!library::fewSources(seeds(2), 1));
+    // 0 (or below): off.
+    CHECK(!library::fewSources(seeds(0), 0));
+    CHECK(!library::fewSources(seeds(0), -1));
+    // No number ("…", "?"): listed.
+    CHECK(!library::fewSources(Mark{}, 3));
+    // "0 peers": the torrent looks dead.
+    Mark dead;
+    dead.peers = 0;
+    CHECK(library::fewSources(dead, 3));
+    CHECK(!library::fewSources(dead, 0));
+    // "5+ peers" says nothing of the seeds: listed.
+    Mark peers;
+    peers.peers = 5;
+    CHECK(!library::fewSources(peers, 3));
+    // Seeds known: they decide, whatever the peers.
+    Mark both = seeds(9);
+    both.peers = 0;
+    CHECK(!library::fewSources(both, 3));
+    // Downloading, in the queue, installed: never.
+    Mark queued = seeds(0);
+    queued.queued = true;
+    CHECK(!library::fewSources(queued, 3));
+    Mark installed = seeds(0);
+    installed.installed = true;
+    CHECK(!library::fewSources(installed, 3));
+    queued = dead;
+    queued.queued = true;
+    CHECK(!library::fewSources(queued, 3));
+}
+
+TEST_CASE("few sources: left out of the list, the search and the pages, and counted") {
+    const library::Catalog catalog = sample();  // alfa, Beta, Éden, zulu
+    using V = std::vector<std::string>;
+    std::vector<library::Mark> marks(4);
+    marks[0].seeders = 2;   // alfa: few
+    marks[1].seeders = 40;  // Beta
+    marks[2].peers = 0;     // Éden: dead
+    // zulu: nothing known
+    library::Query query;
+    query.hideFew = 3;
+    REQUIRE(library::readsMarks(query));
+    library::Arranged arranged = library::arrange(catalog, marks, query);
+    CHECK(titles(catalog, arranged) == V{"Beta", "zulu"});
+    CHECK(arranged.fewHidden == 2);
+    CHECK(arranged.spared == 0);
+    CHECK(library::pageAt(arranged.order.size(), 1, 9).pages == 2);
+    // The search: only the ones it found are counted.
+    query.search = "al";
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(arranged.order.empty());
+    CHECK(arranged.fewHidden == 1);
+    query.search.clear();
+    // With an order: the sources one too.
+    query.sort = library::Sort::SourcesMost;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"Beta", "zulu"});
+    query.sort = library::Sort::TitleAz;
+    // On the screen when its number came: listed until the next page, and counted as such.
+    marks[0].spared = true;
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(titles(catalog, arranged) == V{"alfa", "Beta", "zulu"});
+    CHECK(arranged.fewHidden == 1);
+    CHECK(arranged.spared == 1);
+    marks[0].spared = false;
+    // Being downloaded: listed.
+    marks[0].queued = true;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"alfa", "Beta", "zulu"});
+    // A higher limit hides more; 0 hides none.
+    marks[0].queued = false;
+    query.hideFew = 40;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"zulu"});
+    query.hideFew = 0;
+    arranged = library::arrange(catalog, marks, query);
+    CHECK(arranged.order.size() == 4);
+    CHECK(arranged.fewHidden == 0);
+    CHECK(!library::readsMarks(query));
+}
+
+TEST_CASE("few sources: the limit is kept with the room's settings, 3 when none or nonsense") {
+    const fs::path dir = fx::freshDir("equinox-library-hide-few");
+    library::Store store(dir.generic_string());
+    CHECK(store.prefs().hideFew == 3);
+    library::Prefs prefs = store.prefs();
+    prefs.hideFew = 0;
+    REQUIRE(store.setPrefs(prefs));
+    CHECK(store.prefs().hideFew == 0);
+    prefs.hideFew = 10;
+    REQUIRE(store.setPrefs(prefs));
+    CHECK(library::Store(dir.generic_string()).prefs().hideFew == 10);
+    for (const char* text : {R"({"hide_few": -1})", R"({"hide_few": 1001})", R"({"hide_few": "2"})",
+                             R"({"hide_few": 2.5})"}) {
+        write(dir / "settings.json", text);
+        CHECK(store.prefs().hideFew == 3);
+    }
+}
+
 TEST_CASE("how the room is shown is kept, next to the URL; the search is not a setting") {
     const fs::path dir = fx::freshDir("equinox-library-prefs");
     {

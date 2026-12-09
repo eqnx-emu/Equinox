@@ -106,6 +106,21 @@ static size_t curl_write_cb(void *ptr, size_t sz, size_t nmemb, void *ud) {
     return total;
 }
 
+/* The host of a tracker URL, for the log: no path, no passkey. */
+static void url_host(const char *url, char *out, size_t cap) {
+    const char *s = strstr(url, "://");
+    s = s ? s + 3 : url;
+    size_t n = strcspn(s, "/?#");
+    const char *at = memchr(s, '@', n);
+    if (at) {
+        n -= (size_t)(at + 1 - s);
+        s = at + 1;
+    }
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = 0;
+}
+
 /* The body of a GET into buf, 1 on a 2xx answer; buf->data is the caller's to
    free either way. `log_url` names the tracker in the log. */
 static int http_get(const char *full_url, const char *log_url, long timeout_ms,
@@ -161,6 +176,14 @@ static void swarm_put(tracker_scrape_t *swarm, int64_t seeders, int64_t leechers
     swarm->found = 1;
 }
 
+/* The longest re-announce interval any tracker asked for: every tracker is
+   announced to at once, so none is asked more often than it wants. */
+static void swarm_interval(tracker_scrape_t *swarm, int64_t seconds) {
+    if (!swarm || seconds <= 0) return;
+    const int32_t s = seconds > INT32_MAX ? INT32_MAX : (int32_t)seconds;
+    if (s > swarm->interval) swarm->interval = s;
+}
+
 static uint32_t http_announce(const char *url,
                                    const uint8_t *info_hash,
                                    const uint8_t *peer_id,
@@ -179,9 +202,11 @@ static uint32_t http_announce(const char *url,
         return 0;
 
     curl_buf_t buf = {0};
+    char host[128];
+    url_host(url, host, sizeof(host));
     /* Stopped runs from destroy; keep it short so a dead tracker cannot
        stall pause. Started/none keep the usual 5s. */
-    if (!http_get(full_url, url, event == TRACKER_EVENT_STOPPED ? 1000L : 5000L,
+    if (!http_get(full_url, host, event == TRACKER_EVENT_STOPPED ? 1000L : 5000L,
                   cancel, &buf)) {
         free(buf.data);
         return 0;
@@ -203,7 +228,7 @@ static uint32_t http_announce(const char *url,
         char tmp[128];
         size_t n = fail.slen < 127 ? fail.slen : 127;
         memcpy(tmp, fail.sval, n); tmp[n] = 0;
-        log_msg("[tracker] HTTP failure: %s\n", tmp);
+        log_msg("[tracker] HTTP %s: failure: %s\n", host, tmp);
         free(buf.data);
         return 0;
     }
@@ -223,8 +248,14 @@ static uint32_t http_announce(const char *url,
         count = (uint32_t)(peers.slen / 6);
         if (count > max_peers) count = max_peers;
         memcpy(compact_out, peers.sval, count * 6);
-        log_msg("[tracker] HTTP %s: %u peers\n", url, count);
     }
+    be_node_t interval;
+    long long every = -1;
+    if (be_dict_get(root.buf, root.buf+root.raw_len, "interval", 8, &interval) &&
+        interval.type == BE_INT)
+        every = (long long)interval.ival;
+    swarm_interval(swarm, every);
+    log_msg("[tracker] HTTP %s: %u peers, interval %lld s\n", host, count, every);
 
     free(buf.data);
     return count;
@@ -444,10 +475,12 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
         swarm->answered = 1;
         swarm_put(swarm, rd32be(resp + 16), rd32be(resp + 12));
     }
+    swarm_interval(swarm, rd32be(resp + 8));
     uint32_t count = (uint32_t)((rlen - 20) / 6);
     if (count > max_peers) count = max_peers;
     memcpy(compact_out, resp + 20, count * 6);
-    log_msg("[tracker] UDP %s:%u: %u peers\n", host, tport, count);
+    log_msg("[tracker] UDP %s:%u: %u peers, interval %u s\n", host, tport, count,
+            (unsigned)rd32be(resp + 8));
     return count;
 }
 
@@ -604,7 +637,9 @@ static int http_scrape(const char *url, const uint8_t (*hashes)[20], size_t coun
         sep = '&';
     }
     curl_buf_t buf = {0};
-    int ok = http_get(full, url, timeout_ms, cancel, &buf) &&
+    char host[128];
+    url_host(url, host, sizeof(host));
+    int ok = http_get(full, host, timeout_ms, cancel, &buf) &&
              tracker_parse_http_scrape((const char *)buf.data, buf.len, hashes, count, out);
     free(full);
     free(buf.data);

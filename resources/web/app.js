@@ -418,6 +418,14 @@ function fieldRow(f) {
     input = el('select', { id }, ...f.options.map((o) => el('option', { value: o.value }, o.label)));
     input.value = String(f.value);
     input.addEventListener('change', () => changed(f, Number(input.value), row));
+  } else if (f.kind === 'int' && f.unit === 'port') {
+    // A port is typed: no slider reaches one of 65535 values.
+    input = el('input', { type: 'number', id, min: f.min, max: f.max, step: 1, inputmode: 'numeric' });
+    input.value = f.value;
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      changed(f, input.value !== '' && Number.isInteger(n) ? n : null, row);
+    });
   } else if (f.kind === 'int') {
     const kbps = f.unit === 'kbps';
     const step = kbps ? 500 : 1;
@@ -460,15 +468,22 @@ async function saveSettings() {
 
 // The two addresses as the console has them: what Save compares with.
 let library = null;
-const libraryFields = { url: 'library-url', stats_url: 'library-stats-url' };
-const libraryTitles = { url: 'library_url', stats_url: 'library_stats_url' };
+const libraryFields = { url: 'library-url', stats_url: 'library-stats-url', hide_few: 'library-hide-few' };
+const libraryTitles = { url: 'library_url', stats_url: 'library_stats_url', hide_few: 'library_hide_few' };
+
+// The limit goes as a number: what is not a whole one goes as typed, and the console refuses it.
+function libraryValue(key) {
+  const text = $(libraryFields[key]).value.trim();
+  if (key !== 'hide_few') return text;
+  return /^\d+$/.test(text) ? Number(text) : text;
+}
 
 function libraryChanges() {
   const out = {};
   if (!library) return out;
-  for (const [key, id] of Object.entries(libraryFields)) {
-    const value = $(id).value.trim();
-    $(id).closest('.field').classList.toggle('changed', value !== library[key]);
+  for (const key of Object.keys(libraryFields)) {
+    const value = libraryValue(key);
+    $(libraryFields[key]).closest('.field').classList.toggle('changed', value !== library[key]);
     if (value !== library[key]) out[key] = value;
   }
   return out;
@@ -482,8 +497,9 @@ async function loadLibrary() {
   put(state, '');
   for (const [key, id] of Object.entries(libraryFields)) {
     $(id).value = library[key];
-    $(id).maxLength = library.max;
+    if (key !== 'hide_few') $(id).maxLength = library.max;
   }
+  $('library-hide-few').max = library.hide_few_max;
   libraryChanges();
 }
 

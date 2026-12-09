@@ -94,7 +94,9 @@ class DownloadSheet : public brls::Box {
     void toggleAll();
     bool streaming() const { return stream && picked.packages > 0; }
     void confirm();
+    // After the seeding notice, when it is still to be answered: then start.
     void submit(bool streamed);
+    void start(bool streamed);
     void close();
     void tap(float x, float y);
 };

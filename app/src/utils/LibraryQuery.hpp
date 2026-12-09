@@ -122,23 +122,35 @@ struct Mark {
     bool installed = false;
     Fit fit = Fit::Unknown;
     int seeders = -1;  // as kept, whatever its age: -1 without
+    int peers = -1;    // without seeders: the peers an announce gave; 0 says the torrent looks dead
+    bool queued = false;  // fetching, in the queue, downloaded or installing: never hidden
+    bool spared = false;  // on the screen when its number came: hidden only at the next page or load
 };
+
+// Hidden by Query::hideFew (0: never): the seeders known and at most `limit`,
+// or no seeders known and a tracker that gave no peer at all. Unknown counts
+// ("…", "?") and peers alone ("5+ peers") say nothing of the seeds: listed.
+// What is installed or in the queue is always listed.
+bool fewSources(const Mark& mark, int limit);
 
 struct Query {
     std::string search;  // in titles, developers, publishers and genres
     Sort sort = Sort::TitleAz;
     bool fitsOnly = false;
+    int hideFew = 0;
 };
 
 // Whether the order or the filter read the marks.
 inline bool readsMarks(const Query& query) {
-    return query.fitsOnly || query.sort == Sort::InstalledFirst || query.sort == Sort::InstalledLast ||
-           query.sort == Sort::FitsFirst;
+    return query.fitsOnly || query.hideFew > 0 || query.sort == Sort::InstalledFirst ||
+           query.sort == Sort::InstalledLast || query.sort == Sort::FitsFirst;
 }
 
 struct Arranged {
     std::vector<size_t> order;  // indexes into the catalog's entries
     size_t noSize = 0;          // left out by fitsOnly for having no size to judge
+    size_t fewHidden = 0;       // left out by hideFew (of the ones the search found)
+    size_t spared = 0;          // listed only for being `spared`: they go at the next page or load
 };
 
 // In one line of the entry's key.

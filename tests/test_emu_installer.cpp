@@ -268,6 +268,21 @@ TEST_CASE("fetchLatest parses the manifest of the right console") {
     CHECK(fake::lastUrl == manifestUrl(s.snes));
 }
 
+TEST_CASE("fetchLatest accepts a runner that lists the console among several") {
+    Sandbox s;
+    std::string error;
+    RunnerError code = RunnerError::None;
+    fake::body =
+        R"({"id":"genesis-plus-gx","console":"md","consoles":["md","sms","gg"],"version":"1.0.0","protocol":1,"asset":"a.nro","size":1,"sha256":"x"})";
+    for (const char* slug : {"md", "sms", "gg"}) {
+        auto m = fetchLatest(*findConsole(slug), error, &code);
+        REQUIRE(m.has_value());
+        CHECK(m->id == "genesis-plus-gx");
+    }
+    CHECK_FALSE(fetchLatest(s.snes, error, &code).has_value());
+    CHECK(code == RunnerError::WrongConsole);
+}
+
 TEST_CASE("fetchLatest rejects bad manifests and network errors") {
     Sandbox s;
     std::string error;

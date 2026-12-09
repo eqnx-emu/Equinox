@@ -652,7 +652,7 @@ void piece_mgr_preset_have(piece_mgr_t *pm, const uint8_t *bf,
            written must be downloaded again, not marked done. */
         if (storage_range_skipped(pm->store, abs_off, (size_t)plen))
             mark_done_unhashed(pm, idx, 0);
-        else if (storage_range_readable(pm->store, abs_off, (size_t)plen))
+        else if (storage_range_present(pm->store, abs_off, (size_t)plen))
             mark_done_unhashed(pm, idx, 1);
     }
 }
