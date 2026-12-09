@@ -22,6 +22,7 @@
 #include "mapping_layout_editor.hpp"
 #include "options_sheet.hpp"
 #include "qrcodegen.hpp"
+#include "seeding.hpp"
 #include "web_manager.hpp"
 #ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
@@ -792,6 +793,7 @@ void SettingsView::system() {
         toggle("install_while", "settings/install_while"_i18n, s.install_while_downloading(),
                [](bool on) { Settings::instance().set_install_while_downloading(on); },
                "settings/install_while_note"_i18n);
+        seedingRows();
     }
     section = "settings/debug"_i18n;
     toggle("log", "streaming/show_logs"_i18n, s.write_log(), [](bool on) {
@@ -806,6 +808,52 @@ void SettingsView::system() {
         return;
     section = "update/title"_i18n;
     add("update", "update/check_now"_i18n, APP_VERSION, "", [] { Updater::checkAndPrompt(false); }, nullptr);
+}
+
+// Torrents once downloaded: whether they share, on which port and with how
+// much memory. Turning sharing off closes the seed at once; the port and
+// the memory apply from the next torrent engine.
+void SettingsView::seedingRows() {
+    Settings& s = Settings::instance();
+    toggle("live_seeding", "settings/live_seeding"_i18n, s.live_seeding(), [](bool on) {
+        Settings& s = Settings::instance();
+        s.set_live_seeding(on);
+        s.set_seeding_notice_ack(true);  // the choice is made: no notice after it
+        s.save();
+        seeding::apply();
+    }, "settings/live_seeding_note"_i18n);
+
+    const int port = s.listen_port();
+    std::shared_ptr<bool> token = alive;
+    add("listen_port", "settings/listen_port"_i18n,
+        port == 0 ? "settings/listen_port_auto"_i18n : std::to_string(port), "settings/listen_port_note"_i18n,
+        [this, token, port] {
+            Application::getImeManager()->openForNumber(
+                [this, token](long typed) {
+                    if (!seeding::validPort((int)std::clamp(typed, -1L, 65536L))) {
+                        Application::notify("settings/listen_port_bad"_i18n);
+                        return;
+                    }
+                    Settings& s = Settings::instance();
+                    s.set_listen_port((int)typed);
+                    s.save();
+                    seeding::apply();
+                    if (*token)
+                        fill();
+                },
+                "settings/listen_port"_i18n, "settings/listen_port_bad"_i18n, 5, std::to_string(port));
+        },
+        nullptr);
+
+    std::vector<std::string> caps;
+    for (int mb : seeding::cacheChoicesMb())
+        caps.push_back(mb == 0 ? "settings/seed_cache_auto"_i18n : std::to_string(mb) + " MiB");
+    choice("seed_cache", "settings/seed_cache"_i18n, caps, seeding::cacheIndex(s.seed_cache_mb()), [](int i) {
+        Settings& s = Settings::instance();
+        s.set_seed_cache_mb(seeding::cacheChoicesMb()[i]);
+        s.save();
+        seeding::apply();
+    }, "settings/seed_cache_note"_i18n);
 }
 
 // The browser manager: on, a page on the home network, its address as text

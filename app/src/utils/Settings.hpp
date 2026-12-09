@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Host.hpp"
+#include "SeedingPrefs.hpp"
 #include "VideoCodec.hpp"
 #include "SwitchFavorites.hpp"
 #include "emu/LocalFavorites.hpp"
@@ -165,6 +166,19 @@ class Settings : public Singleton<Settings> {
     // installed as it downloads, or downloaded and then installed.
     [[nodiscard]] bool install_while_downloading() const { return m_install_while_downloading; }
     void set_install_while_downloading(bool on) { m_install_while_downloading = on; }
+
+    // Torrents: once one is downloaded, its pieces go on to other peers while
+    // the app is open. The notice about it is shown once, before the first.
+    [[nodiscard]] bool live_seeding() const { return m_live_seeding; }
+    void set_live_seeding(bool on) { m_live_seeding = on; }
+    [[nodiscard]] bool seeding_notice_ack() const { return m_seeding_notice_ack; }
+    void set_seeding_notice_ack(bool seen) { m_seeding_notice_ack = seen; }
+    // The port torrents listen on: 0, one the system picks, or 1024-65535.
+    [[nodiscard]] int listen_port() const { return m_listen_port; }
+    void set_listen_port(int port) { m_listen_port = seeding::cleanPort(port); }
+    // The seed cache's cap in MiB, 0 for Auto (seeding::cacheChoicesMb).
+    [[nodiscard]] int seed_cache_mb() const { return m_seed_cache_mb; }
+    void set_seed_cache_mb(int mb) { m_seed_cache_mb = seeding::cleanCacheMb(mb); }
 
     [[nodiscard]] bool dark_rooms() const { return m_dark_rooms; }
     void set_dark_rooms(bool dark) { m_dark_rooms = dark; }
@@ -430,6 +444,10 @@ class Settings : public Singleton<Settings> {
     int m_lock_screen_minutes = 1;
     bool m_warn_stream_pause = true;
     bool m_install_while_downloading = false;
+    bool m_live_seeding = true;
+    bool m_seeding_notice_ack = false;
+    int m_listen_port = seeding::kDefaultPort;
+    int m_seed_cache_mb = 0;
     bool m_away_from_home = false;
     bool m_web_manager = false;
     std::string m_screenscraper_user;

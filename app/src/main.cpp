@@ -20,6 +20,7 @@
 
 #include "download_service.hpp"
 #include "install_service.hpp"
+#include "seeding.hpp"
 #include "torrent_service.hpp"
 #include "emu/LibraryLog.hpp"
 #include "LibrarySources.hpp"
@@ -224,6 +225,7 @@ int main(int argc, char* argv[]) {
         sources.peers = peers;
         library::SourceFinder::instance().heard(id, sources);
     });
+    seeding::apply();  // live seeding, port and seed cache, before the engine starts
     TorrentService::instance().start();
     InstallService::instance().start();
 #ifdef EQX_TAILSCALE

@@ -443,7 +443,16 @@
         "lock_screen_note": "With the downloads room open and a download or an installation running, the screen goes black and the backlight down after this time without input. Hold + to unlock.",
         "downloads": "Downloads",
         "install_while": "Install while downloading",
-        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again."
+        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again.",
+        "live_seeding": "Share torrent pieces",
+        "live_seeding_note": "Once a download is complete, Equinox sends its pieces to other players while the app is open. It stops during a game and when another download starts.",
+        "listen_port": "Torrent port",
+        "listen_port_note": "The port other players connect to. 0 lets the system pick a free one. Takes effect from the next torrent.",
+        "listen_port_auto": "Automatic",
+        "listen_port_bad": "Use 0 or a port from 1024 to 65535.",
+        "seed_cache": "Memory for sharing",
+        "seed_cache_note": "How much memory keeps pieces to send. Auto uses what is left after the download.",
+        "seed_cache_auto": "Auto"
     },
     "streaming": {
         "intro_opening": "Opening {}…",
@@ -831,6 +840,13 @@
             "failed": "Failed",
             "fetching": "Fetching information",
             "choosing": "Choose the files"
+        },
+        "seeding": {
+            "notice": "After a torrent downloads, Equinox shares its pieces with other players while the app is open. It helps everyone's downloads and uses your connection. You can change it later in Settings → General → System.",
+            "understood": "Understood",
+            "turn_off": "Turn off sharing",
+            "status": "Sharing",
+            "stats": "↑ {}  ·  Shared {}"
         },
         "speed": "{}/s",
         "peers": "{} peers",

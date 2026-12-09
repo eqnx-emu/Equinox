@@ -449,6 +449,9 @@ struct TorrentService::Task {
     // the worker opens it, without the lock.
     torrent_t* seeder = nullptr;
     bool seedOpening = false;
+    // Guarded by the service mutex. Its files could not be shared (gone, or
+    // none read): not picked again until seeding is turned on again.
+    bool seedRefused = false;
     // A stream's: shared with its install. `opened`: the buffer's starts() the
     // engine opened at. `complete`: every piece came; the install goes on.
     std::shared_ptr<pkg::StreamBuffer> buffer;
@@ -669,6 +672,9 @@ bool TorrentService::suspended() const {
 
 void TorrentService::setLiveSeeding(bool on) {
     std::lock_guard<std::mutex> lock(mutex_);
+    // Turned on again: each finished torrent gets one more try.
+    if (on && !liveSeeding_)
+        for (const std::shared_ptr<Task>& task : tasks_) task->seedRefused = false;
     liveSeeding_ = on;
     wake_.notify_all();
 }
@@ -1013,6 +1019,11 @@ void TorrentService::clear(const std::string& id) {
         const std::shared_ptr<Task> task = *it;
         stream = task->stream;
         tasks_.erase(it);
+        // Another torrent of the same files would open them again while the
+        // caller deletes them: it is not picked to seed until seeding is
+        // turned on again.
+        for (const std::shared_ptr<Task>& other : tasks_)
+            if (other->finalPath == task->finalPath) other->seedRefused = true;
         dirty_ = true;
         copy = stateDir_ + "/" + id + ".torrent";
         post(TorrentEvent{task->status, true});
@@ -2001,11 +2012,25 @@ void TorrentService::worker() {
                 save(lock);
                 continue;
             }
+            // None seeds: the Done one added last does (the list keeps the order
+            // they were added in), also after seeding was turned off and on
+            // again, or when it came back from the saved queue.
+            if (!seed_ && allowed && liveSeeding_ && !fetch_) {
+                for (auto it = tasks_.rbegin(); it != tasks_.rend(); ++it) {
+                    const Task& other = **it;
+                    if (other.status.state != TorrentState::Done || !other.parsed || other.cancelled ||
+                        other.seedRefused)
+                        continue;
+                    seed_ = *it;
+                    break;
+                }
+            }
             if (seed_ && allowed) {
                 const std::shared_ptr<Task> seed = seed_;
                 if (!seed->seeder) {
                     seedResumes = g_resumes.load();  // a wake before the open is not its
                     if (!openSeeder(lock)) {
+                        seed->seedRefused = true;
                         seed_.reset();
                         continue;
                     }
@@ -2027,6 +2052,7 @@ void TorrentService::worker() {
                 status.peers = stat.num_active_peers;
                 // Nothing left to upload: the files went, or none can be read.
                 if (result < 0 || stat.available_pieces == 0) {
+                    seed->seedRefused = true;
                     closeSeeder(lock);
                     seed_.reset();
                     continue;

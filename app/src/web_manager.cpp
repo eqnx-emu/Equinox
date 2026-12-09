@@ -18,6 +18,7 @@
 #include "library_view.hpp"
 #include "look.hpp"
 #include "metrics_hud.hpp"
+#include "seeding.hpp"
 #include "web/ConsoleGames.hpp"
 #include "web/HttpServer.hpp"
 #include "web/WebApi.hpp"
@@ -235,6 +236,9 @@ web::config::Values current() {
     on("stream_pause", s.warn_stream_pause());
     on("log", s.write_log());
     on("debug_mode", s.debug_mode());
+    on("live_seeding", s.live_seeding());
+    num("listen_port", s.listen_port());
+    num("seed_cache", s.seed_cache_mb());
     return v;
 }
 
@@ -334,6 +338,16 @@ Words wordsOf(const std::string& key) {
         return {t("streaming/show_logs"), "", "", {}};
     if (key == "debug_mode")
         return {t("settings/debug_mode"), t("settings/info/debug_mode"), "", {}};
+    if (key == "live_seeding")
+        return {t("settings/live_seeding"), t("settings/live_seeding_note"), "", {}};
+    if (key == "listen_port")
+        return {t("settings/listen_port"), t("settings/listen_port_note"), "port", {}};
+    if (key == "seed_cache") {
+        Words w{t("settings/seed_cache"), t("settings/seed_cache_note"), "", {}};
+        for (int mb : seeding::cacheChoicesMb())
+            w.options.push_back(mb == 0 ? t("settings/seed_cache_auto") : std::to_string(mb) + " MiB");
+        return w;
+    }
     (void)onOff;
     return {key, "", "", {}};
 }
@@ -396,6 +410,11 @@ void apply(const std::string& key, const web::config::Value& v) {
     else if (key == "stream_pause") s.set_warn_stream_pause(v.on);
     else if (key == "log") s.set_write_log(v.on);
     else if (key == "debug_mode") s.set_debug_mode(v.on);
+    else if (key == "live_seeding") {
+        s.set_live_seeding(v.on);
+        s.set_seeding_notice_ack(true);  // chosen here: no notice after it
+    } else if (key == "listen_port") s.set_listen_port(n);
+    else if (key == "seed_cache") s.set_seed_cache_mb(n);
 }
 
 class Manager : public web::Backend {
@@ -593,6 +612,8 @@ class Manager : public web::Backend {
                 brls::Application::enableDebuggingView(s.write_log());
             if (next.count("debug_mode"))
                 DebugMode::instance().apply(s.debug_mode());
+            if (next.count("live_seeding") || next.count("listen_port") || next.count("seed_cache"))
+                seeding::apply();
             if (next.count("ss_user") || next.count("ss_password") || next.count("sgdb"))
                 DownloadService::instance().credentialsChanged();
             json_t* out = json_object();

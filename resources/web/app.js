@@ -418,6 +418,14 @@ function fieldRow(f) {
     input = el('select', { id }, ...f.options.map((o) => el('option', { value: o.value }, o.label)));
     input.value = String(f.value);
     input.addEventListener('change', () => changed(f, Number(input.value), row));
+  } else if (f.kind === 'int' && f.unit === 'port') {
+    // A port is typed: no slider reaches one of 65535 values.
+    input = el('input', { type: 'number', id, min: f.min, max: f.max, step: 1, inputmode: 'numeric' });
+    input.value = f.value;
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      changed(f, input.value !== '' && Number.isInteger(n) ? n : null, row);
+    });
   } else if (f.kind === 'int') {
     const kbps = f.unit === 'kbps';
     const step = kbps ? 500 : 1;
