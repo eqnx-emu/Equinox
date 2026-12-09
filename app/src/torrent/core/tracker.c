@@ -176,6 +176,14 @@ static void swarm_put(tracker_scrape_t *swarm, int64_t seeders, int64_t leechers
     swarm->found = 1;
 }
 
+/* The longest re-announce interval any tracker asked for: every tracker is
+   announced to at once, so none is asked more often than it wants. */
+static void swarm_interval(tracker_scrape_t *swarm, int64_t seconds) {
+    if (!swarm || seconds <= 0) return;
+    const int32_t s = seconds > INT32_MAX ? INT32_MAX : (int32_t)seconds;
+    if (s > swarm->interval) swarm->interval = s;
+}
+
 static uint32_t http_announce(const char *url,
                                    const uint8_t *info_hash,
                                    const uint8_t *peer_id,
@@ -246,6 +254,7 @@ static uint32_t http_announce(const char *url,
     if (be_dict_get(root.buf, root.buf+root.raw_len, "interval", 8, &interval) &&
         interval.type == BE_INT)
         every = (long long)interval.ival;
+    swarm_interval(swarm, every);
     log_msg("[tracker] HTTP %s: %u peers, interval %lld s\n", host, count, every);
 
     free(buf.data);
@@ -466,6 +475,7 @@ static uint32_t udp_announce(const char *host, uint16_t tport,
         swarm->answered = 1;
         swarm_put(swarm, rd32be(resp + 16), rd32be(resp + 12));
     }
+    swarm_interval(swarm, rd32be(resp + 8));
     uint32_t count = (uint32_t)((rlen - 20) / 6);
     if (count > max_peers) count = max_peers;
     memcpy(compact_out, resp + 20, count * 6);

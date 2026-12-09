@@ -4,6 +4,7 @@
 //
 
 #include "LibraryCatalog.hpp"
+#include "LibraryStats.hpp"
 
 #include "emu/DataRoot.hpp"
 #include "emu/PathUtf8.hpp"
@@ -134,17 +135,6 @@ std::time_t modified(const std::string& path) {
 }
 
 }  // namespace
-
-bool validUrl(const std::string& url) {
-    if (url.size() > kMaxUrl) return false;
-    const std::string start = lower(url.substr(0, 8));
-    const size_t scheme = start.compare(0, 7, "http://") == 0 ? 7 : start.compare(0, 8, "https://") == 0 ? 8 : 0;
-    if (scheme == 0 || url.size() == scheme) return false;
-    return std::none_of(url.begin(), url.end(), [](char c) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        return u <= 0x20 || u == 0x7f || c == '"' || c == '<' || c == '>' || c == '\\';
-    });
-}
 
 std::string fold(const std::string& text) {
     // U+00C0..U+00FF and U+0100..U+017F, each as its plain letter.
@@ -327,6 +317,10 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     entry.cover = text(item, "cover", kMaxUrl + 1);
     if (!validUrl(entry.cover)) entry.cover.clear();
     entry.titleId = titleIdOf(text(item, "title_id", 32));
+    if (const json_t* topic = json_object_get(item, "topic_id"); json_is_string(topic))
+        entry.topic = topicOf(text(item, "topic_id", 32));
+    else if (json_is_integer(topic) && json_integer_value(topic) > 0)
+        entry.topic = static_cast<uint64_t>(json_integer_value(topic));
     entry.seeders = countOf(item, {"seeders", "seeds"});
     if (entry.seeders < 0) entry.seeders = countOf(item, {"peers", "peer_count"});
     entry.leechers = countOf(item, {"leechers", "leeches"});
@@ -636,6 +630,28 @@ bool Store::setUrl(const std::string& url) {
     return writeSettings(folder_ + "/settings.json", root);
 }
 
+std::string Store::statsUrl() const {
+    json_t* root = readSettings(folder_ + "/settings.json");
+    const json_t* value = json_object_get(root, "stats_url");
+    std::string url = json_is_string(value) ? json_string_value(value) : "";
+    json_decref(root);
+    return validUrl(url) ? url : std::string();
+}
+
+bool Store::setStatsUrl(const std::string& url) {
+    if (!url.empty() && !validUrl(url)) return false;
+    if (url != statsUrl()) {
+        std::error_code ec;
+        for (const std::string& path : {statsCacheFile(), statsCacheFile() + ".old", statsCacheUrlFile(),
+                                        statsCacheUrlFile() + ".old"})
+            fs::remove(emu::fromUtf8(path), ec);
+        removeParts(statsCacheFile());
+    }
+    json_t* root = readSettings(folder_ + "/settings.json");
+    json_object_set_new(root, "stats_url", json_string(url.c_str()));
+    return writeSettings(folder_ + "/settings.json", root);
+}
+
 Prefs Store::prefs() const {
     Prefs prefs;
     json_t* root = readSettings(folder_ + "/settings.json");
@@ -645,6 +661,9 @@ Prefs Store::prefs() const {
     for (size_t i = 0; json_is_string(sort) && i < std::size(kSorts); i++)
         if (strcmp(json_string_value(sort), kSorts[i]) == 0) prefs.sort = static_cast<Sort>(i);
     prefs.fitsOnly = json_is_true(json_object_get(root, "fits_only"));
+    const json_t* few = json_object_get(root, "hide_few");
+    if (json_is_integer(few) && json_integer_value(few) >= 0 && json_integer_value(few) <= kMaxHideFew)
+        prefs.hideFew = static_cast<int>(json_integer_value(few));
     json_decref(root);
     return prefs;
 }
@@ -654,6 +673,7 @@ bool Store::setPrefs(const Prefs& prefs) {
     json_object_set_new(root, "view", json_string(prefs.grid ? "grid" : "list"));
     json_object_set_new(root, "sort", json_string(kSorts[static_cast<size_t>(prefs.sort)]));
     json_object_set_new(root, "fits_only", json_boolean(prefs.fitsOnly));
+    json_object_set_new(root, "hide_few", json_integer(std::clamp(prefs.hideFew, 0, kMaxHideFew)));
     return writeSettings(folder_ + "/settings.json", root);
 }
 

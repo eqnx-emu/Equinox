@@ -6,6 +6,7 @@
 #include "web_manager.hpp"
 
 #include "DebugMode.hpp"
+#include "LibraryCatalog.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "download_service.hpp"
@@ -14,6 +15,7 @@
 #include "emu/PathUtf8.hpp"
 #include "home_view.hpp"
 #include "install_service.hpp"
+#include "library_view.hpp"
 #include "look.hpp"
 #include "metrics_hud.hpp"
 #include "web/ConsoleGames.hpp"
@@ -766,6 +768,77 @@ class Manager : public web::Backend {
             json_array_append_new(out, j);
         }
         return dump(out);
+    }
+
+    // On the UI thread, as the library room reads and writes the same file.
+    bool library(Library& now) override {
+        const auto read = onUi([] {
+            const library::Store store;
+            return Library{store.url(), store.statsUrl(), store.prefs().hideFew};
+        });
+        if (!read)
+            return false;
+        now = *read;
+        return true;
+    }
+
+    bool setLibrary(const LibraryChange& change, std::string& error) override {
+        // Nothing here throws: Store reports with false and error codes.
+        const std::optional<std::string> done = onUi([change]() -> std::string {
+            const std::optional<std::string>& url = change.url;
+            const std::optional<std::string>& statsUrl = change.statsUrl;
+            library::Store store;
+            bool catalog = false, stats = false, few = false;
+            std::string failed;
+            if (url && *url != store.url()) {
+                if (store.setUrl(*url))
+                    catalog = true;
+                else
+                    failed = "url";
+            }
+            if (failed.empty() && statsUrl && *statsUrl != store.statsUrl()) {
+                if (store.setStatsUrl(*statsUrl))
+                    stats = true;
+                else
+                    failed = "stats_url";
+            }
+            if (failed.empty() && change.hideFew) {
+                library::Prefs prefs = store.prefs();
+                if (prefs.hideFew != *change.hideFew) {
+                    prefs.hideFew = *change.hideFew;
+                    if (store.setPrefs(prefs))
+                        few = true;
+                    else
+                        failed = "hide_few";
+                }
+            }
+            // One saved and the other not: the open library still follows the one saved.
+            // What typing it in the room does: the catalog (and with it the
+            // statistics) read again by an open library.
+#if defined(EQX_EMU_UI)
+            // The limit first: a catalog read again is then listed with it.
+            if (few)
+                LibraryView::hideFewChanged(*change.hideFew);
+            if (catalog || stats)
+                LibraryView::urlChanged(catalog);
+#endif
+            if (catalog || stats)
+                emu::liblog::write(std::string("web: library ") + (catalog ? "catalog" : "") +
+                                   (catalog && stats ? " and " : "") + (stats ? "statistics" : "") +
+                                   " address saved");
+            if (few)
+                emu::liblog::write("web: library hides games with up to " + std::to_string(*change.hideFew) +
+                                   " sources");
+            return failed;
+        });
+        if (!done) {
+            error = "busy";
+            return false;
+        }
+        error = *done;
+        if (!error.empty())
+            error += ": not_saved";
+        return error.empty();
     }
 
     void did(const std::string& action) override {

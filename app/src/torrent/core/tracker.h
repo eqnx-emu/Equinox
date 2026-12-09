@@ -51,6 +51,7 @@ typedef struct tracker_scrape_s {
     int32_t downloads;  /* downloaded */
     int     found;
     int     answered;  /* announce only */
+    int32_t interval;  /* announce only: the longest any tracker asked for, s; 0 none */
 } tracker_scrape_t;
 
 int tracker_scrape(const char *url, const uint8_t (*hashes)[20], size_t count,
