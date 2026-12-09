@@ -135,6 +135,7 @@ typedef struct {
     unsigned recreated;        /* sockets recreated after one died */
     unsigned resolve_timeouts; /* bootstrap DNS rounds given up */
     int      resolvers;        /* DNS threads still running */
+    int      reset_pending;    /* a network reset the engine has not taken */
 } dht_engine_debug_stats_t;
 void dht_engine_debug_stats(dht_engine_debug_stats_t *out);
 /* The engine thread closes its socket under itself, as a console sleep does. */

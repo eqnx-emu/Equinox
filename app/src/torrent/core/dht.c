@@ -556,6 +556,7 @@ static void *dht_thread_main(void *arg) {
     uint64_t retry_at = 0;
     int idle_wakes = 0;      /* poll returned at once with nothing to read */
     int reset = 0;           /* a network reset: bootstrap right after */
+    const char *reset_from = "resume"; /* or "sleep gap": for the log */
     uint64_t last_turn = now_ms();
     time_t last_wall = time(NULL);
     while (!atomic_load(&g_dht.stop)) {
@@ -588,6 +589,7 @@ static void *dht_thread_main(void *arg) {
         if (atomic_exchange(&g_reset_req, 0)) {
             /* The console woke up: a new socket now, no backoff. */
             log_msg("[dht] network reset\n");
+            reset_from = gap > limit ? "sleep gap" : "resume";
             dead = 1;
             dead_streak = 0;
             retry_at = 0;
@@ -611,8 +613,8 @@ static void *dht_thread_main(void *arg) {
                 idle_wakes = 0;
                 tosleep = 0;
                 if (reset) {
-                    log_msg("[dht] resume reopen result=ok port=%u\n",
-                            net_local_port(g_dht.fd));
+                    log_msg("[dht] resume reopen result=ok from=%s port=%u\n",
+                            reset_from, net_local_port(g_dht.fd));
                     /* Known nodes pinged and DNS bootstrap at once. */
                     g_dht.bootstrapped = 0;
                     reset = 0;
@@ -623,8 +625,8 @@ static void *dht_thread_main(void *arg) {
                 if (wait > 30000) wait = 30000;
                 retry_at = now_ms() + (uint64_t)wait;
                 if (reset)
-                    log_msg("[dht] resume reopen result=failed retry_ms=%ld\n",
-                            wait);
+                    log_msg("[dht] resume reopen result=failed from=%s "
+                            "retry_ms=%ld\n", reset_from, wait);
                 else
                     log_msg("[dht] socket recreate failed, retry in %ld ms\n",
                             wait);
@@ -1159,4 +1161,5 @@ void dht_engine_debug_stats(dht_engine_debug_stats_t *out) {
     out->recreated = atomic_load(&g_recreated);
     out->resolve_timeouts = atomic_load(&g_resolve_timeouts);
     out->resolvers = atomic_load(&g_resolvers);
+    out->reset_pending = atomic_load(&g_reset_req);
 }

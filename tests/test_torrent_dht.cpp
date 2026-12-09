@@ -709,17 +709,18 @@ TEST_CASE("dht: a torrent's network reset makes the DHT socket again, not while 
     CHECK(waitFor([&] { return node.pings() > pingsBefore; }, 3000));
     CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
 
-    // Held (a stream, a runner): a reset opens nothing, the release one socket.
+    // Held (a stream, a runner): the reset is asked, opens nothing, and the
+    // release's fresh start drops it.
     dht_engine_hold(1);
     CHECK(dht_shared_running() == 0);
     const unsigned recreated = stats().recreated;
     torrent_network_reset(torrent.t);
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    CHECK(waitFor([] { return stats().reset_pending == 1; }, 3000));
     CHECK(dht_shared_running() == 0);
     CHECK(portFree(DHT_SHARED_PORT));
-    CHECK(stats().recreated == recreated);
     dht_engine_hold(0);
     CHECK(waitFor([] { return dht_shared_running() == 1; }, 2000));
+    CHECK(waitFor([] { return stats().reset_pending == 0; }, 1000));
     CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
     CHECK(stats().recreated == recreated);  // a fresh start, not a reopen
 }

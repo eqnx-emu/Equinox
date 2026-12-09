@@ -2004,6 +2004,7 @@ void TorrentService::worker() {
             if (seed_ && allowed) {
                 const std::shared_ptr<Task> seed = seed_;
                 if (!seed->seeder) {
+                    seedResumes = g_resumes.load();  // a wake before the open is not its
                     if (!openSeeder(lock)) {
                         seed_.reset();
                         continue;
@@ -2088,6 +2089,8 @@ void TorrentService::worker() {
         const bool upload = liveSeeding_;
         lock.unlock();
         if (!task) {
+            // A wake before the open is not this engine's: its sockets are new.
+            taskResumes = g_resumes.load();
             if (openEngine(*current, error))
                 task = current;
             else
