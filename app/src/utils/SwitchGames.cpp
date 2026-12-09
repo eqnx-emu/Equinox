@@ -8,9 +8,12 @@
 #if defined(PLATFORM_SWITCH)
 #include <switch.h>
 
+#include <borealis.hpp>
+#include <ctime>
 #include <memory>
 #else
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #endif
@@ -140,7 +143,77 @@ Game read(uint64_t id) {
         game.title = hex;
     }
     game.here = isHere(id);
+    game.seconds = playSeconds(id);
     return game;
+}
+
+// Kept open: the system closes it with the app.
+static bool pdmReady() {
+    static const bool ready = R_SUCCEEDED(pdmqryInitialize());
+    return ready;
+}
+
+int64_t playSeconds(uint64_t id) {
+    PdmPlayStatistics stats{};
+    if (!pdmReady() || R_FAILED(pdmqryQueryPlayStatisticsByApplicationId(id, false, &stats)))
+        return 0;
+    return (int64_t)(stats.playtime / 1000000000ull);
+}
+
+std::optional<std::vector<FocusEvent>> focusSince(int64_t since) {
+    u64 self = 0;
+    s32 total = 0, first = 0, last = 0;
+    if (!pdmReady() || R_FAILED(svcGetInfo(&self, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) ||
+        R_FAILED(pdmqryGetAvailablePlayEventRange(&total, &first, &last)))
+        return std::nullopt;
+    constexpr s32 kChunk = 64, kMost = 2048;
+    auto chunk = std::make_unique<PdmPlayEvent[]>(kChunk);
+    std::vector<FocusEvent> events;
+    // From the newest back to the first one before `since`.
+    for (s32 end = last + 1; end > first && last + 1 - end < kMost;) {
+        const s32 start = std::max(first, end - kChunk);
+        s32 got = 0;
+        // Only the newest index may be missing (the range's end may be past it).
+        const s32 want = end - start - (end == last + 1 ? 1 : 0);
+        if (R_FAILED(pdmqryQueryPlayEvent(start, chunk.get(), end - start, &got)) || got < want || got <= 0)
+            return std::nullopt;
+        for (s32 i = std::min(got, end - start) - 1; i >= 0; i--) {
+            const PdmPlayEvent& event = chunk[i];
+            const int64_t when = (int64_t)event.timestamp_user;
+            if (when < since) {
+                std::reverse(events.begin(), events.end());
+                return events;
+            }
+            // Until the device says what sleep logs: type, value, applet event and id.
+            brls::Logger::info("pdm: type {} value {} applet {} event {} ours {} at {}", event.play_event_type,
+                               event.event_data.power_state_change.value, event.event_data.applet.applet_id,
+                               event.event_data.applet.event_type,
+                               (((u64)event.event_data.applet.program_id[0] << 32) |
+                                event.event_data.applet.program_id[1]) == self,
+                               when);
+            if (event.play_event_type == PdmPlayEventType_PowerStateChange) {
+                events.push_back({FocusEvent::Power, when});
+                continue;
+            }
+            const auto& applet = event.event_data.applet;
+            if (event.play_event_type != PdmPlayEventType_Applet ||
+                (((u64)applet.program_id[0] << 32) | applet.program_id[1]) != self)
+                continue;
+            switch (applet.event_type) {
+                case PdmAppletEventType_InFocus: events.push_back({FocusEvent::In, when}); break;
+                case PdmAppletEventType_OutOfFocus:
+                case PdmAppletEventType_OutOfFocus4: events.push_back({FocusEvent::Out, when}); break;
+                default: return std::nullopt; // opened or closed: not the run that began then
+            }
+        }
+        end = start;
+    }
+    return std::nullopt; // the log does not reach back that far
+}
+
+int64_t consoleTime() {
+    u64 now = 0;
+    return R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock, &now)) ? (int64_t)now : (int64_t)std::time(nullptr);
 }
 
 bool isHere(uint64_t id) {
@@ -190,8 +263,17 @@ std::optional<std::vector<uint64_t>> list() {
 Game read(uint64_t id) {
     const size_t round = id / std::size(kNames);
     return {id, kNames[id % std::size(kNames)] + (round ? " " + std::to_string(round + 1) : ""), "Sample Studio",
-            "1.0." + std::to_string(id), isHere(id)};
+            "1.0." + std::to_string(id), isHere(id), playSeconds(id)};
 }
+
+int64_t playSeconds(uint64_t id) {
+    const int64_t made_up[] = {0, 25 * 60, 12 * 60 * 60 + 600, 3 * 60 * 60};
+    return made_up[id % std::size(made_up)];
+}
+
+std::optional<std::vector<FocusEvent>> focusSince(int64_t) { return std::nullopt; }
+
+int64_t consoleTime() { return (int64_t)std::time(nullptr); }
 
 bool isHere(uint64_t id) { return id % 5 != 3; }
 

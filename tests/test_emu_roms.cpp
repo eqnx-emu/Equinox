@@ -56,6 +56,33 @@ TEST_CASE("scanRoms filters and sorts") {
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("scanRoms lists Mega Drive, Master System and Game Gear games") {
+    fs::path dir = fs::temp_directory_path() /
+                   ("equinox_sega_" +
+                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    for (const char* name : {"Sonic.md", "Streets.GEN", "Shinobi.smd", "Columns.bin", "Alex Kidd.sms",
+                             "Sonic GG.gg", "Pack.zip", "Pack.7z", "Track 01.cue", "Doom.sfc"})
+        put(dir / name, "x");
+
+    auto names = [&](const char* slug) {
+        std::vector<std::string> out;
+        for (const auto& rom : emu::scanRoms(emu::toUtf8(dir), *emu::findConsole(slug)))
+            out.push_back(rom.fileName);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    CHECK(names("md") == std::vector<std::string>{"Columns.bin", "Pack.7z", "Pack.zip", "Shinobi.smd",
+                                                  "Sonic.md", "Streets.GEN"});
+    CHECK(names("sms") == std::vector<std::string>{"Alex Kidd.sms", "Pack.7z", "Pack.zip"});
+    CHECK(names("gg") == std::vector<std::string>{"Pack.7z", "Pack.zip", "Sonic GG.gg"});
+    // A .bin is a Mega Drive game; PlayStation only lists the .cue.
+    CHECK(names("ps1") == std::vector<std::string>{"Track 01.cue"});
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST_CASE("scanRoms missing dir") {
     const emu::Console* snes = emu::findConsole("snes");
     CHECK(emu::scanRoms("/definitely/not/here/equinox", *snes).empty());

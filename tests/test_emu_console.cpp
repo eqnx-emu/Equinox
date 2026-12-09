@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -55,7 +56,27 @@ TEST_CASE("console lookup") {
     CHECK(ps1->repo == "eqnx-emu/equinox-pcsx-rearmed");
     CHECK(ps1->protocol == 1);
     CHECK(ps1->shortName == "PS1");
-    CHECK(emu::consoles().size() == 4);
+    const emu::Console* md = emu::findConsole("md");
+    REQUIRE(md != nullptr);
+    CHECK(md->name == "Mega Drive");
+    CHECK(md->extensions == std::vector<std::string>{".md", ".gen", ".smd", ".bin", ".zip", ".7z"});
+    CHECK(md->libretroSystem == "Sega - Mega Drive - Genesis");
+    CHECK(md->shortName == "MD");
+    const emu::Console* sms = emu::findConsole("sms");
+    REQUIRE(sms != nullptr);
+    CHECK(sms->extensions == std::vector<std::string>{".sms", ".zip", ".7z"});
+    CHECK(sms->libretroSystem == "Sega - Master System - Mark III");
+    const emu::Console* gg = emu::findConsole("gg");
+    REQUIRE(gg != nullptr);
+    CHECK(gg->extensions == std::vector<std::string>{".gg", ".zip", ".7z"});
+    CHECK(gg->libretroSystem == "Sega - Game Gear");
+    for (const emu::Console* c : {md, sms, gg}) {
+        CHECK(c->repo == "eqnx-emu/equinox-genesis-plus-gx");
+        CHECK(c->protocol == 1);
+    }
+    // A Mega Drive .bin must never show on the PlayStation screen.
+    CHECK(std::find(ps1->extensions.begin(), ps1->extensions.end(), ".bin") == ps1->extensions.end());
+    CHECK(emu::consoles().size() == 7);
 }
 
 TEST_CASE("a .gb on the Game Boy Color has the Game Boy's images and data") {
