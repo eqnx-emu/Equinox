@@ -209,7 +209,8 @@
                 "backup_all": "every save backed up",
                 "remove": "game deleted",
                 "remove_content": "update or DLC deleted",
-                "install": "install sent"
+                "install": "install sent",
+                "library": "library settings saved"
             }
         },
         "away": {
@@ -438,9 +439,20 @@
         "pc_own": "Own settings",
         "warn_stream_pause": "Stream pause warning",
         "warn_stream_pause_note": "Asks before opening a stream while a download or an installation is running.",
+        "lock_screen": "Lock screen during downloads",
+        "lock_screen_note": "With the downloads room open and a download or an installation running, the screen goes black and the backlight down after this time without input. Hold + to unlock.",
         "downloads": "Downloads",
         "install_while": "Install while downloading",
-        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again."
+        "install_while_note": "What a game download offers first. Its packages go straight to the console and never take room on the card; to reinstall or seed it, download it again.",
+        "live_seeding": "Share torrent pieces",
+        "live_seeding_note": "Once a download is complete, Equinox sends its pieces to other players while the app is open. It stops during a game and when another download starts.",
+        "listen_port": "Torrent port",
+        "listen_port_note": "The port other players connect to. 0 lets the system pick a free one. Takes effect from the next torrent.",
+        "listen_port_auto": "Automatic",
+        "listen_port_bad": "Use 0 or a port from 1024 to 65535.",
+        "seed_cache": "Memory for sharing",
+        "seed_cache_note": "How much memory keeps pieces to send. Auto uses what is left after the download.",
+        "seed_cache_auto": "Auto"
     },
     "streaming": {
         "intro_opening": "Opening {}…",
@@ -469,6 +481,17 @@
             "continue": "Continue",
             "never": "Don't warn again"
         }
+    },
+    "lock": {
+        "action": "Lock screen",
+        "hold": "Hold + to unlock",
+        "downloading": "Downloading",
+        "installing": "Installing",
+        "eta": "{} left",
+        "hours": "{} h {} min",
+        "minutes": "{} min",
+        "seconds": "{} s",
+        "others": "+{} more"
     },
     "tabs": {
         "favorites": "Favorites",
@@ -535,6 +558,8 @@
         "played_today": "played today",
         "played_yesterday": "played yesterday",
         "played_days": "played {} days ago",
+        "played_hours": "{} h played",
+        "played_minutes": "{} min played",
         "recent": "Played recently. Press Y to add to favorites.",
         "settings": "Settings",
         "about": "About",
@@ -818,6 +843,13 @@
             "fetching": "Fetching information",
             "choosing": "Choose the files"
         },
+        "seeding": {
+            "notice": "After a torrent downloads, Equinox shares its pieces with other players while the app is open. It helps everyone's downloads and uses your connection. You can change it later in Settings → General → System.",
+            "understood": "Understood",
+            "turn_off": "Turn off sharing",
+            "status": "Sharing",
+            "stats": "↑ {}  ·  Shared {}"
+        },
         "speed": "{}/s",
         "peers": "{} peers",
         "peers_one": "{} peer",
@@ -941,7 +973,9 @@
             "one": "1 source",
             "many": "{} sources",
             "leechers": "{} downloading",
-            "loading": "Looking…"
+            "loading": "Looking…",
+            "peers": "{}+ peers",
+            "no_peers": "0 peers"
         },
         "shots": {
             "see": "See pictures",
@@ -962,6 +996,9 @@
         "clear_search": "Clear the search",
         "show_all": "Show all games",
         "fits_only": "Only what fits",
+        "hide_few": "Hide games with few sources",
+        "hide_few_up_to": "Up to {} sources",
+        "show_few": "Show the ones with few sources",
         "on": "On",
         "off": "Off",
         "refresh": "Update the catalog",
@@ -975,6 +1012,8 @@
         "url_hint": "An address that starts with http:// or https://",
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
+        "stats_url": "Statistics URL",
+        "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",
         "clear_images_sub": "Covers and screenshots, up to {}",
@@ -985,6 +1024,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
             "network": "The address of the library did not answer.",
@@ -1015,7 +1055,8 @@
         "top": {
             "search": "search: {}",
             "fits": "only what fits",
-            "no_size": "{} without a size"
+            "no_size": "{} without a size",
+            "few_hidden": "{} hidden (few sources)"
         },
         "badge": {
             "downloading": "Downloading {}%",
@@ -1140,6 +1181,14 @@
         "takes_later": "These take effect in the next game.",
         "confirm": "Confirm",
         "cancel_button": "Back",
-        "http_note": "No HTTPS: use this page only on your own network."
+        "http_note": "No HTTPS: use this page only on your own network.",
+        "library_title": "Library",
+        "library_text": "The addresses the console's Library uses. Leave one empty to use none. An open Library reads again.",
+        "library_url": "Catalog URL",
+        "library_stats_url": "Statistics URL",
+        "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
+        "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one.",
+        "library_hide_few": "Hide games with up to N sources",
+        "library_hide_few_info": "0 shows them all. Games a tracker says have 0 peers are hidden too. Games without a number, downloading, queued or installed never go."
     }
 }

@@ -1100,8 +1100,11 @@ public:
         currentSkipped_ = state.skipped;
         consumed_ = state.consumed;
         headerReady_ = true;
-        if (fileOpen_)
+        if (fileOpen_) {
             currentName_ = entries_[entryIndex_].name;
+            if (!currentSkipped_)
+                startFileTiming(true);
+        }
         if (state.decoderPresent) {
             currentDecoder_ = std::make_unique<NczDecoder>(
                 entries_[entryIndex_].size, telemetryTag_,
@@ -1110,8 +1113,11 @@ public:
                            callbacks_.setFileSize(size);
                 },
                 [this](const uint8_t* data, size_t size) {
-                    return callbacks_.writeFile &&
-                           callbacks_.writeFile(data, size);
+                    if (!callbacks_.writeFile ||
+                        !callbacks_.writeFile(data, size))
+                        return false;
+                    fileOutputBytes_ += size;
+                    return true;
                 });
             if (!currentDecoder_->restore(state, currentInputRemaining_,
                                           error_))
@@ -1263,6 +1269,16 @@ private:
             "event=header entries=%u header_bytes=%zu parse_us=%llu",
             count, header,
             (unsigned long long)(parseStartedUs ? now_us() - parseStartedUs : 0));
+        if (callbacks_.headerParsed) {
+            std::vector<PackageEntryInfo> listed;
+            listed.reserve(entries_.size());
+            for (const auto& entry : entries_)
+                listed.push_back({entry.name, entry.size});
+            if (!callbacks_.headerParsed(listed)) {
+                error_ = "Installer rejected the package.";
+                return fail();
+            }
+        }
         return true;
     }
 
@@ -1296,6 +1312,7 @@ private:
             return fail();
         }
         fileOpen_ = true;
+        startFileTiming(false);
         if (ncz) {
             currentDecoder_ = std::make_unique<NczDecoder>(
                 entry.size, telemetryTag_,
@@ -1304,8 +1321,11 @@ private:
                            callbacks_.setFileSize(size);
                 },
                 [this](const uint8_t* data, size_t size) {
-                    return callbacks_.writeFile &&
-                           callbacks_.writeFile(data, size);
+                    if (!callbacks_.writeFile ||
+                        !callbacks_.writeFile(data, size))
+                        return false;
+                    fileOutputBytes_ += size;
+                    return true;
                 });
         }
         return true;
@@ -1322,11 +1342,42 @@ private:
         } else if (!callbacks_.endFile || !callbacks_.endFile()) {
             error_ = "Installer failed to finalize PFS0 file " + currentName_;
             return fail();
+        } else {
+            logFileSpeed();
         }
         fileOpen_ = false;
         currentName_.clear();
         ++entryIndex_;
         return true;
+    }
+
+    // From here the bytes of the open file count for its line. `resumed`:
+    // restored from a checkpoint, in the middle of it.
+    void startFileTiming(bool resumed) {
+        fileStartedUs_ = now_us();
+        fileInputAtStart_ = currentInputRemaining_;
+        fileOutputBytes_ = 0;
+        fileResumed_ = resumed;
+    }
+
+    // One line per NCA installed, to compare how fast they go: the package
+    // bytes read and the bytes written, in MB/s. The entry's index, never
+    // its name.
+    void logFileSpeed() const {
+        const bool ncz = compressed_ &&
+                         hasAsciiSuffixCaseInsensitive(currentName_, ".ncz");
+        if (!ncz && !hasAsciiSuffixCaseInsensitive(currentName_, ".nca"))
+            return;
+        const uint64_t us = now_us() - fileStartedUs_;
+        const double seconds = us / 1e6;
+        const double inMb = fileInputAtStart_ / 1e6;
+        const double outMb = fileOutputBytes_ / 1e6;
+        log_msg("[install] nca %u/%u kind=%s in=%.1fMB out=%.1fMB "
+                "time=%.1fs in_rate=%.1fMB/s out_rate=%.1fMB/s%s\n",
+                static_cast<unsigned>(entryIndex_ + 1),
+                static_cast<unsigned>(entries_.size()), ncz ? "ncz" : "nca",
+                inMb, outMb, seconds, us ? inMb / seconds : 0.0,
+                us ? outMb / seconds : 0.0, fileResumed_ ? " resumed=1" : "");
     }
 
     bool process() {
@@ -1356,9 +1407,12 @@ private:
                 ok = true;
             else if (currentDecoder_)
                 ok = currentDecoder_->write(pending_.data(), count, error_);
-            else
+            else {
                 ok = callbacks_.writeFile &&
                      callbacks_.writeFile(pending_.data(), count);
+                if (ok)
+                    fileOutputBytes_ += count;
+            }
             if (!ok) {
                 if (error_.empty())
                     error_ = "Installer failed while consuming " + currentName_;
@@ -1389,6 +1443,11 @@ private:
     bool headerReady_ = false;
     bool fileOpen_ = false;
     bool currentSkipped_ = false;
+    // The open file's line (logFileSpeed).
+    uint64_t fileStartedUs_ = 0;
+    uint64_t fileInputAtStart_ = 0;
+    uint64_t fileOutputBytes_ = 0;
+    bool fileResumed_ = false;
     bool finished_ = false;
     bool failed_ = false;
 };

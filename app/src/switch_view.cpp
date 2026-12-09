@@ -219,6 +219,9 @@ void SwitchView::fill() {
             info.cover = "switch:" + std::to_string(game.id);
             info.readCover = [id = game.id] { return switchgames::icon(id); };
             info.facts = game.publisher + (game.publisher.empty() || game.version.empty() ? "" : "  ·  ") + game.version;
+            const std::string time = playTimeText(game.seconds);
+            if (!time.empty())
+                info.facts += (info.facts.empty() ? "" : "  ·  ") + time;
             info.text = game.here ? "" : "switch/missing_text"_i18n;
             return info;
         };

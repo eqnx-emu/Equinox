@@ -20,9 +20,14 @@
 
 #include "download_service.hpp"
 #include "install_service.hpp"
+#include "seeding.hpp"
 #include "torrent_service.hpp"
+#include "emu/LibraryLog.hpp"
+#include "LibrarySources.hpp"
 #include "web_manager.hpp"
 #include "perf_log.hpp"
+#include "keep_awake.hpp"
+#include "lock_screen.hpp"
 #include "main_activity.hpp"
 #include "room_frame.hpp"
 #include "home_view.hpp"
@@ -34,6 +39,9 @@
 #include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
+#include "Played.hpp"
+#include "Settings.hpp"
+#include "SwitchGames.hpp"
 #endif
 
 #include "MoonlightSession.hpp"
@@ -189,6 +197,19 @@ int main(int argc, char* argv[]) {
     if (arg) {
         if (auto token = emu::decodeToken(*arg)) {
             token->play = play;
+            // Back from the runner, not opened from a shortcut.
+            if (!play) {
+                Settings& settings = Settings::instance();
+                // The runner runs in Equinox's place: the time since the game
+                // opened, less what the console logged out of focus or asleep.
+                const int64_t opened = settings.last_played(token->console, token->romFile);
+                const auto events = switchgames::focusSince(opened);
+                const int64_t seconds = events ? activeSeconds(*events, opened, switchgames::consoleTime()) : 0;
+                if (seconds > 0) {
+                    settings.add_play_seconds(token->console, token->romFile, seconds);
+                    settings.save();
+                }
+            }
             emu::setPendingResume(*token);
             resuming = true;
         } else {
@@ -211,6 +232,16 @@ int main(int argc, char* argv[]) {
 
     perflog::start();
     DownloadService::instance().start();
+    TorrentService::instance().setNotes(emu::liblog::write);
+    // The trackers asked for a file list say the swarm too: the game's sources, with no scrape.
+    TorrentService::instance().setSwarms([](const std::string& id, int32_t seeders, int32_t leechers, int32_t peers) {
+        library::Sources sources;
+        sources.seeders = seeders;
+        sources.leechers = leechers;
+        sources.peers = peers;
+        library::SourceFinder::instance().heard(id, sources);
+    });
+    seeding::apply();  // live seeding, port and seed cache, before the engine starts
     TorrentService::instance().start();
     InstallService::instance().start();
 #ifdef EQX_TAILSCALE
@@ -226,18 +257,24 @@ int main(int argc, char* argv[]) {
     watchDiskStops();
     watchTorrentDiskStops();
 #endif
+    lockscreen::start();
 
     // Run the app.
     while (brls::Application::mainLoop()) {
         perflog::frame();
+        keepawake::frame();
     }
 
     // Exit. Every thread must end here: one still alive keeps its stack mapped
     // and the Homebrew Loader cannot load the emulator that comes next.
+    // The lock mode's backlight, auto-sleep and the processor's boost first,
+    // while the applet service is surely open: whatever follows may fail.
+    keepawake::shutdown();
     webmgr::shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
+    library::SourceFinder::shutdownInstance();
     BitrateAdapter::shutdown();
     DebugMode::instance().shutdown();
 #ifdef EQX_TAILSCALE

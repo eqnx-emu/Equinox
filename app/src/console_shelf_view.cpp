@@ -760,6 +760,9 @@ emu::LibraryItem ConsoleShelfView::itemFor(const Game& game) const {
 RoomInfo ConsoleShelfView::infoToShow(size_t index) const {
     const Game& game = games[index];
     RoomInfo out = roomInfo(paths, game, db.get());
+    const std::string time = playTimeText(Settings::instance().play_seconds(consoleRef.slug, game.rom.fileName));
+    if (!time.empty())
+        out.facts += (out.facts.empty() ? "" : "  ·  ") + time;
     const bool downloading = dataQueue && dataQueue->current() == index;
     if (downloading && dataStep)
         out.note = stepText(*dataStep) + "  " +
