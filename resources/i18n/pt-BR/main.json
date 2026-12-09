@@ -179,6 +179,40 @@
         "title": "Modo mouse"
     },
     "settings": {
+        "backup": {
+            "saves": "Saves dos jogos",
+            "saves_info": "Copia os saves dos jogos de console para o PC: ao voltar de um jogo, uma vez por dia ao abrir o Equinox e quando você pedir. Precisa de um PC pareado com Solstice. O PC guarda as 10 versões anteriores de cada arquivo.",
+            "states": "Save states",
+            "states_info": "Também copia os save states. Eles são maiores e mudam a cada jogo, então ficam desligados até você ligar.",
+            "host": "PC",
+            "host_auto": "Automático",
+            "host_info": "Para qual PC vão os backups. Automático usa o primeiro PC pareado com Solstice que responder.",
+            "now": "Fazer backup agora",
+            "now_info": "Envia agora o que mudou. Pausa durante streaming ou jogo e continua depois.",
+            "never": "Nunca feito",
+            "looking": "Procurando o PC…",
+            "running": "Enviando {}/{}",
+            "result": "{} enviados, {} já estavam lá",
+            "last": "Último: {}",
+            "paused": "Pausado",
+            "done": "Pronto",
+            "unreachable": "Nenhum PC pareado respondeu",
+            "not_supported": "O Solstice desse PC ainda não recebe saves: atualize-o",
+            "busy": "O PC está transmitindo agora: tente depois",
+            "failed": "Alguns arquivos não foram enviados",
+            "nothing_on": "Ligue Saves ou Save states primeiro",
+            "restore_section": "Restaurar do PC",
+            "restore_info": "Traz de volta os saves desse console guardados no PC. Os arquivos que estão no console vão antes para saves/.before-restore.",
+            "loading": "Buscando no PC…",
+            "empty": "O PC não tem saves desse console",
+            "all": "Todos",
+            "all_files": "{} arquivo(s)",
+            "current": "Mais recente",
+            "version": "{} {} (UTC)",
+            "confirm": "Restaurar {} do PC? O que está no console agora fica guardado em saves/.before-restore.",
+            "restore": "Restaurar",
+            "restored": "{} arquivo(s) restaurado(s)"
+        },
         "web": {
             "title": "Gerenciar pelo navegador",
             "info": "Abre uma página na sua rede para mudar as configurações, ver e apagar jogos instalados, instalar jogos arrastando arquivos e fazer backup dos saves. Funciona com o Equinox aberto e pausa durante streaming ou jogo. Sem HTTPS: use só na sua rede.",
@@ -399,6 +433,10 @@
             "area_general": {
                 "title": "Geral",
                 "summary": "Controles, áudio, teclado, contas, tela de jogo e sistema"
+            },
+            "backup": {
+                "title": "Backup no PC",
+                "summary": "Saves dos jogos de console guardados no PC com Solstice"
             },
             "web": {
                 "title": "Gerenciar pelo navegador",

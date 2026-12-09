@@ -47,6 +47,7 @@
 #include "MoonlightSession.hpp"
 #include "DebugMode.hpp"
 #include "BitrateAdapter.hpp"
+#include "pc_saves_service.hpp"
 #include "StreamClock.hpp"
 #ifdef EQX_TAILSCALE
 #include "tailscale/tailscale.hpp"
@@ -191,6 +192,7 @@ int main(int argc, char* argv[]) {
     // one passes the same. The home screen opens straight on the console's
     // shelf, without the splash.
     bool resuming = false;
+    std::string playedConsole;  // the game that just ended: its saves go to the PC
 #if defined(PLATFORM_SWITCH)
     auto arg = emu::resumeArg(argc, argv);
     const bool play = !arg;
@@ -201,6 +203,7 @@ int main(int argc, char* argv[]) {
             token->play = play;
             // Back from the runner, not opened from a shortcut.
             if (!play) {
+                playedConsole = token->console;
                 Settings& settings = Settings::instance();
                 // The runner runs in Equinox's place: the time since the game
                 // opened, less what the console logged out of focus or asleep.
@@ -246,6 +249,10 @@ int main(int argc, char* argv[]) {
     seeding::apply();  // live seeding, port and seed cache, before the engine starts
     TorrentService::instance().start();
     InstallService::instance().start();
+    PcSavesService::instance().start();
+    if (!playedConsole.empty())
+        PcSavesService::instance().backupConsole(playedConsole);
+    PcSavesService::instance().backupIfDue();
 #ifdef EQX_TAILSCALE
     if (Settings::instance().away_from_home())
         tailscale::turn(true);
@@ -275,6 +282,7 @@ int main(int argc, char* argv[]) {
     // Then our clock override, before the slow shutdowns below.
     streamclock::instance().end();
     webmgr::shutdown();
+    PcSavesService::instance().shutdown();
     DownloadService::instance().shutdown();
     InstallService::instance().shutdown();
     TorrentService::instance().shutdown();
