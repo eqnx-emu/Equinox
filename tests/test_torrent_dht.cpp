@@ -689,6 +689,42 @@ TEST_CASE("dht: a network reset makes a new socket at once and keeps the nodes")
     CHECK(portFree(DHT_SHARED_PORT));
 }
 
+// What the service does on a wake (resetOnResume): the torrent's network
+// reset reaches the shared DHT, which talks again from a new socket.
+TEST_CASE("dht: a torrent's network reset makes the DHT socket again, not while held") {
+    NEED_NETWORK(ip);
+    FakeNode node(ip);
+    Engine engine(node);
+    const std::vector<uint8_t> data = fx::payload(32 * 1024);
+    Ticking torrent;
+    torrent.start(fx::torrent(data, "reset.bin", 16384, ""), "eqnx_dht_reset");
+    REQUIRE(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    const dht_engine_debug_stats_t before = stats();
+    const int pingsBefore = node.pings();
+    torrent_network_reset(torrent.t);
+    CHECK(waitFor([&] { return stats().recreated > before.recreated; }, 2000));  // no backoff
+    // The new table starts with no good node: one again means the node's
+    // answer came back to the new socket.
+    CHECK(waitFor([&] { return node.pings() > pingsBefore; }, 3000));
+    CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
+
+    // Held (a stream, a runner): the reset is asked, opens nothing, and the
+    // release's fresh start drops it.
+    dht_engine_hold(1);
+    CHECK(dht_shared_running() == 0);
+    const unsigned recreated = stats().recreated;
+    torrent_network_reset(torrent.t);
+    CHECK(waitFor([] { return stats().reset_pending == 1; }, 3000));
+    CHECK(dht_shared_running() == 0);
+    CHECK(portFree(DHT_SHARED_PORT));
+    dht_engine_hold(0);
+    CHECK(waitFor([] { return dht_shared_running() == 1; }, 2000));
+    CHECK(waitFor([] { return stats().reset_pending == 0; }, 1000));
+    CHECK(waitFor([] { return goodNodes() == 1; }, 10000));
+    CHECK(stats().recreated == recreated);  // a fresh start, not a reopen
+}
+
 TEST_CASE("dht: after a console sleep the engine makes a new socket on its own") {
     NEED_NETWORK(ip);
     FakeNode node(ip);
