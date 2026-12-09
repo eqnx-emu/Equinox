@@ -401,6 +401,22 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/utils"
         "${MOONLIGHT_ROOT}/extern")
 
+    # Whether the console is kept awake while a game downloads or installs.
+    add_executable(test_keep_awake test_keep_awake.cpp)
+    target_include_directories(test_keep_awake PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+
+    # The lock mode of a long download: its policy, with a fake backlight.
+    add_executable(test_lock_screen test_lock_screen.cpp)
+    target_include_directories(test_lock_screen PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/stubs"
+        "${MOONLIGHT_ROOT}/app/include"
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+
     # "My library": the catalog, where it comes from, what an entry says.
     add_executable(test_library test_library.cpp
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryCatalog.cpp"
