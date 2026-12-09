@@ -29,7 +29,8 @@ std::string linkedThumb(const std::string& text);
 
 // Downloads the first of `names` there is into `dest`, from libretro or, when
 // that is empty or does not answer, from the mirror. NotFound only when a
-// server that has its known image does not have this one.
+// server that has its known image does not have this one. The Game Boy
+// Color's missing ones are then looked for under the Game Boy.
 FetchResult fetchThumbFile(const Console& console, ThumbKind kind,
                            const std::vector<std::string>& names, const std::string& dest,
                            DataTransport& transport, ThumbSources& sources);

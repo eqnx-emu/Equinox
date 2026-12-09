@@ -64,6 +64,7 @@ bool acceptedExtension(const std::string& name, const Console& console) {
 struct ZipEntry {
     uint16_t method = 0;
     uint32_t crc = 0, compressed = 0, size = 0, localOffset = 0;
+    std::string name;
 };
 
 bool findZipRomEntry(std::ifstream& f, uint64_t fileSize, const Console& console, ZipEntry& out,
@@ -127,6 +128,7 @@ bool findZipRomEntry(std::ifstream& f, uint64_t fileSize, const Console& console
             out.compressed = rd32(&cd[pos + 20]);
             out.size = rd32(&cd[pos + 24]);
             out.localOffset = rd32(&cd[pos + 42]);
+            out.name = name;
             return true;
         }
         pos = next;
@@ -213,7 +215,7 @@ bool crcOfZipEntry(std::ifstream& f, const ZipEntry& e, uint64_t fileSize, CrcSi
 }
 
 bool crcOfSevenZip(std::ifstream& f, uint64_t fileSize, const Console& console, uint32_t& crc,
-                   std::string& error) {
+                   std::string& error, std::string& name) {
     if (fileSize > kMaxSevenZipBytes) {
         error = "7z is too big";
         return false;
@@ -235,6 +237,7 @@ bool crcOfSevenZip(std::ifstream& f, uint64_t fileSize, const Console& console, 
     sevenz::Status status = sevenz::firstMatching(archive.data(), archive.size(), isRom,
                                                   kMaxSevenZipRom, kMaxSevenZipBlock, false, found);
     if (status != sevenz::Status::Ok) return fail(status);
+    name = found.name;
     if (found.hasCrc && !hasCopierHeader(found.size)) {
         crc = found.crc;
         return true;
@@ -249,7 +252,8 @@ bool crcOfSevenZip(std::ifstream& f, uint64_t fileSize, const Console& console, 
     return true;
 }
 
-bool compute(const std::string& path, const Console& console, uint32_t& crc, std::string& error) {
+bool compute(const std::string& path, const Console& console, uint32_t& crc, std::string& error,
+             std::string& name) {
     std::ifstream f(fromUtf8(path), std::ios::binary);
     if (!f) {
         error = "cannot open file";
@@ -265,7 +269,7 @@ bool compute(const std::string& path, const Console& console, uint32_t& crc, std
 
     size_t dot = path.rfind('.');
     const std::string ext = dot == std::string::npos ? "" : lower(path.substr(dot));
-    if (ext == ".7z") return crcOfSevenZip(f, fileSize, console, crc, error);
+    if (ext == ".7z") return crcOfSevenZip(f, fileSize, console, crc, error, name);
     bool isZip = ext == ".zip";
 
     CrcSink sink;
@@ -278,6 +282,7 @@ bool compute(const std::string& path, const Console& console, uint32_t& crc, std
 
     ZipEntry entry;
     if (!findZipRomEntry(f, fileSize, console, entry, error)) return false;
+    name = entry.name;
     if (!hasCopierHeader(entry.size)) {
         crc = entry.crc;
         return true;
@@ -290,10 +295,14 @@ bool compute(const std::string& path, const Console& console, uint32_t& crc, std
 
 }  // namespace
 
-bool romCrc32(const std::string& path, const Console& console, uint32_t& crc, std::string& error) {
+bool romCrc32(const std::string& path, const Console& console, uint32_t& crc, std::string& error,
+              std::string* entry) {
     error.clear();
+    std::string name;
     try {
-        return compute(path, console, crc, error);
+        const bool ok = compute(path, console, crc, error, name);
+        if (ok && entry && !name.empty()) *entry = name;
+        return ok;
     } catch (...) {
         error = "unexpected error reading the rom";
         return false;

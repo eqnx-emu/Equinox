@@ -146,6 +146,22 @@ TEST_CASE("zip uses the rom entry") {
 // Inflate only runs for entries with a copier header. These shapes compress to ~100 bytes yet
 // expand across several 64 KB output buffers, and with this zlib the last call ends with the
 // whole input consumed but output still pending. Shapes found with zlib 1.3.2.
+TEST_CASE("zip says which file it read") {
+    fs::path d = tempDir();
+    put(d / "z.zip", makeZip({{"readme.txt", "hello"}, {"Tetris (World) (Rev 1).gb", "123456789"}}));
+    uint32_t crc = 0;
+    std::string err;
+    std::string entry = "z.zip";
+    CHECK(emu::romCrc32(emu::toUtf8(d / "z.zip"), *emu::findConsole("gbc"), crc, err, &entry));
+    CHECK(crc == 0xCBF43926u);
+    CHECK(entry == "Tetris (World) (Rev 1).gb");
+    put(d / "plain.gb", "123456789");
+    entry = "plain.gb";
+    CHECK(emu::romCrc32(emu::toUtf8(d / "plain.gb"), *emu::findConsole("gbc"), crc, err, &entry));
+    CHECK(entry == "plain.gb");
+    fs::remove_all(d);
+}
+
 TEST_CASE("zip entry larger than the output buffer is fully inflated") {
     fs::path d = tempDir();
     struct Shape { size_t aa; size_t kib; };
@@ -219,8 +235,10 @@ TEST_CASE("7z: uses the first rom's stored crc") {
     put(file, asString(kSevenZipRom));
     uint32_t crc = 0;
     std::string error;
-    REQUIRE(emu::romCrc32(emu::toUtf8(file), *emu::findConsole("snes"), crc, error));
+    std::string entry;
+    REQUIRE(emu::romCrc32(emu::toUtf8(file), *emu::findConsole("snes"), crc, error, &entry));
     CHECK(crc == crcOf(asString(romFixture())));
+    CHECK(entry == "Game.sfc");
 }
 
 TEST_CASE("7z: a copier header is left out of the crc") {
