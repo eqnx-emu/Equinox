@@ -20,6 +20,13 @@ MAX_ENTRIES = 50000
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 MAX_ENTRY_BYTES = 256 * 1024
 
+# Cover sources. The Nintendo CDN is blocked on consoles that use the
+# Atmosphere hosts file ("*nintendo*" entries), so nlib is the default:
+# https://api.nlib.cc/nx/ serves a square JPEG per title id (documented there).
+NLIB_ICON = "https://api.nlib.cc/nx/%s/icon/%d"
+COVER_SOURCES = ("nlib", "nintendo", "none")
+DEFAULT_COVER_SIZE = 256
+
 # titledb language codes -> readable names shown by the library.
 LANGUAGES = {
     "ja": "Japanese",
@@ -140,7 +147,17 @@ def truncate(text, limit):
     return cut.rstrip(" .,;:-") + "..."
 
 
-def build_entry(tid, entry, max_description):
+def cover_url(tid, entry, cover_source, cover_size):
+    """Return the cover URL for one base game, or None (no cover)."""
+    if cover_source == "nlib":
+        return NLIB_ICON % (tid, cover_size)
+    if cover_source == "nintendo":
+        return first_text(entry.get("iconUrl"), entry.get("bannerUrl"))
+    return None
+
+
+def build_entry(tid, entry, max_description, cover_source=COVER_SOURCES[0],
+                cover_size=DEFAULT_COVER_SIZE):
     """Turn one titledb entry into a catalog entry."""
     out = {"title": first_text(entry.get("name"), entry.get("title"))}
     out["title_id"] = tid
@@ -160,7 +177,7 @@ def build_entry(tid, entry, max_description):
     if publisher:
         out["publisher"] = publisher
 
-    cover = first_text(entry.get("iconUrl"), entry.get("bannerUrl"))
+    cover = cover_url(tid, entry, cover_source, cover_size)
     if cover:
         out["cover"] = cover
 
@@ -204,9 +221,21 @@ def parse_args(argv):
                              "(default: 600, 0 keeps it whole)")
     parser.add_argument("--include-demos", action="store_true",
                         help="also keep demo entries")
+    parser.add_argument("--cover-source", choices=COVER_SOURCES,
+                        default=COVER_SOURCES[0],
+                        help="where covers come from: nlib (default, works on "
+                             "consoles that block Nintendo hosts), nintendo "
+                             "(titledb iconUrl; blocked by Atmosphere's hosts "
+                             "file), or none")
+    parser.add_argument("--cover-size", type=int, default=DEFAULT_COVER_SIZE,
+                        help="cover size in pixels for nlib, 30-4096 "
+                             "(default: %d)" % DEFAULT_COVER_SIZE)
     parser.add_argument("--pretty", action="store_true",
                         help="indent the output instead of one entry per line")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not 30 <= args.cover_size <= 4096:
+        parser.error("--cover-size must be between 30 and 4096")
+    return args
 
 
 def main(argv=None):
@@ -235,7 +264,8 @@ def main(argv=None):
             if entry.get("isDemo") and not args.include_demos:
                 skipped_demo += 1
                 continue
-            built = build_entry(tid, entry, args.max_description)
+            built = build_entry(tid, entry, args.max_description,
+                                args.cover_source, args.cover_size)
             if "title" not in built:
                 skipped_no_id += 1
                 continue
