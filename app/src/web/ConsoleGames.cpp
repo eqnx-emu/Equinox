@@ -10,19 +10,10 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <mutex>
-#include <set>
 
-#if defined(PLATFORM_SWITCH)
 #include <switch.h>
 
 #include <switch-ipcext.h>
-#else
-#include "emu/PathUtf8.hpp"
-
-#include <filesystem>
-#include <fstream>
-#endif
 
 namespace consolegames {
 
@@ -47,8 +38,6 @@ static std::string hex(uint64_t id) {
     std::snprintf(text, sizeof text, "%016llX", (unsigned long long)id);
     return text;
 }
-
-#if defined(PLATFORM_SWITCH)
 
 namespace {
 
@@ -361,86 +350,5 @@ std::vector<web::ZipStream::Root> saveRoots(std::optional<uint64_t> game,
         accountExit();
     return roots;
 }
-
-#else
-
-// Made up, as switchgames' PC games: sizes, an update and DLC for some, and
-// saves in a temporary folder.
-namespace {
-std::mutex gMutex;
-std::set<uint64_t> gGone;
-
-std::filesystem::path fakeSaves() { return std::filesystem::temp_directory_path() / "eqx-fake-saves"; }
-}  // namespace
-
-Usage usage(uint64_t id) {
-    Usage u;
-    u.known = true;
-    u.base = (1 + id % 7) * 700ull * 1024 * 1024;
-    u.update = id % 3 == 0 ? 300ull * 1024 * 1024 : 0;
-    u.dlc = id % 4 == 0 ? 120ull * 1024 * 1024 : 0;
-    (id % 2 ? u.nand : u.sd) = u.base + u.update + u.dlc;
-    return u;
-}
-
-std::vector<Content> contents(uint64_t game) {
-    const Usage u = usage(game);
-    const uint64_t base = 0x0100000000010000ull + (game << 16);
-    const Storage where = u.nand ? Storage::Nand : Storage::Sd;
-    std::lock_guard<std::mutex> lock(gMutex);
-    std::vector<Content> out{{base, Kind::Base, 0, where, u.base}};
-    if (u.update && !gGone.count(base + 0x800))
-        out.push_back({base + 0x800, Kind::Update, 65536 * 3, where, u.update});
-    if (u.dlc) {
-        for (uint64_t i = 1; i <= 2; i++)
-            if (!gGone.count(base + 0x1000 + i))
-                out.push_back({base + 0x1000 + i, Kind::Dlc, 0, where, u.dlc / 2});
-    }
-    return out;
-}
-
-bool running(uint64_t) { return false; }
-
-bool remove(uint64_t game, uint64_t content, std::string& error) {
-    (void)game;
-    if (content == 0) {
-        error = "pc";  // switchgames' list on a PC is fixed
-        return false;
-    }
-    std::lock_guard<std::mutex> lock(gMutex);
-    gGone.insert(content);
-    return true;
-}
-
-std::vector<web::ZipStream::Root> saveRoots(std::optional<uint64_t> game,
-                                            const std::function<std::string(uint64_t)>& titleOf) {
-    namespace fs = std::filesystem;
-    std::vector<web::ZipStream::Root> roots;
-    for (uint64_t id = 0; id < 12; id++) {
-        if ((game && *game != id) || id % 5 == 4)
-            continue;  // some games have no save
-        for (const char* owner : {"Luiz", "Console"}) {
-            if (std::string(owner) == "Console" && id % 2)
-                continue;
-            const fs::path dir = fakeSaves() / hex(id) / owner;
-            std::error_code ec;
-            if (!fs::exists(dir / "save.dat", ec)) {
-                fs::create_directories(dir / "slots", ec);
-                std::ofstream(dir / "save.dat", std::ios::binary) << std::string(4096 + id * 1000, (char)('a' + id));
-                std::ofstream(dir / "slots" / "slot1.bin", std::ios::binary) << "slot " << id;
-            }
-            const std::string path = emu::toUtf8(dir);
-            roots.push_back({folderName(titleOf(id)) + " [" + hex(id) + "]/" + owner + "/",
-                             [path](std::string& out, std::string&) {
-                                 out = path;
-                                 return true;
-                             },
-                             nullptr});
-        }
-    }
-    return roots;
-}
-
-#endif
 
 }  // namespace consolegames

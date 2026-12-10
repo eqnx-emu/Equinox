@@ -41,14 +41,9 @@ using namespace brls::literals;
 
 namespace {
 
-#if defined(PLATFORM_SWITCH)
 constexpr int kMaxKbps = 100000;
 // Rough Wi-Fi comfort limits of the Switch.
 constexpr int kRiskyKbps = 50000, kLagKbps = 80000;
-#else
-constexpr int kMaxKbps = 150000;
-constexpr int kRiskyKbps = 80000, kLagKbps = 120000;
-#endif
 
 std::string mbps(int kbps) { return fmt::format("{:.1f}", kbps / 1000.0f); }
 
@@ -356,7 +351,6 @@ void SettingsView::buttons(const std::string& key, const std::string& message,
 
 // The button that opens the guide or the overlay; each has its own.
 void SettingsView::systemButton(const std::string& key, bool guide) {
-#if defined(PLATFORM_SWITCH)
     Settings& s = Settings::instance();
     choice(key, "settings/use_system_button"_i18n,
            {"hints/off"_i18n, "settings/buttons/screenshot"_i18n, "settings/buttons/home"_i18n},
@@ -372,7 +366,6 @@ void SettingsView::systemButton(const std::string& key, bool guide) {
                else
                    s.set_overlay_system_button(next);
            });
-#endif
 }
 
 // MARK: - Groups
@@ -435,13 +428,11 @@ void SettingsView::videoAdvanced() {
         about("use_hw_decoding"), nullptr, nullptr, -1, true);
 
 // Only the deko3d build on the Switch picks the decoder clock.
-#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
     toggle("decoder_clock", "settings/decoder_clock_max"_i18n, s.decoder_clock_max(),
            [](bool on) { Settings::instance().set_decoder_clock_max(on); }, about("decoder_clock_max"));
     if (streamclock::instance().available())
         toggle("sysclk", "settings/sysclk_stream"_i18n, s.sysclk_stream(),
                [](bool on) { Settings::instance().set_sysclk_stream(on); }, about("sysclk_stream"));
-#endif
 
     toggle("sops", "settings/usops"_i18n, s.sops(), [](bool on) { Settings::instance().set_sops(on); },
            about("usops"));

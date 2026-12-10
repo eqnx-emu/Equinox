@@ -2,7 +2,6 @@
 
 #include <utility>
 
-#if defined(__SWITCH__)
 #include <switch.h>
 
 #include <borealis.hpp>
@@ -18,7 +17,6 @@
 #include "helper.hpp"
 
 using namespace brls::literals;
-#endif
 
 namespace emu {
 
@@ -37,7 +35,6 @@ std::optional<ResumeToken> takePendingResume() {
     return token;
 }
 
-#if defined(__SWITCH__)
 
 bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int filter) {
     const ConsolePaths paths = pathsFor(console);
@@ -104,25 +101,5 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
     return true;
 }
 
-#else
-
-#if defined(EQX_FAKE_EMU)
-}  // namespace emu
-#include <borealis.hpp>
-namespace emu {
-#endif
-
-bool launchRom(const Console& console, const RomEntry& rom, Origin, int) {
-#if defined(EQX_FAKE_EMU)
-    // The desktop test build opens no game: it only says which one it would open.
-    brls::Application::notify(console.name + ": " + rom.title);
-#else
-    (void)console;
-    (void)rom;
-#endif
-    return false;
-}
-
-#endif
 
 }  // namespace emu

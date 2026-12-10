@@ -13,20 +13,14 @@
 #include <libretro-common/retro_timers.h>
 #include <cstring>
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#endif
 
 #include <fmt/core.h>
 
 
-#if defined(__SWITCH__)
 #include <switch.h>
 
 // TODO: Remove when presented in LibNX
@@ -34,7 +28,6 @@ struct ipv6_mreq {
 	struct in6_addr ipv6mr_multiaddr;
 	unsigned int    ipv6mr_interface;
 };
-#endif
 
 
 extern "C" {
@@ -218,9 +211,7 @@ void GameStreamClient::stop() {
 
 static uint32_t get_my_ip_address() {
     uint32_t address = 0;
-#if   defined(__SWITCH__)
     nifmGetCurrentIpAddress(&address);
-#endif
     return address;
 }
 

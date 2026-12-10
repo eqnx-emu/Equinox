@@ -34,11 +34,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-#if defined(PLATFORM_SWITCH)
 constexpr const char* kQueueFile = "sdmc:/equinox/downloads.json";
-#else
-constexpr const char* kQueueFile = "equinox-data/downloads.json";
-#endif
 constexpr auto kSaveEvery = std::chrono::seconds(2);
 constexpr auto kProgressEvery = std::chrono::milliseconds(100);
 // Backoff and quota expire without anyone waking the worker.

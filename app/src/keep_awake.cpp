@@ -17,9 +17,7 @@
 #include <cstdint>
 #include <vector>
 
-#if defined(PLATFORM_SWITCH)
 #include <switch.h>
-#endif
 
 namespace keepawake {
 
@@ -27,7 +25,6 @@ namespace {
 
 constexpr int64_t kLookEveryMs = 1000;
 
-#if defined(PLATFORM_SWITCH)
 class ConsoleApplet : public Applet {
   public:
     bool autoSleepDisabled(bool& disabled) override { return R_SUCCEEDED(appletIsAutoSleepDisabled(&disabled)); }
@@ -37,19 +34,6 @@ class ConsoleApplet : public Applet {
         return R_SUCCEEDED(appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal));
     }
 };
-#else
-// Nothing sleeps on a PC; the lines still go to the log.
-class ConsoleApplet : public Applet {
-  public:
-    bool autoSleepDisabled(bool& disabled) override {
-        disabled = false;
-        return true;
-    }
-    bool setAutoSleepDisabled(bool) override { return true; }
-    bool reportUserActive() override { return true; }
-    bool setCpuBoost(bool) override { return true; }
-};
-#endif
 
 // The guard after the applet: at the exit, by any way that runs the static
 // destructors (exit() included), the guard puts back what the console had

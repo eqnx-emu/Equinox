@@ -17,16 +17,8 @@
 #include <string>
 #include <vector>
 
-#if defined(PLATFORM_SWITCH)
 #include <malloc.h>
 #include <switch.h>
-#elif defined(_WIN32)
-#ifndef PSAPI_VERSION
-#define PSAPI_VERSION 2
-#endif
-#include <windows.h>
-#include <psapi.h>
-#endif
 
 namespace perflog {
 
@@ -62,7 +54,6 @@ double percentile(std::vector<float>& sorted, double p) {
 
 // "used 312 MB free 2908 MB heap 140 MB": what the system and malloc say.
 std::string memory() {
-#if defined(PLATFORM_SWITCH)
     u64 used = 0, total = 0;
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
@@ -70,14 +61,6 @@ std::string memory() {
     const struct mallinfo heap = mallinfo();
     return format("heap used %.0f MB free %.0f MB of %.0f MB | process %.0f/%.0f MB", mb(static_cast<size_t>(heap.uordblks)),
                   mb(static_cast<size_t>(heap.fordblks)), mb(static_cast<size_t>(heap.arena)), mb(used), mb(total));
-#elif defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS counters{};
-    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters))
-        return "ram -";
-    return format("ram used %.0f MB peak %.0f MB", mb(counters.WorkingSetSize), mb(counters.PeakWorkingSetSize));
-#else
-    return "ram -";
-#endif
 }
 
 void write(const std::string& line) {

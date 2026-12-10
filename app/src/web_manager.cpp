@@ -43,17 +43,11 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <set>
 #include <stdexcept>
 #include <thread>
 
-#if defined(PLATFORM_SWITCH)
 #include <switch.h>
-#elif defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#endif
 
 namespace fs = std::filesystem;
 using namespace brls::literals;
@@ -77,14 +71,7 @@ int64_t steadyMs() {
         .count();
 }
 
-uint64_t random64() {
-#if defined(PLATFORM_SWITCH)
-    return randomGet64();
-#else
-    static std::random_device device;
-    return ((uint64_t)device() << 32) ^ device();
-#endif
-}
+uint64_t random64() { return randomGet64(); }
 
 // Set while the UI thread stops the server: the server thread must not wait
 // for the UI then, which waits for it.
@@ -127,39 +114,12 @@ template <class F> auto onUi(F f) -> std::optional<decltype(f())> {
 
 // The console's address on the home network, or empty.
 std::string lanAddress() {
-#if defined(PLATFORM_SWITCH)
     u32 ip = 0;
     if (R_FAILED(nifmGetCurrentIpAddress(&ip)) || ip == 0)
         return "";
     char text[16];
     std::snprintf(text, sizeof text, "%u.%u.%u.%u", ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, ip >> 24);
     return text;
-#elif defined(_WIN32)
-    // Which interface would reach the internet; nothing is sent.
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
-        return "";
-    std::string text;
-    SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
-    sockaddr_in to{};
-    to.sin_family = AF_INET;
-    to.sin_port = htons(53);
-    to.sin_addr.s_addr = htonl(0x01010101);
-    sockaddr_in me{};
-    int size = sizeof me;
-    if (s != INVALID_SOCKET && connect(s, (sockaddr*)&to, sizeof to) == 0 &&
-        getsockname(s, (sockaddr*)&me, &size) == 0) {
-        const uint32_t ip = ntohl(me.sin_addr.s_addr);
-        text = std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 0xFF) + "." +
-               std::to_string((ip >> 8) & 0xFF) + "." + std::to_string(ip & 0xFF);
-    }
-    if (s != INVALID_SOCKET)
-        closesocket(s);
-    WSACleanup();
-    return text;
-#else
-    return "127.0.0.1";
-#endif
 }
 
 std::string uploadRoot() { return std::string(emu::kDataRoot) + "/web/uploads"; }
@@ -178,10 +138,8 @@ const char* stateName(InstallState state) {
 web::config::Limits limits() {
     web::config::Limits l;
     l.layouts = (int)Settings::instance().get_mapping_laouts()->size();
-#if defined(PLATFORM_SWITCH)
     l.console = true;
     l.maxKbps = 100000;
-#endif
     return l;
 }
 
@@ -483,11 +441,7 @@ class Manager : public web::Backend {
     std::string about() override {
         json_t* out = json_object();
         json_object_set_new(out, "version", json_string(APP_VERSION));
-#if defined(PLATFORM_SWITCH)
         json_object_set_new(out, "console", json_true());
-#else
-        json_object_set_new(out, "console", json_false());
-#endif
         return dump(out);
     }
 
@@ -740,17 +694,7 @@ class Manager : public web::Backend {
     bool freeSpace(const std::string& where, uint64_t& bytes) override {
         if (where == "nand")
             return InstallService::instance().freeSpace(InstallTarget::Internal, bytes);
-#if defined(PLATFORM_SWITCH)
         return InstallService::instance().freeSpace(InstallTarget::SdCard, bytes);
-#else
-        std::error_code ec;
-        fs::create_directories(emu::fromUtf8(uploadRoot()), ec);
-        const fs::space_info info = fs::space(emu::fromUtf8(uploadRoot()), ec);
-        if (ec)
-            return false;
-        bytes = info.available;
-        return true;
-#endif
     }
 
     bool install(const std::string& id, const std::string& name, std::vector<std::string> paths,
@@ -836,13 +780,11 @@ class Manager : public web::Backend {
             // One saved and the other not: the open library still follows the one saved.
             // What typing it in the room does: the catalog (and with it the
             // statistics) read again by an open library.
-#if defined(EQX_EMU_UI)
             // The limit first: a catalog read again is then listed with it.
             if (few)
                 LibraryView::hideFewChanged(*change.hideFew);
             if (catalog || stats)
                 LibraryView::urlChanged(catalog);
-#endif
             if (catalog || stats)
                 emu::liblog::write(std::string("web: library ") + (catalog ? "catalog" : "") +
                                    (catalog && stats ? " and " : "") + (stats ? "statistics" : "") +
