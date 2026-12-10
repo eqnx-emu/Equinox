@@ -15,6 +15,7 @@
 #include "torrent/core/tracker.h"
 
 #include <chrono>
+#include <cstdio>
 #include <condition_variable>
 #include <cstring>
 #include <filesystem>
@@ -3021,4 +3022,111 @@ TEST_CASE("catalog: an info_dict over the cap is refused; the entry stays") {
     const library::Details d = more(text, catalog.entries[0]);
     CHECK(d.infoDict.empty());
     CHECK(d.infoDictRefused);
+}
+
+TEST_CASE("catalog: latest_version, updates and dlcs are read; a catalog without them still loads") {
+    // Versions are titledb's raw numbers: 196608 is 3 * 65536.
+    const std::string text = "[" +
+        entry("With updates", kHashA,
+              ", \"title_id\": \"0100123456789000\", \"latest_version\": 196608,"
+              " \"updates\": [{\"version\": 196608, \"date\": \"2026-03-01\"}, {\"version\": 65536}],"
+              " \"dlcs\": [{\"title_id\": \"0100123456789001\", \"name\": \"Pack\", \"version\": 65536},"
+              "            {\"title_id\": \"0100123456789002\", \"name\": \"Other\"}]") +
+        ", " + entry("Old catalog", kHashB, ", \"title_id\": \"0100123456799000\"") + "]";
+    library::Catalog catalog;
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 2);
+    // The catalog is sorted by title, so the entries are looked up by title, not by position.
+    const library::Entry* withUpdates = nullptr;
+    const library::Entry* oldCatalog = nullptr;
+    for (const library::Entry& e : catalog.entries) {
+        if (e.title == "With updates") withUpdates = &e;
+        if (e.title == "Old catalog") oldCatalog = &e;
+    }
+    REQUIRE(withUpdates != nullptr);
+    REQUIRE(oldCatalog != nullptr);
+    CHECK(withUpdates->latestVersion == 196608);
+    CHECK(withUpdates->titleId == 0x0100123456789000ull);
+    CHECK(oldCatalog->latestVersion == 0);
+    const library::Details d = more(text, *withUpdates);
+    REQUIRE(d.updates.size() == 2);
+    CHECK(d.updates[0].version == 196608);
+    CHECK(d.updates[0].date == "2026-03-01");
+    CHECK(d.updates[1].version == 65536);
+    CHECK(d.updates[1].date.empty());
+    REQUIRE(d.dlcs.size() == 2);
+    CHECK(d.dlcs[0].titleId == 0x0100123456789001ull);
+    CHECK(d.dlcs[0].name == "Pack");
+    CHECK(d.dlcs[0].version == 65536);
+    CHECK(d.dlcs[1].version == 0);
+    const library::Details oldDetails = more(text, *oldCatalog);
+    CHECK(oldDetails.updates.empty());
+    CHECK(oldDetails.dlcs.empty());
+}
+
+TEST_CASE("catalog: bad versions, dates and DLC ids are left out; the lists are bounded") {
+    std::string updates, dlcs;
+    for (size_t i = 0; i < library::kMaxUpdates + 5; i++)
+        updates += "{\"version\": " + std::to_string(65536 * (i + 1)) + "},";
+    for (size_t i = 0; i < library::kMaxDlcs + 5; i++) {
+        char id[17];
+        std::snprintf(id, sizeof id, "0100123456789%03zx", i + 1);
+        dlcs += std::string("{\"title_id\": \"") + id + "\"},";
+    }
+    const std::string text = "[" +
+        entry("Broken", kHashA,
+              ", \"latest_version\": -5, \"updates\": [{\"version\": 0}, {\"version\": -1}, \"x\","
+              " {\"version\": \"65536\"}, {\"version\": 4294967296}, {\"version\": 131072, \"date\": \"soon\"}],"
+              " \"dlcs\": [{\"title_id\": \"xyz\"}, {\"name\": \"no id\"}, \"x\"]") +
+        ", " + entry("Long", kHashB, ", \"updates\": [" + updates.substr(0, updates.size() - 1) +
+                                     "], \"dlcs\": [" + dlcs.substr(0, dlcs.size() - 1) + "]") + "]";
+    library::Catalog catalog;
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    REQUIRE(catalog.entries.size() == 2);
+    CHECK(catalog.entries[0].latestVersion == 0);
+    const library::Details broken = more(text, catalog.entries[0]);
+    REQUIRE(broken.updates.size() == 1);
+    CHECK(broken.updates[0].version == 131072);
+    CHECK(broken.updates[0].date.empty());
+    CHECK(broken.dlcs.empty());
+    const library::Details long_ = more(text, catalog.entries[1]);
+    CHECK(long_.updates.size() == library::kMaxUpdates);
+    CHECK(long_.dlcs.size() == library::kMaxDlcs);
+}
+
+TEST_CASE("updates: a pending update is one with a newer version than the console's; nothing else is") {
+    library::Entry game;
+    game.titleId = 0x0100123456789000ull;
+    game.latestVersion = 196608;
+    library::InstalledVersions versions;
+    CHECK(library::updateAvailable(game, true, versions));  // no update installed
+    versions[game.titleId | library::kUpdateBit] = 65536;
+    CHECK(library::updateAvailable(game, true, versions));  // an older one is
+    versions[game.titleId | library::kUpdateBit] = 196608;
+    CHECK_FALSE(library::updateAvailable(game, true, versions));  // up to date
+    versions[game.titleId | library::kUpdateBit] = 262144;
+    CHECK_FALSE(library::updateAvailable(game, true, versions));  // newer than the catalog knows
+    CHECK_FALSE(library::updateAvailable(game, false, versions));  // not installed: nothing to update
+    library::Entry none = game;
+    none.latestVersion = 0;
+    CHECK_FALSE(library::updateAvailable(none, true, versions));  // no version known
+    library::Entry noId = game;
+    noId.titleId = 0;
+    CHECK_FALSE(library::updateAvailable(noId, true, versions));
+    // A DLC's id is not the update's: only the game's own update counts.
+    library::InstalledVersions dlcOnly{{game.titleId | 0x1000 | 1, 1}};
+    CHECK(library::updateAvailable(game, true, dlcOnly));
+}
+
+TEST_CASE("arrange: updatesOnly keeps only the games with an update to install") {
+    const std::string text = "[" + entry("Alfa", kHashA) + ", " + entry("Beta", kHashB) + "]";
+    library::Catalog catalog;
+    REQUIRE(library::parse(text, catalog) == library::Problem::None);
+    std::vector<library::Mark> marks(2);
+    marks[1].update = true;
+    library::Query query;
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == std::vector<std::string>{"Alfa", "Beta"});
+    query.updatesOnly = true;
+    CHECK(library::readsMarks(query));
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == std::vector<std::string>{"Beta"});
 }

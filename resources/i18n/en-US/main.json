@@ -1043,6 +1043,7 @@
         "clear_search": "Clear the search",
         "show_all": "Show all games",
         "fits_only": "Only what fits",
+        "updates_only": "Only with an update",
         "hide_few": "Hide games with few sources",
         "hide_few_up_to": "Up to {} sources",
         "show_few": "Show the ones with few sources",
@@ -1071,6 +1072,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_updates": "No installed game has an update to install right now.",
         "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
@@ -1100,12 +1102,14 @@
             "internal": "Internal: {} free"
         },
         "top": {
+            "updates": "with an update",
             "search": "search: {}",
             "fits": "only what fits",
             "no_size": "{} without a size",
             "few_hidden": "{} hidden (few sources)"
         },
         "badge": {
+            "update": "Update",
             "downloading": "Downloading {}%",
             "fetching": "Fetching…",
             "choosing": "Choose files",
@@ -1125,6 +1129,13 @@
             "unknown": "Size unknown: cannot tell whether it fits"
         },
         "about": {
+            "latest_version": "Latest version",
+            "installed_version": "Installed version",
+            "no_update": "No update installed",
+            "dlcs": "DLC",
+            "dlc": "DLC",
+            "dlc_installed": "installed",
+            "more_dlcs": "+{} more DLC",
             "size": "Size",
             "interface": "Interface",
             "voice": "Voices",
