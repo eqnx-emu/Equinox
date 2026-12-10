@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <unordered_set>
 
 namespace library::files {
@@ -269,9 +271,26 @@ bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& ou
     return true;
 }
 
+namespace {
+bool pathExists(const std::string& path) {
+    std::error_code ignored;
+    return std::filesystem::exists(path, ignored);
+}
+}  // namespace
+
 bool loadSources(const std::string& file, Sources& out) {
     json_error_t error;
-    json_t* root = json_load_file(file.c_str(), 0, &error);
+    json_t* root = nullptr;
+    // A save that removed the old list and then could not rename the new one leaves the new
+    // list in file.tmp, and no file. That copy is the list: take it, and finish the rename.
+    const std::string temp = file + ".tmp";
+    if (!pathExists(file) && pathExists(temp)) {
+        root = json_load_file(temp.c_str(), 0, &error);
+        if (root)
+            std::rename(temp.c_str(), file.c_str());  // on failure the copy stays in temp
+    }
+    if (!root)
+        root = json_load_file(file.c_str(), 0, &error);
     if (!root)
         return false;
     Sources sources;
@@ -315,11 +334,8 @@ bool saveSources(const std::string& file, const Sources& sources) {
     // sdmc:/ is FAT32, where rename does not overwrite: over the last save it fails with
     // EEXIST, so the old list stayed on the card. Remove first, as install_journal does.
     std::remove(file.c_str());
-    if (std::rename(temp.c_str(), file.c_str()) != 0) {
-        std::remove(temp.c_str());
-        return false;
-    }
-    return true;
+    // When the rename fails the new list stays in file.tmp: loadSources takes it from there.
+    return std::rename(temp.c_str(), file.c_str()) == 0;
 }
 
 void Matches::add(const std::vector<IndexFile>& files) {

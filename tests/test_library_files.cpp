@@ -304,3 +304,35 @@ TEST_CASE("saving the sources again replaces the list on the card") {
     CHECK_FALSE(fs::exists(file + ".tmp"));
     std::remove(file.c_str());
 }
+
+TEST_CASE("a save whose rename fails keeps the new list in .tmp, and the next read takes it") {
+    const std::string file = (fs::temp_directory_path() / "eqx_library_files_pending.json").string();
+    const std::string temp = file + ".tmp";
+    std::error_code ignored;
+    fs::remove_all(file, ignored);
+    fs::remove(temp, ignored);
+    Sources before;
+    before.urls = {"https://old.example.invalid/index.json"};
+    REQUIRE(saveSources(file, before));
+
+    // A folder with a file in it where the list belongs: the old list cannot be removed and the
+    // new one cannot take its name, so the save fails.
+    fs::remove(file, ignored);
+    fs::create_directories(file);
+    std::ofstream(file + "/blocker.txt") << "x";
+    Sources after;
+    after.urls = {"https://new.example.invalid/index.json"};
+    after.showAll = true;
+    CHECK_FALSE(saveSources(file, after));
+    CHECK(fs::exists(temp));  // the copy is kept
+
+    // The blocker is gone: the next read takes the copy and finishes the rename.
+    fs::remove_all(file, ignored);
+    Sources loaded;
+    REQUIRE(loadSources(file, loaded));
+    CHECK(loaded.urls == after.urls);
+    CHECK(loaded.showAll);
+    CHECK(fs::exists(file));
+    CHECK_FALSE(fs::exists(temp));
+    fs::remove(file, ignored);
+}
