@@ -1043,6 +1043,7 @@
         "clear_search": "Limpar a busca",
         "show_all": "Mostrar todos os jogos",
         "fits_only": "Só os que cabem",
+        "updates_only": "Só com atualização",
         "hide_few": "Esconder jogos com poucas fontes",
         "hide_few_up_to": "Até {} fontes",
         "show_few": "Mostrar os com poucas fontes",
@@ -1071,6 +1072,7 @@
         "no_games_ignored": "O catálogo foi lido, mas nenhuma das {} entradas pode ser usada: cada uma precisa de um título e de um link magnet.",
         "nothing": "Nenhum jogo para mostrar",
         "nothing_fits": "Nenhum jogo do catálogo cabe nos seus discos agora.",
+        "nothing_updates": "Nenhum jogo instalado tem atualização para instalar agora.",
         "nothing_few": "Todos os jogos do catálogo têm até {} fontes e estão ocultos.",
         "problem": {
             "title": "O catálogo não foi lido",
@@ -1100,12 +1102,14 @@
             "internal": "Interna: {} livres"
         },
         "top": {
+            "updates": "com atualização",
             "search": "busca: {}",
             "fits": "só os que cabem",
             "no_size": "{} sem tamanho",
             "few_hidden": "{} ocultos (poucas fontes)"
         },
         "badge": {
+            "update": "Atualização",
             "downloading": "Baixando {}%",
             "fetching": "Buscando…",
             "choosing": "Escolha arquivos",
@@ -1125,6 +1129,13 @@
             "unknown": "Tamanho desconhecido: não dá para saber se cabe"
         },
         "about": {
+            "latest_version": "Versão mais recente",
+            "installed_version": "Versão instalada",
+            "no_update": "Nenhuma atualização instalada",
+            "dlcs": "DLC",
+            "dlc": "DLC",
+            "dlc_installed": "instalada",
+            "more_dlcs": "+{} DLC a mais",
             "size": "Tamanho",
             "interface": "Interface",
             "voice": "Vozes",

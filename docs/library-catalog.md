@@ -26,9 +26,22 @@ A JSON array of objects. [library-catalog.example.json](library-catalog.example.
 | `description` | text | |
 | `title_id` | 16 hex digits | Lets the room mark what is already installed. |
 | `topic_id` | digits (text or number) | The game's number where the catalog comes from: what the statistics below are kept by. 1 to 19 digits. |
+| `latest_version` | number | The newest version of the game's update that is known, as titledb writes it (a whole number, 32 bits). Without it, or 0, the room does not say an update is pending. |
+| `updates` | list of objects | The game's updates, newest first: `{"version": number, "date": "YYYY-MM-DD"}`. `date` is optional. Up to 200; the others are left out. |
+| `dlcs` | list of objects | The game's DLC: `{"title_id": 16 hex digits, "name": text, "version": number}`. `name` and `version` are optional. Up to 400. |
 | `info_dict` | text | The torrent's bencoded info dictionary, in base64 (standard alphabet, with padding). Used only when there is a `magnet`, its SHA-1 is the magnet's info hash and it is 4 MiB or less once decoded: the file list is then ready without asking any peer. Anything else is ignored and the peers are asked; without a magnet it is ignored. |
 
 An optional field with the wrong type is dropped. An entry without `title`, with a `magnet` that is present and not usable (not text, empty, too long, or no v1 info hash), or a repeat of one already listed is skipped, and the room says how many were skipped. A `magnet` that is absent or `null` is no magnet: the entry is kept. A file that is cut short or is not a JSON list is refused whole.
+
+## Updates and DLC
+
+Updates and DLC are listed inside their base game. They are never entries of their own, so the catalog's entry limit is not spent on them. A game with no `latest_version`, `updates` or `dlcs` works as before.
+
+- The room reads each installed game's update and DLC versions from the console when the Library opens and after each install, never per frame. A game is installed when its base title ID is on the console.
+- **Update available** is shown on a card and a row (as "Update") when the game is installed and `latest_version` is higher than the version of the update the console has. A game that is not installed shows no update.
+- The "Only with an update" filter in the menu lists just those games. It is kept between runs, in `settings.json` as `updates_only`.
+- The details show the latest version and the installed one, and the DLC list with the ones the console has marked. The list shows up to 40 DLC; the rest are counted.
+- Versions are compared as the numbers the catalog gives. The room shows them as numbers too.
 
 ## Limits
 

@@ -5,6 +5,11 @@ Reads one or more titledb JSON files (US.en.json, BR.pt.json, titles.json ...)
 and writes a library.json in the format of docs/library-catalog.md: one entry
 per base game, with no magnet (metadata only).
 
+With --versions (titledb's versions.json) each base game also gets
+latest_version, updates and dlcs, nested in its own entry. Updates and DLC are
+never entries of their own. Title ids: an update is the base | 0x800; a DLC is
+the base with bit 12 flipped and a small index in the low 12 bits.
+
 Only the Python standard library is used.
 """
 
@@ -19,6 +24,15 @@ BASE_SUFFIX = "000"
 MAX_ENTRIES = 50000
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 MAX_ENTRY_BYTES = 256 * 1024
+
+# Title ids around a base game (Switch layout): the base ends in 000; an update
+# is base | 0x800; a DLC keeps the base's digits above bit 12, with that bit
+# flipped, and a number of its own in the low 12 bits (1..0x7FF).
+UPDATE_BIT = 0x800
+DLC_FLIP = 0x1000
+MAX_UPDATES = 200   # per game, newest first
+MAX_DLCS = 400      # per game, by title id
+RELEASE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Cover sources. The Nintendo CDN is blocked on consoles that use the
 # Atmosphere hosts file ("*nintendo*" entries), so nlib is the default:
@@ -208,6 +222,97 @@ def merge_entry(current, candidate):
     return current
 
 
+def title_kind(tid):
+    """("base" | "update" | "dlc", the base game's title id) for a title id."""
+    value = int(tid, 16)
+    low = value & 0xFFF
+    top = value & ~0xFFF
+    if low == 0:
+        return "base", tid
+    if low == UPDATE_BIT:
+        return "update", "%016X" % top
+    return "dlc", "%016X" % (top ^ DLC_FLIP)
+
+
+def load_versions(path):
+    """Update and DLC versions from titledb's versions.json.
+
+    Returns {title id: [(version, "YYYY-MM-DD" or None), ...]}, newest first.
+    The file keys base games and DLC by title id; each maps a version number
+    (as a string) to its release date.
+    """
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("%s: expected a JSON object" % path)
+    out = {}
+    for key, dates in data.items():
+        tid = normalize_title_id(key)
+        if tid is None or not isinstance(dates, dict):
+            continue
+        versions = []
+        for number, date in dates.items():
+            try:
+                version = int(number)
+            except ValueError:
+                continue
+            if not 0 < version <= 0xFFFFFFFF:
+                continue
+            if not (isinstance(date, str) and RELEASE_DATE.match(date)):
+                date = None
+            versions.append((version, date))
+        if versions:
+            out[tid] = sorted(versions, reverse=True)
+    return out
+
+
+def attach_extras(games, dlc_names, versions, stats):
+    """Put each game's updates and DLC inside its own entry.
+
+    games: {base id: entry}; dlc_names: {DLC id: name}. Adds latest_version
+    (the newest update, when there is one), updates (newest first) and dlcs
+    (by title id). A DLC whose base game is not in the catalog is left out.
+    """
+    dlcs = {}
+    for tid, name in dlc_names.items():
+        kind, base = title_kind(tid)
+        if kind != "dlc":
+            continue
+        if base not in games:
+            stats["dlc_no_base"] += 1
+            continue
+        item = {"title_id": tid, "name": name}
+        if tid in versions:
+            item["version"] = versions[tid][0][0]
+        dlcs.setdefault(base, []).append(item)
+
+    for base, entry in games.items():
+        found = versions.get(base, [])
+        if found:
+            entry["latest_version"] = found[0][0]
+            updates = []
+            for version, date in found[:MAX_UPDATES]:
+                item = {"version": version}
+                if date:
+                    item["date"] = date
+                updates.append(item)
+            entry["updates"] = updates
+            stats["updates"] += len(updates)
+        if base in dlcs:
+            items = sorted(dlcs[base], key=lambda d: d["title_id"])
+            if len(items) > MAX_DLCS:
+                stats["dlc_capped"] += len(items) - MAX_DLCS
+                items = items[:MAX_DLCS]
+            entry["dlcs"] = items
+        # An entry past the per-entry limit loses its DLC list, last first.
+        while len(json.dumps(entry, ensure_ascii=False).encode("utf-8")) > MAX_ENTRY_BYTES and entry.get("dlcs"):
+            entry["dlcs"].pop()
+            stats["dlc_trimmed"] += 1
+        if entry.get("dlcs") == []:
+            del entry["dlcs"]
+        stats["dlcs"] += len(entry.get("dlcs", []))
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         description="Convert titledb metadata into an Equinox library catalog.")
@@ -221,6 +326,9 @@ def parse_args(argv):
                              "(default: 600, 0 keeps it whole)")
     parser.add_argument("--include-demos", action="store_true",
                         help="also keep demo entries")
+    parser.add_argument("--versions", metavar="VERSIONS_JSON",
+                        help="titledb versions.json: adds latest_version and "
+                             "updates to each game (optional)")
     parser.add_argument("--cover-source", choices=COVER_SOURCES,
                         default=COVER_SOURCES[0],
                         help="where covers come from: nlib (default, works on "
@@ -242,27 +350,43 @@ def main(argv=None):
     args = parse_args(argv)
 
     games = {}
+    dlc_names = {}
     seen = 0
     skipped_no_id = 0
-    skipped_not_base = 0
+    skipped_update = 0
     skipped_demo = 0
     merged = 0
+    stats = {"updates": 0, "dlcs": 0, "dlc_no_base": 0, "dlc_capped": 0, "dlc_trimmed": 0}
 
     for path in args.inputs:
         if not os.path.isfile(path):
             print("error: no such file: %s" % path, file=sys.stderr)
             return 2
+    if args.versions and not os.path.isfile(args.versions):
+        print("error: no such file: %s" % args.versions, file=sys.stderr)
+        return 2
+
+    for path in args.inputs:
         for entry in load_entries(path):
             seen += 1
             tid = normalize_title_id(entry.get("id"))
             if tid is None:
                 skipped_no_id += 1
                 continue
-            if not tid.endswith(BASE_SUFFIX):
-                skipped_not_base += 1
-                continue
+            kind, _ = title_kind(tid)
             if entry.get("isDemo") and not args.include_demos:
                 skipped_demo += 1
+                continue
+            if kind == "update":
+                # Updates come from versions.json, not from their own entries.
+                skipped_update += 1
+                continue
+            if kind == "dlc":
+                name = first_text(entry.get("name"), entry.get("title"))
+                if name is None:
+                    skipped_no_id += 1
+                elif tid not in dlc_names:
+                    dlc_names[tid] = truncate(name, 200)
                 continue
             built = build_entry(tid, entry, args.max_description,
                                 args.cover_source, args.cover_size)
@@ -274,6 +398,11 @@ def main(argv=None):
                 merge_entry(games[tid], built)
             else:
                 games[tid] = built
+
+    versions = {}
+    if args.versions:
+        versions = load_versions(args.versions)
+    attach_extras(games, dlc_names, versions, stats)
 
     entries = sorted(games.values(), key=lambda e: e["title"].casefold())
 
@@ -300,9 +429,14 @@ def main(argv=None):
     print("inputs: %s" % ", ".join(args.inputs))
     print("read entries: %d" % seen)
     print("  skipped, no title id: %d" % skipped_no_id)
-    print("  skipped, update or DLC: %d" % skipped_not_base)
+    print("  skipped, update entry (taken from versions.json): %d" % skipped_update)
     print("  skipped, demo: %d" % skipped_demo)
     print("  merged duplicates: %d" % merged)
+    print("  updates in entries: %d" % stats["updates"])
+    print("  DLC in entries: %d" % stats["dlcs"])
+    print("  DLC skipped, base game not in the catalog: %d" % stats["dlc_no_base"])
+    print("  DLC left out, over %d per game: %d" % (MAX_DLCS, stats["dlc_capped"]))
+    print("  DLC left out, entry over %d KiB: %d" % (MAX_ENTRY_BYTES // 1024, stats["dlc_trimmed"]))
     print("output: %s" % os.path.abspath(args.out))
     print("entries: %d" % len(entries))
     print("size: %.2f MiB (%d bytes)" % (size_bytes / (1024 * 1024), size_bytes))
