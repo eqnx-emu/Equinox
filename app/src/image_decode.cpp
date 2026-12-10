@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <vector>
 
@@ -16,6 +17,8 @@ namespace {
 
 // A few kilobytes can say they are a picture of 12000 x 12000: that is not decoded.
 constexpr int64_t kMaxPixels = 16 * 1000 * 1000;
+// Read whole into memory up to this size; a bigger file is decoded from the file.
+constexpr long kWholeReadBytes = 4 * 1024 * 1024;
 
 bool decodable(const DecodedImage& image) {
     return image.width > 0 && image.height > 0 &&
@@ -92,6 +95,22 @@ DecodedImage fitted(std::shared_ptr<unsigned char> pixels, DecodedImage image, i
 } // namespace
 
 DecodedImage decodeImageFile(const std::string& path, int minW, int minH) {
+    // A covers' file is read once, whole, and decoded from memory: the header and the pixels
+    // come from the same bytes, not from two opens. A bigger file is decoded from the file.
+    if (FILE* file = std::fopen(path.c_str(), "rb")) {
+        std::string data;
+        if (std::fseek(file, 0, SEEK_END) == 0) {
+            const long size = std::ftell(file);
+            if (size > 0 && size <= kWholeReadBytes && std::fseek(file, 0, SEEK_SET) == 0) {
+                data.resize(static_cast<size_t>(size));
+                data.resize(std::fread(&data[0], 1, data.size(), file));
+            }
+        }
+        std::fclose(file);
+        if (!data.empty())
+            return decodeImageData(data, minW, minH);
+    }
+
     DecodedImage image;
     int channels = 0;
     if (!stbi_info(path.c_str(), &image.width, &image.height, &channels) || !decodable(image))

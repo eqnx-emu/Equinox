@@ -111,6 +111,8 @@ class LibraryView : public brls::Box {
     RoomMenu* menu = nullptr;
     LibraryGrid* grid = nullptr;
     bool gridShown = false;
+    // A cover came to the list: its rows are asked again once, in the next frame.
+    bool menuStale = false;
     float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
     // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
     std::string topDrawn, footDrawn;
@@ -199,6 +201,8 @@ class LibraryView : public brls::Box {
     bool turnPage(int direction, bool back);
     void forgetImages();
     void showGrid(bool on);
+    // A cover came or failed: only the cards and rows that show it are asked again.
+    void coverArrived(const std::string& url);
     void applyActions();
 
     const library::Entry* entryAt(size_t index) const;
