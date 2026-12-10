@@ -9,6 +9,7 @@
 #include "PcOutbox.hpp"
 #include "install/stream_buffer.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryFilesFetch.hpp"
 #include "install_service.hpp"
 
 #include <borealis.hpp>
@@ -46,8 +47,7 @@ struct Params {
 };
 
 std::string keyOf(const std::string& source, const std::string& name) {
-    return cacheName(source + "
-" + name);
+    return cacheName(source + "\n" + name);
 }
 
 std::string stringField(const json_t* object, const char* key) {
