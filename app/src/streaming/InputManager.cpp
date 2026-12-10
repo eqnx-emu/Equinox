@@ -443,6 +443,9 @@ static brls::SwitchInputManager* switchInputManager() {
 #endif
 
 void MoonlightInputManager::setInputEnabled(bool enabled) {
+    // Same lock that guards heldWhileDisabled in holdBackHeldWhileDisabled,
+    // so the poll thread never reads the array mid-reset.
+    std::lock_guard<std::mutex> controllersLock(controllersMutex);
     if (inputEnabled && !enabled) {
         for (auto& held : heldWhileDisabled)
             held = ~0U;
