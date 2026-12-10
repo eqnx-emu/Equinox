@@ -118,6 +118,7 @@ Arranged arrange(const Catalog& catalog, const std::vector<Mark>& marks, const Q
             // Installed and queued games stay: their files are here or on the way.
             if (!mark.sourced && !mark.installed && !mark.queued) continue;
         }
+        if (query.updatesOnly && !markOf(i).update) continue;
         out.order.push_back(i);
     }
     // The catalog is in title order already: a stable sort keeps it among equals.

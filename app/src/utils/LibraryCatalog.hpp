@@ -36,6 +36,11 @@ constexpr size_t kMaxField = 200;
 constexpr size_t kMaxDescription = 4000;
 constexpr size_t kMaxListItems = 16;     // genres, languages
 constexpr size_t kMaxScreenshots = 8;
+constexpr size_t kMaxUpdates = 200;  // of a game, newest first
+constexpr size_t kMaxDlcs = 400;     // of a game, by title id
+// The title id of a game's update is the game's with this bit set; the title
+// id of its DLC has the game's high bits and a small index in the low ones.
+constexpr uint64_t kUpdateBit = 0x800;
 
 // What stays in memory of every game: what the lists, the search, the orders
 // and the badges read. The rest is in the file, where `offset` says.
@@ -65,6 +70,22 @@ struct Entry {
     // Only a file source lists it (addFileGames): no line of the catalog, no magnet,
     // no cover. It is keyed by its TitleID.
     bool fileOnly = false;
+    // "latest_version": the newest version of its update that the catalog
+    // knows (titledb's raw number, as the console keeps it). 0: none known.
+    uint32_t latestVersion = 0;
+};
+
+// One update of a game, as the catalog lists it.
+struct Update {
+    uint32_t version = 0;
+    std::string date;  // "YYYY-MM-DD", or empty
+};
+
+// One DLC of a game, as the catalog lists it. version 0: not known.
+struct Dlc {
+    uint64_t titleId = 0;
+    std::string name;
+    uint32_t version = 0;
 };
 
 // The rest of an entry, read from the file when the game is on the screen.
@@ -78,7 +99,20 @@ struct Details {
     // kMaxInfoDict: the file list without asking any peer.
     std::vector<uint8_t> infoDict;
     bool infoDictRefused = false;  // one was there and was not usable
+    // "updates" (newest first) and "dlcs" (by title id): what the catalog says
+    // exists, not what is installed. Empty when the catalog has none.
+    std::vector<Update> updates;
+    std::vector<Dlc> dlcs;
 };
+
+// What the console has installed, by title id: a game, its update or a DLC,
+// with the version it is at. Read once per open and after each install.
+using InstalledVersions = std::unordered_map<uint64_t, uint32_t>;
+
+// True when the game is installed and its newest known version is past the
+// update the console has (none: 0). A game that is not installed has no update
+// to show; one with no known version has none either.
+bool updateAvailable(const Entry& entry, bool installed, const InstalledVersions& versions);
 
 struct Catalog {
     std::vector<Entry> entries;  // by title
@@ -157,6 +191,7 @@ struct Prefs {
     bool grid = false;
     Sort sort = Sort::TitleAz;
     bool fitsOnly = false;
+    bool updatesOnly = false;  // only the installed games with an update to install
     // Games with at most this many sources are not listed (LibraryQuery's
     // fewSources); 0 lists them all. "hide_few" in settings.json.
     int hideFew = kHideFewDefault;

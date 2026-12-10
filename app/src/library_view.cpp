@@ -619,6 +619,7 @@ void LibraryView::readConsole() {
         std::set<uint64_t> ids;
         if (const auto list = switchgames::list())
             ids.insert(list->begin(), list->end());
+        const library::InstalledVersions versions = switchgames::installedVersions();
         const std::string stamp = library::Store().cardStamp();
         library::Space free;
         bool known = readInstallSpace(free);
@@ -628,10 +629,11 @@ void LibraryView::readConsole() {
             known = !ec;
             free.card = known ? static_cast<uint64_t>(disk.available) : 0;
         }
-        brls::sync([this, token, ticket, ids = std::move(ids), free, known, stamp] {
+        brls::sync([this, token, ticket, ids = std::move(ids), versions, free, known, stamp] {
             if (!*token || ticket != consoleTicket)
                 return;
             installed = ids;
+            installedVersions = versions;
             space = free;
             spaceKnown = known;
             stale = consoleRead = true;
@@ -679,7 +681,7 @@ void LibraryView::remark(bool force) {
             if (queued.count(loaded.catalog.entries[onPage(at)].id))
                 grid->refresh(at);
     if (changed) {
-        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced()}))
+        if (done.all || library::readsMarks(queryOf()))
             arrange(true);
         fill();
     } else if (!gridShown) {
@@ -702,6 +704,8 @@ void LibraryView::arrange(bool spare) {
         const library::Badge badge = marker.marked().badges[i];
         marks[i] = {badge == library::Badge::Installed, marker.marked().fits[i].fit};
         marks[i].queued = badge != library::Badge::None && badge != library::Badge::Installed;
+        marks[i].update = library::updateAvailable(loaded.catalog.entries[i], installed.count(loaded.catalog.entries[i].titleId) > 0,
+                                                   installedVersions);
         if (loaded.catalog.entries[i].seeders >= 0)
             marks[i].seeders = loaded.catalog.entries[i].seeders;
         else if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end()) {
@@ -720,8 +724,12 @@ void LibraryView::arrange(bool spare) {
         if (const size_t index = indexOf(selectedId); index < marks.size())
             marks[index].spared = true;
     }
-    arranged = library::arrange(loaded.catalog, marks,
-                                {search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced()});
+    arranged = library::arrange(loaded.catalog, marks, queryOf());
+}
+
+library::Query LibraryView::queryOf() const {
+    // The order of the fields: search, sort, fitsOnly, hideFew, onlySourced, updatesOnly.
+    return {search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced(), prefs.updatesOnly};
 }
 
 // MARK: Looking things up
@@ -780,7 +788,7 @@ std::string LibraryView::topLine() const {
     if (all == 0)
         return line;
     add(line, pageText());
-    if (search.empty() && !prefs.fitsOnly && arranged.fewHidden == 0)
+    if (search.empty() && !prefs.fitsOnly && !prefs.updatesOnly && arranged.fewHidden == 0)
         add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", all));
     else
         add(line, brls::getStr("library/list/count_filtered", count, all));
@@ -788,6 +796,8 @@ std::string LibraryView::topLine() const {
         add(line, brls::getStr("catalog/top/search", search));
     if (prefs.fitsOnly)
         add(line, "catalog/top/fits"_i18n);
+    if (prefs.updatesOnly)
+        add(line, "catalog/top/updates"_i18n);
     if (arranged.noSize > 0)
         add(line, brls::getStr("catalog/top/no_size", arranged.noSize));
     if (arranged.fewHidden > 0)
@@ -813,10 +823,23 @@ std::string LibraryView::footLine() const {
     return line;
 }
 
+bool LibraryView::updateAt(size_t index) const {
+    const library::Entry* entry = entryAt(index);
+    if (!entry || index >= marker.marked().badges.size())
+        return false;
+    // Only where nothing is downloading the game: a download's own badge stays.
+    const library::Badge badge = marker.marked().badges[index];
+    if (badge != library::Badge::None && badge != library::Badge::Installed && badge != library::Badge::Finished)
+        return false;
+    return library::updateAvailable(*entry, installed.count(entry->titleId) > 0, installedVersions);
+}
+
 std::string LibraryView::badgeText(size_t index, bool brief) const {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return "";
+    if (updateAt(index))
+        return "catalog/badge/update"_i18n;
     switch (marker.marked().badges[index]) {
     case library::Badge::None:
         return "";
@@ -942,21 +965,52 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         if (!value.empty())
             info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
     };
+    // What the console has of the update: its version, or none; empty when the game is not installed.
+    std::string installedVersion;
+    if (entry->latestVersion > 0 && installed.count(entry->titleId)) {
+        const auto found = installedVersions.find(entry->titleId | library::kUpdateBit);
+        installedVersion = found == installedVersions.end() ? "catalog/about/no_update"_i18n
+                                                            : std::to_string(found->second);
+    }
     const auto about = [&] {
+        if (entry->latestVersion > 0) {
+            line("catalog/about/latest_version"_i18n, std::to_string(entry->latestVersion));
+            line("catalog/about/installed_version"_i18n, installedVersion);
+        }
         line("catalog/about/size"_i18n, entry->size);
         line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
         line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
         line("catalog/about/performance"_i18n, more.performance);
         line("catalog/about/sources"_i18n, sourcesText(*entry, false));
     };
+    // Each DLC, and whether the console has it: the first ones, the rest counted.
+    const auto dlcs = [&] {
+        constexpr size_t kShownDlcs = 40;
+        if (more.dlcs.empty())
+            return;
+        std::string list = "catalog/about/dlcs"_i18n;
+        for (size_t i = 0; i < more.dlcs.size() && i < kShownDlcs; i++) {
+            const library::Dlc& dlc = more.dlcs[i];
+            list += "\n- " + (dlc.name.empty() ? "catalog/about/dlc"_i18n : dlc.name);
+            if (installedVersions.count(dlc.titleId))
+                list += " (" + "catalog/about/dlc_installed"_i18n + ")";
+        }
+        if (more.dlcs.size() > kShownDlcs)
+            list += "\n" + brls::getStr("catalog/about/more_dlcs", static_cast<int>(more.dlcs.size() - kShownDlcs));
+        info.text += (info.text.empty() ? "" : "\n") + list;
+    };
     info.text = fitText(index);
     // In the sheet the facts come first; in the list, the description.
-    if (sheet)
+    if (sheet) {
         about();
+        dlcs();
+    }
     if (!more.description.empty())
         info.text += (info.text.empty() ? "" : "\n\n") + more.description + (sheet ? "" : "\n");
-    if (!sheet)
+    if (!sheet) {
         about();
+        dlcs();
+    }
     if (!sheet)
         info.note = joined(badgeText(index, false), loadingText(*entry));
     return info;
@@ -975,10 +1029,11 @@ GridCard LibraryView::cardOf(size_t index) const {
     // Only what does not fit is marked: the ones that do stay clean.
     const library::Fit fit = marker.marked().fits[index].fit;
     const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
-    if (spaceKnown && marker.marked().badges[index] == library::Badge::None && fit == library::Fit::No) {
+    const bool updating = updateAt(index);
+    if (!updating && spaceKnown && marker.marked().badges[index] == library::Badge::None && fit == library::Fit::No) {
         card.dim = true;
         card.badge = "catalog/card/no_fit"_i18n;
-    } else if (spaceKnown && fit == library::Fit::DownloadOnly &&
+    } else if (!updating && spaceKnown && fit == library::Fit::DownloadOnly &&
                (downloaded || marker.marked().badges[index] == library::Badge::None)) {
         card.dim = !downloaded;
         card.badge = "catalog/card/no_install"_i18n;
@@ -1163,7 +1218,7 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             if (found == images.end() || found->second.stop != stop)
                 return;
             found->second.state = here ? Image::Here : Image::Failed;
-            gridShown ? grid->refresh() : menu->refresh();
+            coverArrived(url);
         });
     };
     const auto download = [this, url, timeout, path, stop, note, done](library::ImagePriority at) {
@@ -1448,6 +1503,7 @@ void LibraryView::forgetImages() {
     focusedId.clear();
     waiting = false;
     grid->refresh();
+    grid->forgetKept();
 }
 
 // MARK: Rows
@@ -1459,8 +1515,23 @@ void LibraryView::showGrid(bool on) {
     gridShown = on;
     menu->setVisibility(on ? Visibility::GONE : Visibility::VISIBLE);
     grid->setVisibility(on ? Visibility::VISIBLE : Visibility::GONE);
+    // Hidden, the textures kept for a page back are not needed: their memory goes.
+    if (!on)
+        grid->forgetKept();
     if (focused)
         Application::giveFocus(getDefaultFocus());
+}
+
+void LibraryView::coverArrived(const std::string& url) {
+    if (!gridShown) {
+        // The list is asked again once, in the next frame, however many covers came.
+        menuStale = true;
+        return;
+    }
+    // Only the cards of the page that show this file are asked again.
+    for (size_t i = 0; i < shown.count; i++)
+        if (const library::Entry* entry = entryAt(onPage(i)); entry && entry->cover == url)
+            grid->refresh(i);
 }
 
 size_t LibraryView::perPage() const { return prefs.grid ? kGridPage : kListPage; }
@@ -1567,6 +1638,7 @@ void LibraryView::fill(bool reset) {
         // The search or the filter left nothing.
         const std::string none = !search.empty() ? brls::getStr("library/list/none", search)
                                  : prefs.fitsOnly ? "catalog/nothing_fits"_i18n
+                                 : prefs.updatesOnly ? "catalog/nothing_updates"_i18n
                                                   : brls::getStr("catalog/nothing_few", prefs.hideFew);
         rows.push_back({"nothing", {"catalog/nothing"_i18n, "", "", true}, "", nullptr, nullptr, words(none)});
         if (!search.empty())
@@ -1575,9 +1647,10 @@ void LibraryView::fill(bool reset) {
                                 arrange();
                                 fill(true);
                             }, nullptr, words(none)});
-        if (prefs.fitsOnly)
+        if (prefs.fitsOnly || prefs.updatesOnly)
             rows.push_back({"all", {"catalog/show_all"_i18n}, "", [this] {
                                 prefs.fitsOnly = false;
+                                prefs.updatesOnly = false;
                                 savePrefs();
                                 arrange();
                                 fill(true);
@@ -1812,6 +1885,14 @@ void LibraryView::openOptions() {
                          fill(true);
                      },
                      prefs.fitsOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
+    items.push_back({"catalog/updates_only"_i18n,
+                     [this] {
+                         prefs.updatesOnly = !prefs.updatesOnly;
+                         savePrefs();
+                         arrange();
+                         fill(true);
+                     },
+                     prefs.updatesOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
     items.push_back({"catalog/hide_few"_i18n, [this] { openHideFew(); },
                      prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n, !any});
     if (!search.empty())
@@ -2148,6 +2229,10 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
         remark(false);
+    if (menuStale) {
+        menuStale = false;
+        menu->refresh();
+    }
     if (waiting)
         waitForCovers();
     // The sheet closed: the next page's covers go on.

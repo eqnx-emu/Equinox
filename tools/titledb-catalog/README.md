@@ -34,6 +34,32 @@ Options:
 | `--cover-source` | `nlib` | `nlib`: `https://api.nlib.cc/nx/{title_id}/icon/{size}`. `nintendo`: titledb `iconUrl`. `none`: no covers. |
 | `--cover-size N` | `256` | Cover size in pixels for `nlib` (30 to 4096). The server rounds to 10 px, so 256 gives 260x260. |
 | `--pretty` | off | Indent the JSON instead of one entry per line. |
+| `--versions PATH` | none | titledb's `versions.json`: adds each game's `latest_version`, `updates` and `dlcs`. Without it the catalog is written as before. |
+
+### Updates and DLC
+
+Download `versions.json` from the same repository and pass it with
+`--versions`:
+
+```sh
+curl -LO https://raw.githubusercontent.com/blawar/titledb/master/versions.json
+python tools/titledb-catalog/catalog.py --versions versions.json --out library.json US.en.json
+```
+
+Updates and DLC stay inside their base game's entry; they are never entries of
+their own (the catalog is limited to 50,000 entries). Each game gets:
+
+- `latest_version`: the newest update version known, as titledb writes it
+  (a whole number). Only when titledb has an update for the game.
+- `updates`: up to 200 of them, newest first, each `{"version": N, "date": "YYYY-MM-DD"}`
+  (`date` only when known).
+- `dlcs`: up to 400, by title id, each `{"title_id": "0100…", "name": "…", "version": N}`.
+  `version` only when titledb knows it.
+
+A DLC whose base game is not in the catalog is left out. An entry that would
+go past 256 KiB loses its last DLC first; the script counts those. The output
+shows how many updates, DLC, DLC without a base game, capped and trimmed ones
+there were.
 
 ### Covers and the Switch
 
@@ -56,7 +82,8 @@ count and size, and warns when the catalog format limits are exceeded
 
 - One entry per base game: a title id that starts with `0100` and ends in
   `000`.
-- Updates (`800`) and DLC (other endings) are not entries of their own.
+- Updates (`800`) and DLC (other endings) are not entries of their own: they
+  are listed inside their base game (see *Updates and DLC*).
 - Entries without a title id are skipped.
 - Duplicate title ids (the same game in several regions, or repeated in one
   file) are merged into one entry.

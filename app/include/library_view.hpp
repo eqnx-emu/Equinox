@@ -115,6 +115,8 @@ class LibraryView : public brls::Box {
     RoomMenu* menu = nullptr;
     LibraryGrid* grid = nullptr;
     bool gridShown = false;
+    // A cover came to the list: its rows are asked again once, in the next frame.
+    bool menuStale = false;
     float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
     // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
     std::string topDrawn, footDrawn;
@@ -137,6 +139,8 @@ class LibraryView : public brls::Box {
     // What the console and the queue say, read off the UI thread or from the
     // services' snapshots.
     std::set<uint64_t> installed;
+    // Of the console, with installed: the version of each game's update and of its DLC.
+    library::InstalledVersions installedVersions;
     library::Space space;
     bool spaceKnown = false;
     std::vector<TorrentStatus> torrents;
@@ -219,6 +223,8 @@ class LibraryView : public brls::Box {
     bool turnPage(int direction, bool back);
     void forgetImages();
     void showGrid(bool on);
+    // A cover came or failed: only the cards and rows that show it are asked again.
+    void coverArrived(const std::string& url);
     void applyActions();
 
     const library::Entry* entryAt(size_t index) const;
@@ -231,6 +237,9 @@ class LibraryView : public brls::Box {
     std::string topLine() const;
     std::string footLine() const;
     std::string badgeText(size_t index, bool brief) const;
+    // An update to install, on a game that is not being downloaded: its badge says so.
+    bool updateAt(size_t index) const;
+    library::Query queryOf() const;
     std::string fitText(size_t index) const;
     std::string actionHint(size_t index) const;
     RoomInfo infoOf(size_t index, bool sheet) const;
