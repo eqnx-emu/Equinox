@@ -57,6 +57,20 @@ A card says how many sources (seeders) its game has, and its details say how man
 - a link without trackers, or trackers that do not answer or have no scrape, shows "—"; an entry without a magnet shows "—" too, and asks nothing; when no tracker of a game answers at all (no network), nothing is kept and it is asked again on its next page;
 - the catalog decides which hosts are contacted: opening a page asks the trackers its magnet links name.
 
+## File sources
+
+A file source is an index JSON in the Tinfoil style (`files` with a `url` and a `size` each, and `directories`). The user adds its address in **Options > File sources** (up to 8). Its files name their game by TitleID: `Name [0100CAFE00000000][v0].nsp`, where `[vN]` is the version.
+
+- a file matches the catalog entry with the same TitleID; without an entry it shows its file name and no cover;
+- updates (TitleID low bits `0x800`) and DLC (`0x001`–`0x7FF`) match their base game: base = `tid & ~0xFFF`, DLC base = `(tid & ~0xFFF) ^ 0x1000`;
+- several files of a game (versions, formats) are offered in a sheet, newest first;
+- with at least one source, the library shows only the games that have a file (installed and queued ones too); **Show every game** shows the whole catalog. With no source nothing changes;
+- Download reads the file over HTTP with `Range` requests (`206 Partial Content` is required) and installs it through the PC packages' path, in the same queue as the other downloads;
+- indexes are kept in `library/cache/files/`, and their last good copy shows when the server is away. `library/cache/file_sources.json` keeps the addresses and the filter. Limits: 8 MiB an index, 50,000 files, 3 levels of `directories`, 2 KiB an address;
+- the logs never show an address' user or password. The queue file does keep the address (with its credentials) so the install can resume after a restart.
+
+A local test setup is in `tools/library-index/README.md`.
+
 ## Statistics
 
 Instead of asking the trackers, the sources of each game can come from a file of statistics, read with the catalog. Equinox ships no address for it:

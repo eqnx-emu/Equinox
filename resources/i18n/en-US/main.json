@@ -811,6 +811,7 @@
         "switch": "Nintendo Switch",
         "pc_received": "{} arrived from the PC",
         "pc_installed": "{} from the PC is installed",
+        "source_failed": "{}: {}",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -819,7 +820,8 @@
             "runner": "Emulator",
             "app_update": "Equinox update",
             "media": "Media",
-            "pc_file": "From the PC"
+            "pc_file": "From the PC",
+            "library_file": "From a source"
         },
         "unit": {
             "cover": "covers",
@@ -829,7 +831,9 @@
             "media": "items",
             "media_one": "item",
             "pc_file": "files",
-            "pc_file_one": "file"
+            "pc_file_one": "file",
+            "library_file": "files",
+            "library_file_one": "file"
         },
         "state": {
             "running": "Downloading",
@@ -1060,6 +1064,20 @@
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
         "stats_url": "Statistics URL",
+        "file_sources": "File sources",
+        "file_sources_count": "{} addresses",
+        "file_add": "Add an index address",
+        "file_add_hint": "An http:// or https:// address of an index: a JSON with a files list.",
+        "file_show_all": "Show every game",
+        "file_refresh": "Read the sources again",
+        "file_remove": "Tap to remove",
+        "file_removed": "Address removed.",
+        "file_not_saved": "The file sources could not be saved.",
+        "file_limit": "The library keeps up to {} addresses.",
+        "file_duplicate": "This address is already in the list.",
+        "file_queued": "Queued: {}",
+        "file_not_queued": "This file is already in the downloads.",
+        "file_choose": "Choose a file",
         "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",

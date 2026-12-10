@@ -57,6 +57,9 @@ bool parseName(const std::string& name, NameInfo& out);
 bool resolveUrl(const std::string& indexUrl, const std::string& ref, std::string& out);
 // The address without its user and password, for the log and the screen.
 std::string redact(const std::string& url);
+// "https://host:port": the scheme and the host, no path and no user. The key
+// the download queue keeps a host's state under.
+std::string hostOf(const std::string& url);
 
 // A package the index lists that matches a game.
 struct IndexFile {
@@ -83,7 +86,8 @@ struct Parsed {
 bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& out);
 
 // What the user keeps: the addresses of the indexes, and whether the room
-// shows every game or only the ones with a file. Kept as sources.json.
+// shows every game or only the ones with a file. Kept in cache/file_sources.json
+// (cache/sources.json is the trackers' list, LibrarySources).
 struct Sources {
     std::vector<std::string> urls;
     bool showAll = false;

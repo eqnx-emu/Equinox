@@ -198,6 +198,18 @@ std::string redact(const std::string& url) {
     return url.substr(0, start) + authority.substr(at + 1) + (end == std::string::npos ? "" : url.substr(end));
 }
 
+std::string hostOf(const std::string& url) {
+    const size_t start = schemeEnd(url);
+    if (start == std::string::npos)
+        return "";
+    const size_t end = url.find('/', start);
+    std::string authority = url.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    const size_t at = authority.find_last_of('@');
+    if (at != std::string::npos)
+        authority = authority.substr(at + 1);
+    return url.substr(0, start) + authority;
+}
+
 bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& out) {
     json_error_t error;
     json_t* root = json_loadb(json.data(), json.size(), 0, &error);

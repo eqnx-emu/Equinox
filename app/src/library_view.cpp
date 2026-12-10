@@ -9,6 +9,9 @@
 
 #include "HttpDownload.hpp"
 #include "download_sheet.hpp"
+#include "download_service.hpp"
+#include "library_files_runner.hpp"
+#include "LibraryFilesFetch.hpp"
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
@@ -371,6 +374,9 @@ void LibraryView::applyFew() {
 LibraryView::LibraryView() {
     views.push_back(this);
     prefs = store.prefs();
+    // The file sources the user kept: their cached files show at once, and the indexes are read again.
+    library::files::loadSources(library::folder() + "/cache/file_sources.json", fileSources);
+    readFileSources(true);
     // What the trackers do, for the tests on the console. Hosts only.
     library::SourceFinder::instance().setLog([](const std::string& line) {
         emu::liblog::write(line);
@@ -661,7 +667,7 @@ void LibraryView::remark(bool force) {
             if (queued.count(loaded.catalog.entries[onPage(at)].id))
                 grid->refresh(at);
     if (changed) {
-        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly, prefs.hideFew}))
+        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced()}))
             arrange(true);
         fill();
     } else if (!gridShown) {
@@ -691,6 +697,8 @@ void LibraryView::arrange(bool spare) {
             marks[i].peers = found->second.peers;
         }
     }
+    for (size_t i = 0; i < marks.size(); i++)
+        marks[i].sourced = fileMatches.has(loaded.catalog.entries[i].titleId);
     // The page on the screen and the game selected do not change under the user:
     // nor do the pages before it, whose games would pull this page's up.
     if (spare && !arranged.order.empty()) {
@@ -700,7 +708,8 @@ void LibraryView::arrange(bool spare) {
         if (const size_t index = indexOf(selectedId); index < marks.size())
             marks[index].spared = true;
     }
-    arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly, prefs.hideFew});
+    arranged = library::arrange(loaded.catalog, marks,
+                                {search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced()});
 }
 
 // MARK: Looking things up
@@ -867,7 +876,13 @@ std::string LibraryView::fitText(size_t index) const {
 
 library::Act LibraryView::actAt(size_t index) const {
     const library::Entry* entry = entryAt(index);
-    return entry ? library::actOf(*entry, marker.marked().badges[index], installed, torrentOf(*entry)) : library::Act::Download;
+    if (!entry)
+        return library::Act::Download;
+    const library::Act act = library::actOf(*entry, marker.marked().badges[index], installed, torrentOf(*entry));
+    // A game a file source lists is got from there, with no torrent behind it.
+    if (act == library::Act::None && fileMatches.has(entry->titleId))
+        return library::Act::Download;
+    return act;
 }
 
 std::string LibraryView::actionHint(size_t index) const {
@@ -1625,6 +1640,16 @@ void LibraryView::download(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return;
+    // A file of a file source: read from its address, no torrent in the way.
+    if (entry->titleId && !torrentOf(*entry)) {
+        const std::vector<const library::files::IndexFile*> files = fileMatches.of(entry->titleId);
+        if (files.size() == 1)
+            queueFile(*files[0]);
+        else if (!files.empty())
+            openFileChoice(entry->title, files);
+        if (!files.empty())
+            return;
+    }
     // Only details: no link to download, and nothing to read again for one.
     if (entry->id.empty())
         return;
@@ -1797,6 +1822,10 @@ void LibraryView::openOptions() {
     const std::string statsUrl = store.statsUrl();
     items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
                      statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
+    items.push_back({"catalog/file_sources"_i18n, [this] { openFileSources(); },
+                     fileSources.urls.empty() ? "catalog/url_unset"_i18n
+                                              : brls::getStr("catalog/file_sources_count",
+                                                             std::to_string(fileSources.urls.size()))});
     items.push_back({"catalog/clear_images"_i18n,
                      [this] {
                          std::shared_ptr<bool> token = alive;
@@ -1919,6 +1948,144 @@ void LibraryView::askStatsUrl() {
             load(false);
         },
         "catalog/stats_url"_i18n, "catalog/stats_url_hint"_i18n, library::kMaxUrl, store.statsUrl(), 0);
+}
+
+// The files of every source, read on a thread of its own: each index from the server when
+// `fetch` (and kept beside the cache), else from the last good copy; directories inside
+// an index are followed to kMaxDirectoryDepth. Only the newest read is shown.
+void LibraryView::readFileSources(bool fetch) {
+    std::shared_ptr<bool> token = alive;
+    std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+    if (fileStop)
+        fileStop->store(true);
+    fileStop = stop;
+    fileBusy = fetch && !fileSources.urls.empty();
+    const std::vector<std::string> urls = fileSources.urls;
+    const std::string folder = library::folder();
+    brls::async([this, token, stop, urls, folder, fetch] {
+        library::files::Matches matches;
+        std::vector<std::pair<std::string, int>> queue;  // address, depth
+        std::unordered_set<std::string> seen;
+        for (const std::string& url : urls)
+            if (seen.insert(url).second)
+                queue.push_back({url, 0});
+        for (size_t at = 0; at < queue.size() && !stop->load(); at++) {
+            const std::string url = queue[at].first;
+            const int depth = queue[at].second;
+            std::string json, error;
+            bool ok = false;
+            if (fetch) {
+                std::error_code ignored;
+                std::filesystem::create_directories(folder + "/cache/files", ignored);
+                ok = library::files::fetchIndex(url, json, error, stop.get()) &&
+                     library::files::writeIndexCache(folder, url, json);
+            }
+            if (!ok)
+                ok = library::files::readIndexCache(folder, url, json);
+            library::files::Parsed parsed;
+            if (!ok || !library::files::parseIndex(json, url, parsed))
+                continue;
+            matches.add(parsed.files);
+            if (depth < library::files::kMaxDirectoryDepth)
+                for (const std::string& directory : parsed.directories)
+                    if (seen.size() < library::files::kMaxDirectories * library::files::kMaxSourceUrls &&
+                        seen.insert(directory).second)
+                        queue.push_back({directory, depth + 1});
+        }
+        brls::sync([this, token, stop, matches] {
+            if (!*token || stop != fileStop)
+                return;
+            fileMatches = matches;
+            fileBusy = false;
+            arrange(true);
+            fill();
+        });
+    });
+}
+
+void LibraryView::saveFileSources() {
+    std::error_code ignored;
+    std::filesystem::create_directories(library::folder() + "/cache", ignored);
+    if (!library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources))
+        Application::notify("catalog/file_not_saved"_i18n);
+}
+
+// The sheet of the sources: add one, show every game or only the ones with a file, read them again,
+// and tap an address to take it out.
+void LibraryView::openFileSources() {
+    std::vector<OptionsSheet::Item> items;
+    items.push_back({"catalog/file_add"_i18n, [this] { askFileSource(); }, ""});
+    items.push_back({"catalog/file_show_all"_i18n,
+                     [this] {
+                         fileSources.showAll = !fileSources.showAll;
+                         saveFileSources();
+                         arrange(true);
+                         fill(true);
+                     },
+                     fileSources.showAll ? "catalog/on"_i18n : "catalog/off"_i18n, fileSources.urls.empty()});
+    items.push_back({"catalog/file_refresh"_i18n,
+                     [this] {
+                         readFileSources(true);
+                         load(true);
+                     },
+                     fileBusy ? "catalog/updating"_i18n : "", fileSources.urls.empty()});
+    for (size_t i = 0; i < fileSources.urls.size(); i++)
+        items.push_back({library::files::redact(fileSources.urls[i]),
+                         [this, i] {
+                             if (i >= fileSources.urls.size())
+                                 return;
+                             fileSources.urls.erase(fileSources.urls.begin() + static_cast<std::ptrdiff_t>(i));
+                             saveFileSources();
+                             readFileSources(false);
+                             Application::notify("catalog/file_removed"_i18n);
+                         },
+                         "catalog/file_remove"_i18n});
+    OptionsSheet::open("catalog/file_sources"_i18n, std::move(items));
+}
+
+void LibraryView::askFileSource() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token)
+                return;
+            std::string url;
+            if (!library::typedUrl(text, url)) {
+                say("catalog/url_invalid"_i18n);
+                return;
+            }
+            if (fileSources.urls.size() >= library::files::kMaxSourceUrls) {
+                say(brls::getStr("catalog/file_limit", std::to_string(library::files::kMaxSourceUrls)));
+                return;
+            }
+            if (std::find(fileSources.urls.begin(), fileSources.urls.end(), url) != fileSources.urls.end()) {
+                say("catalog/file_duplicate"_i18n);
+                return;
+            }
+            fileSources.urls.push_back(url);
+            saveFileSources();
+            readFileSources(true);
+        },
+        "catalog/file_add"_i18n, "catalog/file_add_hint"_i18n, library::kMaxUrl, "", 0);
+}
+
+// Queued the way the other downloads are: DownloadService runs it, waits its turn, and
+// the Downloads room shows it.
+void LibraryView::queueFile(const library::files::IndexFile& file) {
+    if (DownloadService::instance().submit(library::files::task(file)))
+        Application::notify(brls::getStr("catalog/file_queued", file.name));
+    else
+        Application::notify("catalog/file_not_queued"_i18n);
+}
+
+// Several files of one game (versions, formats): the user picks one, newest first.
+void LibraryView::openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files) {
+    std::vector<OptionsSheet::Item> items;
+    for (const library::files::IndexFile* file : files) {
+        const library::files::IndexFile copy = *file;  // the matches may be read again
+        items.push_back({copy.name, [this, copy] { queueFile(copy); }, torrentSizeText(copy.size)});
+    }
+    OptionsSheet::open(title + "  ·  " + "catalog/file_choose"_i18n, std::move(items));
 }
 
 void LibraryView::toggleView() {

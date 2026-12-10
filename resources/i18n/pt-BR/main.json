@@ -811,6 +811,7 @@
         "switch": "Nintendo Switch",
         "pc_received": "{} chegou do PC",
         "pc_installed": "{} do PC foi instalado",
+        "source_failed": "{}: {}",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -819,7 +820,8 @@
             "runner": "Emulador",
             "app_update": "Atualização do Equinox",
             "media": "Mídia",
-            "pc_file": "Do PC"
+            "pc_file": "Do PC",
+            "library_file": "De uma fonte"
         },
         "unit": {
             "cover": "capas",
@@ -829,7 +831,9 @@
             "media": "itens",
             "media_one": "item",
             "pc_file": "arquivos",
-            "pc_file_one": "arquivo"
+            "pc_file_one": "arquivo",
+            "library_file": "arquivos",
+            "library_file_one": "arquivo"
         },
         "state": {
             "running": "Baixando",
@@ -1060,6 +1064,20 @@
         "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
         "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
         "stats_url": "URL das estatísticas",
+        "file_sources": "Fontes de arquivos",
+        "file_sources_count": "{} endereços",
+        "file_add": "Adicionar um endereço de índice",
+        "file_add_hint": "Um endereço http:// ou https:// de um índice: um JSON com uma lista files.",
+        "file_show_all": "Mostrar todos os jogos",
+        "file_refresh": "Ler as fontes de novo",
+        "file_remove": "Toque para remover",
+        "file_removed": "Endereço removido.",
+        "file_not_saved": "As fontes de arquivos não puderam ser salvas.",
+        "file_limit": "A biblioteca guarda até {} endereços.",
+        "file_duplicate": "Este endereço já está na lista.",
+        "file_queued": "Na fila: {}",
+        "file_not_queued": "Este arquivo já está nos downloads.",
+        "file_choose": "Escolha um arquivo",
         "stats_url_hint": "Um endereço http:// ou https:// com as fontes de cada jogo por topic_id. Vazio: usa o library_stats.json ao lado do library.json, se houver.",
         "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
         "clear_images": "Limpar o cache de imagens",

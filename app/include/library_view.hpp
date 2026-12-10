@@ -14,6 +14,7 @@
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryFetch.hpp"
+#include "LibraryFiles.hpp"
 #include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
@@ -176,6 +177,21 @@ class LibraryView : public brls::Box {
     bool fewPending = false;  // hideFewChanged() so, likewise
     void applyFew();
     unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
+
+    // File sources (LibraryFiles.hpp): the index addresses the user keeps, and the files
+    // they list by TitleID. Read on a thread of its own; fileStop ends a read that is older.
+    library::files::Sources fileSources;
+    library::files::Matches fileMatches;
+    std::shared_ptr<std::atomic<bool>> fileStop;
+    bool fileBusy = false;
+    // Only the games a source lists, once there is one and the user has not asked for every game.
+    bool onlySourced() const { return !fileSources.urls.empty() && !fileSources.showAll; }
+    void readFileSources(bool fetch);
+    void saveFileSources();
+    void openFileSources();
+    void askFileSource();
+    void queueFile(const library::files::IndexFile& file);
+    void openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files);
 
     void load(bool refresh);
     // Another catalog address, or none: what was shown is not its catalog.

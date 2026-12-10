@@ -89,6 +89,12 @@ TEST_CASE("addresses resolve against the index and stay http or https") {
     CHECK_FALSE(resolveUrl(kIndex, "games/" + std::string(3000, 'a') + ".nsp", out));
 }
 
+TEST_CASE("a host key is scheme and host, with no user, path or port default") {
+    CHECK(hostOf("https://u:p@files.example.invalid:8443/shop/g.nsp") == "https://files.example.invalid:8443");
+    CHECK(hostOf("http://files.example.invalid/x") == "http://files.example.invalid");
+    CHECK(hostOf("games/x.nsp") == "");
+}
+
 TEST_CASE("user and password never show") {
     CHECK(redact("https://user:pa55@files.example.invalid/shop/index.json") ==
           "https://files.example.invalid/shop/index.json");
