@@ -352,8 +352,31 @@ bool loadInstallJournal(const std::string& path, InstallJournal& journal) {
     return readBlob(path, blob) && journal.load(blob.data(), blob.size());
 }
 
-bool removeInstallJournal(const std::string& path) {
-    return std::remove(path.c_str()) == 0 || errno == ENOENT;
+namespace {
+
+// A journal that cannot even be opened does no harm: it does not load, and the next save
+// replaces it. Only one that opens is still there to be reported.
+bool journalOpens(const std::string& path) {
+    FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file)
+        return false;
+    std::fclose(file);
+    return true;
+}
+
+} // namespace
+
+bool removeInstallJournal(const std::string& path, std::string* error) {
+    if (std::remove(path.c_str()) == 0)
+        return true;
+    // errno is read before anything else runs: a missing journal is gone, whatever errno says.
+    const int code = errno;
+    if (code == ENOENT || !journalOpens(path))
+        return true;
+    if (error)
+        *error = "Unable to remove the saved install journal '" + path + "' (errno " +
+                 std::to_string(code) + ": " + strerror(code) + ").";
+    return false;
 }
 
 } // namespace pkg

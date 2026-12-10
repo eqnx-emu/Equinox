@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <atomic>
 #include <random>
@@ -819,6 +820,42 @@ TEST_CASE("a truncated or corrupt package fails and leaves nothing behind") {
         CHECK(!leftovers(state, "gone-0"));
     }
     // A failed one can be asked again, and fails the same way without residue.
+}
+
+TEST_CASE("the journal: a missing one is gone already, so removing it is not an error") {
+    const fs::path dir = freshDir("install_journal_missing");
+    fs::create_directories(dir);
+    const std::string root = dir.generic_string();
+    const std::string path = pkg::installJournalPath(root, "gone-0");
+    REQUIRE(!fs::exists(path));
+
+    std::string why = "unset";
+    CHECK(pkg::removeInstallJournal(path, &why));
+    CHECK(why == "unset");  // nothing reported for a journal that was not there
+
+    std::string error;
+    CHECK(pkg::discardSavedInstall(root, "gone-0", error));
+    CHECK(error.empty());
+}
+
+TEST_CASE("the journal: a file that cannot be removed says its path and its errno") {
+    const fs::path dir = freshDir("install_journal_stuck");
+    fs::create_directories(dir);
+    const std::string root = dir.generic_string();
+    const std::string path = pkg::installJournalPath(root, "stuck-0");
+    // A directory with a file in it: remove() refuses it, and it opens, so it is still there.
+    fs::create_directories(path);
+    { std::ofstream(path + "/inside") << "x"; }
+
+    std::string why;
+    CHECK_FALSE(pkg::removeInstallJournal(path, &why));
+    CHECK(why.find(path) != std::string::npos);
+    CHECK(why.find("errno") != std::string::npos);
+
+    std::string error;
+    CHECK_FALSE(pkg::discardSavedInstall(root, "stuck-0", error));
+    CHECK(error.find(path) != std::string::npos);
+    CHECK(error.find("errno") != std::string::npos);
 }
 
 TEST_CASE("the journal: saved, loaded back the same, and refused when it is not ours") {
