@@ -1631,8 +1631,12 @@ void LibraryView::fill(bool reset) {
         const std::string none =
             loaded.catalog.ignored > 0 ? brls::getStr("catalog/no_games_ignored", loaded.catalog.ignored)
                                        : "catalog/no_games_body"_i18n;
-        rows.push_back({"refresh", {"catalog/refresh"_i18n}, "", [this] { load(true); }, nullptr,
-                        words(none, "catalog/no_games"_i18n)});
+        rows.push_back({"refresh", {"catalog/refresh"_i18n}, "",
+                        [this] {
+                            readFileSources(true);
+                            load(true);
+                        },
+                        nullptr, words(none, "catalog/no_games"_i18n)});
         urlRow(ways);
     } else {
         // The search or the filter left nothing.
@@ -1908,8 +1912,12 @@ void LibraryView::openOptions() {
                                                                 : "";
     if (loaded.readAt > 0)
         add(from, brls::getStr("catalog/read_at", ageText(loaded.readAt)));
-    items.push_back({"catalog/refresh"_i18n, [this] { load(true); }, updating ? "catalog/updating"_i18n : from,
-                     updating});
+    items.push_back({"catalog/refresh"_i18n,
+                     [this] {
+                         readFileSources(true);
+                         load(true);
+                     },
+                     updating ? "catalog/updating"_i18n : from, updating});
     const std::string url = store.url();
     items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
     const std::string statsUrl = store.statsUrl();
@@ -2055,15 +2063,23 @@ void LibraryView::readFileSources(bool fetch) {
     const std::vector<std::string> urls = fileSources.urls;
     const std::string folder = library::folder();
     brls::async([this, token, stop, urls, folder, fetch] {
+        // The time shown is the read only when every index answered; a copy kept is not a read.
+        bool allRead = true;
         const library::files::Matches matches = library::files::collect(
-            urls, [&folder, fetch, &stop](const std::string& url, std::string& json) {
-                return library::files::loadIndex(folder, url, fetch, stop.get(), json);
+            urls, [&folder, fetch, &stop, &allRead](const std::string& url, std::string& json) {
+                bool fresh = false;
+                const bool ok = library::files::loadIndex(folder, url, fetch, stop.get(), json, &fresh);
+                allRead = allRead && fresh;
+                return ok;
             });
-        brls::sync([this, token, stop, matches] {
+        const bool read = fetch && allRead && !urls.empty();
+        brls::sync([this, token, stop, matches, read] {
             if (!*token || stop != fileStop)
                 return;
             fileMatches = matches;
             fileBusy = false;
+            if (read)
+                fileReadAt = std::time(nullptr);
             listFileGames();
             remark(true);
             arrange(true);
@@ -2112,7 +2128,10 @@ void LibraryView::openFileSources() {
                          readFileSources(true);
                          load(true);
                      },
-                     fileBusy ? "catalog/updating"_i18n : "", fileSources.urls.empty()});
+                     fileBusy ? "catalog/updating"_i18n
+                              : fileReadAt > 0 ? brls::getStr("catalog/read_at", ageText(fileReadAt))
+                                               : "",
+                     fileSources.urls.empty()});
     for (size_t i = 0; i < fileSources.urls.size(); i++)
         items.push_back({library::files::redact(fileSources.urls[i]),
                          [this, i] {

@@ -1,7 +1,9 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include "HttpDownload.hpp"
 #include "LibraryFiles.hpp"
+#include "LibraryFilesFetch.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -9,6 +11,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <system_error>
 
 using namespace library::files;
 namespace fs = std::filesystem;
@@ -356,4 +359,93 @@ TEST_CASE("a save whose rename fails after the old list is removed counts as sav
     CHECK(fs::exists(file));
     CHECK_FALSE(fs::exists(temp));
     fs::remove(file, ignored);
+}
+
+// The app's HTTP call is replaced here: the test says whether the address answers, and with what.
+namespace {
+
+struct FakeAddress {
+    bool answers = false;
+    std::string body;
+    int asked = 0;
+} gAddress;
+
+void setAddress(bool answers, const std::string& body) {
+    gAddress.answers = answers;
+    gAddress.body = body;
+    gAddress.asked = 0;
+}
+
+fs::path freshFolder(const std::string& name) {
+    const fs::path dir = fs::temp_directory_path() / ("eqnx-index-cache-" + name);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    return dir;
+}
+
+}  // namespace
+
+bool httpGetToString(const std::string&, std::string& out, long, const Progress&, std::string& error,
+                     long& httpStatus) {
+    gAddress.asked++;
+    if (!gAddress.answers) {
+        httpStatus = 0;
+        error = "offline";
+        return false;
+    }
+    httpStatus = 200;
+    out = gAddress.body;
+    return true;
+}
+
+TEST_CASE("Atualizar reads an index from its address, and the copy kept is that read") {
+    const std::string folder = freshFolder("read").string();
+    REQUIRE(writeIndexCache(folder, kIndex, "old"));
+    setAddress(true, "new");
+    std::string json;
+    bool fresh = false;
+    REQUIRE(loadIndex(folder, kIndex, true, nullptr, json, &fresh));
+    CHECK(json == "new");
+    CHECK(fresh);
+    CHECK(gAddress.asked == 1);
+    std::string kept;
+    REQUIRE(readIndexCache(folder, kIndex, kept));
+    CHECK(kept == "new");
+}
+
+TEST_CASE("when the address does not answer, the last good copy is shown and is not a read") {
+    const std::string folder = freshFolder("offline").string();
+    REQUIRE(writeIndexCache(folder, kIndex, "old"));
+    setAddress(false, "");
+    std::string json;
+    bool fresh = true;
+    REQUIRE(loadIndex(folder, kIndex, true, nullptr, json, &fresh));
+    CHECK(json == "old");
+    CHECK_FALSE(fresh);
+    CHECK(gAddress.asked == 1);
+}
+
+TEST_CASE("without a fetch the address is not asked and the copy is not a read") {
+    const std::string folder = freshFolder("nofetch").string();
+    REQUIRE(writeIndexCache(folder, kIndex, "old"));
+    setAddress(true, "new");
+    std::string json;
+    bool fresh = true;
+    REQUIRE(loadIndex(folder, kIndex, false, nullptr, json, &fresh));
+    CHECK(json == "old");
+    CHECK_FALSE(fresh);
+    CHECK(gAddress.asked == 0);
+}
+
+TEST_CASE("an answer is shown even when the copy cannot be written") {
+    const fs::path dir = freshFolder("blocked");
+    // The cache folder is a file: the copy cannot be written beside it.
+    { std::ofstream(dir / "cache") << "x"; }
+    setAddress(true, "new");
+    std::string json;
+    bool fresh = false;
+    REQUIRE(loadIndex(dir.string(), kIndex, true, nullptr, json, &fresh));
+    CHECK(json == "new");
+    CHECK(fresh);
 }

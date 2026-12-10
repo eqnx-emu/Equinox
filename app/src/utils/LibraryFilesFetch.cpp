@@ -87,11 +87,19 @@ bool writeIndexCache(const std::string& folder, const std::string& url, const st
 }
 
 bool loadIndex(const std::string& folder, const std::string& url, bool fetch, const std::atomic<bool>* stop,
-               std::string& json) {
+               std::string& json, bool* fresh) {
+    if (fresh)
+        *fresh = false;
     if (fetch) {
         std::string error;
-        if (fetchIndex(url, json, error, stop) && writeIndexCache(folder, url, json))
+        if (fetchIndex(url, json, error, stop)) {
+            if (fresh)
+                *fresh = true;
+            // The answer is shown even when the copy cannot be written (full card): the old
+            // copy is not read back over it.
+            writeIndexCache(folder, url, json);
             return true;
+        }
     }
     return readIndexCache(folder, url, json);
 }

@@ -193,6 +193,7 @@ class LibraryView : public brls::Box {
     library::files::Matches fileMatches;
     std::shared_ptr<std::atomic<bool>> fileStop;
     bool fileBusy = false;
+    std::time_t fileReadAt = 0;  // when every index was last read from its address; 0 until then
     // Only the games a source lists, once there is one and the user has not asked for every game.
     bool onlySourced() const { return !fileSources.urls.empty() && !fileSources.showAll; }
     void readFileSources(bool fetch);
