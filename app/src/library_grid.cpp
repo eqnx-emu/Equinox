@@ -10,6 +10,10 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(PLATFORM_SWITCH)
+#include <switch.h>
+#endif
+
 using namespace brls;
 
 namespace {
@@ -24,6 +28,17 @@ constexpr float kEdge = 8;  // around the selected card, inside the view
 constexpr size_t kRowsAround = 8;
 
 size_t rowsOf(size_t count) { return (count + LibraryGrid::kColumns - 1) / LibraryGrid::kColumns; }
+
+// As an applet the console has little memory: no page is kept, and only the textures on the screen.
+// Same test as torrent_service.cpp appletMode().
+bool keepsPage() {
+#if defined(PLATFORM_SWITCH)
+    const AppletType at = appletGetAppletType();
+    return at == AppletType_Application || at == AppletType_SystemApplication;
+#else
+    return true;
+#endif
+}
 } // namespace
 
 LibraryGrid::LibraryGrid() {
@@ -71,10 +86,18 @@ void LibraryGrid::forgetKept() {
     for (Kept& gone : kept)
         drop(gone.cover);
     kept.clear();
+    // Decoded pictures not yet made into textures: no draw runs while the grid is hidden, so they
+    // go now. Their covers are dropped too, so they ask again when shown (not stuck in Reading).
+    for (Upload& upload : uploads) {
+        const auto found = covers.find(upload.key);
+        if (found != covers.end() && found->second.ticket == upload.ticket)
+            drop(found->second);
+    }
+    uploads.clear();
 }
 
 void LibraryGrid::keep(const std::string& key, Cover& cover) {
-    if (cover.state != Cover::State::Shown || cover.texture <= 0) {
+    if (cover.state != Cover::State::Shown || cover.texture <= 0 || !keepsPage()) {
         drop(cover);
         return;
     }

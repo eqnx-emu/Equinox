@@ -67,7 +67,8 @@ class LibraryGrid : public brls::Box {
     void refresh() { cards.clear(); }
     // Only the card at `index`.
     void refresh(size_t index) { cards.erase(index); }
-    // Frees the textures kept for a page back (the grid is hidden, or the images are forgotten).
+    // Frees the textures kept for a page back, and the decoded covers not yet uploaded (the grid is
+    // hidden, or the images are forgotten).
     void forgetKept();
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
