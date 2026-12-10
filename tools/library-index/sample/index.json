@@ -1,0 +1,18 @@
+{
+  "success": "Equinox sample index: made-up title IDs, for tests and QA only.",
+  "files": [
+    {
+      "url": "Equinox Sample Homebrew [0100CAFE00000000][v0].nsp",
+      "size": 1048576
+    },
+    {
+      "url": "Equinox Sample Homebrew [0100CAFE00000800][v65536].nsp",
+      "size": 1048576
+    },
+    {
+      "url": "Equinox Sample Homebrew [0100CAFE00001001][v0].nsp",
+      "size": 1048576
+    }
+  ],
+  "directories": []
+}

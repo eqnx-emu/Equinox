@@ -19,11 +19,9 @@
 #include <cmath>
 #include <cstdlib>
 
-#if defined(PLATFORM_SWITCH)
 #include <malloc.h>
 extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
-#endif
 
 using namespace brls;
 using namespace brls::literals;
@@ -68,16 +66,9 @@ uint64_t committedBut(const std::string& id) {
 // What malloc can still give. False when nobody says: on a PC, where
 // EQX_FREE_RAM makes it up (in MB), to try the screens.
 bool readFreeMemory(uint64_t& bytes) {
-#if defined(PLATFORM_SWITCH)
     // The heap is taken whole at start.
     bytes = static_cast<uint64_t>(fake_heap_end - fake_heap_start) - mallinfo().uordblks;
     return true;
-#else
-    const char* made = std::getenv("EQX_FREE_RAM");
-    if (made)
-        bytes = std::strtoull(made, nullptr, 10) * 1000 * 1000;
-    return made != nullptr;
-#endif
 }
 
 // What installing as it downloads takes beside what runs already: the piece
@@ -91,16 +82,8 @@ constexpr uint64_t kStreamMemory =
 bool readInstallSpace(library::Space& space) {
     space = library::Space{};
     bool known = InstallService::instance().freeSpace(InstallTarget::SdCard, space.card);
-#if defined(PLATFORM_SWITCH)
     // On a PC there is one disk: no internal memory to install on.
     space.hasInternal = InstallService::instance().freeSpace(InstallTarget::Internal, space.internal);
-#else
-    // Made up, to try the screens on a PC. EQX_INTERNAL_FREE: its free space, in MB.
-    if (const char* made = std::getenv("EQX_INTERNAL_FREE")) {
-        space.hasInternal = true;
-        space.internal = std::strtoull(made, nullptr, 10) * 1000 * 1000;
-    }
-#endif
     return known;
 }
 

@@ -18,9 +18,7 @@
 #include "launch_intro.hpp"
 #include "options_sheet.hpp"
 
-#if defined(PLATFORM_SWITCH)
 #include <switch.h>
-#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -37,7 +35,6 @@ bool onCard(const std::string& path) {
 }
 
 void openProgram(const std::string& program) {
-#if defined(PLATFORM_SWITCH)
     const std::string path = ports::kCard + ("/" + program);
     if (!envHasNextLoad()) {
         showError("emu/cannot_launch"_i18n);
@@ -59,9 +56,6 @@ void openProgram(const std::string& program) {
     };
     transfers::suspend(go);
     LaunchIntro::cover(go);
-#else
-    Application::notify(program);
-#endif
 }
 
 std::string whyFailed(emu::DlResult result) {

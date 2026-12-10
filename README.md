@@ -193,12 +193,9 @@ lists the console: remove it in the Tailscale admin console. When the tailscale-
 runs (checked at start, every 5 s while running and on the settings screen), Equinox uses it
 instead and stops its own.
 
-### Windows (development only)
+### Tests
 
-The Windows build exists to test the interface without a console; it is not a release
-target. It uses MSYS2 under `C:\msys64` and DirectX 11.
-
-Install the packages from a UCRT64 shell:
+Unit tests use doctest and build on the host. Install the packages from a UCRT64 shell (MSYS2 under `C:\msys64`):
 
 ```bash
 pacman -S --needed --noconfirm \
@@ -216,17 +213,7 @@ pacman -S --needed --noconfirm \
   mingw-w64-ucrt-x86_64-zstd   mingw-w64-ucrt-x86_64-libarchive
 ```
 
-Then build (add `--run` to start the app):
-
-```bash
-scripts/windows-dev.sh
-```
-
-The executable, its DLLs and the `resources` folder end up in `build/windows-ucrt64`.
-
-### Tests
-
-Unit tests use doctest and build on the host (UCRT64 shell on Windows):
+Then build the tests:
 
 ```bash
 cmake -S tests -B build/tests -G Ninja

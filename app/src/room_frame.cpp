@@ -101,9 +101,6 @@ RoomHints::RoomHints() : Box(Axis::ROW) {
     runLoop = Application::getRunLoopEvent()->subscribe([this] {
         if (stale)
             fill();
-#if !defined(PLATFORM_SWITCH)
-        readKeyboard();
-#endif
     });
 }
 
@@ -111,33 +108,6 @@ RoomHints::~RoomHints() {
     Application::getGlobalHintsUpdateEvent()->unsubscribe(hintsChanged);
     Application::getRunLoopEvent()->unsubscribe(runLoop);
 }
-
-#if !defined(PLATFORM_SWITCH)
-// Borealis gives a keyboard the arrows, A (Enter) and B (Esc).
-void RoomHints::readKeyboard() {
-    static const std::pair<BrlsKeyboardScancode, ControllerButton> keys[] = {
-        {BRLS_KBD_KEY_X, BUTTON_X},         {BRLS_KBD_KEY_Y, BUTTON_Y},       {BRLS_KBD_KEY_Q, BUTTON_LB},
-        {BRLS_KBD_KEY_E, BUTTON_RB},        {BRLS_KBD_KEY_Z, BUTTON_LT},      {BRLS_KBD_KEY_C, BUTTON_RT},
-        {BRLS_KBD_KEY_MINUS, BUTTON_BACK}, {BRLS_KBD_KEY_EQUAL, BUTTON_START}, {BRLS_KBD_KEY_V, BUTTON_LSB}};
-    static std::set<int> held;
-    View* focus = focusHere();
-    if (!focus)
-        return;
-    for (const auto& [key, button] : keys) {
-        if (!Application::getPlatform()->getInputManager()->getKeyboardKeyState(key)) {
-            held.erase(key);
-            continue;
-        }
-        if (!held.insert(key).second)
-            continue;
-        for (View* view = focus; view; view = view->getParent())
-            for (const std::shared_ptr<Action> action : view->getActions())
-                if (action->getType() == ACTION_GAMEPAD && action->getButton() == button && action->isAvailable() &&
-                    action->getActionListener()(view))
-                    return;
-    }
-}
-#endif
 
 // The focus, unless it is in another activity: that one has its own hints.
 View* RoomHints::focusHere() {

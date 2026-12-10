@@ -2,11 +2,9 @@
 
 #include "Settings.hpp"
 
-#ifdef __SWITCH__
 #include <switch.h>
 
 #include "../switch/sysclk.h"
-#endif
 
 namespace streamclock {
 namespace {
@@ -14,7 +12,6 @@ namespace {
 class SysClkBackend : public Backend {
   public:
     std::optional<State> read() override {
-#ifdef __SWITCH__
         Service srv;
         if (!open(srv))
             return std::nullopt;
@@ -31,13 +28,9 @@ class SysClkBackend : public Backend {
         s.cpuOverride = context.overrideFreqs[SysClkModule_CPU];
         s.gpuOverride = context.overrideFreqs[SysClkModule_GPU];
         return s;
-#else
-        return std::nullopt;
-#endif
     }
 
     bool setOverride(uint32_t cpuHz, uint32_t gpuHz) override {
-#ifdef __SWITCH__
         Service srv;
         if (!open(srv))
             return false;
@@ -45,15 +38,9 @@ class SysClkBackend : public Backend {
                         R_SUCCEEDED(sysclkIpcSetOverride(&srv, SysClkModule_GPU, gpuHz));
         serviceClose(&srv);
         return ok;
-#else
-        (void)cpuHz;
-        (void)gpuHz;
-        return false;
-#endif
     }
 
   private:
-#ifdef __SWITCH__
     // Older sys-clk speaks another layout; it counts as missing.
     static bool open(Service& srv) {
         if (!sysclkIpcRunning() || R_FAILED(smGetService(&srv, SYSCLK_IPC_SERVICE_NAME)))
@@ -65,7 +52,6 @@ class SysClkBackend : public Backend {
         }
         return true;
     }
-#endif
 };
 
 }  // namespace

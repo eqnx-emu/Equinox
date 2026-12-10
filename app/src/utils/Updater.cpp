@@ -13,7 +13,6 @@
 #include <mutex>
 #include <optional>
 
-#ifdef __SWITCH__
 #include "download_service.hpp"
 #include "transfers.hpp"
 #include "emu/ResumeState.hpp"
@@ -21,7 +20,6 @@
 #include <curl/curl.h>
 #include <jansson.h>
 #include <switch.h>
-#endif
 
 using namespace brls;
 
@@ -39,7 +37,6 @@ std::string stripTag(const std::string& tag) {
     return tag;
 }
 
-#ifdef __SWITCH__
 
 const char* const TASK_ID = "appupdate";
 
@@ -358,42 +355,32 @@ void offer(const UpdateInfo& info) {
     dialog->open();
 }
 
-#endif // __SWITCH__
 
 } // namespace
 
 bool supported() {
-#ifdef __SWITCH__
     const std::string path = Settings::instance().launch_path();
     return path.rfind("sdmc:/", 0) == 0 && path.size() > 4 &&
            path.compare(path.size() - 4, 4, ".nro") == 0;
-#else
-    return false;
-#endif
 }
 
 void recoverInstall() {
-#ifdef __SWITCH__
     if (!supported())
         return;
     const std::string target = Settings::instance().launch_path();
     if (restoreBackup(target))
         brls::Logger::warning("Updater: put back {} from its backup", target);
-#endif
 }
 
 void offerStaged() {
-#ifdef __SWITCH__
     if (!supported() || pending())
         return;
     const std::string target = Settings::instance().launch_path();
     if (std::optional<std::string> version = stagedUpdate(target, APP_VERSION))
         askRestart(*version, target);
-#endif
 }
 
 void checkAndPrompt(bool silent) {
-#ifdef __SWITCH__
     if (!supported()) {
         if (!silent)
             showError("update/unsupported"_i18n);
@@ -428,10 +415,6 @@ void checkAndPrompt(bool silent) {
             }
         });
     });
-#else
-    if (!silent)
-        showError("update/unsupported"_i18n);
-#endif
 }
 
 } // namespace Updater

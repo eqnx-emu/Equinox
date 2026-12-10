@@ -111,6 +111,7 @@
         "dialog_header": "Error",
         "host_not_found": "PC not found…",
         "ip_not_obtained": "Can't obtain IP address...",
+        "no_video": "The PC sent no video\nCheck that its firewall lets the video port through, then try again",
         "stream_start": "Couldn't start the game. Check that the PC is on with Solstice open, and try again.",
         "unknown_error": "The network search failed. Try again or enter the PC's IP address.",
         "stream_start_stage": "Could not start the stream: {} failed (error {})",
@@ -501,7 +502,6 @@
         "intro_failed": "Couldn't open {}",
         "bad_connection": "Bad connection: lower the bitrate",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "metrics_loss": "loss",
         "debug_info": "Debug info",
         "disconnect": "Disconnect",
@@ -811,6 +811,7 @@
         "switch": "Nintendo Switch",
         "pc_received": "{} arrived from the PC",
         "pc_installed": "{} from the PC is installed",
+        "source_failed": "{}: {}",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -819,7 +820,8 @@
             "runner": "Emulator",
             "app_update": "Equinox update",
             "media": "Media",
-            "pc_file": "From the PC"
+            "pc_file": "From the PC",
+            "library_file": "From a source"
         },
         "unit": {
             "cover": "covers",
@@ -829,7 +831,9 @@
             "media": "items",
             "media_one": "item",
             "pc_file": "files",
-            "pc_file_one": "file"
+            "pc_file_one": "file",
+            "library_file": "files",
+            "library_file_one": "file"
         },
         "state": {
             "running": "Downloading",
@@ -1043,6 +1047,7 @@
         "clear_search": "Clear the search",
         "show_all": "Show all games",
         "fits_only": "Only what fits",
+        "updates_only": "Only with an update",
         "hide_few": "Hide games with few sources",
         "hide_few_up_to": "Up to {} sources",
         "show_few": "Show the ones with few sources",
@@ -1060,6 +1065,20 @@
         "url_invalid": "The library cannot use this address. It has to start with http:// or https://.",
         "url_not_saved": "The address could not be saved on the SD card.",
         "stats_url": "Statistics URL",
+        "file_sources": "File sources",
+        "file_sources_count": "{} addresses",
+        "file_add": "Add an index address",
+        "file_add_hint": "An http:// or https:// address of an index: a JSON with a files list.",
+        "file_show_all": "Show every game",
+        "file_refresh": "Read the sources again",
+        "file_remove": "Tap to remove",
+        "file_removed": "Address removed.",
+        "file_not_saved": "The file sources could not be saved.",
+        "file_limit": "The library keeps up to {} addresses.",
+        "file_duplicate": "This address is already in the list.",
+        "file_queued": "Queued: {}",
+        "file_not_queued": "This file is already in the downloads.",
+        "file_choose": "Choose a file",
         "stats_url_hint": "An http:// or https:// address with the sources of each game by topic_id. Empty: library_stats.json beside library.json, if there is one.",
         "prefs_not_saved": "This choice could not be saved on the SD card.",
         "clear_images": "Clear the picture cache",
@@ -1071,6 +1090,7 @@
         "no_games_ignored": "The catalog was read, but none of its {} entries can be used: each one needs a title and a magnet link.",
         "nothing": "No games to show",
         "nothing_fits": "No game of the catalog fits on your disks right now.",
+        "nothing_updates": "No installed game has an update to install right now.",
         "nothing_few": "Every game of the catalog has up to {} sources and is hidden.",
         "problem": {
             "title": "The catalog was not read",
@@ -1100,12 +1120,14 @@
             "internal": "Internal: {} free"
         },
         "top": {
+            "updates": "with an update",
             "search": "search: {}",
             "fits": "only what fits",
             "no_size": "{} without a size",
             "few_hidden": "{} hidden (few sources)"
         },
         "badge": {
+            "update": "Update",
             "downloading": "Downloading {}%",
             "fetching": "Fetching…",
             "choosing": "Choose files",
@@ -1125,6 +1147,13 @@
             "unknown": "Size unknown: cannot tell whether it fits"
         },
         "about": {
+            "latest_version": "Latest version",
+            "installed_version": "Installed version",
+            "no_update": "No update installed",
+            "dlcs": "DLC",
+            "dlc": "DLC",
+            "dlc_installed": "installed",
+            "more_dlcs": "+{} more DLC",
             "size": "Size",
             "interface": "Interface",
             "voice": "Voices",
@@ -1235,6 +1264,17 @@
         "library_stats_url": "Statistics URL",
         "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
         "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one.",
+        "library_files_title": "File sources",
+        "library_files_info": "Index addresses in the Tinfoil format. The library shows the games with a file in them and installs from there. Shown here without user and password.",
+        "library_files_empty": "No sources: the library shows every game.",
+        "library_files_url": "Index address",
+        "library_files_add": "Add source",
+        "library_files_remove": "Remove",
+        "library_files_confirm_add": "Add this file source?",
+        "library_files_confirm_remove": "Remove this file source?",
+        "library_files_limit": "The limit of sources is reached: remove one first.",
+        "library_files_duplicate": "That source is already saved.",
+        "library_files_gone": "That source was already removed.",
         "library_hide_few": "Hide games with up to N sources",
         "library_hide_few_info": "0 shows them all. Games a tracker says have 0 peers are hidden too. Games without a number, downloading, queued or installed never go."
     }

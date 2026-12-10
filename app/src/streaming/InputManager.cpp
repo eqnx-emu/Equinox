@@ -1,16 +1,12 @@
 
-#ifdef __SWITCH__
 #include <switch.h>
-#endif
 
 #include "InputManager.hpp"
 
 #include "Limelight.h"
 #include "Settings.hpp"
 #include <borealis.hpp>
-#ifdef __SWITCH__
 #include <borealis/platforms/switch/switch_input.hpp>
-#endif
 #include <streaming_view.hpp>
 #include <algorithm>
 #include <chrono>
@@ -86,14 +82,10 @@ MoonlightInputManager::MoonlightInputManager() {
             
             switch (event.type) {
                 case brls::SensorEventType::ACCEL: {
-#ifdef __SWITCH__
                     // libnx reports acceleration in G; the protocol expects m/s^2.
                     // Without this the host sees ~1/10 of real gravity, which
                     // breaks gravity-based motion fusion (gyro aiming tilt).
                     constexpr float accelScale = 9.80665f;
-#else
-                    constexpr float accelScale = 1.0f;
-#endif
                     LiSendControllerMotionEvent((uint8_t)event.controllerIndex, LI_MOTION_TYPE_ACCEL,
                         event.data[0] * accelScale,
                         event.data[1] * accelScale,
@@ -205,13 +197,9 @@ void MoonlightInputManager::sendRelativeMouseMove(brls::Point offset) {
 
 // The selected layout decides whether the host sees a Switch or an Xbox controller
 uint8_t MoonlightInputManager::controllerType() {
-#ifdef __SWITCH__
     KeyMappingLayout layout = (*Settings::instance().get_mapping_laouts())
         [Settings::instance().get_current_mapping_layout()];
     return layout.nintendoController ? LI_CTYPE_NINTENDO : LI_CTYPE_XBOX;
-#else
-    return LI_CTYPE_UNKNOWN;
-#endif
 }
 
 void MoonlightInputManager::reloadButtonMappingLayout() {
@@ -328,6 +316,7 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
     brls::Application::setSwapHalfJoyconStickToDpad(Settings::instance().swap_joycon_stick_to_dpad());
     brls::Application::getPlatform()->getInputManager()->updateControllerState(
         &rawController, controllerNum);
+    holdBackHeldWhileDisabled(controllerNum, rawController);
     controller = mapController(rawController);
 
     // Use axis or button if axis is not available (equals 0)
@@ -385,22 +374,22 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
         ? (gamepadState.buttonFlags |= LIMELIGHT_KEY)                          \
         : (gamepadState.buttonFlags &= ~LIMELIGHT_KEY);
 
+    // A real D-pad can't press opposite directions together, so don't send
+    // them to the host.
+    if (controller.buttons[brls::BUTTON_UP] && controller.buttons[brls::BUTTON_DOWN])
+        controller.buttons[brls::BUTTON_UP] = controller.buttons[brls::BUTTON_DOWN] = false;
+    if (controller.buttons[brls::BUTTON_LEFT] && controller.buttons[brls::BUTTON_RIGHT])
+        controller.buttons[brls::BUTTON_LEFT] = controller.buttons[brls::BUTTON_RIGHT] = false;
+
     SET_GAME_PAD_STATE(UP_FLAG, brls::BUTTON_UP);
     SET_GAME_PAD_STATE(DOWN_FLAG, brls::BUTTON_DOWN);
     SET_GAME_PAD_STATE(LEFT_FLAG, brls::BUTTON_LEFT);
     SET_GAME_PAD_STATE(RIGHT_FLAG, brls::BUTTON_RIGHT);
 
-#ifdef __SWITCH__
     SET_GAME_PAD_STATE(A_FLAG, b);
     SET_GAME_PAD_STATE(B_FLAG, a);
     SET_GAME_PAD_STATE(X_FLAG, y);
     SET_GAME_PAD_STATE(Y_FLAG, x);
-#else
-    SET_GAME_PAD_STATE(A_FLAG, a);
-    SET_GAME_PAD_STATE(B_FLAG, b);
-    SET_GAME_PAD_STATE(X_FLAG, x);
-    SET_GAME_PAD_STATE(Y_FLAG, y);
-#endif
 
     SET_GAME_PAD_STATE(BACK_FLAG, brls::BUTTON_BACK);
     SET_GAME_PAD_STATE(PLAY_FLAG, brls::BUTTON_START);
@@ -427,23 +416,46 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
     return gamepadState;
 }
 
-#ifdef __SWITCH__
 static brls::SwitchInputManager* switchInputManager() {
     return static_cast<brls::SwitchInputManager*>(
         brls::Application::getPlatform()->getInputManager());
 }
-#endif
+
+void MoonlightInputManager::setInputEnabled(bool enabled) {
+    // Same lock that guards heldWhileDisabled in holdBackHeldWhileDisabled,
+    // so the poll thread never reads the array mid-reset.
+    std::lock_guard<std::mutex> controllersLock(controllersMutex);
+    if (inputEnabled && !enabled) {
+        for (auto& held : heldWhileDisabled)
+            held = ~0U;
+    }
+    inputEnabled = enabled;
+}
+
+// A button still down from the overlay, like the A that closed it, reaches
+// the host only after it is let go and pressed again.
+void MoonlightInputManager::holdBackHeldWhileDisabled(
+    int controllerNum, brls::ControllerState& controller) {
+    if (controllerNum < 0 || controllerNum >= GAMEPADS_MAX)
+        return;
+
+    uint32_t& held = heldWhileDisabled[controllerNum];
+    for (int i = 0; i < brls::_BUTTON_MAX; i++) {
+        if (!controller.buttons[i])
+            held &= ~(1U << i);
+        else if (held & (1U << i))
+            controller.buttons[i] = false;
+    }
+}
 
 void MoonlightInputManager::startControllerPolling() {
     if (pollRunning.exchange(true))
         return;
     announcedControllerCount = -1;
     polls.polls = polls.interval_us = polls.work_us = polls.max_interval_us = 0;
-#ifdef __SWITCH__
     // Motion is read on the poll thread at HID rate, right before it is sent,
     // instead of once per UI frame ahead of the vsync latch.
     switchInputManager()->setSensorPollingExternal(true);
-#endif
     pollThread = std::thread(&MoonlightInputManager::controllerPollLoop, this);
 }
 
@@ -453,18 +465,14 @@ void MoonlightInputManager::stopControllerPolling() {
         return;
     if (pollThread.joinable())
         pollThread.join();
-#ifdef __SWITCH__
     switchInputManager()->setSensorPollingExternal(false);
-#endif
 }
 
 void MoonlightInputManager::controllerPollLoop() {
-#ifdef __SWITCH__
     // A lower number runs first. The UI thread is at 0x20 (main.cpp) and the
     // stream threads at 0x1F (moonlight-common-c), so input goes above both:
     // a busy frame or a slow decode must not delay a controller read.
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x1E);
-#endif
     // HID refreshes controller state every ~5 ms; 4 ms keeps us just ahead.
     constexpr auto pollInterval = std::chrono::milliseconds(4);
     using Clock = std::chrono::steady_clock;
@@ -476,9 +484,7 @@ void MoonlightInputManager::controllerPollLoop() {
         if (pollActive && inputEnabled) {
             const auto start = Clock::now();
             handleControllers(pollSpecialKey, true);
-#ifdef __SWITCH__
             switchInputManager()->pollControllerSensors();
-#endif
             if (last != Clock::time_point{}) {
                 const uint64_t interval = micros(start - last);
                 polls.interval_us += interval;

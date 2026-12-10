@@ -18,6 +18,7 @@
 #include "emu/ResumeState.hpp"
 #include "emu/SsCredentials.hpp"
 #include "emu/SteamGridDb.hpp"
+#include "library_files_runner.hpp"
 #include "pc_outbox_runner.hpp"
 
 #include <borealis.hpp>
@@ -34,11 +35,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-#if defined(PLATFORM_SWITCH)
 constexpr const char* kQueueFile = "sdmc:/equinox/downloads.json";
-#else
-constexpr const char* kQueueFile = "equinox-data/downloads.json";
-#endif
 constexpr auto kSaveEvery = std::chrono::seconds(2);
 constexpr auto kProgressEvery = std::chrono::milliseconds(100);
 // Backoff and quota expire without anyone waking the worker.
@@ -223,6 +220,9 @@ void DownloadService::start() {
     };
     runners_[emu::DlKind::PcFile] = [](const emu::DlTask& task, DlContext& context) {
         return pcoutbox::run(task, context);
+    };
+    runners_[emu::DlKind::LibraryFile] = [](const emu::DlTask& task, DlContext& context) {
+        return library::files::run(task, context);
     };
     started_ = true;
     thread_ = std::thread([this] { worker(); });

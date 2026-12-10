@@ -2,7 +2,6 @@
 
 #include <utility>
 
-#if defined(__SWITCH__)
 #include <switch.h>
 
 #include <borealis.hpp>
@@ -18,7 +17,6 @@
 #include "helper.hpp"
 
 using namespace brls::literals;
-#endif
 
 namespace emu {
 
@@ -37,7 +35,6 @@ std::optional<ResumeToken> takePendingResume() {
     return token;
 }
 
-#if defined(__SWITCH__)
 
 bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int filter) {
     const ConsolePaths paths = pathsFor(console);
@@ -104,14 +101,5 @@ bool launchRom(const Console& console, const RomEntry& rom, Origin origin, int f
     return true;
 }
 
-#else
-
-bool launchRom(const Console& console, const RomEntry& rom, Origin, int) {
-    (void)console;
-    (void)rom;
-    return false;
-}
-
-#endif
 
 }  // namespace emu

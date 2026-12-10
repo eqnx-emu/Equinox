@@ -51,7 +51,7 @@ class MoonlightSession {
         m_config_override = config;
     }
 
-    void restart();
+    void restart(bool from_display = false);
 
     void draw(NVGcontext* vg, int width, int height);
 
@@ -75,6 +75,7 @@ class MoonlightSession {
     bool has_shown() const { return m_has_shown; }
     // The PC opened or resumed the game in the last start().
     bool launched() const { return m_launched; }
+    int termination_error() const { return m_termination_error; }
 
     bool connection_status_is_poor() const {
         return m_connection_status_is_poor;
@@ -97,7 +98,6 @@ class MoonlightSession {
         if (m_bitrate)
             m_bitrate->second(lossPct, rttMs);
     }
-    bool started_handheld() const { return m_started_handheld; }
     // The resolution, FPS and bitrate this PC streams with (its own or the
     // global ones), as of the last start().
     const StreamChoice& stream_choice() const { return m_choice; }
@@ -123,6 +123,7 @@ class MoonlightSession {
     static void connection_started();
     static void connection_terminated(int);
     void handle_connection_terminated(int error_code);
+    void follow_display_size();
     static void connection_log_message(const char* format, ...);
     static void connection_rumble(unsigned short, unsigned short,
                                   unsigned short);
@@ -177,6 +178,7 @@ class MoonlightSession {
     std::shared_ptr<DownloadHold> m_download_hold;
     std::unique_ptr<BitrateAdapter> m_bitrate;
     uint64_t m_generation = 0;
+    int m_termination_error = 0;
     bool m_connection_status_is_poor = false;
     bool m_suspended = false;
     bool m_invalidate_renderer_pending = false;
@@ -194,4 +196,5 @@ class MoonlightSession {
     std::mutex m_latency_session_lock;  // log_stream also runs on the connection thread
     bool m_debug_started = false;  // debug mode has a session for this stream
     std::string m_debug_end = "stopped";
+    uint64_t m_display_size_changed_ms = 0;  // when the native size last changed
 };

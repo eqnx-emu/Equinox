@@ -17,10 +17,8 @@
 #include <fstream>
 #include <random>
 
-#ifdef __SWITCH__
 #include <malloc.h>
 #include <switch.h>
-#endif
 
 using namespace brls::literals;
 namespace fs = std::filesystem;
@@ -75,7 +73,6 @@ void append(const std::string& path, const std::string& lines) {
     }
 }
 
-#ifdef __SWITCH__
 struct Console {
     bool clkrst = false, clocks = false, tsService = false, ts = false;
     ClkrstSession cpu{}, gpu{}, emc{}, nvdec{};
@@ -150,7 +147,6 @@ std::string consoleName() {
         return name.nickname;
     return "Switch";
 }
-#endif
 
 }  // namespace
 
@@ -256,11 +252,7 @@ std::string DebugMode::openSession(const std::optional<Host>& host) {
 
     JsonLine info(unixMs(), "info");
     info.whole("debug_version", 1).text("equinox", APP_VERSION);
-#ifdef __SWITCH__
     info.text("fw", firmware()).text("model", model()).text("client", consoleName());
-#else
-    info.text("client", "pc");
-#endif
     if (host) {
         info.text("host_app", host->version);
         if (!host->video.empty())
@@ -349,7 +341,6 @@ std::string DebugMode::sample(int64_t nowMs) {
     lastPollUs = pollUs;
     lastWorkUs = workUs;
 
-#ifdef __SWITCH__
     // Idle ticks can only be read on the core the thread runs on: visit each
     // of the three the app has.
     std::vector<double> cpu;
@@ -417,7 +408,6 @@ std::string DebugMode::sample(int64_t nowMs) {
         if (type == NifmInternetConnectionType_WiFi)
             line.whole("wifi_bars", strength);
     }
-#endif
 
     line.num("dbg_us", microsSince(start), 0)
         .whole("dbg_send_us", (int64_t)senderUs.load())
@@ -426,11 +416,9 @@ std::string DebugMode::sample(int64_t nowMs) {
 }
 
 void DebugMode::sampleLoop() {
-#ifdef __SWITCH__
     // Below the UI (0x20), the stream threads (0x1F) and the input poll (0x1E).
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
     console.start();
-#endif
     std::string path, pending;
     uint64_t seenChanges = 0;
     int64_t lastWall = unixMs();
@@ -484,20 +472,16 @@ void DebugMode::sampleLoop() {
     }
 
     append(path, pending);
-#ifdef __SWITCH__
     console.stop();
-#endif
 }
 
 // Sends what the card has and the host does not, a few requests a round so
 // the upload stays small next to the stream. Never on the sampler's thread: a
 // PC that is away only slows this one down.
 void DebugMode::sendLoop() {
-#ifdef __SWITCH__
     // The lowest hbloader allows. 0x3C was refused, so this thread kept the
     // UI's 0x20 from its creator (start()); the upload can wait.
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
-#endif
     for (;;) {
         std::vector<Outgoing> work;
         std::string writing;

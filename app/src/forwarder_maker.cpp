@@ -86,7 +86,6 @@ Shortcut shortcutTo(const ports::Port& port, const std::string& program) {
 }
 #endif
 
-#ifdef __SWITCH__
 
 #include "Data.hpp"
 
@@ -1612,18 +1611,13 @@ Result installForwarder(const Shortcut& shortcut) {
 
 } // namespace
 
-#endif
 
 void makeShortcut(const Shortcut& shortcut) {
     // Building and installing takes a few seconds: off the UI thread.
     brls::Dialog* loader = createLoadingDialog("forwarder/making"_i18n);
     loader->open();
     brls::async([shortcut, loader] {
-#ifdef __SWITCH__
         const int rc = static_cast<int>(installForwarder(shortcut));
-#else
-        const int rc = EXIT_FAILURE;
-#endif
         brls::sync([rc, loader] {
             loader->close([rc] {
                 showAlert(rc == EXIT_SUCCESS ? "forwarder/installed"_i18n

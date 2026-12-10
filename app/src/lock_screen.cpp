@@ -5,8 +5,6 @@
 
 #include "lock_screen.hpp"
 
-#if defined(EQX_EMU_UI)
-
 #include "LockScreen.hpp"
 #include "Settings.hpp"
 #include "install_service.hpp"
@@ -26,9 +24,7 @@
 #include <string>
 #include <vector>
 
-#if defined(PLATFORM_SWITCH)
 #include <switch.h>
-#endif
 
 using namespace brls;
 
@@ -49,7 +45,6 @@ int64_t nowMs() {
         .count();
 }
 
-#if defined(PLATFORM_SWITCH)
 // The lbl service: the brightness setting of the console's own screen, from
 // 0 to 1. Only the current setting changes, never the saved one
 // (lblSaveCurrentSetting is not called): a restart of the console brings back
@@ -81,19 +76,6 @@ class ConsoleBacklight : public Backlight {
 
 // On the TV the console's screen is off: only the black screen.
 bool onTv() { return appletGetOperationMode() == AppletOperationMode_Console; }
-#else
-// A PC has no backlight of its own.
-class ConsoleBacklight : public Backlight {
-  public:
-    void close() {}
-    bool brightness(float&) override { return false; }
-    bool setBrightness(float) override { return false; }
-    bool autoBrightness(bool&) override { return false; }
-    bool setAutoBrightness(bool) override { return false; }
-};
-
-bool onTv() { return true; }
-#endif
 
 // The dimmer after the backlight: at the exit, by any way that runs the static
 // destructors, the dimmer puts the light back before the service closes.
@@ -115,9 +97,7 @@ bool lastBusy = false;
 std::vector<TorrentStatus> torrents;
 std::vector<InstallStatus> installs;
 std::terminate_handler previousTerminate = nullptr;
-#if defined(PLATFORM_SWITCH)
 AppletHookCookie hookCookie;
-#endif
 
 std::string markerPath() { return Settings::instance().working_dir() + "/lock_backlight"; }
 
@@ -332,7 +312,6 @@ void tick() {
     apply();
 }
 
-#if defined(PLATFORM_SWITCH)
 // Back from sleep: the light is put back, then down again from what the
 // console has now, while still wanted.
 void onApplet(AppletHookType hook, void*) {
@@ -341,7 +320,6 @@ void onApplet(AppletHookType hook, void*) {
     dimmer.newLock();
     apply();
 }
-#endif
 
 // A crash that ends in std::terminate still puts the light back.
 [[noreturn]] void onTerminate() {
@@ -385,17 +363,13 @@ void start() {
         focused = inFocus;
         apply();
     });
-#if defined(PLATFORM_SWITCH)
     appletHook(&hookCookie, onApplet, nullptr);
-#endif
 }
 
 void shutdown() {
     if (!started) return;
     started = false;
-#if defined(PLATFORM_SWITCH)
     appletUnhook(&hookCookie);
-#endif
     if (isLocked) emu::liblog::write("lock-screen off: by=exit");
     isLocked = false;
     say(dimmer.restore());
@@ -417,16 +391,3 @@ bool busy() {
 void roomShown() { roomSeen = nowMs(); }
 
 }  // namespace lockscreen
-
-#else
-
-namespace lockscreen {
-void start() {}
-void shutdown() {}
-void lock() {}
-bool locked() { return false; }
-bool busy() { return false; }
-void roomShown() {}
-}  // namespace lockscreen
-
-#endif  // EQX_EMU_UI

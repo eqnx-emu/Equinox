@@ -38,8 +38,9 @@ struct InstallJournal {
 bool saveInstallJournal(const std::string& path, const InstallJournal& journal,
                         std::string* error = nullptr);
 bool loadInstallJournal(const std::string& path, InstallJournal& journal);
-// True when the journal no longer exists (including "never existed").
-bool removeInstallJournal(const std::string& path);
+// True when the journal no longer exists, including one that never existed. When it
+// cannot be removed, `error` (when non-null) gets its path and the errno.
+bool removeInstallJournal(const std::string& path, std::string* error = nullptr);
 
 // One journal file per task, next to the queue state.
 inline std::string installJournalPath(const std::string& root,

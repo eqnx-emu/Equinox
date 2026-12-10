@@ -111,6 +111,7 @@
         "dialog_header": "Erro",
         "host_not_found": "PC não encontrado…",
         "ip_not_obtained": "Não foi possível obter o endereço IP...",
+        "no_video": "O PC não enviou vídeo\nVerifique se o firewall dele libera a porta de vídeo e tente novamente",
         "stream_start": "Não deu para iniciar o jogo. Confira se o PC está ligado, com o Solstice aberto, e tente de novo.",
         "unknown_error": "A busca na rede falhou. Tente de novo ou digite o endereço IP do PC.",
         "stream_start_stage": "Não foi possível iniciar o stream: falha em {} (erro {})",
@@ -501,7 +502,6 @@
         "intro_failed": "Não foi possível abrir {}",
         "bad_connection": "Conexão ruim: baixe o bitrate",
         "decoder_overloaded": "Decodificador sobrecarregado...",
-        "profile_reconnect_hint": "Modo do Switch mudou: reconecte para usar a resolução da tela",
         "metrics_loss": "perda",
         "debug_info": "Informações de debug",
         "disconnect": "Desconectar",
@@ -811,6 +811,7 @@
         "switch": "Nintendo Switch",
         "pc_received": "{} chegou do PC",
         "pc_installed": "{} do PC foi instalado",
+        "source_failed": "{}: {}",
         "title": "Downloads",
         "row": "{} · {}",
         "kind": {
@@ -819,7 +820,8 @@
             "runner": "Emulador",
             "app_update": "Atualização do Equinox",
             "media": "Mídia",
-            "pc_file": "Do PC"
+            "pc_file": "Do PC",
+            "library_file": "De uma fonte"
         },
         "unit": {
             "cover": "capas",
@@ -829,7 +831,9 @@
             "media": "itens",
             "media_one": "item",
             "pc_file": "arquivos",
-            "pc_file_one": "arquivo"
+            "pc_file_one": "arquivo",
+            "library_file": "arquivos",
+            "library_file_one": "arquivo"
         },
         "state": {
             "running": "Baixando",
@@ -1043,6 +1047,7 @@
         "clear_search": "Limpar a busca",
         "show_all": "Mostrar todos os jogos",
         "fits_only": "Só os que cabem",
+        "updates_only": "Só com atualização",
         "hide_few": "Esconder jogos com poucas fontes",
         "hide_few_up_to": "Até {} fontes",
         "show_few": "Mostrar os com poucas fontes",
@@ -1060,6 +1065,20 @@
         "url_invalid": "A biblioteca não consegue usar este endereço. Ele precisa começar com http:// ou https://.",
         "url_not_saved": "Não foi possível salvar o endereço no cartão SD.",
         "stats_url": "URL das estatísticas",
+        "file_sources": "Fontes de arquivos",
+        "file_sources_count": "{} endereços",
+        "file_add": "Adicionar um endereço de índice",
+        "file_add_hint": "Um endereço http:// ou https:// de um índice: um JSON com uma lista files.",
+        "file_show_all": "Mostrar todos os jogos",
+        "file_refresh": "Ler as fontes de novo",
+        "file_remove": "Toque para remover",
+        "file_removed": "Endereço removido.",
+        "file_not_saved": "As fontes de arquivos não puderam ser salvas.",
+        "file_limit": "A biblioteca guarda até {} endereços.",
+        "file_duplicate": "Este endereço já está na lista.",
+        "file_queued": "Na fila: {}",
+        "file_not_queued": "Este arquivo já está nos downloads.",
+        "file_choose": "Escolha um arquivo",
         "stats_url_hint": "Um endereço http:// ou https:// com as fontes de cada jogo por topic_id. Vazio: usa o library_stats.json ao lado do library.json, se houver.",
         "prefs_not_saved": "Não foi possível salvar esta escolha no cartão SD.",
         "clear_images": "Limpar o cache de imagens",
@@ -1071,6 +1090,7 @@
         "no_games_ignored": "O catálogo foi lido, mas nenhuma das {} entradas pode ser usada: cada uma precisa de um título e de um link magnet.",
         "nothing": "Nenhum jogo para mostrar",
         "nothing_fits": "Nenhum jogo do catálogo cabe nos seus discos agora.",
+        "nothing_updates": "Nenhum jogo instalado tem atualização para instalar agora.",
         "nothing_few": "Todos os jogos do catálogo têm até {} fontes e estão ocultos.",
         "problem": {
             "title": "O catálogo não foi lido",
@@ -1100,12 +1120,14 @@
             "internal": "Interna: {} livres"
         },
         "top": {
+            "updates": "com atualização",
             "search": "busca: {}",
             "fits": "só os que cabem",
             "no_size": "{} sem tamanho",
             "few_hidden": "{} ocultos (poucas fontes)"
         },
         "badge": {
+            "update": "Atualização",
             "downloading": "Baixando {}%",
             "fetching": "Buscando…",
             "choosing": "Escolha arquivos",
@@ -1125,6 +1147,13 @@
             "unknown": "Tamanho desconhecido: não dá para saber se cabe"
         },
         "about": {
+            "latest_version": "Versão mais recente",
+            "installed_version": "Versão instalada",
+            "no_update": "Nenhuma atualização instalada",
+            "dlcs": "DLC",
+            "dlc": "DLC",
+            "dlc_installed": "instalada",
+            "more_dlcs": "+{} DLC a mais",
             "size": "Tamanho",
             "interface": "Interface",
             "voice": "Vozes",
@@ -1235,6 +1264,17 @@
         "library_stats_url": "URL das estatísticas",
         "library_url_info": "http:// ou https://. Sem endereço, o console lê o library.json do cartão.",
         "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver.",
+        "library_files_title": "Fontes de arquivos",
+        "library_files_info": "Endereços de índices no formato Tinfoil. A biblioteca mostra os jogos que têm arquivo neles e instala a partir deles. Aqui aparecem sem usuário e senha.",
+        "library_files_empty": "Sem fontes: a biblioteca mostra todos os jogos.",
+        "library_files_url": "Endereço do índice",
+        "library_files_add": "Adicionar fonte",
+        "library_files_remove": "Remover",
+        "library_files_confirm_add": "Adicionar esta fonte de arquivos?",
+        "library_files_confirm_remove": "Remover esta fonte de arquivos?",
+        "library_files_limit": "O limite de fontes foi atingido: remova uma antes.",
+        "library_files_duplicate": "Essa fonte já está salva.",
+        "library_files_gone": "Essa fonte já tinha sido removida.",
         "library_hide_few": "Esconder jogos com até N fontes",
         "library_hide_few_info": "0 mostra todos. Esconde também os que o tracker disse ter 0 pares. Jogos sem número, baixando, na fila ou instalados nunca somem."
     }

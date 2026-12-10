@@ -5,9 +5,7 @@
 //  Created by Даниил Виноградов on 27.05.2021.
 //
 
-#ifdef __SWITCH__
 #include <borealis/platforms/switch/switch_input.hpp>
-#endif
 
 #include "streaming_view.hpp"
 #include "AVFrameHolder.hpp"
@@ -27,12 +25,6 @@
 #include <thread>
 #include <nanovg.h>
 
-#if defined(__SDL3__)
-#include <SDL3/SDL.h>
-#elif defined(__SDL2__)
-#include <SDL2/SDL.h>
-#endif
-
 using namespace brls;
 using namespace brls::literals;
 
@@ -47,13 +39,9 @@ void popActivities(size_t count, std::function<void()> then) {
 
 
 void setBottomBarStatus(const char *value) {
-#if defined(__SDL2__) || defined(__SDL3__)
-    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, value);
-#endif
 }
 
 void overrideButtonsIfNeeded(bool value) {
-#ifdef PLATFORM_SWITCH
     ((SwitchInputManager*) brls::Application::getPlatform()->getInputManager())->setScreenshotButtonOverrideMode(ButtonOverrideMode::NONE);
     ((SwitchInputManager*) brls::Application::getPlatform()->getInputManager())->setHomeButtonOverrideMode(ButtonOverrideMode::NONE);
     if (!value) return;
@@ -77,7 +65,6 @@ void overrideButtonsIfNeeded(bool value) {
             ((SwitchInputManager*) brls::Application::getPlatform()->getInputManager())->setScreenshotButtonOverrideMode(ButtonOverrideMode::GUIDE_BUTTON);
             break;
     }
-#endif
 }
 
 StreamingView::StreamingView(const Host& host, const AppInfo& app, bool onlyThis)
@@ -412,7 +399,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         return;
 
     if (session->is_terminated()) {
-        terminate(false);
+        reportTermination();
         return;
     }
 
@@ -422,20 +409,8 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
     // The draw starts right after a screen refresh, which showed the last frame drawn.
     MoonlightSession::input_latency().refreshed(LiGetMicroseconds());
 
-#ifdef __SWITCH__
     if (Settings::instance().frames_queue_size() <= 1)
         latchBeforeVsync();
-
-    // A Native stream takes the screen's resolution at connect time, so a dock
-    // change mid-stream can only take effect on the next connection.
-    const int handheldMode = Settings::is_handheld() ? 1 : 0;
-    if (lastHandheldMode != -1 && handheldMode != lastHandheldMode &&
-        session->stream_choice().resolution == -1 &&
-        (handheldMode == 1) != session->started_handheld()) {
-        brls::Application::notify("streaming/profile_reconnect_hint"_i18n);
-    }
-    lastHandheldMode = handheldMode;
-#endif
 
     session->draw(vg, (int) width, (int) height);
     if (!shown && session->has_shown()) {
@@ -668,10 +643,8 @@ std::string StreamingView::buildStatsText() {
             /*stats->video_render_stats.rendered_frames*/);
     }
 
-#ifdef __SWITCH__
     statistics += fmt::format("Vsync latch delay | misses: {:.2f} ms | {}\n",
                               latchDelay.count() / 1e6, latchMissStat);
-#endif
     statistics += fmt::format("Frames queue underflows | skipped: {} | {}\n"
                               "Queue empty | startup holds: {} | {}\n"
                               "Queue overflow | paced skips: {} | {}\n"
@@ -712,6 +685,19 @@ void StreamingView::removeKeyboard() {
     keyboard->removeFromSuperView();
     keyboard = nullptr;
     Application::giveFocus(this);
+}
+
+void StreamingView::reportTermination() {
+    if (terminationReported)
+        return;
+    terminationReported = true;
+
+    if (session->termination_error() != ML_ERROR_NO_VIDEO_TRAFFIC) {
+        terminate(false);
+        return;
+    }
+
+    showError("error/no_video"_i18n, [this]() { terminate(false); });
 }
 
 void StreamingView::terminate(bool terminateApp) {
@@ -774,7 +760,6 @@ void StreamingView::handleInput() {
     }
 }
 
-#ifdef __SWITCH__
 // Late latching: with double buffering the swapchain acquire in beginFrame()
 // returns right after vsync, so draw() starts phase-locked to the display.
 // Sleeping here lets frames decoded during the wait still make the next
@@ -806,7 +791,6 @@ void StreamingView::latchBeforeVsync() {
     if (latchDelay > nanoseconds::zero())
         std::this_thread::sleep_for(latchDelay);
 }
-#endif
 
 void StreamingView::handleOverlayCombo() {
     if (!this->focused)
@@ -843,7 +827,6 @@ void StreamingView::handleOverlayCombo() {
         Application::pushActivity(new Activity(overlay));
     }
 
-#ifdef PLATFORM_SWITCH
     static bool oldSystemButtonOverlayPressed = false;
     bool systemButtonOverlayPressed = false;
     if (Settings::instance().get_overlay_system_button() == ButtonOverrideType::HOME)
@@ -859,7 +842,6 @@ void StreamingView::handleOverlayCombo() {
             Application::pushActivity(new Activity(overlay));
         }
     }
-#endif
 }
 
 // Once a second, the loss and round trip for the bitrate adjustment.

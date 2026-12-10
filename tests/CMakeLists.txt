@@ -495,6 +495,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/web/WebText.cpp"
         "${MOONLIGHT_ROOT}/app/src/web/ZipStream.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryUrl.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryFiles.cpp"
         "${MOONLIGHT_ROOT}/extern/picohttpparser/picohttpparser.c")
     target_include_directories(test_web PRIVATE
         "${MOONLIGHT_ROOT}/app/src"
@@ -502,4 +503,15 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/extern"
         "${MOONLIGHT_ROOT}/extern/picohttpparser")
     target_link_libraries(test_web PRIVATE ${ARCHIVE_LIB} ${JANSSON_LIB} ${Z_LIB})
+
+    # Library file sources: index parse, the TitleID match, the sources file.
+    # Pure logic; the sample index in tools/library-index/sample is read too.
+    add_executable(test_library_files test_library_files.cpp
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryFiles.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryFilesFetch.cpp")
+    target_include_directories(test_library_files PRIVATE
+        "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/extern")
+    target_link_libraries(test_library_files PRIVATE ${JANSSON_LIB})
+    target_compile_definitions(test_library_files PRIVATE MOONLIGHT_ROOT="${MOONLIGHT_ROOT}")
 endif()

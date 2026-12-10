@@ -6,9 +6,7 @@
 //
 
 // Switch include only necessary for demo videos recording
-#ifdef __SWITCH__
 #include <switch.h>
-#endif
 
 
 #include <cstdlib>
@@ -34,7 +32,6 @@
 #include "splash_view.hpp"
 #include "Updater.hpp"
 
-#if defined(EQX_EMU_UI)
 #include "downloads_view.hpp"
 #include "torrent_rows.hpp"
 #include "emu/EmuLauncher.hpp"
@@ -42,7 +39,6 @@
 #include "Played.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
-#endif
 
 #include "MoonlightSession.hpp"
 #include "DebugMode.hpp"
@@ -55,22 +51,11 @@
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
 
 
-#if defined(_WIN32) && defined(__SDL2__)
-#include <SDL.h>
-#define SDL_MAIN
-#endif
-
-#if defined(__SDL3__)
-#include <SDL3/SDL_main.h>
-#elif defined(__SDL2__)
-#include <SDL_main.h>
-#endif
 #include <main_args.hpp>
 
 using namespace brls;
 using namespace brls::literals; // for _i18n
 
-#ifdef __SWITCH__
 namespace {
 
 s32 selectAllowedSwitchCore(u64 affinityMask, int ordinal) {
@@ -106,15 +91,13 @@ void preferSwitchCore(int ordinal) {
 }
 
 } // namespace
-#endif
 
 int main(int argc, char* argv[]) {
-#if defined(__SWITCH__) && defined(EQX_NXLINK)
+#if defined(EQX_NXLINK)
     // Sockets are up (userAppInit). Nothing when not sent by nxlink.
     nxlinkStdio();
 #endif
     // Enable recording for Twitter memes
-#ifdef __SWITCH__
     appletInitializeGamePlayRecording();
     appletSetWirelessPriorityMode(AppletWirelessPriorityMode_OptimizedForWlan);
 
@@ -135,7 +118,6 @@ int main(int argc, char* argv[]) {
     // extern u32 __nx_nv_service_type, __nx_nv_transfermem_size;
     // __nx_nv_service_type     = NvServiceType_Factory;
     // __nx_nv_transfermem_size = (g_application_mode ? 16 : 3) * 0x100000;
-#endif
 
     // Debug logging costs whole milliseconds per line over nxlink.
     brls::Logger::setLogLevel(brls::LogLevel::LOG_INFO);
@@ -184,7 +166,6 @@ int main(int argc, char* argv[]) {
     // shelf, without the splash.
     bool resuming = false;
     std::string playedConsole;  // the game that just ended: its saves go to the PC
-#if defined(PLATFORM_SWITCH)
     auto arg = emu::resumeArg(argc, argv);
     const bool play = !arg;
     if (play)
@@ -212,7 +193,6 @@ int main(int argc, char* argv[]) {
             brls::Logger::warning("Ignoring an invalid resume token");
         }
     }
-#endif
 
     // Create and push the main activity to the stack if cannot run game from arguments
     if (resuming) {
@@ -249,14 +229,10 @@ int main(int argc, char* argv[]) {
         tailscale::turn(true);
 #endif
     webmgr::init();
-#if defined(EQX_EMU_UI)
     watchInstalls();
     watchMagnets();
-#endif
-#if defined(PLATFORM_SWITCH)
     watchDiskStops();
     watchTorrentDiskStops();
-#endif
     lockscreen::start();
 
     // Run the app.

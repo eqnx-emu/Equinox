@@ -304,6 +304,17 @@ void MoonlightSession::handle_connection_terminated(int error_code) {
     if (error_code)
         DebugMode::instance().event("error", m_debug_end);
 
+    // No video packet ever arrived, so a reconnect would only wait again.
+    // Usually the PC's firewall is dropping the video port.
+    if (error_code == ML_ERROR_NO_VIDEO_TRAFFIC) {
+        brls::Logger::info("MoonlightSession: No video traffic from the host");
+        m_termination_error = error_code;
+        m_is_active = false;
+        m_is_terminated = true;
+        release_downloads();
+        return;
+    }
+
     // A capacity-test stage must report the drop, not hide it by reconnecting.
     if (error_code != 0 && !m_config_override) {
         brls::Logger::info("MoonlightSession: Reconnection attempt");
@@ -468,6 +479,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
     m_stop_requested = false;
     m_interrupted = false;
     m_restart_due = false;
+    m_display_size_changed_ms = 0;
     m_launched = false;
     m_is_terminated = false;
     m_rtt_ms = m_rtt_max_ms = 0;
@@ -477,6 +489,7 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
         m_latency_session.clear();
     }
     input_latency().reset();
+    m_termination_error = 0;
 
     LiInitializeStreamConfiguration(&m_config);
 
@@ -522,13 +535,6 @@ void MoonlightSession::start(ServerCallback<bool> callback, bool is_sunshine) {
             if (Settings::instance().request_hdr())
                 m_config.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
         break;
-#ifndef __SWITCH__
-    case AV1:
-        m_config.supportedVideoFormats = VIDEO_FORMAT_AV1_MAIN8;
-            if (Settings::instance().request_hdr())
-                m_config.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
-        break;
-#endif
     default:
         break;
     }
@@ -780,7 +786,7 @@ void MoonlightSession::interrupt() {
     LiInterruptConnection();
 }
 
-void MoonlightSession::restart() {
+void MoonlightSession::restart(bool from_display) {
     // Queued from the decoder thread with brls::sync; the user may have
     // stopped the stream before it ran. Don't bring it back.
     if (m_stop_requested || m_is_terminated)
@@ -799,8 +805,10 @@ void MoonlightSession::restart() {
         return;
     }
 
-    log_stream("decoder");
-    DebugMode::instance().event("error", "decoder");
+    log_stream(from_display ? "display" : "decoder");
+    // A dock change is not a fault, so it stays out of the error log.
+    if (!from_display)
+        DebugMode::instance().event("error", "decoder");
     LiStopConnection();
 
     start([](const GSResult<bool>& result) {
@@ -815,6 +823,33 @@ void MoonlightSession::restart() {
             }
         }
     }, m_active_session->m_is_sunshine);
+}
+
+void MoonlightSession::follow_display_size() {
+    // With the Native resolution the stream follows the display, so docking
+    // or undocking reconnects at the new size once it has settled. A capacity
+    // test keeps its own size.
+    // Not while a start is in progress: restart() would only queue it again.
+    if (m_choice.resolution != -1 || m_config_override || m_pending > 0 || m_restart_due)
+        return;
+
+    const auto [width, height] = stream_size_for(m_choice.resolution, Application::windowWidth,
+                                                 Application::windowHeight,
+                                                 Settings::instance().native_resolution_scale());
+    if (width == m_config.width && height == m_config.height) {
+        m_display_size_changed_ms = 0;
+        return;
+    }
+
+    const uint64_t now = LiGetMillis();
+    if (m_display_size_changed_ms == 0)
+        m_display_size_changed_ms = now;
+    if (now - m_display_size_changed_ms < 1000)
+        return;
+
+    brls::Logger::info("MoonlightSession: display changed from {}x{} to {}x{}, reconnecting",
+                       m_config.width, m_config.height, width, height);
+    restart(true);
 }
 
 void MoonlightSession::set_suspended(bool suspended) {
@@ -836,6 +871,11 @@ void MoonlightSession::draw(NVGcontext* vg, int width, int height) {
     // service may be going away underneath us.
     if (m_suspended)
         return;
+
+#ifdef PLATFORM_SWITCH
+    if (m_is_active)
+        follow_display_size();
+#endif
 
     if (m_video_decoder && m_video_renderer) {
         if (m_invalidate_renderer_pending) {
