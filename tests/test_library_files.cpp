@@ -265,3 +265,42 @@ TEST_CASE("files carry the id of the source they came under; directories: two le
         CHECK(file.source.find("secret") == std::string::npos);
     }
 }
+
+TEST_CASE("a game of the files is one game, titled by its base file") {
+    Parsed parsed;
+    REQUIRE(parseIndex(R"({"files":[
+        {"url":"Upd [0100ABC000000800][v65536].nsp","size":1},
+        {"url":"Base [0100ABC000000000][v0].nsp","size":2},
+        {"url":"Dlc [0100ABC000001001][v0].nsz","size":3},
+        {"url":"Solo [0100777000000800][v65536].nsp","size":4}
+    ]})", kIndex, parsed));
+    Matches matches;
+    matches.add(parsed.files);
+
+    const auto games = gamesOf(matches);  // by base TitleID
+    REQUIRE(games.size() == 2);
+    // Without a base file, the first file's name does.
+    CHECK(games[0].first == 0x0100777000000000ull);
+    CHECK(games[0].second == "Solo [0100777000000800][v65536]");
+    // The base game's file gives the title, even when an update is listed first.
+    CHECK(games[1].first == 0x0100ABC000000000ull);
+    CHECK(games[1].second == "Base [0100ABC000000000][v0]");
+}
+
+TEST_CASE("saving the sources again replaces the list on the card") {
+    const std::string file = (fs::temp_directory_path() / "eqx_library_files_resave.json").string();
+    std::remove(file.c_str());
+    Sources first;
+    first.urls = {"https://a.example.invalid/index.json", "https://b.example.invalid/index.json"};
+    REQUIRE(saveSources(file, first));
+    // rename does not overwrite on FAT (sdmc:/): the second save must still take.
+    Sources second;
+    second.urls = {"https://b.example.invalid/index.json"};
+    REQUIRE(saveSources(file, second));
+
+    Sources loaded;
+    REQUIRE(loadSources(file, loaded));
+    CHECK(loaded.urls == second.urls);
+    CHECK_FALSE(fs::exists(file + ".tmp"));
+    std::remove(file.c_str());
+}

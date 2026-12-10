@@ -308,7 +308,18 @@ bool saveSources(const std::string& file, const Sources& sources) {
         ok = std::fclose(out) == 0 && ok;
     }
     free(text);
-    return ok && std::rename(temp.c_str(), file.c_str()) == 0;
+    if (!ok) {
+        std::remove(temp.c_str());
+        return false;
+    }
+    // sdmc:/ is FAT32, where rename does not overwrite: over the last save it fails with
+    // EEXIST, so the old list stayed on the card. Remove first, as install_journal does.
+    std::remove(file.c_str());
+    if (std::rename(temp.c_str(), file.c_str()) != 0) {
+        std::remove(temp.c_str());
+        return false;
+    }
+    return true;
 }
 
 void Matches::add(const std::vector<IndexFile>& files) {
@@ -343,6 +354,26 @@ std::vector<const IndexFile*> Matches::of(uint64_t base) const {
 bool Matches::has(uint64_t base) const {
     const auto found = byBase_.find(base);
     return found != byBase_.end() && !found->second.empty();
+}
+
+std::vector<std::pair<uint64_t, std::string>> gamesOf(const Matches& matches) {
+    // base -> (titled by a base file, title)
+    std::map<uint64_t, std::pair<bool, std::string>> byBase;
+    for (const IndexFile& file : matches.all()) {
+        const size_t dot = file.name.find_last_of('.');
+        const std::string stem = dot == std::string::npos || dot == 0 ? file.name : file.name.substr(0, dot);
+        const bool isBase = file.kind == Kind::Base;
+        const auto found = byBase.find(file.base);
+        if (found == byBase.end())
+            byBase.emplace(file.base, std::make_pair(isBase, stem));
+        else if (isBase && !found->second.first)
+            found->second = std::make_pair(true, stem);
+    }
+    std::vector<std::pair<uint64_t, std::string>> out;
+    out.reserve(byBase.size());
+    for (const auto& [base, named] : byBase)
+        out.emplace_back(base, named.second);
+    return out;
 }
 
 std::string rangeHeader(uint64_t from, uint64_t until) {

@@ -600,11 +600,7 @@ void LibraryView::load(bool refresh) {
                 Application::notify(first || games == 0 ? (games == 1 ? "library/list/count_one"_i18n
                                                                       : brls::getStr("library/list/count_many", games))
                                                         : brls::getStr("catalog/updated", games, added));
-            byId.clear();
-            byId.reserve(games);
-            for (size_t i = 0; i < games; i++)
-                byId[library::entryKey(loaded.catalog.entries[i])] = i;
-            detailsId.clear();
+            listFileGames();
             // The pictures on the card were just trimmed: each is looked for again.
             forgetImages();
             remark(true);
@@ -1987,17 +1983,32 @@ void LibraryView::readFileSources(bool fetch) {
                 return;
             fileMatches = matches;
             fileBusy = false;
+            listFileGames();
+            remark(true);
             arrange(true);
             fill();
         });
     });
 }
 
-void LibraryView::saveFileSources() {
+bool LibraryView::saveFileSources() {
     std::error_code ignored;
     std::filesystem::create_directories(library::folder() + "/cache", ignored);
-    if (!library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources))
-        Application::notify("catalog/file_not_saved"_i18n);
+    if (library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources))
+        return true;
+    Application::notify("catalog/file_not_saved"_i18n);
+    return false;
+}
+
+// The games that only a file source lists are entries of the catalog, so the grid, the search
+// and "Show every game" meet them as the rest. Their keys are made again here.
+void LibraryView::listFileGames() {
+    library::addFileGames(loaded.catalog, library::files::gamesOf(fileMatches));
+    byId.clear();
+    byId.reserve(loaded.catalog.entries.size());
+    for (size_t i = 0; i < loaded.catalog.entries.size(); i++)
+        byId[library::entryKey(loaded.catalog.entries[i])] = i;
+    detailsId.clear();
 }
 
 // The sheet of the sources: add one, show every game or only the ones with a file, read them again,
@@ -2024,8 +2035,13 @@ void LibraryView::openFileSources() {
                          [this, i] {
                              if (i >= fileSources.urls.size())
                                  return;
+                             const std::string gone = fileSources.urls[i];
                              fileSources.urls.erase(fileSources.urls.begin() + static_cast<std::ptrdiff_t>(i));
-                             saveFileSources();
+                             if (!saveFileSources()) {
+                                 // Not removed: it is still on the card, and the list says so.
+                                 fileSources.urls.insert(fileSources.urls.begin() + static_cast<std::ptrdiff_t>(i), gone);
+                                 return;
+                             }
                              readFileSources(false);
                              Application::notify("catalog/file_removed"_i18n);
                          },
@@ -2053,7 +2069,10 @@ void LibraryView::askFileSource() {
                 return;
             }
             fileSources.urls.push_back(url);
-            saveFileSources();
+            if (!saveFileSources()) {
+                fileSources.urls.pop_back();  // the list stays what the card has
+                return;
+            }
             readFileSources(true);
         },
         "catalog/file_add"_i18n, "catalog/file_add_hint"_i18n, library::kMaxUrl, "", 0);

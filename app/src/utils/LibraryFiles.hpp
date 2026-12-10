@@ -112,6 +112,11 @@ class Matches {
     std::map<uint64_t, std::vector<size_t>> byBase_;
 };
 
+// The games of the files, one per base TitleID: (base, title). The title is the
+// name of the base game's file (else of another file of it) without its
+// extension; the catalog takes its tags out (cleanTitle). Newest version or not, it is one game.
+std::vector<std::pair<uint64_t, std::string>> gamesOf(const Matches& matches);
+
 // The range a read asks for: bytes from..until-1, as the Range header writes it.
 std::string rangeHeader(uint64_t from, uint64_t until);
 // A name for the cache of an index address (its hash, in hex).
