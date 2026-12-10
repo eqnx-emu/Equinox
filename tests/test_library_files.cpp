@@ -1,0 +1,221 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest/doctest.h"
+
+#include "LibraryFiles.hpp"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+using namespace library::files;
+namespace fs = std::filesystem;
+
+namespace {
+
+const uint64_t kBase = 0x0100ABC000000000ull;
+const std::string kIndex = "https://files.example.invalid/shop/index.json";
+
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+}  // namespace
+
+TEST_CASE("the kind and base of a TitleID by its low 12 bits") {
+    CHECK(kindOf(kBase) == Kind::Base);
+    CHECK(baseOf(kBase) == kBase);
+    CHECK(kindOf(kBase | 0x800) == Kind::Update);
+    CHECK(baseOf(kBase | 0x800) == kBase);
+    CHECK(kindOf((kBase ^ 0x1000) | 0x1) == Kind::Dlc);
+    CHECK(baseOf((kBase ^ 0x1000) | 0x1) == kBase);
+    CHECK(baseOf((kBase ^ 0x1000) | 0x7FF) == kBase);
+    CHECK(kindOf(kBase | 0x801) == Kind::Unknown);
+    CHECK(baseOf(kBase | 0x801) == 0);
+}
+
+TEST_CASE("a TitleID is 16 hex digits") {
+    uint64_t id = 0;
+    CHECK(parseTitleId("0100abc000000000", id));
+    CHECK(id == kBase);
+    CHECK(parseTitleId("0100ABC000000800", id));
+    CHECK_FALSE(parseTitleId("0100ABC00000080", id));
+    CHECK_FALSE(parseTitleId("0100ABC00000080G", id));
+    CHECK_FALSE(parseTitleId("0100ABC0000008001", id));
+}
+
+TEST_CASE("the file's name gives its TitleID, version and kind") {
+    NameInfo info;
+    REQUIRE(parseName("Some Game [0100ABC000000000][v65536].nsp", info));
+    CHECK(info.titleId == kBase);
+    CHECK(info.version == 65536);
+    CHECK_FALSE(info.nsz);
+
+    REQUIRE(parseName("Some Game [0100abc000000800] [V131072].NSZ", info));
+    CHECK(info.titleId == (kBase | 0x800));
+    CHECK(info.version == 131072);
+    CHECK(info.nsz);
+
+    REQUIRE(parseName("Plain [0100ABC000000000].nsp", info));
+    CHECK(info.version == 0);
+
+    CHECK_FALSE(parseName("No title id [v1].nsp", info));
+    CHECK_FALSE(parseName("[0100ABC000000000].xci", info));
+    CHECK_FALSE(parseName("[0100ABC000000000].nsp.part", info));
+    CHECK_FALSE(parseName("Broken [0100ABC000000000.nsp", info));
+}
+
+TEST_CASE("the name of a file is its last segment, percent-decoded") {
+    CHECK(fileNameOf("https://h.example.invalid/a%20b/Some%20Game%20%5BX%5D.nsp?token=1#x") ==
+          "Some Game [X].nsp");
+    CHECK(fileNameOf("https://h.example.invalid/game.nsp") == "game.nsp");
+}
+
+TEST_CASE("addresses resolve against the index and stay http or https") {
+    std::string out;
+    REQUIRE(resolveUrl(kIndex, "https://cdn.example.invalid/g.nsp", out));
+    CHECK(out == "https://cdn.example.invalid/g.nsp");
+    REQUIRE(resolveUrl(kIndex, "games/Some Game.nsp", out));
+    CHECK(out == "https://files.example.invalid/shop/games/Some%20Game.nsp");
+    REQUIRE(resolveUrl(kIndex, "/root/g.nsp", out));
+    CHECK(out == "https://files.example.invalid/root/g.nsp");
+    CHECK_FALSE(resolveUrl(kIndex, "ftp://files.example.invalid/g.nsp", out));
+    CHECK_FALSE(resolveUrl(kIndex, "file:///sdmc/g.nsp", out));
+    CHECK_FALSE(resolveUrl(kIndex, "games/bad\nname.nsp", out));
+    CHECK_FALSE(resolveUrl(kIndex, "games/" + std::string(3000, 'a') + ".nsp", out));
+}
+
+TEST_CASE("user and password never show") {
+    CHECK(redact("https://user:pa55@files.example.invalid/shop/index.json") ==
+          "https://files.example.invalid/shop/index.json");
+    CHECK(redact("https://files.example.invalid/shop/index.json") ==
+          "https://files.example.invalid/shop/index.json");
+    // An "@" in the path is not a user.
+    CHECK(redact("https://files.example.invalid/a@b.nsp") == "https://files.example.invalid/a@b.nsp");
+}
+
+TEST_CASE("an index lists files; the ones that cannot match a game are left out") {
+    const std::string json = R"({
+        "success": "shop",
+        "files": [
+            {"url": "https://u:p@cdn.example.invalid/Base [0100ABC000000000][v0].nsp", "size": 100},
+            {"url": "Upd [0100ABC000000800][v65536].nsz", "size": 200},
+            {"url": "Dlc [0100ABC000001001][v0].nsp", "size": 300},
+            {"url": "Unknown [0100ABC000000C00][v0].nsp", "size": 400},
+            {"url": "No size [0100ABC000000000][v0].nsp"},
+            {"url": "Not a package [0100ABC000000000].xci", "size": 500},
+            {"url": "No id.nsp", "size": 600}
+        ],
+        "directories": ["more/index.json", "ftp://bad.example.invalid/x.json"]
+    })";
+    Parsed parsed;
+    REQUIRE(parseIndex(json, kIndex, parsed));
+    REQUIRE(parsed.files.size() == 3);
+    CHECK(parsed.skipped == 4);
+    CHECK_FALSE(parsed.truncated);
+
+    CHECK(parsed.files[0].base == kBase);
+    CHECK(parsed.files[0].kind == Kind::Base);
+    CHECK(parsed.files[0].url == "https://u:p@cdn.example.invalid/Base%20[0100ABC000000000][v0].nsp");
+    CHECK(parsed.files[0].index == kIndex);  // the index's address, with no user
+    CHECK(parsed.files[0].size == 100);
+
+    CHECK(parsed.files[1].kind == Kind::Update);
+    CHECK(parsed.files[1].base == kBase);
+    CHECK(parsed.files[1].version == 65536);
+    CHECK(parsed.files[1].nsz);
+    CHECK(parsed.files[1].url == "https://files.example.invalid/shop/Upd%20[0100ABC000000800][v65536].nsz");
+
+    CHECK(parsed.files[2].kind == Kind::Dlc);
+    CHECK(parsed.files[2].base == kBase);
+
+    REQUIRE(parsed.directories.size() == 1);
+    CHECK(parsed.directories[0] == "https://files.example.invalid/shop/more/index.json");
+}
+
+TEST_CASE("a file with no title id in its name is left out whole") {
+    Parsed parsed;
+    REQUIRE(parseIndex(R"({"files":[{"url":"x [0100ABC000000000].nsp","size":1}]})", kIndex, parsed));
+    CHECK(parsed.files.size() == 1);
+}
+
+TEST_CASE("text that is not an index is refused") {
+    Parsed parsed;
+    CHECK_FALSE(parseIndex("not json", kIndex, parsed));
+    CHECK_FALSE(parseIndex("[]", kIndex, parsed));
+    CHECK_FALSE(parseIndex(R"({"success":"no list"})", kIndex, parsed));
+    REQUIRE(parseIndex(R"({"files":[]})", kIndex, parsed));
+    CHECK(parsed.files.empty());
+}
+
+TEST_CASE("the sample index in tools parses") {
+    const std::string path = std::string(MOONLIGHT_ROOT) + "/tools/library-index/sample/index.json";
+    REQUIRE(fs::exists(path));
+    Parsed parsed;
+    REQUIRE(parseIndex(slurp(path), "http://127.0.0.1:8000/index.json", parsed));
+    CHECK(parsed.files.size() >= 2);
+    CHECK(parsed.skipped == 0);
+    CHECK(parsed.files[0].url.rfind("http://127.0.0.1:8000/", 0) == 0);
+}
+
+TEST_CASE("files match the game they belong to, newest version first") {
+    Parsed parsed;
+    REQUIRE(parseIndex(R"({"files":[
+        {"url":"a [0100ABC000000000][v0].nsp","size":1},
+        {"url":"b [0100ABC000000000][v131072].nsz","size":2},
+        {"url":"c [0100ABC000000800][v65536].nsp","size":3},
+        {"url":"d [0100ABC000001001][v0].nsp","size":4},
+        {"url":"other [0100DEF000000000][v0].nsp","size":5}
+    ]})", kIndex, parsed));
+
+    Matches matches;
+    matches.add(parsed.files);
+    matches.add(parsed.files);  // the same index again: nothing twice
+    CHECK(matches.size() == 5);
+    CHECK(matches.has(kBase));
+    CHECK_FALSE(matches.has(0x0100DEF000000001ull));
+
+    const std::vector<const IndexFile*> of = matches.of(kBase);
+    REQUIRE(of.size() == 4);
+    CHECK(of[0]->version == 131072);  // newest first
+    CHECK(of[0]->name == "b [0100ABC000000000][v131072].nsz");
+    CHECK(of[1]->kind == Kind::Update);
+    CHECK(of[3]->kind == Kind::Dlc);
+    CHECK(matches.of(0x0100000000000999ull).empty());
+}
+
+TEST_CASE("the list of addresses and the filter are kept") {
+    const std::string file = (fs::temp_directory_path() / "eqx_library_files_sources.json").string();
+    std::remove(file.c_str());
+    Sources none;
+    CHECK_FALSE(loadSources(file, none));
+
+    Sources sources;
+    sources.urls = {"https://files.example.invalid/shop/index.json", "http://192.168.0.10:8000/index.json"};
+    sources.showAll = true;
+    REQUIRE(saveSources(file, sources));
+
+    Sources loaded;
+    REQUIRE(loadSources(file, loaded));
+    CHECK(loaded.urls == sources.urls);
+    CHECK(loaded.showAll);
+
+    std::ofstream(file) << R"({"urls":["ftp://no.example.invalid/x.json","https://ok.example.invalid/i.json"]})";
+    REQUIRE(loadSources(file, loaded));
+    REQUIRE(loaded.urls.size() == 1);
+    CHECK(loaded.urls[0] == "https://ok.example.invalid/i.json");
+    CHECK_FALSE(loaded.showAll);
+    std::remove(file.c_str());
+}
+
+TEST_CASE("the range of a read and the cache name") {
+    CHECK(rangeHeader(0, 4194304) == "Range: bytes=0-4194303");
+    CHECK(rangeHeader(4194304, 4194305) == "Range: bytes=4194304-4194304");
+    CHECK(cacheName(kIndex).size() == 16);
+    CHECK(cacheName(kIndex) == cacheName(kIndex));
+    CHECK(cacheName(kIndex) != cacheName(kIndex + "?"));
+}
