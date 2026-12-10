@@ -28,10 +28,6 @@
 #include <random>
 #include <thread>
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <psapi.h>
-#endif
 
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -1635,13 +1631,7 @@ TEST_CASE("bench: installing as it downloads, or after" * doctest::skip()) {
                 std::atomic<bool> over{false};
                 std::atomic<uint64_t> most{0};
                 const auto memory = [] {
-#if defined(_WIN32)
-                    PROCESS_MEMORY_COUNTERS counters{};
-                    K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
-                    return static_cast<uint64_t>(counters.WorkingSetSize);
-#else
                     return uint64_t(0);
-#endif
                 };
                 const uint64_t before = memory();
                 std::thread sampler([&] {

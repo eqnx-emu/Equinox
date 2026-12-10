@@ -48,21 +48,12 @@ void dosTime(int64_t mtime, uint16_t& time, uint16_t& date) {
 
 // Paths are UTF-8; Windows opens them as UTF-16.
 FILE* openRead(const std::string& path) {
-#ifdef _WIN32
-    return _wfopen(emu::fromUtf8(path).c_str(), L"rb");
-#else
     return std::fopen(path.c_str(), "rb");
-#endif
 }
 
 int64_t modified(const std::string& path) {
-#ifdef _WIN32
-    struct _stat64 st {};
-    return _wstat64(emu::fromUtf8(path).c_str(), &st) == 0 ? (int64_t)st.st_mtime : 0;
-#else
     struct stat st {};
     return ::stat(path.c_str(), &st) == 0 ? (int64_t)st.st_mtime : 0;
-#endif
 }
 
 }  // namespace

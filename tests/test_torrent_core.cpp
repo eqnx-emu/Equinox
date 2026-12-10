@@ -1163,11 +1163,6 @@ bool udpFree(uint16_t port) {
 socket_t reserveTcpPort(uint16_t& port) {
     for (int attempt = 0; attempt < 64; attempt++) {
         const socket_t fd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
-#ifdef _WIN32
-        // Else the engine's SO_REUSEADDR binds the port anyway.
-        const int one = 1;
-        setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof(one));
-#endif
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_ANY);

@@ -18,12 +18,7 @@
 #include <algorithm>
 #include <thread>
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <psapi.h>
-#else
 #include <sys/resource.h>
-#endif
 
 namespace fx = torrent_fixtures;
 namespace fs = std::filesystem;
@@ -36,15 +31,9 @@ constexpr size_t kMiB = 1024 * 1024;
 
 // The most memory the process held so far, in MiB.
 double peakMemory() {
-#if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS counters{};
-    K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
-    return counters.PeakWorkingSetSize / 1048576.0;
-#else
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     return usage.ru_maxrss / 1024.0;
-#endif
 }
 constexpr size_t kSize = 3 * kPiece + 5000;
 

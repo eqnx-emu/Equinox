@@ -8,11 +8,6 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-#ifdef _WIN32
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
-#  define poll WSAPoll
-#else
 #  include <sys/socket.h>
 #  include <netinet/in.h>
 #  include <arpa/inet.h>
@@ -21,7 +16,6 @@
 #  include <fcntl.h>
 #  include <errno.h>
 #  include <unistd.h>
-#endif
 
 typedef int socket_t;
 #define INVALID_SOCK (-1)

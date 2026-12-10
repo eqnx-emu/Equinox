@@ -28,19 +28,12 @@
 #include <stdexcept>
 #include <thread>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using Socket = SOCKET;
-static void closeSock(Socket s) { closesocket(s); }
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 using Socket = int;
 static void closeSock(Socket s) { close(s); }
-#endif
 
 namespace fs = std::filesystem;
 using namespace web;

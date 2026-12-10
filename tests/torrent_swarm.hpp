@@ -20,6 +20,14 @@ extern "C" {
 
 namespace torrent_fixtures {
 
+// A peer that has gone away must make send() fail, not raise SIGPIPE (which
+// ends a Linux test). Windows has no SIGPIPE, so the flag is 0 there.
+#ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+
 class Swarm {
   public:
     // `data` is the whole torrent; the seed has every piece.
@@ -168,7 +176,7 @@ class Swarm {
     static bool sendAll(socket_t fd, const void* data, size_t size) {
         const char* p = static_cast<const char*>(data);
         while (size > 0) {
-            const int n = static_cast<int>(send(fd, p, static_cast<int>(size), 0));
+            const int n = static_cast<int>(send(fd, p, static_cast<int>(size), kSendFlags));
             if (n <= 0) return false;
             p += n;
             size -= static_cast<size_t>(n);
@@ -510,7 +518,7 @@ class Wire {
     bool sendAll(const void* data, size_t size) {
         const char* p = static_cast<const char*>(data);
         while (size > 0) {
-            const int n = static_cast<int>(::send(fd_, p, static_cast<int>(size), 0));
+            const int n = static_cast<int>(::send(fd_, p, static_cast<int>(size), kSendFlags));
             if (n <= 0) return false;
             p += n;
             size -= static_cast<size_t>(n);

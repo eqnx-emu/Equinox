@@ -1,6 +1,6 @@
 ---
 name: "Upscaling"
-description: "Use when working on Moonlight-Switch video upscaling, FSR, EASU, RCAS, NIS, SGSR, MetalFX, ENABLE_UPSCALING, shader upscaling passes, or renderer-specific post-processing across deko3d, OpenGL, D3D11, Metal, or Android video paths."
+description: "Use when working on Moonlight-Switch video upscaling, FSR, EASU, RCAS, NIS, SGSR, MetalFX, ENABLE_UPSCALING, shader upscaling passes, or renderer-specific post-processing across deko3d, OpenGL, Metal, or Android video paths."
 tools: [read, search, edit, execute, todo, web]
 user-invocable: true
 ---

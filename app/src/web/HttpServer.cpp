@@ -13,20 +13,6 @@
 #include <cstring>
 #include <stdexcept>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using Socket = SOCKET;
-static const Socket kNoSocket = INVALID_SOCKET;
-static int closeSocket(Socket s) { return closesocket(s); }
-static int pollSockets(pollfd* fds, size_t n, int ms) { return WSAPoll(fds, (ULONG)n, ms); }
-static bool setNonBlocking(Socket s) {
-    u_long on = 1;
-    return ioctlsocket(s, FIONBIO, &on) == 0;
-}
-static bool wouldBlock() { return WSAGetLastError() == WSAEWOULDBLOCK; }
-static void endSending(Socket s) { shutdown(s, SD_SEND); }
-#else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -45,7 +31,6 @@ static bool setNonBlocking(Socket s) {
 }
 static bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 static void endSending(Socket s) { shutdown(s, SHUT_WR); }
-#endif
 
 // After a reply that closes the connection, what the browser still sends is
 // read and dropped for a while: closing with it unread resets the connection,
@@ -195,13 +180,6 @@ HttpServer::~HttpServer() { stop(); }
 bool HttpServer::start(HttpHandler* handler, const std::vector<uint16_t>& ports, uint32_t address,
                        std::string& error) {
     stop();
-#ifdef _WIN32
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
-        error = "winsock";
-        return false;
-    }
-#endif
     handler_ = handler;
     for (uint16_t port : ports) {
         const Socket s = socket(AF_INET, SOCK_STREAM, 0);
@@ -209,10 +187,8 @@ bool HttpServer::start(HttpHandler* handler, const std::vector<uint16_t>& ports,
             error = "socket";
             break;
         }
-#ifndef _WIN32
         int on = 1;
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
-#endif
         sockaddr_in where{};
         where.sin_family = AF_INET;
         where.sin_port = htons(port);
@@ -231,9 +207,6 @@ bool HttpServer::start(HttpHandler* handler, const std::vector<uint16_t>& ports,
         closeSocket(s);
         error = "bind";
     }
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return false;
 }
 
@@ -245,9 +218,6 @@ void HttpServer::stop() {
     closeSocket((Socket)listener_);
     listener_ = -1;
     port_ = 0;
-#ifdef _WIN32
-    WSACleanup();
-#endif
 }
 
 void HttpServer::loop() {
@@ -491,10 +461,8 @@ void HttpServer::loop() {
         const int ready = pollSockets(fds.data(), fds.size(), 250);
         const int64_t now = nowMs();
         if (ready < 0) {
-#ifndef _WIN32
             if (errno == EINTR)
                 continue;
-#endif
             break;
         }
 

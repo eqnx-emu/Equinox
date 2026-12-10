@@ -563,11 +563,7 @@ HttpReply WebApi::begin(const HttpRequest& request) {
 
 // Paths are UTF-8; Windows opens them as UTF-16.
 static FILE* openWrite(const std::string& path) {
-#ifdef _WIN32
-    return _wfopen(emu::fromUtf8(path).c_str(), L"wb");
-#else
     return std::fopen(path.c_str(), "wb");
-#endif
 }
 
 class UploadSink : public BodySink {

@@ -1,6 +1,6 @@
 name: Tests
 
-# The unit tests on the PC: only the targets in tests/, no app and no Switch.
+# The unit tests on Linux: only the targets in tests/, no app and no Switch.
 on:
   pull_request:
     branches: [ master ]
@@ -12,31 +12,25 @@ permissions:
 jobs:
   tests:
     name: PC tests
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
+    runs-on: ubuntu-latest
 
     steps:
     - name: Check out repository
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-    - name: Set up MSYS2 UCRT64
-      uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
-      with:
-        msystem: UCRT64
-        release: false
-        update: true
-        install: >-
-          mingw-w64-ucrt-x86_64-gcc
-          mingw-w64-ucrt-x86_64-cmake
-          mingw-w64-ucrt-x86_64-ninja
-          mingw-w64-ucrt-x86_64-jansson
-          mingw-w64-ucrt-x86_64-mbedtls
-          mingw-w64-ucrt-x86_64-zlib
-          mingw-w64-ucrt-x86_64-curl
-          mingw-w64-ucrt-x86_64-zstd
-          mingw-w64-ucrt-x86_64-libarchive
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential \
+          cmake \
+          ninja-build \
+          libjansson-dev \
+          libmbedtls-dev \
+          zlib1g-dev \
+          libcurl4-openssl-dev \
+          libzstd-dev \
+          libarchive-dev
 
     - name: Configure
       run: cmake -S tests -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -48,7 +42,8 @@ jobs:
       working-directory: build/tests
       run: |
         failed=0
-        for test in test_*.exe; do
+        for test in test_*; do
+          [ -f "$test" ] && [ -x "$test" ] || continue
           echo "::group::$test"
           if ! "./$test"; then
             failed=$((failed + 1))

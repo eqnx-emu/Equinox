@@ -7,14 +7,6 @@
 #include <string.h>
 #include <stdio.h>
 
-#ifdef _WIN32
-static int last_error(void) { return WSAGetLastError(); }
-#  define NET_EINTR       WSAEINTR
-#  define NET_EWOULDBLOCK WSAEWOULDBLOCK
-#  define NET_EINPROGRESS WSAEWOULDBLOCK
-#  define NET_ENOBUFS     WSAENOBUFS
-#  define close_socket    closesocket
-#else
 #  include <netinet/tcp.h>
 static int last_error(void) { return errno; }
 #  define NET_EINTR       EINTR
@@ -22,25 +14,13 @@ static int last_error(void) { return errno; }
 #  define NET_EINPROGRESS EINPROGRESS
 #  define NET_ENOBUFS     ENOBUFS
 #  define close_socket    close
-#endif
 
 void net_init(void) {
-#ifdef _WIN32
-    static int started;
-    if (!started) {
-        WSADATA data;
-        started = WSAStartup(MAKEWORD(2, 2), &data) == 0;
-    }
-#endif
 }
 
 int net_would_block(void) {
     int error = last_error();
-#ifdef _WIN32
-    return error == WSAEWOULDBLOCK;
-#else
     return error == EAGAIN || error == EWOULDBLOCK;
-#endif
 }
 
 int net_socket_error(socket_t fd) {
@@ -54,21 +34,12 @@ int net_socket_error(socket_t fd) {
 int net_last_error(void) { return last_error(); }
 
 int net_refused(int err) {
-#ifdef _WIN32
-    return err == WSAECONNREFUSED;
-#else
     return err == ECONNREFUSED;
-#endif
 }
 
 int net_socket_broken(int err) {
-#ifdef _WIN32
-    return err == WSAENOTSOCK || err == WSAENETDOWN || err == WSAENETRESET ||
-           err == WSAESHUTDOWN || err == WSAEBADF;
-#else
     return err == EPIPE || err == EBADF || err == ENOTSOCK ||
            err == ENETDOWN || err == ENETRESET;
-#endif
 }
 
 int net_no_buffers(int err) { return err == NET_ENOBUFS; }
@@ -91,14 +62,9 @@ int net_resolve(const char *host, uint16_t port, struct sockaddr_in *out) {
 }
 
 int net_set_nonblock(socket_t fd) {
-#ifdef _WIN32
-    u_long on = 1;
-    return ioctlsocket(fd, FIONBIO, &on) == 0;
-#else
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0) return 0;
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0;
-#endif
 }
 
 static int set_int_option(socket_t fd, int level, int name, int value) {
@@ -243,11 +209,7 @@ int net_recv(socket_t fd, uint8_t *buf, size_t len) {
            recv() fails with ENOBUFS while the connection itself is fine.
            Surface it as "would block" so peer_recv parks the peer instead
            of tearing it down. */
-#ifdef _WIN32
-        WSASetLastError(WSAEWOULDBLOCK);
-#else
         errno = EAGAIN;
-#endif
     }
     return (int)n;
 }

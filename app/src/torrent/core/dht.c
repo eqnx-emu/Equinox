@@ -71,25 +71,15 @@ int dht_blacklisted(const struct sockaddr *sa, int salen) {
    the network service dropped it). Not ECONNREFUSED or WSAECONNRESET: on a
    UDP socket those are one node's ICMP answer. */
 static int dht_fatal_error(int err) {
-#ifdef _WIN32
-    return err == WSAENOTSOCK || err == WSAENETDOWN || err == WSAENETRESET ||
-           err == WSAECONNABORTED || err == WSAESHUTDOWN;
-#else
     return err == EPIPE || err == EBADF || err == ENOTSOCK ||
            err == ENETDOWN || err == ENETRESET || err == ECONNABORTED;
-#endif
 }
 
 /* One node's ICMP answer to an earlier datagram (port or host unreachable),
    which a UDP recv reports once. Not a sign of a dead socket. */
 static int dht_icmp_error(int err) {
-#ifdef _WIN32
-    return err == WSAECONNRESET || err == WSAECONNREFUSED ||
-           err == WSAEHOSTUNREACH || err == WSAENETUNREACH;
-#else
     return err == ECONNREFUSED || err == ECONNRESET ||
            err == EHOSTUNREACH || err == ENETUNREACH;
-#endif
 }
 
 /* The first fatal send error since the engine thread last looked; 0 none. */
@@ -659,11 +649,7 @@ static void *dht_thread_main(void *arg) {
         int fatal = 0;
         if (r < 0) {
             int err = net_last_error();
-#ifdef _WIN32
-            if (err != WSAEINTR)
-#else
             if (err != EINTR)
-#endif
                 fatal = err ? err : -1;
         } else if (r > 0 && (pfd.revents & (POLLNVAL | POLLHUP))) {
             fatal = -2;
