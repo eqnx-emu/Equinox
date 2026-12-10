@@ -8,14 +8,6 @@
 
 #include <cstring>
 
-#if defined(_WIN32)
-#if defined(__SDL3__)
-#include <SDL3/SDL.h>
-#else
-#include <SDL.h>
-#endif
-#endif
-
 extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/pixdesc.h>
@@ -28,13 +20,7 @@ extern "C" {
 
 #define DECODER_BUFFER_SIZE (1024 * 1024)
 
-#if defined(PLATFORM_SWITCH)
 static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NVTEGRA;
-#elif defined(USE_D3D11_RENDERER)
-static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_D3D11VA;
-#else
-static constexpr AVHWDeviceType PLATFORM_HW_TYPE = AV_HWDEVICE_TYPE_NONE;
-#endif
 
 // Read before setup(), so it decides from the settings, not from whether the
 // hardware decoder actually opened.
@@ -88,10 +74,6 @@ int FFmpegVideoDecoder::configure_decoder_context(bool enable_hw_decode,
             brls::Logger::error("FFmpeg: Couldn't retain hardware decoder context");
             return AVERROR(ENOMEM);
         }
-
-#if defined(USE_D3D11_RENDERER)
-        ffmpeg::decoder::configureD3D11DecoderContext(m_d3d11, m_decoder_context);
-#endif
     }
 
     if (enable_low_delay) {
@@ -109,15 +91,9 @@ int FFmpegVideoDecoder::configure_decoder_context(bool enable_hw_decode,
 
     m_decoder_context->width = m_video_width;
     m_decoder_context->height = m_video_height;
-#if defined(PLATFORM_SWITCH)
-#ifdef BOREALIS_USE_DEKO3D
     if (ffmpeg::decoder::configureDeko3DDecoderContext(m_decoder_context, enable_hw_decode) < 0) {
         return AVERROR(EINVAL);
     }
-#else
-    m_decoder_context->pix_fmt = AV_PIX_FMT_NV12;
-#endif
-#endif
 
 
     return 0;
@@ -166,11 +142,7 @@ int FFmpegVideoDecoder::finalize_decoder_setup() {
     }
 
     m_use_zero_copy_holder = false;
-#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
     m_use_zero_copy_holder = ffmpeg::decoder::useDeko3DZeroCopyHolder(m_hw_decode_active);
-#elif defined(USE_D3D11_RENDERER)
-    m_use_zero_copy_holder = ffmpeg::decoder::useD3D11ZeroCopyHolder(m_d3d11);
-#endif
     AVFrameHolder::instance().prepare(m_stream_fps, m_use_zero_copy_holder);
 
     if (!m_use_zero_copy_holder) {
@@ -179,7 +151,6 @@ int FFmpegVideoDecoder::finalize_decoder_setup() {
                         1;
         m_frames = new AVFrame*[m_frames_size];
 
-        tmp_frame = av_frame_alloc();
         for (int i = 0; i < m_frames_size; i++) {
             auto& frame = m_frames[i];
             frame = av_frame_alloc();
@@ -188,34 +159,9 @@ int FFmpegVideoDecoder::finalize_decoder_setup() {
                 return AVERROR(ENOMEM);
             }
 
-#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
             frame->format = AV_PIX_FMT_NVTEGRA;
-#else
-            if (m_video_format & VIDEO_FORMAT_MASK_10BIT)
-                frame->format = AV_PIX_FMT_P010;
-            else
-                frame->format = AV_PIX_FMT_NV12;
-#endif
             frame->width  = m_video_width;
             frame->height = m_video_height;
-
-#if defined(PLATFORM_SWITCH) && !defined(BOREALIS_USE_DEKO3D)
-            int err = av_frame_get_buffer(frame, 256);
-            if (err < 0) {
-                char errs[64];
-                brls::Logger::error(
-                    "FFmpeg: Couldn't allocate frame buffer: {}",
-                    av_make_error_string(errs, 64, err));
-                return err;
-            }
-
-            for (int j = 0; j < 2; j++) {
-                uintptr_t ptr = (uintptr_t)frame->data[j];
-                uintptr_t dst = (((ptr)+(256)-1)&~((256)-1));
-                uintptr_t gap = dst - ptr;
-                frame->data[j] += gap;
-            }
-#endif
         }
     }
 
@@ -235,9 +181,6 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
     m_video_decode_stats_cache = {};
     m_session_start = 0;
     m_decoder_clock = DecoderClock(redraw_rate, Settings::instance().decoder_clock_max());
-#if defined(_WIN32) && defined(USE_D3D11_RENDERER)
-    ffmpeg::decoder::resetD3D11State(m_d3d11);
-#endif
 
     std::string format;
     switch (video_format) {
@@ -309,33 +252,15 @@ int FFmpegVideoDecoder::setup(int video_format, int width, int height,
     int err = 0;
 
     const AVHWDeviceType hwType = PLATFORM_HW_TYPE;
-#if defined(USE_D3D11_RENDERER) && !defined(PLATFORM_SWITCH)
-    ffmpeg::decoder::prepareD3D11Setup(m_d3d11, video_format);
-#endif
-
     const bool hw_requested = hwDecodeRequested();
     if (hw_requested) {
-#if defined(USE_D3D11_RENDERER)
-        if (hwType == AV_HWDEVICE_TYPE_D3D11VA) {
-            err = ffmpeg::decoder::initializeD3D11HardwareDevice(m_d3d11, hw_device_ctx);
-        } else
-#endif
-        {
-            err = av_hwdevice_ctx_create(&hw_device_ctx, hwType, nullptr, nullptr, 0);
-        }
+        err = av_hwdevice_ctx_create(&hw_device_ctx, hwType, nullptr, nullptr, 0);
 
         if (err < 0) {
             char error[512];
             av_strerror(err, error, sizeof(error));
-#if defined(USE_D3D11_RENDERER)
-            if (hwType == AV_HWDEVICE_TYPE_D3D11VA) {
-                ffmpeg::decoder::logD3D11HardwareInitFailure(m_d3d11, error);
-            } else
-#endif
             brls::Logger::error("FFmpeg: Error initializing hardware decoder - {}", error);
-#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
             return err;
-#endif
         } else {
             m_hw_decode_active = hw_device_ctx != nullptr;
         }
@@ -411,10 +336,6 @@ void FFmpegVideoDecoder::cleanup() {
         }
     }
 
-    if (tmp_frame) {
-        av_frame_free(&tmp_frame);
-    }
-
     if (m_ffmpeg_buffer) {
         free(m_ffmpeg_buffer);
         m_ffmpeg_buffer = nullptr;
@@ -424,7 +345,6 @@ void FFmpegVideoDecoder::cleanup() {
     delete[] m_frames;
     m_frames = nullptr;
     m_frames_size = 0;
-    tmp_frame = nullptr;
     m_decoder = nullptr;
     m_codec_id = AV_CODEC_ID_NONE;
     m_use_zero_copy_holder = false;
@@ -519,9 +439,7 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
             const uint64_t decodeTime = LiGetMicroseconds() - before_decode;
             m_video_decode_stats_progress.current_decode_time += decodeTime;
-#if defined(PLATFORM_SWITCH) && defined(BOREALIS_USE_DEKO3D)
             ffmpeg::decoder::adjustDeko3DDecoderClock(m_decoder_context, m_decoder_clock, decodeTime);
-#endif
 
             // Also count the frame-to-frame delay if the decoder is delaying
             // frames until a subsequent frame is submitted.
@@ -644,29 +562,15 @@ int FFmpegVideoDecoder::submit_decode_unit(PDECODE_UNIT decode_unit) {
 
 int FFmpegVideoDecoder::capabilities() const {
     const int slices = CAPABILITY_SLICES_PER_FRAME(slicesAsked());
-#if defined(__SWITCH__)
     // With reference frame invalidation the host recovers from a lost frame with
     // a normal frame based on an older one, not with a keyframe. HEVC only: the
     // H.264 path of the nvtegra decoder does not handle the missing references.
     return slices | CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
-#else
-    return slices | CAPABILITY_DIRECT_SUBMIT;
-#endif
 }
 
 int FFmpegVideoDecoder::decode(char* indata, int inlen) {
     m_packet->data = (uint8_t*)indata;
     m_packet->size = inlen;
-
-#if defined(_WIN32)
-    (void) SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
-#elif !defined(PLATFORM_SWITCH)
-    int policy;
-    sched_param params{};
-    pthread_getschedparam(pthread_self(), &policy, &params);
-    params.sched_priority = sched_get_priority_max(policy);
-    pthread_setschedparam(pthread_self(), policy, &params);
-#endif
 
 //    m_decoder_context->skip_frame = AVDISCARD_ALL;
 
@@ -745,14 +649,6 @@ int FFmpegVideoDecoder::get_frame(bool native_frame, AVFrame** frame) {
         decodeFrame = resultFrame;
     }
 
-#if !defined(BOREALIS_USE_DEKO3D)
-    if (m_hw_decode_active && !m_use_zero_copy_holder) {
-        // For HW->SW transfer path we decode into a temporary hardware frame.
-        av_frame_unref(resultFrame);
-        decodeFrame = tmp_frame;
-    }
-#endif
-
     if ((err = avcodec_receive_frame(m_decoder_context, decodeFrame)) < 0) {
         if (err == AVERROR(EAGAIN)) {
             if (m_use_zero_copy_holder) {
@@ -777,40 +673,8 @@ int FFmpegVideoDecoder::get_frame(bool native_frame, AVFrame** frame) {
          (decodedFormat->flags & AV_PIX_FMT_FLAG_HWACCEL) != 0);
 
     if (hardwareBackedFrame) {
-#if defined(BOREALIS_USE_DEKO3D)
         // Keep hardware-backed frame references per queue slot.
         resultFrame = decodeFrame;
-#elif defined(USE_D3D11_RENDERER)
-        if (m_use_zero_copy_holder) {
-            resultFrame = decodeFrame;
-        } else {
-            if ((err = av_hwframe_transfer_data(resultFrame, decodeFrame, 0)) < 0) {
-                char a[AV_ERROR_MAX_STRING_SIZE] = { 0 };
-                brls::Logger::error("FFmpeg: Error transferring the data to system memory with error {}",  av_make_error_string(a, AV_ERROR_MAX_STRING_SIZE, err));
-                return err;
-            }
-
-            av_frame_copy_props(resultFrame, decodeFrame);
-        }
-#else
-#if defined(PLATFORM_SWITCH) && !defined(BOREALIS_USE_DEKO3D)
-        for (int i = 0; i < 2; ++i) {
-            if (((uintptr_t)resultFrame->data[i] & 0xff) || (resultFrame->linesize[i] & 0xff)) {
-                brls::Logger::error("Frame address/pitch not aligned to 256, falling back to cpu transfer");
-                break;
-            }
-        }
-#endif
-
-        // Copy hardware frame into software frame
-        if ((err = av_hwframe_transfer_data(resultFrame, decodeFrame, 0)) < 0) {
-            char a[AV_ERROR_MAX_STRING_SIZE] = { 0 };
-            brls::Logger::error("FFmpeg: Error transferring the data to system memory with error {}",  av_make_error_string(a, AV_ERROR_MAX_STRING_SIZE, err));
-            return err;
-        }
-
-        av_frame_copy_props(resultFrame, decodeFrame);
-#endif
     } else {
         if (decodeFrame != resultFrame) {
             av_frame_unref(resultFrame);

@@ -24,9 +24,7 @@ enum UpscalingMode : int { UPSCALING_OFF = 0, UPSCALING_FSR1 = 2 };
 
 enum AudioBackend : int {
     SDL,
-#ifdef __SWITCH__
     AUDREN,
-#endif
 };
 
 // What the PC streams from; the default leaves it to the PC's own settings.
@@ -481,11 +479,7 @@ class Settings : public Singleton<Settings> {
     int m_native_resolution_scale = 100;
     int m_fps = 60;
     VideoCodec m_video_codec = H265;
-#ifdef __SWITCH__
     AudioBackend m_audio_backend = AUDREN;
-#else
-    AudioBackend m_audio_backend = SDL;
-#endif
     int m_bitrate = 20000;
     bool m_enable_hdr = false;
     UpscalingMode m_upscaling_mode = UPSCALING_OFF;

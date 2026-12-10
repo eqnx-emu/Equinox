@@ -30,7 +30,6 @@ class FFmpegVideoDecoder : public IFFmpegVideoDecoder {
     AVBufferRef *hw_device_ctx = nullptr;
     const AVCodec* m_decoder = nullptr;
     AVCodecContext* m_decoder_context = nullptr;
-    AVFrame *tmp_frame = nullptr;
     AVFrame** m_frames = nullptr;
     int m_frames_size = 0;
 
@@ -64,7 +63,4 @@ class FFmpegVideoDecoder : public IFFmpegVideoDecoder {
 
     char* m_ffmpeg_buffer = nullptr;
     bool m_use_zero_copy_holder = false;
-#if defined(_WIN32) && defined(USE_D3D11_RENDERER)
-  ffmpeg::decoder::D3D11State m_d3d11;
-#endif
 };

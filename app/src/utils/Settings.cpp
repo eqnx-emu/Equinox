@@ -1,6 +1,4 @@
-#ifdef __SWITCH__
 #include <switch.h>
-#endif
 
 #include "Settings.hpp"
 #include "Played.hpp"
@@ -108,11 +106,7 @@ bool save_settings_file(json_t* root, const std::string& working_dir) {
 }
 
 bool Settings::is_handheld() {
-#ifdef __SWITCH__
     return appletGetOperationMode() == AppletOperationMode_Handheld;
-#else
-    return false;
-#endif
 }
 
 std::string getVideoCodecName(VideoCodec codec) {
@@ -377,11 +371,7 @@ void Settings::load() {
 
         bool merged = false;
         if (json_t* settings = json_object_get(root, "settings")) {
-#ifdef __SWITCH__
             merged = merge_stream_profiles(settings, true);
-#else
-            merged = merge_stream_profiles(settings, false);
-#endif
             readPlayMap(json_object_get(settings, "local_played"), m_local_played);
             readPlayMap(json_object_get(settings, "local_play_seconds"), m_play_seconds);
 
@@ -405,11 +395,7 @@ void Settings::load() {
             
             if (json_t* video_codec = json_object_get(settings, "video_codec")) {
                 if (json_typeof(video_codec) == JSON_INTEGER) {
-#ifdef __SWITCH__
                     m_video_codec = switchVideoCodec(json_integer_value(video_codec));
-#else
-                    m_video_codec = (VideoCodec)json_integer_value(video_codec);
-#endif
                 }
             }
 
@@ -419,9 +405,7 @@ void Settings::load() {
                 }
             }
 
-#ifdef __SWITCH__
             m_audio_backend = AUDREN;
-#endif
 
             if (json_t* bitrate = json_object_get(settings, "bitrate")) {
                 if (json_typeof(bitrate) == JSON_INTEGER) {

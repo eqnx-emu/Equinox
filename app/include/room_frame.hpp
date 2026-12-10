@@ -34,9 +34,6 @@ class RoomHints : public brls::Box {
 
     void fill();
     brls::View* focusHere();
-#if !defined(PLATFORM_SWITCH)
-    void readKeyboard();
-#endif
 };
 
 class RoomFrame : public brls::AppletFrame {

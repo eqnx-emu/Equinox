@@ -172,7 +172,6 @@ emu::DlResult runRom(const Item& item, int failures, pcsaves::Link& link, DlCont
     return emu::DlResult::Done;
 }
 
-#if defined(__SWITCH__)
 
 // The packages being installed, by item id: kept across pauses of their task
 // so the installer goes on from where it stopped.
@@ -306,14 +305,6 @@ emu::DlResult runPackage(const Item& item, int failures, pcsaves::Link& link, Dl
     }
 }
 
-#else
-
-emu::DlResult runPackage(const Item& item, int, pcsaves::Link& link, DlContext&) {
-    report(link, item.id, false, "packages install on a Nintendo Switch only");
-    return emu::DlResult::Invalid;
-}
-
-#endif
 
 }  // namespace
 
@@ -363,15 +354,11 @@ std::vector<Target> targets() {
 }
 
 void cancelled(const std::string& id) {
-#if defined(__SWITCH__)
     // While its task runs, the runner does this itself.
     if (!DownloadService::instance().active(taskId(id))) {
         InstallService::instance().remove("pc:" + id);
         endSession(id);
     }
-#else
-    (void)id;
-#endif
 }
 
 emu::DlResult run(const emu::DlTask& task, DlContext& context) {
