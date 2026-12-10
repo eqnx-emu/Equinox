@@ -1045,13 +1045,8 @@ static void dial_no_socket(uint32_t ip, uint16_t port, uint8_t origin,
 }
 
 /* A uTP connect that libutp refused or gave up on, as socket errors. */
-#ifdef _WIN32
-#define UTP_REFUSED_ERR WSAECONNREFUSED
-#define UTP_TIMEDOUT_ERR WSAETIMEDOUT
-#else
 #define UTP_REFUSED_ERR ECONNREFUSED
 #define UTP_TIMEDOUT_ERR ETIMEDOUT
-#endif
 
 static int dial_reason(const peer_t *p, peer_state_t state, int timed_out) {
     switch (state) {

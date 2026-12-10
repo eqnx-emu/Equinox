@@ -37,11 +37,8 @@ THE SOFTWARE.
 #include <string.h>
 #include <stdarg.h>
 
-#if !defined(_WIN32) || defined(__MINGW32__)
 #include <sys/time.h>
-#endif
 
-#ifndef _WIN32
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -49,16 +46,6 @@ THE SOFTWARE.
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#else
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0501 /* Windows XP */
-#endif
-#ifndef WINVER
-#define WINVER _WIN32_WINNT
-#endif
-#include <ws2tcpip.h>
-#include <windows.h>
-#endif
 
 #include "dht.h"
 
@@ -72,34 +59,8 @@ THE SOFTWARE.
 #define MSG_CONFIRM 0
 #endif
 
-#if !defined(_WIN32) || defined(__MINGW32__)
 #define dht_gettimeofday(_ts, _tz) gettimeofday((_ts), (_tz))
-#else
-extern int dht_gettimeofday(struct timeval *tv, struct timezone *tz);
-#endif
 
-#ifdef _WIN32
-
-#undef EAFNOSUPPORT
-#define EAFNOSUPPORT WSAEAFNOSUPPORT
-
-static int
-random(void)
-{
-    return rand();
-}
-
-/* Windows Vista and later already provide the implementation. */
-#if _WIN32_WINNT < 0x0600
-extern const char *inet_ntop(int, const void *, char *, socklen_t);
-#endif
-
-#ifdef _MSC_VER
-/* There is no snprintf in MSVCRT. */
-#define snprintf _snprintf
-#endif
-
-#endif
 
 /* We set sin_family to 0 to mark unused slots. */
 #if AF_INET == 0 || AF_INET6 == 0

@@ -33,11 +33,7 @@
 #include <mutex>
 #include <system_error>
 
-#ifdef _WIN32
-#include <io.h>
-#else
 #include <unistd.h>
-#endif
 
 #if defined(PLATFORM_SWITCH)
 #include <malloc.h>
@@ -174,18 +170,10 @@ std::vector<uint8_t> readFile(const std::string& path, size_t limit) {
 // On the card before it returns: the rename that follows must not be able to
 // outlive the bytes it names.
 bool writeFile(const std::string& path, const void* data, size_t size) {
-#ifdef _WIN32
-    FILE* file = _wfopen(emu::fromUtf8(path).c_str(), L"wb");
-#else
     FILE* file = fopen(path.c_str(), "wb");
-#endif
     if (!file) return false;
     bool written = fwrite(data, 1, size, file) == size && fflush(file) == 0;
-#ifdef _WIN32
-    written = written && _commit(_fileno(file)) == 0;
-#else
     written = written && fsync(fileno(file)) == 0;
-#endif
     return fclose(file) == 0 && written;
 }
 

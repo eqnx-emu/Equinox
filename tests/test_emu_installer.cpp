@@ -227,22 +227,6 @@ TEST_CASE("installRunner leaves runner.bin alone when the backup name is taken")
     CHECK_FALSE(fs::exists(s.paths.runner + ".part"));
 }
 
-#ifdef _WIN32
-// Windows will not rename a file another handle has open, which makes the
-// move of the new runner into place fail after the old one was backed up.
-TEST_CASE("installRunner restores the old runner when the new one cannot be moved in") {
-    Sandbox s;
-    s.installOld();
-    fake::holdPart = true;
-    InstallResult r = installRunner(s.snes, s.manifest, Progress(), s.root.string());
-    CHECK_FALSE(r.ok);
-    CHECK(r.error == "could not move the runner into place");
-    CHECK(r.code == RunnerError::Move);
-    CHECK(readAll(s.paths.runner) == "old");
-    CHECK_FALSE(fs::exists(s.paths.runner + ".old"));
-    CHECK_FALSE(fs::exists(s.paths.installed));
-}
-#endif
 
 TEST_CASE("removeRunner deletes only the emulator folder") {
     Sandbox s;

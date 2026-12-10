@@ -6,11 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(MOONLIGHT_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 
-# The desktop app turns on the fake console (EQX_FAKE_EMU), which clears the
-# runners' repos and seeds installs through RunnerManifest. The tests check
-# the real console list, so they are built without it.
-remove_definitions(-DEQX_EMU_UI -DEQX_FAKE_EMU)
-
 add_executable(test_stream_capacity
     test_stream_capacity.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/StreamCapacity.cpp")
@@ -354,9 +349,6 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/extern")
     target_compile_definitions(test_http_resumable PRIVATE APP_VERSION="test")
     target_link_libraries(test_http_resumable PRIVATE ${CURL_LIB} ${JANSSON_LIB})
-    if(WIN32)
-        target_link_libraries(test_http_resumable PRIVATE ws2_32)
-    endif()
 
     # The torrent engine (C, ported from PiPEnx) and the service on top of it.
     # torrent_fetch is a manual tool: it downloads a real torrent.
@@ -369,9 +361,6 @@ if(CURL_LIB)
     target_compile_definitions(torrent_core PRIVATE APP_VERSION="test" EQX_DHT_OFF_BY_DEFAULT)
     add_subdirectory("${MOONLIGHT_ROOT}/extern/libutp" "${CMAKE_BINARY_DIR}/libutp")
     target_link_libraries(torrent_core PUBLIC ${CURL_LIB} ${MBEDCRYPTO_LIB} libutp)
-    if(WIN32)
-        target_link_libraries(torrent_core PUBLIC ws2_32)
-    endif()
     add_executable(test_torrent_core test_torrent_core.cpp)
     target_include_directories(test_torrent_core PRIVATE
         "${MOONLIGHT_ROOT}/app/src"
@@ -393,7 +382,7 @@ if(CURL_LIB)
             "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
             "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
             "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
-            "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
+            "${MOONLIGHT_ROOT}/tests/install_backend_fake.cpp"
             "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
             "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
             "${MOONLIGHT_ROOT}/app/src/utils/emu/ReplaceFile.cpp")
@@ -402,6 +391,7 @@ if(CURL_LIB)
             "${MOONLIGHT_ROOT}/app/include"
             "${MOONLIGHT_ROOT}/app/src"
             "${MOONLIGHT_ROOT}/app/src/utils"
+            "${MOONLIGHT_ROOT}/app/src/install"
             "${MOONLIGHT_ROOT}/extern")
         target_link_libraries(${target} PRIVATE torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
     endforeach()
@@ -411,7 +401,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/install_service.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/package_stream.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_journal.cpp"
-        "${MOONLIGHT_ROOT}/app/src/install/install_backend_pc.cpp"
+        "${MOONLIGHT_ROOT}/tests/install_backend_fake.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/install_cleanup.cpp"
         "${MOONLIGHT_ROOT}/app/src/install/stream_buffer.cpp"
         "${MOONLIGHT_ROOT}/app/src/torrent_service.cpp"
@@ -421,6 +411,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/include"
         "${MOONLIGHT_ROOT}/app/src"
         "${MOONLIGHT_ROOT}/app/src/utils"
+        "${MOONLIGHT_ROOT}/app/src/install"
         "${MOONLIGHT_ROOT}/extern")
     target_link_libraries(test_install PRIVATE
         torrent_core ${JANSSON_LIB} ${ZSTD_LIB} ${MBEDCRYPTO_LIB})
@@ -477,9 +468,6 @@ if(CURL_LIB)
     get_target_property(LIBRARY_TEST_INCLUDES test_library INCLUDE_DIRECTORIES)
     target_include_directories(library_bench PRIVATE ${LIBRARY_TEST_INCLUDES})
     target_link_libraries(library_bench PRIVATE torrent_core ${JANSSON_LIB})
-    if(WIN32)
-        target_link_libraries(library_bench PRIVATE psapi)
-    endif()
 
     find_library(ARCHIVE_LIB archive REQUIRED)
     add_executable(test_ports
@@ -514,7 +502,4 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/extern"
         "${MOONLIGHT_ROOT}/extern/picohttpparser")
     target_link_libraries(test_web PRIVATE ${ARCHIVE_LIB} ${JANSSON_LIB} ${Z_LIB})
-    if(WIN32)
-        target_link_libraries(test_web PRIVATE ws2_32)
-    endif()
 endif()

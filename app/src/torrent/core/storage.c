@@ -17,49 +17,6 @@
 #  include <switch.h>
 #endif
 
-#ifdef _WIN32
-#  include <windows.h>
-#  include <wchar.h>
-/* The CRT takes ANSI paths; torrent names are UTF-8. */
-static int wide_path(const char *path, wchar_t *out, int out_len) {
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, out, out_len) > 0)
-        return 1;
-    errno = ENAMETOOLONG;
-    return 0;
-}
-static FILE *path_fopen(const char *path, const char *mode) {
-    wchar_t wpath[1024], wmode[8];
-    if (!wide_path(path, wpath, 1024) || !wide_path(mode, wmode, 8))
-        return NULL;
-    return _wfopen(wpath, wmode);
-}
-static int path_mkdir(const char *path) {
-    wchar_t wpath[1024];
-    return wide_path(path, wpath, 1024) ? _wmkdir(wpath) : -1;
-}
-static int path_remove(const char *path) {
-    wchar_t wpath[1024];
-    return wide_path(path, wpath, 1024) ? _wremove(wpath) : -1;
-}
-static int path_is_dir(const char *path) {
-    wchar_t wpath[1024];
-    if (!wide_path(path, wpath, 1024))
-        return 0;
-    DWORD attrs = GetFileAttributesW(wpath);
-    return attrs != INVALID_FILE_ATTRIBUTES &&
-           (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-}
-static int64_t path_size(const char *path) {
-    wchar_t wpath[1024];
-    struct _stat64 st;
-    if (!wide_path(path, wpath, 1024) || _wstat64(wpath, &st) != 0)
-        return -1;
-    return (int64_t)st.st_size;
-}
-#  include <io.h>
-#  define file_sync(fp) (_commit(_fileno(fp)) == 0)
-#  define file_seek(fp, offset) _fseeki64((fp), (offset), SEEK_SET)
-#else
 #  include <unistd.h>
 #  define path_fopen fopen
 #  define path_remove remove
@@ -75,7 +32,6 @@ static int64_t path_size(const char *path) {
 /* libnx maps fsync to fsFileFlush. */
 #  define file_sync(fp) (fsync(fileno(fp)) == 0)
 #  define file_seek(fp, offset) fseeko((fp), (off_t)(offset), SEEK_SET)
-#endif
 
 /* DBI split-archive format: a folder holding parts of at most
    0xFFFF0000 bytes, named 00..NN so alphabetical order is data order. */

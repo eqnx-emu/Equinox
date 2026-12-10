@@ -40,10 +40,4 @@ ConsolePaths pathsFor(const Console& console, const std::string& root = kDataRoo
 // Creates every folder; true when all of them exist afterwards.
 bool ensureFolders(const ConsolePaths& paths);
 
-#if defined(EQX_FAKE_EMU)
-// Desktop testing: a runner file for each console, so their screens open.
-// The games are whatever is in <data root>/roms/<slug>; none opens.
-void seedFakeConsole();
-#endif
-
 }  // namespace emu

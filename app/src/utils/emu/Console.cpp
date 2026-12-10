@@ -4,12 +4,6 @@
 #include <filesystem>
 #include <system_error>
 
-#if defined(EQX_FAKE_EMU)
-#include <fstream>
-
-#include "emu/RunnerManifest.hpp"
-#endif
-
 namespace emu {
 
 const std::vector<Console>& consoles() {
@@ -100,16 +94,6 @@ const std::vector<Console>& consoles() {
          "GG",
          0xc9ccd6},
     };
-#if defined(EQX_FAKE_EMU)
-    // Desktop testing: runners that are never fetched (no repo) and never
-    // opened. Covers and game data download as usual.
-    static const std::vector<Console> fake = [] {
-        std::vector<Console> list = all;
-        for (Console& console : list) console.repo.clear();
-        return list;
-    }();
-    return fake;
-#endif
     return all;
 }
 
@@ -160,19 +144,5 @@ bool ensureFolders(const ConsolePaths& paths) {
     }
     return ok;
 }
-
-#if defined(EQX_FAKE_EMU)
-void seedFakeConsole() {
-    for (const Console& console : consoles()) {
-        // One is left out, so the screen of a console not installed shows too.
-        if (console.slug == "ps1") continue;
-        const ConsolePaths paths = pathsFor(console);
-        if (!ensureFolders(paths)) continue;
-        std::error_code ec;
-        if (!std::filesystem::exists(paths.runner, ec)) std::ofstream(paths.runner, std::ios::binary) << "fake runner";
-        if (!readInstalled(paths.installed)) writeInstalled(paths.installed, Installed{"0.0.0-fake", "", 1, 0});
-    }
-}
-#endif
 
 }  // namespace emu

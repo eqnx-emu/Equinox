@@ -656,14 +656,10 @@ metadata_result_t metadata_fetch(const magnet_t *magnet, const uint8_t peer_id[2
                 more = 1;
                 break;
             }
-#ifdef _WIN32
-            Sleep(50);
-#else
             struct pollfd none;
             memset(&none, 0, sizeof(none));
             none.fd = INVALID_SOCK;
             poll(&none, 0, 50);
-#endif
         }
         if (stopped(&r.f)) break;
         if (!more) round++;

@@ -316,11 +316,8 @@ if (PLATFORM_SWITCH AND EQX_NXLINK)
     add_definitions(-DEQX_NXLINK)
 endif ()
 
-option(EQX_FAKE_EMU "Desktop: show the emulator screens with a fake console" ON)
 if (PLATFORM_SWITCH)
     add_definitions(-DEQX_EMU_UI)
-elseif (EQX_FAKE_EMU)
-    add_definitions(-DEQX_EMU_UI -DEQX_FAKE_EMU)
 endif ()
 
 # Copy the MSYS2 DLLs the executable needs next to it.

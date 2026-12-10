@@ -18,12 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <psapi.h>
-#else
 #include <sys/resource.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -35,16 +30,9 @@ struct Memory {
 
 Memory memory() {
     Memory m;
-#if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS counters{};
-    GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
-    m.now = counters.WorkingSetSize / 1048576.0;
-    m.peak = counters.PeakWorkingSetSize / 1048576.0;
-#else
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     m.now = m.peak = usage.ru_maxrss / 1024.0;
-#endif
     return m;
 }
 

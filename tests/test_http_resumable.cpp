@@ -11,12 +11,6 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using sock_t = SOCKET;
-static void closeSock(sock_t s) { closesocket(s); }
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/select.h>
@@ -25,7 +19,6 @@ static void closeSock(sock_t s) { closesocket(s); }
 using sock_t = int;
 constexpr sock_t INVALID_SOCKET = -1;
 static void closeSock(sock_t s) { close(s); }
-#endif
 
 #include "HttpDownload.hpp"
 #include "emu/ResumeState.hpp"
@@ -42,10 +35,6 @@ public:
 
     explicit LoopbackServer(Handler handler, bool keepAlive = false)
         : handler_(std::move(handler)), keepAlive_(keepAlive) {
-#ifdef _WIN32
-        WSADATA data;
-        WSAStartup(MAKEWORD(2, 2), &data);
-#endif
         listener_ = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in addr{};
         addr.sin_family = AF_INET;

@@ -115,11 +115,7 @@ pkg::InstallStorageTarget backendTarget(InstallTarget target) {
 std::string taskId(const std::string& id, uint32_t index) { return id + "-" + std::to_string(index); }
 
 bool writeFile(const std::string& path, const std::string& data) {
-#ifdef _WIN32
-    FILE* file = _wfopen(emu::fromUtf8(path).c_str(), L"wb");
-#else
     FILE* file = fopen(path.c_str(), "wb");
-#endif
     if (!file) return false;
     const bool written = fwrite(data.data(), 1, data.size(), file) == data.size() && fflush(file) == 0;
     return fclose(file) == 0 && written;

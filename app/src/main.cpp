@@ -156,11 +156,6 @@ int main(int argc, char* argv[]) {
     look::loadFonts();
 
     auto home = Application::getPlatform()->getHomeDirectory("Moonlight-Switch");
-#if defined(EQX_FAKE_EMU)
-    // Desktop testing: settings apart from the user's own.
-    if (const char* apart = std::getenv("EQX_HOME"))
-        home = apart;
-#endif
     Settings::instance().set_working_dir(home);
     Settings::instance().set_launch_path(argc > 0 ? argv[0] : "");
     Updater::recoverInstall();
@@ -183,10 +178,6 @@ int main(int argc, char* argv[]) {
     brls::getStyle().addMetric("about/padding_top_bottom", 50);
     brls::getStyle().addMetric("about/padding_sides", 75);
     brls::getStyle().addMetric("about/description_margin", 50);
-
-#if defined(EQX_FAKE_EMU)
-    emu::seedFakeConsole();
-#endif
 
     // Back from a console game, the runner passes a resume token; a shortcut to
     // one passes the same. The home screen opens straight on the console's

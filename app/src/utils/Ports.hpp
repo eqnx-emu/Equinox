@@ -12,8 +12,8 @@
 
 namespace ports {
 
-// The card, with this app's own files in equinox/ports. The desktop build,
-// used only for testing, has a folder instead.
+// The card, with this app's own files in equinox/ports. Off the Switch (the
+// unit tests), a folder next to where the test runs stands in for it.
 #if defined(PLATFORM_SWITCH)
 constexpr const char* kCard = "sdmc:";
 #else

@@ -2,8 +2,8 @@
 
 namespace emu {
 
-// Where Equinox keeps ROMs, covers, emulators and its queue. The desktop
-// build, used only for testing, keeps them next to where it runs.
+// Where Equinox keeps ROMs, covers, emulators and its queue. Off the Switch
+// (the unit tests), a folder next to where the test runs stands in for it.
 #if defined(PLATFORM_SWITCH)
 constexpr const char* kDataRoot = "sdmc:/equinox";
 #else

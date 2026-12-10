@@ -10,9 +10,7 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32)
 #include <unistd.h>
-#endif
 
 extern "C" {
 #include "../torrent/core/bencode.h"
@@ -297,10 +295,8 @@ bool writeAtomic(const std::string& path, const std::string& blob,
     if (!ok && !errno)
         errno = EIO;
     ok = std::fflush(file) == 0 && ok;
-#if !defined(_WIN32)
     if (ok)
         fsync(fileno(file));  // best effort; a lost write only costs a restart
-#endif
     ok = std::fclose(file) == 0 && ok;
     if (!ok) {
         if (error)
