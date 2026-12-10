@@ -843,7 +843,7 @@ TEST_CASE("the journal: a file that cannot be removed says its path and its errn
     fs::create_directories(dir);
     const std::string root = dir.generic_string();
     const std::string path = pkg::installJournalPath(root, "stuck-0");
-    // A directory with a file in it: remove() refuses it, and it opens, so it is still there.
+    // A directory with a file in it: remove() refuses it, and it is still there.
     fs::create_directories(path);
     { std::ofstream(path + "/inside") << "x"; }
 

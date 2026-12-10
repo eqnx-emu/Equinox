@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -354,14 +356,12 @@ bool loadInstallJournal(const std::string& path, InstallJournal& journal) {
 
 namespace {
 
-// A journal that cannot even be opened does no harm: it does not load, and the next save
-// replaces it. Only one that opens is still there to be reported.
-bool journalOpens(const std::string& path) {
-    FILE* file = std::fopen(path.c_str(), "rb");
-    if (!file)
-        return false;
-    std::fclose(file);
-    return true;
+// Still there, so it is to be reported. A path that cannot be checked counts as still there:
+// the install must not go on past a journal it could not confirm gone.
+bool journalStays(const std::string& path) {
+    std::error_code ec;
+    const bool there = std::filesystem::exists(path, ec);
+    return ec || there;
 }
 
 } // namespace
@@ -371,7 +371,7 @@ bool removeInstallJournal(const std::string& path, std::string* error) {
         return true;
     // errno is read before anything else runs: a missing journal is gone, whatever errno says.
     const int code = errno;
-    if (code == ENOENT || !journalOpens(path))
+    if (code == ENOENT || !journalStays(path))
         return true;
     if (error)
         *error = "Unable to remove the saved install journal '" + path + "' (errno " +
