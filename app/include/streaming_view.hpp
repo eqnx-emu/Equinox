@@ -53,6 +53,7 @@ class StreamingView : public brls::Box {
     KeyboardView* keyboard = nullptr;
     bool blocked = false;
     bool terminated = false;
+    bool terminationReported = false;
     bool tempInputLock = false;
     brls::Event<brls::KeyState>::Subscription keysSubscription;
     int touchScrollCounter = 0;
@@ -67,6 +68,7 @@ class StreamingView : public brls::Box {
     void onWindowFocusChanged(bool focused);
     void countPlay();
     void savePlay(bool done);
+    void reportTermination();
 
     std::string buildStatsText();
     void drawMetrics(NVGcontext* vg, float width);
@@ -85,7 +87,6 @@ class StreamingView : public brls::Box {
     std::chrono::nanoseconds latchCeiling{std::chrono::milliseconds(11)};
     size_t latchMissStat = 0;
     void latchBeforeVsync();
-    int lastHandheldMode = -1;
 #endif
 
     void open();
