@@ -3116,8 +3116,8 @@ TEST_CASE("arrange: updatesOnly keeps only the games with an update to install")
     std::vector<library::Mark> marks(2);
     marks[1].update = true;
     library::Query query;
-    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"Alfa", "Beta"});
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == std::vector<std::string>{"Alfa", "Beta"});
     query.updatesOnly = true;
     CHECK(library::readsMarks(query));
-    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == V{"Beta"});
+    CHECK(titles(catalog, library::arrange(catalog, marks, query)) == std::vector<std::string>{"Beta"});
 }
