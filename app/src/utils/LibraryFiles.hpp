@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,7 +28,7 @@ constexpr size_t kMaxIndexFiles = 50000;             // of all the indexes toget
 constexpr size_t kMaxSourceUrls = 8;                 // addresses the user keeps
 constexpr size_t kMaxDirectories = 64;               // of one index
 constexpr size_t kMaxUrlBytes = 2048;                // of one file's address
-constexpr int kMaxDirectoryDepth = 3;                // directories inside directories
+constexpr int kMaxDirectoryDepth = 2;                // directories inside directories (premise: see PR #134)
 
 // What a TitleID is, by its low 12 bits (the same rule as the catalog's):
 // 0 a base game, 0x800 an update, 0x001..0x7FF a DLC, anything else unknown.
@@ -72,6 +73,7 @@ struct IndexFile {
     uint32_t version = 0;
     bool nsz = false;
     std::string index;  // the index it came from, redacted
+    std::string source;  // sourceIdOf of the configured address it is listed under
 };
 
 struct Parsed {
@@ -114,5 +116,17 @@ class Matches {
 std::string rangeHeader(uint64_t from, uint64_t until);
 // A name for the cache of an index address (its hash, in hex).
 std::string cacheName(const std::string& url);
+
+// The id of a configured address: the hash of the address with no user or
+// password in it. Files carry it, and the queue keeps it instead of the address.
+std::string sourceIdOf(const std::string& source);
+
+// The JSON of the index at `url`; false when there is none.
+using IndexLoader = std::function<bool(const std::string& url, std::string& json)>;
+
+// Every file of the sources at `urls` and of the directories inside them: each
+// address is read once and at most kMaxDirectoryDepth levels down. Each file
+// carries the id of the source it came under.
+Matches collect(const std::vector<std::string>& urls, const IndexLoader& load);
 
 }  // namespace library::files

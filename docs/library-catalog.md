@@ -66,8 +66,9 @@ A file source is an index JSON in the Tinfoil style (`files` with a `url` and a 
 - several files of a game (versions, formats) are offered in a sheet, newest first;
 - with at least one source, the library shows only the games that have a file (installed and queued ones too); **Show every game** shows the whole catalog. With no source nothing changes;
 - Download reads the file over HTTP with `Range` requests (`206 Partial Content` is required) and installs it through the PC packages' path, in the same queue as the other downloads;
-- indexes are kept in `library/cache/files/`, and their last good copy shows when the server is away. `library/cache/file_sources.json` keeps the addresses and the filter. Limits: 8 MiB an index, 50,000 files, 3 levels of `directories`, 2 KiB an address;
-- the logs never show an address' user or password. The queue file does keep the address (with its credentials) so the install can resume after a restart.
+- indexes are kept in `library/cache/files/`, and their last good copy shows when the server is away. `library/cache/file_sources.json` keeps the addresses and the filter. Limits: 8 MiB an index, 50,000 files, 2 levels of `directories`, 2 KiB an address;
+- `directories`: the Tinfoil custom index page (https://blawar.github.io/tinfoil/custom_index/) gives the `directories` key a place in the format but does not say what it means. This build treats each entry as the address of another index in the same format, read as if the user had added it, followed two levels down, each address read once. That is an assumption, not a documented rule; if the Tinfoil format defines it differently, this section changes with it;
+- the logs never show an address' user or password. The queue file does not keep the address with its credentials: it keeps only the id of the configured source (a hash of the address without its user and password). When the install resumes, the address is looked up again among the sources the user has kept. If that source has been removed, the install fails with a message saying the source was removed, and the user adds it again to continue.
 
 A local test setup is in `tools/library-index/README.md`.
 

@@ -86,4 +86,14 @@ bool writeIndexCache(const std::string& folder, const std::string& url, const st
     return true;
 }
 
+bool loadIndex(const std::string& folder, const std::string& url, bool fetch, const std::atomic<bool>* stop,
+               std::string& json) {
+    if (fetch) {
+        std::string error;
+        if (fetchIndex(url, json, error, stop) && writeIndexCache(folder, url, json))
+            return true;
+    }
+    return readIndexCache(folder, url, json);
+}
+
 }  // namespace library::files

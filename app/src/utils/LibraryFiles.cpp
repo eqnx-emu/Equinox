@@ -360,4 +360,37 @@ std::string cacheName(const std::string& url) {
     return text;
 }
 
+std::string sourceIdOf(const std::string& source) { return cacheName(redact(source)); }
+
+Matches collect(const std::vector<std::string>& urls, const IndexLoader& load) {
+    struct Step {
+        std::string url;
+        std::string source;  // the configured address this index is listed under
+        int depth = 0;
+    };
+    Matches matches;
+    std::vector<Step> queue;
+    std::unordered_set<std::string> seen;
+    for (const std::string& url : urls)
+        if (seen.insert(url).second)
+            queue.push_back({url, url, 0});
+    for (size_t at = 0; at < queue.size(); at++) {
+        const Step step = queue[at];
+        std::string json;
+        Parsed parsed;
+        if (!load(step.url, json) || !parseIndex(json, step.url, parsed))
+            continue;
+        const std::string id = sourceIdOf(step.source);
+        for (IndexFile& file : parsed.files)
+            file.source = id;
+        matches.add(parsed.files);
+        if (step.depth >= kMaxDirectoryDepth)
+            continue;
+        for (const std::string& directory : parsed.directories)
+            if (queue.size() < kMaxDirectories * kMaxSourceUrls && seen.insert(directory).second)
+                queue.push_back({directory, step.source, step.depth + 1});
+    }
+    return matches;
+}
+
 }  // namespace library::files

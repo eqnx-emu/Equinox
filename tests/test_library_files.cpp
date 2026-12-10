@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -224,4 +225,43 @@ TEST_CASE("the range of a read and the cache name") {
     CHECK(cacheName(kIndex).size() == 16);
     CHECK(cacheName(kIndex) == cacheName(kIndex));
     CHECK(cacheName(kIndex) != cacheName(kIndex + "?"));
+}
+
+TEST_CASE("a source id is the same with or without its password, and not the password") {
+    const std::string id = library::files::sourceIdOf("https://h.example/a/index.json");
+    CHECK(library::files::sourceIdOf("https://u:secret@h.example/a/index.json") == id);
+    CHECK(library::files::sourceIdOf("https://u@h.example/a/index.json") == id);
+    CHECK(library::files::sourceIdOf("https://h.example/b/index.json") != id);
+    CHECK(library::files::sourceIdOf("https://u:secret@h.example/a/index.json").find("secret") == std::string::npos);
+}
+
+TEST_CASE("files carry the id of the source they came under; directories: two levels, each address once") {
+    using namespace library::files;
+    const std::string root = "https://u:secret@h.example/root.json";
+    const std::map<std::string, std::string> served = {
+        {root, R"({"files":[{"url":"A [0100CAFE00000000][v0].nsp","size":1}],"directories":["https://h.example/d1.json"]})"},
+        {"https://h.example/d1.json", R"({"files":[{"url":"B [0100CAFE00001000][v0].nsp","size":2}],"directories":["https://u:secret@h.example/root.json","https://h.example/d2.json"]})"},
+        {"https://h.example/d2.json", R"({"files":[{"url":"C [0100CAFE00002000][v0].nsp","size":3}],"directories":["https://h.example/d3.json"]})"},
+        {"https://h.example/d3.json", R"({"files":[{"url":"D [0100CAFE00003000][v0].nsp","size":4}],"directories":[]})"},
+    };
+    int reads = 0;
+    const Matches matches = collect({root}, [&](const std::string& url, std::string& json) {
+        reads++;
+        const auto found = served.find(url);
+        if (found == served.end())
+            return false;
+        json = found->second;
+        return true;
+    });
+    // root, d1 and d2 are read; d3 is one level too deep, and d1 lists root again.
+    CHECK(reads == 3);
+    CHECK(matches.size() == 3);
+    CHECK(matches.has(0x0100CAFE00000000ull));
+    CHECK(matches.has(0x0100CAFE00001000ull));
+    CHECK(matches.has(0x0100CAFE00002000ull));
+    CHECK_FALSE(matches.has(0x0100CAFE00003000ull));
+    for (const IndexFile& file : matches.all()) {
+        CHECK(file.source == sourceIdOf(root));
+        CHECK(file.source.find("secret") == std::string::npos);
+    }
 }

@@ -1950,9 +1950,8 @@ void LibraryView::askStatsUrl() {
         "catalog/stats_url"_i18n, "catalog/stats_url_hint"_i18n, library::kMaxUrl, store.statsUrl(), 0);
 }
 
-// The files of every source, read on a thread of its own: each index from the server when
-// `fetch` (and kept beside the cache), else from the last good copy; directories inside
-// an index are followed to kMaxDirectoryDepth. Only the newest read is shown.
+// The files of every source, read on a thread of its own (LibraryFiles.hpp collect): each index
+// from the server when `fetch`, else from the last good copy. Only the newest read is shown.
 void LibraryView::readFileSources(bool fetch) {
     std::shared_ptr<bool> token = alive;
     std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
@@ -1963,35 +1962,10 @@ void LibraryView::readFileSources(bool fetch) {
     const std::vector<std::string> urls = fileSources.urls;
     const std::string folder = library::folder();
     brls::async([this, token, stop, urls, folder, fetch] {
-        library::files::Matches matches;
-        std::vector<std::pair<std::string, int>> queue;  // address, depth
-        std::unordered_set<std::string> seen;
-        for (const std::string& url : urls)
-            if (seen.insert(url).second)
-                queue.push_back({url, 0});
-        for (size_t at = 0; at < queue.size() && !stop->load(); at++) {
-            const std::string url = queue[at].first;
-            const int depth = queue[at].second;
-            std::string json, error;
-            bool ok = false;
-            if (fetch) {
-                std::error_code ignored;
-                std::filesystem::create_directories(folder + "/cache/files", ignored);
-                ok = library::files::fetchIndex(url, json, error, stop.get()) &&
-                     library::files::writeIndexCache(folder, url, json);
-            }
-            if (!ok)
-                ok = library::files::readIndexCache(folder, url, json);
-            library::files::Parsed parsed;
-            if (!ok || !library::files::parseIndex(json, url, parsed))
-                continue;
-            matches.add(parsed.files);
-            if (depth < library::files::kMaxDirectoryDepth)
-                for (const std::string& directory : parsed.directories)
-                    if (seen.size() < library::files::kMaxDirectories * library::files::kMaxSourceUrls &&
-                        seen.insert(directory).second)
-                        queue.push_back({directory, depth + 1});
-        }
+        const library::files::Matches matches = library::files::collect(
+            urls, [&folder, fetch, &stop](const std::string& url, std::string& json) {
+                return library::files::loadIndex(folder, url, fetch, stop.get(), json);
+            });
         brls::sync([this, token, stop, matches] {
             if (!*token || stop != fileStop)
                 return;

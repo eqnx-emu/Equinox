@@ -25,4 +25,9 @@ bool readIndexCache(const std::string& folder, const std::string& url, std::stri
 // leaves half an index.
 bool writeIndexCache(const std::string& folder, const std::string& url, const std::string& json);
 
+// The JSON of the index at `url`: from its address when `fetch` (and kept as the
+// cache), else, or when that fails, from the cache.
+bool loadIndex(const std::string& folder, const std::string& url, bool fetch, const std::atomic<bool>* stop,
+               std::string& json);
+
 }  // namespace library::files

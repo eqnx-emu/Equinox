@@ -8,6 +8,7 @@
 #include "HttpDownload.hpp"
 #include "PcOutbox.hpp"
 #include "install/stream_buffer.hpp"
+#include "LibraryCatalog.hpp"
 #include "install_service.hpp"
 
 #include <borealis.hpp>
@@ -36,11 +37,18 @@ constexpr long kReadTimeoutSec = 60;
 constexpr int kTries = 3;
 constexpr auto kWaitStep = std::chrono::milliseconds(50);
 
+// What the queue keeps: the id of the source, never its address (user and password
+// are not written there). The address is read again from the source when the task runs.
 struct Params {
-    std::string url;
+    std::string source;
     std::string name;
     uint64_t size = 0;
 };
+
+std::string keyOf(const std::string& source, const std::string& name) {
+    return cacheName(source + "
+" + name);
+}
 
 std::string stringField(const json_t* object, const char* key) {
     const json_t* value = json_object_get(object, key);
@@ -57,21 +65,17 @@ bool validFileName(const std::string& name) {
     return true;
 }
 
-bool httpAddress(const std::string& url) {
-    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
-}
-
 bool parseParams(const std::string& text, Params& out) {
     json_error_t error;
     json_t* root = json_loads(text.c_str(), 0, &error);
     if (!root)
         return false;
-    out.url = stringField(root, "url");
+    out.source = stringField(root, "source");
     out.name = stringField(root, "name");
     const json_t* size = json_object_get(root, "size");
     out.size = json_is_integer(size) ? (uint64_t)json_integer_value(size) : 0;
     json_decref(root);
-    return httpAddress(out.url) && validFileName(out.name) && out.size > 0;
+    return !out.source.empty() && validFileName(out.name) && out.size > 0;
 }
 
 // What one Range request came back as.
@@ -207,9 +211,40 @@ void logSpeed(const std::string& name, uint64_t bytes, std::chrono::steady_clock
                        seconds > 0 ? bytes / seconds / 1e6 : 0.0);
 }
 
-emu::DlResult runPackage(const Params& params, int failures, DlContext& context) {
+// The address of a file from the sources kept now, read from their cache (no network).
+// False, with the reason, when its source was removed or no longer lists the file.
+bool resolveFile(const Params& params, std::string& url, std::string& error) {
+    const std::string folder = library::folder();
+    Sources sources;
+    loadSources(folder + "/cache/file_sources.json", sources);
+    std::vector<std::string> roots;
+    for (const std::string& address : sources.urls)
+        if (sourceIdOf(address) == params.source)
+            roots.push_back(address);
+    if (roots.empty()) {
+        error = "the source was removed: add it again in Options > File sources";
+        return false;
+    }
+    const Matches listed = collect(roots, [&folder](const std::string& address, std::string& json) {
+        return loadIndex(folder, address, false, nullptr, json);
+    });
+    for (const IndexFile& file : listed.all()) {
+        if (file.source != params.source || file.name != params.name)
+            continue;
+        if (file.size != params.size) {
+            error = "the file changed in its source: queue it again";
+            return false;
+        }
+        url = file.url;
+        return true;
+    }
+    error = "the source no longer lists this file";
+    return false;
+}
+
+emu::DlResult runPackage(const Params& params, const std::string& url, int failures, DlContext& context) {
     InstallService& installs = InstallService::instance();
-    const std::string key = cacheName(params.url);
+    const std::string key = keyOf(params.source, params.name);
     const std::string installId = "lib:" + key;
     InstallStatus status;
     if (installs.find(installId, status) && status.streamed && status.state == InstallState::Done) {
@@ -302,7 +337,7 @@ emu::DlResult runPackage(const Params& params, int failures, DlContext& context)
             continue;
         }
         long httpStatus = 0;
-        const Answer answer = readRange(connection, params.url, offset, params.size, *context.stop, data, httpStatus);
+        const Answer answer = readRange(connection, url, offset, params.size, *context.stop, data, httpStatus);
         switch (after(answer, failures)) {
         case Then::Go:
             break;
@@ -334,11 +369,11 @@ emu::DlResult runPackage(const Params& params, int failures, DlContext& context)
 
 }  // namespace
 
-std::string taskId(const std::string& url) { return kPrefix + cacheName(url); }
+std::string taskId(const std::string& source, const std::string& name) { return kPrefix + keyOf(source, name); }
 
 emu::DlTask task(const IndexFile& file) {
     emu::DlTask task;
-    task.id = taskId(file.url);
+    task.id = taskId(file.source, file.name);
     task.kind = emu::DlKind::LibraryFile;
     task.priority = emu::DlPriority::Large;
     task.group = "switch";  // a package: the console's own, as the PC's are
@@ -346,7 +381,7 @@ emu::DlTask task(const IndexFile& file) {
     task.resumable = true;
 
     json_t* params = json_object();
-    json_object_set_new(params, "url", json_string(file.url.c_str()));
+    json_object_set_new(params, "source", json_string(file.source.c_str()));
     json_object_set_new(params, "name", json_string(file.name.c_str()));
     json_object_set_new(params, "size", json_integer((json_int_t)file.size));
     if (char* text = json_dumps(params, JSON_COMPACT)) {
@@ -357,16 +392,17 @@ emu::DlTask task(const IndexFile& file) {
     return task;
 }
 
-void cancelled(const std::string& url) {
+void cancelled(const std::string& source, const std::string& name) {
 #if defined(__SWITCH__)
     // While its task runs, the runner does this itself.
-    const std::string key = cacheName(url);
-    if (!DownloadService::instance().active(taskId(url))) {
+    const std::string key = keyOf(source, name);
+    if (!DownloadService::instance().active(taskId(source, name))) {
         InstallService::instance().remove("lib:" + key);
         endSession(key);
     }
 #else
-    (void)url;
+    (void)source;
+    (void)name;
 #endif
 }
 
@@ -375,7 +411,12 @@ emu::DlResult run(const emu::DlTask& task, DlContext& context) {
     if (!parseParams(task.params, params))
         return emu::DlResult::Invalid;
 #if defined(__SWITCH__)
-    return runPackage(params, task.failures, context);
+    std::string url, error;
+    if (!resolveFile(params, url, error)) {
+        notifyFailed(params.name, error);
+        return emu::DlResult::Invalid;
+    }
+    return runPackage(params, url, task.failures, context);
 #else
     (void)context;
     brls::Logger::warning("Library source: packages install on a Nintendo Switch only");
