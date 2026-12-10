@@ -1136,7 +1136,7 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             if (found == images.end() || found->second.stop != stop)
                 return;
             found->second.state = here ? Image::Here : Image::Failed;
-            gridShown ? grid->refresh() : menu->refresh();
+            coverArrived(url);
         });
     };
     const auto download = [this, url, timeout, path, stop, note, done](library::ImagePriority at) {
@@ -1421,6 +1421,7 @@ void LibraryView::forgetImages() {
     focusedId.clear();
     waiting = false;
     grid->refresh();
+    grid->forgetKept();
 }
 
 // MARK: Rows
@@ -1432,8 +1433,23 @@ void LibraryView::showGrid(bool on) {
     gridShown = on;
     menu->setVisibility(on ? Visibility::GONE : Visibility::VISIBLE);
     grid->setVisibility(on ? Visibility::VISIBLE : Visibility::GONE);
+    // Hidden, the textures kept for a page back are not needed: their memory goes.
+    if (!on)
+        grid->forgetKept();
     if (focused)
         Application::giveFocus(getDefaultFocus());
+}
+
+void LibraryView::coverArrived(const std::string& url) {
+    if (!gridShown) {
+        // The list is asked again once, in the next frame, however many covers came.
+        menuStale = true;
+        return;
+    }
+    // Only the cards of the page that show this file are asked again.
+    for (size_t i = 0; i < shown.count; i++)
+        if (const library::Entry* entry = entryAt(onPage(i)); entry && entry->cover == url)
+            grid->refresh(i);
 }
 
 size_t LibraryView::perPage() const { return prefs.grid ? kGridPage : kListPage; }
@@ -1967,6 +1983,10 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
         remark(false);
+    if (menuStale) {
+        menuStale = false;
+        menu->refresh();
+    }
     if (waiting)
         waitForCovers();
     // The sheet closed: the next page's covers go on.

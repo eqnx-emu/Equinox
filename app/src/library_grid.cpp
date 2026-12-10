@@ -56,6 +56,7 @@ LibraryGrid::~LibraryGrid() {
     *alive = false;
     for (auto& [key, cover] : covers)
         drop(cover);
+    forgetKept();
 }
 
 void LibraryGrid::drop(Cover& cover) {
@@ -64,6 +65,42 @@ void LibraryGrid::drop(Cover& cover) {
         nvgDeleteImage(Application::getNVGContext(), cover.texture);
     cover.texture = 0;
     cover.state = Cover::State::Unread;
+}
+
+void LibraryGrid::forgetKept() {
+    for (Kept& gone : kept)
+        drop(gone.cover);
+    kept.clear();
+}
+
+void LibraryGrid::keep(const std::string& key, Cover& cover) {
+    if (cover.state != Cover::State::Shown || cover.texture <= 0) {
+        drop(cover);
+        return;
+    }
+    kept.push_back({key, std::move(cover)});
+    while (kept.size() > kKeptCovers) {
+        drop(kept.front().cover);
+        kept.pop_front();
+    }
+}
+
+LibraryGrid::Cover& LibraryGrid::coverOf(const GridCard& shown) {
+    if (const auto found = covers.find(shown.key); found != covers.end())
+        return found->second;
+    Cover& cover = covers[shown.key];
+    // Back on the screen: the texture kept from a page back, when the file is the same.
+    for (auto it = kept.begin(); it != kept.end(); ++it) {
+        if (it->key != shown.key)
+            continue;
+        if (it->cover.path == shown.cover)
+            cover = std::move(it->cover);
+        else
+            drop(it->cover);
+        kept.erase(it);
+        break;
+    }
+    return cover;
 }
 
 void LibraryGrid::setCount(size_t count) {
@@ -151,8 +188,17 @@ bool LibraryGrid::ready() {
         if (shown.cover.empty())
             continue;
         const auto found = covers.find(shown.key);
-        if (found == covers.end() || found->second.path != shown.cover ||
-            found->second.state == Cover::State::Unread || found->second.state == Cover::State::Reading)
+        if (found == covers.end()) {
+            // Not on the screen before: ready when its texture is kept from a page back.
+            const bool keptHere = std::any_of(kept.begin(), kept.end(), [&shown](const Kept& gone) {
+                return gone.key == shown.key && gone.cover.path == shown.cover;
+            });
+            if (!keptHere)
+                return false;
+            continue;
+        }
+        if (found->second.path != shown.cover || found->second.state == Cover::State::Unread ||
+            found->second.state == Cover::State::Reading)
             return false;
     }
     return true;
@@ -208,19 +254,10 @@ void LibraryGrid::read(const std::string& key, Cover& cover) {
     reader.async([this, token, key, ticket = cover.ticket, wanted, path = cover.path, width, height] {
         const DecodedImage image = decodeIfWanted(ticket, wanted, path, width, height);
         brls::sync([this, token, key, ticket, wanted, image] {
-            // The ticket moves on before its cover goes away.
+            // The ticket moves on before its cover goes away. The texture is made in draw(), a few a frame.
             if (!*token || ticket->load() != wanted)
                 return;
-            const auto found = covers.find(key);
-            if (found == covers.end())
-                return;
-            Cover& cover = found->second;
-            cover.texture = image.pixels ? nvgCreateImageRGBA(Application::getNVGContext(), image.width,
-                                                              image.height, 0, image.pixels.get())
-                                         : 0;
-            cover.width = image.width;
-            cover.height = image.height;
-            cover.state = cover.texture > 0 ? Cover::State::Shown : Cover::State::None;
+            uploads.push_back({key, ticket, wanted, image});
         });
     });
 }
@@ -236,6 +273,24 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
     }
     frame++;
 
+    // The decoded covers that came: a few textures a frame, so a page of 48 does not stall one frame.
+    for (size_t made = 0; made < kUploadsPerFrame && !uploads.empty(); made++) {
+        Upload upload = std::move(uploads.front());
+        uploads.pop_front();
+        const auto found = covers.find(upload.key);
+        // Asked for again, or dropped, since it was decoded: its pixels go.
+        if (upload.ticket->load() != upload.wanted || found == covers.end() || found->second.ticket != upload.ticket)
+            continue;
+        Cover& cover = found->second;
+        cover.texture = upload.image.pixels
+                            ? nvgCreateImageRGBA(Application::getNVGContext(), upload.image.width, upload.image.height,
+                                                 0, upload.image.pixels.get())
+                            : 0;
+        cover.width = upload.image.width;
+        cover.height = upload.image.height;
+        cover.state = cover.texture > 0 ? Cover::State::Shown : Cover::State::None;
+    }
+
     const look::Colors colors = look::colorsOf(look::current());
     const auto [first, last] = nearby();
     // The cards scrolled far away are asked again if they come back.
@@ -246,7 +301,7 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
     for (size_t i = first; i < last && card; i++) {
         Shown& words = shownAt(i);
         const GridCard& shown = words.card;
-        Cover& cover = covers[shown.key];
+        Cover& cover = coverOf(shown);
         cover.seen = frame;
         if (cover.path != shown.cover) {
             drop(cover);
@@ -306,13 +361,13 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
     }
     nvgRestore(vg);
 
-    // Away from the screen: no texture, and nothing left to decode.
+    // Away from the screen: nothing left to decode. Its texture is kept for a page back, up to a page.
     for (auto it = covers.begin(); it != covers.end();) {
         if (it->second.seen == frame) {
             ++it;
             continue;
         }
-        drop(it->second);
+        keep(it->first, it->second);
         it = covers.erase(it);
     }
 
