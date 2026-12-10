@@ -3036,10 +3036,19 @@ TEST_CASE("catalog: latest_version, updates and dlcs are read; a catalog without
     library::Catalog catalog;
     REQUIRE(library::parse(text, catalog) == library::Problem::None);
     REQUIRE(catalog.entries.size() == 2);
-    CHECK(catalog.entries[0].latestVersion == 196608);
-    CHECK(catalog.entries[0].titleId == 0x0100123456789000ull);
-    CHECK(catalog.entries[1].latestVersion == 0);
-    const library::Details d = more(text, catalog.entries[0]);
+    // The catalog is sorted by title, so the entries are looked up by title, not by position.
+    const library::Entry* withUpdates = nullptr;
+    const library::Entry* oldCatalog = nullptr;
+    for (const library::Entry& e : catalog.entries) {
+        if (e.title == "With updates") withUpdates = &e;
+        if (e.title == "Old catalog") oldCatalog = &e;
+    }
+    REQUIRE(withUpdates != nullptr);
+    REQUIRE(oldCatalog != nullptr);
+    CHECK(withUpdates->latestVersion == 196608);
+    CHECK(withUpdates->titleId == 0x0100123456789000ull);
+    CHECK(oldCatalog->latestVersion == 0);
+    const library::Details d = more(text, *withUpdates);
     REQUIRE(d.updates.size() == 2);
     CHECK(d.updates[0].version == 196608);
     CHECK(d.updates[0].date == "2026-03-01");
@@ -3050,9 +3059,9 @@ TEST_CASE("catalog: latest_version, updates and dlcs are read; a catalog without
     CHECK(d.dlcs[0].name == "Pack");
     CHECK(d.dlcs[0].version == 65536);
     CHECK(d.dlcs[1].version == 0);
-    const library::Details old = more(text, catalog.entries[1]);
-    CHECK(old.updates.empty());
-    CHECK(old.dlcs.empty());
+    const library::Details oldDetails = more(text, *oldCatalog);
+    CHECK(oldDetails.updates.empty());
+    CHECK(oldDetails.dlcs.empty());
 }
 
 TEST_CASE("catalog: bad versions, dates and DLC ids are left out; the lists are bounded") {
