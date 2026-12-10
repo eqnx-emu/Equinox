@@ -460,7 +460,7 @@ LibraryView::LibraryView() {
         return true;
     });
     registerAction("catalog/update"_i18n, BUTTON_START, [this](View*) {
-        load(true);
+        refreshAll();
         return true;
     });
     registerAction("catalog/shots/see"_i18n, BUTTON_LSB, [this](View*) {
@@ -1624,7 +1624,7 @@ void LibraryView::fill(bool reset) {
         const std::string why =
             problemText(loaded.problem) + "\n\n" +
             (loaded.source == library::Source::Url ? url : store.userFile());
-        rows.push_back({"retry", {"catalog/retry"_i18n}, "", [this] { load(true); }, nullptr,
+        rows.push_back({"retry", {"catalog/retry"_i18n}, "", [this] { refreshAll(); }, nullptr,
                         words(why, "catalog/problem/title"_i18n)});
         urlRow(ways);
     } else if (entries.empty()) {
@@ -1632,10 +1632,7 @@ void LibraryView::fill(bool reset) {
             loaded.catalog.ignored > 0 ? brls::getStr("catalog/no_games_ignored", loaded.catalog.ignored)
                                        : "catalog/no_games_body"_i18n;
         rows.push_back({"refresh", {"catalog/refresh"_i18n}, "",
-                        [this] {
-                            readFileSources(true);
-                            load(true);
-                        },
+                        [this] { refreshAll(); },
                         nullptr, words(none, "catalog/no_games"_i18n)});
         urlRow(ways);
     } else {
@@ -1913,10 +1910,7 @@ void LibraryView::openOptions() {
     if (loaded.readAt > 0)
         add(from, brls::getStr("catalog/read_at", ageText(loaded.readAt)));
     items.push_back({"catalog/refresh"_i18n,
-                     [this] {
-                         readFileSources(true);
-                         load(true);
-                     },
+                     [this] { refreshAll(); },
                      updating ? "catalog/updating"_i18n : from, updating});
     const std::string url = store.url();
     items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
@@ -2088,6 +2082,12 @@ void LibraryView::readFileSources(bool fetch) {
     });
 }
 
+// Every update the user starts goes through here, so none of them is left reading the old copy.
+void LibraryView::refreshAll() {
+    readFileSources(true);
+    load(true);
+}
+
 bool LibraryView::saveFileSources() {
     std::error_code ignored;
     std::filesystem::create_directories(library::folder() + "/cache", ignored);
@@ -2124,10 +2124,7 @@ void LibraryView::openFileSources() {
                      },
                      fileSources.showAll ? "catalog/on"_i18n : "catalog/off"_i18n, fileSources.urls.empty()});
     items.push_back({"catalog/file_refresh"_i18n,
-                     [this] {
-                         readFileSources(true);
-                         load(true);
-                     },
+                     [this] { refreshAll(); },
                      fileBusy ? "catalog/updating"_i18n
                               : fileReadAt > 0 ? brls::getStr("catalog/read_at", ageText(fileReadAt))
                                                : "",
