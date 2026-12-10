@@ -196,7 +196,7 @@ class LibraryView : public brls::Box {
     // Only the games a source lists, once there is one and the user has not asked for every game.
     bool onlySourced() const { return !fileSources.urls.empty() && !fileSources.showAll; }
     void readFileSources(bool fetch);
-    bool saveFileSources();  // false, with a notice, when the card did not take it
+    bool saveFileSources();  // false, with a notice, when the old list is still the one on the card
     void listFileGames();
     void openFileSources();
     void askFileSource();

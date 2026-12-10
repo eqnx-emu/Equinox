@@ -204,7 +204,7 @@ TEST_CASE("the list of addresses and the filter are kept") {
     Sources sources;
     sources.urls = {"https://files.example.invalid/shop/index.json", "http://192.168.0.10:8000/index.json"};
     sources.showAll = true;
-    REQUIRE(saveSources(file, sources));
+    REQUIRE(saveSources(file, sources) == SaveResult::Saved);
 
     Sources loaded;
     REQUIRE(loadSources(file, loaded));
@@ -292,11 +292,11 @@ TEST_CASE("saving the sources again replaces the list on the card") {
     std::remove(file.c_str());
     Sources first;
     first.urls = {"https://a.example.invalid/index.json", "https://b.example.invalid/index.json"};
-    REQUIRE(saveSources(file, first));
+    REQUIRE(saveSources(file, first) == SaveResult::Saved);
     // rename does not overwrite on FAT (sdmc:/): the second save must still take.
     Sources second;
     second.urls = {"https://b.example.invalid/index.json"};
-    REQUIRE(saveSources(file, second));
+    REQUIRE(saveSources(file, second) == SaveResult::Saved);
 
     Sources loaded;
     REQUIRE(loadSources(file, loaded));
@@ -305,29 +305,50 @@ TEST_CASE("saving the sources again replaces the list on the card") {
     std::remove(file.c_str());
 }
 
-TEST_CASE("a save whose rename fails keeps the new list in .tmp, and the next read takes it") {
-    const std::string file = (fs::temp_directory_path() / "eqx_library_files_pending.json").string();
+TEST_CASE("a save that fails before the old list is removed leaves it as it was") {
+    const std::string file = (fs::temp_directory_path() / "eqx_library_files_unchanged.json").string();
     const std::string temp = file + ".tmp";
     std::error_code ignored;
-    fs::remove_all(file, ignored);
+    fs::remove(file, ignored);
     fs::remove(temp, ignored);
     Sources before;
     before.urls = {"https://old.example.invalid/index.json"};
-    REQUIRE(saveSources(file, before));
+    REQUIRE(saveSources(file, before) == SaveResult::Saved);
 
-    // A folder with a file in it where the list belongs: the old list cannot be removed and the
-    // new one cannot take its name, so the save fails.
+    // Neither the old list nor the new one can be moved: the old one stays on the card.
+    Sources after;
+    after.urls = {"https://new.example.invalid/index.json"};
+    const FileOps stuck{+[](const char*) { return -1; }, +[](const char*, const char*) { return -1; }};
+    CHECK(saveSourcesWith(file, after, stuck) == SaveResult::Unchanged);
+    CHECK_FALSE(fs::exists(temp));  // the copy is not kept
+
+    Sources loaded;
+    REQUIRE(loadSources(file, loaded));
+    CHECK(loaded.urls == before.urls);
     fs::remove(file, ignored);
-    fs::create_directories(file);
-    std::ofstream(file + "/blocker.txt") << "x";
+}
+
+TEST_CASE("a save whose rename fails after the old list is removed counts as saved; the next read takes the copy") {
+    const std::string file = (fs::temp_directory_path() / "eqx_library_files_pending.json").string();
+    const std::string temp = file + ".tmp";
+    std::error_code ignored;
+    fs::remove(file, ignored);
+    fs::remove(temp, ignored);
+    Sources before;
+    before.urls = {"https://old.example.invalid/index.json"};
+    REQUIRE(saveSources(file, before) == SaveResult::Saved);
+
+    // The old list is removed, then the new one cannot be renamed into its place (as on FAT32).
     Sources after;
     after.urls = {"https://new.example.invalid/index.json"};
     after.showAll = true;
-    CHECK_FALSE(saveSources(file, after));
-    CHECK(fs::exists(temp));  // the copy is kept
+    const FileOps noRename{+[](const char* path) { return std::remove(path); },
+                           +[](const char*, const char*) { return -1; }};
+    CHECK(saveSourcesWith(file, after, noRename) == SaveResult::Pending);
+    CHECK_FALSE(fs::exists(file));  // the old list is gone from the card
+    CHECK(fs::exists(temp));        // the new one waits in the copy
 
-    // The blocker is gone: the next read takes the copy and finishes the rename.
-    fs::remove_all(file, ignored);
+    // The next read takes the copy and finishes the rename.
     Sources loaded;
     REQUIRE(loadSources(file, loaded));
     CHECK(loaded.urls == after.urls);

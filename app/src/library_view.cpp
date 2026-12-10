@@ -2075,7 +2075,9 @@ void LibraryView::readFileSources(bool fetch) {
 bool LibraryView::saveFileSources() {
     std::error_code ignored;
     std::filesystem::create_directories(library::folder() + "/cache", ignored);
-    if (library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources))
+    // Pending counts as saved: the new list is in the copy, and the next read takes it.
+    if (library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources) !=
+        library::files::SaveResult::Unchanged)
         return true;
     Application::notify("catalog/file_not_saved"_i18n);
     return false;

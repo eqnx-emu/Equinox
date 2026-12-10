@@ -95,7 +95,20 @@ struct Sources {
     bool showAll = false;
 };
 bool loadSources(const std::string& file, Sources& out);
-bool saveSources(const std::string& file, const Sources& sources);
+// What became of a save. Saved: the new list is on the card. Unchanged: the old list is still
+// there and the new one is not kept. Pending: the old list was removed and the new one could
+// not take its name, so it waits in file.tmp; loadSources takes it at the next read, so it counts
+// as saved.
+enum class SaveResult { Saved, Unchanged, Pending };
+
+// The file calls of a save. The app uses the standard ones; tests pass their own.
+struct FileOps {
+    int (*remove)(const char*);
+    int (*rename)(const char*, const char*);
+};
+
+SaveResult saveSources(const std::string& file, const Sources& sources);
+SaveResult saveSourcesWith(const std::string& file, const Sources& sources, const FileOps& ops);
 
 // The files of every index together, by base game.
 class Matches {

@@ -307,7 +307,20 @@ bool loadSources(const std::string& file, Sources& out) {
     return true;
 }
 
-bool saveSources(const std::string& file, const Sources& sources) {
+namespace {
+int removeFile(const char* path) {
+    return std::remove(path);
+}
+int renameFile(const char* from, const char* to) {
+    return std::rename(from, to);
+}
+}  // namespace
+
+SaveResult saveSources(const std::string& file, const Sources& sources) {
+    return saveSourcesWith(file, sources, FileOps{removeFile, renameFile});
+}
+
+SaveResult saveSourcesWith(const std::string& file, const Sources& sources, const FileOps& ops) {
     json_t* root = json_object();
     json_t* urls = json_array();
     for (const std::string& url : sources.urls)
@@ -317,7 +330,7 @@ bool saveSources(const std::string& file, const Sources& sources) {
     char* text = json_dumps(root, JSON_INDENT(2));
     json_decref(root);
     if (!text)
-        return false;
+        return SaveResult::Unchanged;
     const std::string temp = file + ".tmp";
     FILE* out = std::fopen(temp.c_str(), "wb");
     bool ok = out != nullptr;
@@ -329,13 +342,20 @@ bool saveSources(const std::string& file, const Sources& sources) {
     free(text);
     if (!ok) {
         std::remove(temp.c_str());
-        return false;
+        return SaveResult::Unchanged;  // failed before the old list was touched
     }
     // sdmc:/ is FAT32, where rename does not overwrite: over the last save it fails with
     // EEXIST, so the old list stayed on the card. Remove first, as install_journal does.
-    std::remove(file.c_str());
-    // When the rename fails the new list stays in file.tmp: loadSources takes it from there.
-    return std::rename(temp.c_str(), file.c_str()) == 0;
+    ops.remove(file.c_str());
+    if (ops.rename(temp.c_str(), file.c_str()) == 0)
+        return SaveResult::Saved;
+    if (pathExists(file)) {
+        // The old list is still on the card, and the new one is not kept.
+        std::remove(temp.c_str());
+        return SaveResult::Unchanged;
+    }
+    // The old list is gone and the new one is in file.tmp: loadSources takes it at the next read.
+    return SaveResult::Pending;
 }
 
 void Matches::add(const std::vector<IndexFile>& files) {

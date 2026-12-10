@@ -930,7 +930,7 @@ class Manager : public web::Backend {
     static bool saveFileSources(const library::files::Sources& sources) {
         std::error_code ignored;
         std::filesystem::create_directories(library::folder() + "/cache", ignored);
-        if (!library::files::saveSources(fileSourcesPath(), sources))
+        if (library::files::saveSources(fileSourcesPath(), sources) == library::files::SaveResult::Unchanged)
             return false;
 #if defined(EQX_EMU_UI)
         LibraryView::fileSourcesChanged();
