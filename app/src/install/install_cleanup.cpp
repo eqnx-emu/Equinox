@@ -64,8 +64,10 @@ bool discardSavedInstall(const std::string& rootPath,
     // checkpoint, and a commit cut in the middle.
     if (!sweepInstallLedger(rootPath, taskId, error))
         return false;
-    if (!removeInstallJournal(path)) {
-        error = "Unable to remove the saved install journal.";
+    std::string journalError;
+    if (!removeInstallJournal(path, &journalError)) {
+        // The error that came first stays; the journal's is added after it.
+        error = error.empty() ? journalError : error + " " + journalError;
         return false;
     }
     return true;
