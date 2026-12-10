@@ -7,6 +7,7 @@
 
 #if defined(PLATFORM_SWITCH)
 #include <switch.h>
+#include <switch-ipcext.h>
 
 #include <borealis.hpp>
 #include <ctime>
@@ -121,6 +122,31 @@ std::optional<std::vector<uint64_t>> list() {
         if (count <= 0) return ids;
         for (s32 i = 0; i < count; i++) ids.push_back(page[i].application_id);
     }
+}
+
+std::unordered_map<uint64_t, uint32_t> installedVersions() {
+    std::unordered_map<uint64_t, uint32_t> out;
+    const auto ids = list();
+    if (!ids) return out;
+    const Ns ns;
+    if (!ns.ok) return out;
+    constexpr u32 kPage = 64;
+    NsExtContentStorageMetaKey page[kPage];
+    for (const uint64_t app : *ids) {
+        // Every content of the game, its application, its update and its DLC, a page at a time.
+        for (u64 offset = 0;;) {
+            u32 count = 0;
+            if (R_FAILED(nsextListApplicationRecordContentMeta(offset, app, page, kPage, &count)) || count == 0)
+                break;
+            count = std::min(count, kPage);
+            for (u32 i = 0; i < count; i++) {
+                uint32_t& version = out[page[i].meta_key.id];
+                version = std::max<uint32_t>(version, page[i].meta_key.version);
+            }
+            offset += count;
+        }
+    }
+    return out;
 }
 
 Game read(uint64_t id) {
@@ -251,6 +277,10 @@ const char* const kNames[] = {"Lantern Harbor",
                               "Orrery Knights",
                               "Tidepool Trek"};
 }  // namespace
+
+std::unordered_map<uint64_t, uint32_t> installedVersions() {
+    return {};
+}
 
 std::optional<std::vector<uint64_t>> list() {
     const char* wanted = std::getenv("EQX_SWITCH_GAMES");

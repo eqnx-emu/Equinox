@@ -9,6 +9,9 @@
 
 #include "HttpDownload.hpp"
 #include "download_sheet.hpp"
+#include "download_service.hpp"
+#include "library_files_runner.hpp"
+#include "LibraryFilesFetch.hpp"
 #include "perf_log.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
@@ -368,9 +371,28 @@ void LibraryView::applyFew() {
     fill();  // the selected game stays selected when it is still listed
 }
 
+void LibraryView::fileSourcesChanged() {
+    const std::string path = library::folder() + "/cache/file_sources.json";
+    for (LibraryView* view : std::vector<LibraryView*>(views)) {
+        // At once in memory: a saveFileSources() of this room must not write the old list back.
+        library::files::loadSources(path, view->fileSources);
+        if (isInside(Application::getCurrentFocus(), view))
+            view->applyFileSources();
+        else
+            view->fileSourcesPending = true;
+    }
+}
+
+void LibraryView::applyFileSources() {
+    readFileSources(true);  // the games with a file are listed again, from the sources as they are now
+}
+
 LibraryView::LibraryView() {
     views.push_back(this);
     prefs = store.prefs();
+    // The file sources the user kept: their cached files show at once, and the indexes are read again.
+    library::files::loadSources(library::folder() + "/cache/file_sources.json", fileSources);
+    readFileSources(true);
     // What the trackers do, for the tests on the console. Hosts only.
     library::SourceFinder::instance().setLog([](const std::string& line) {
         emu::liblog::write(line);
@@ -438,7 +460,7 @@ LibraryView::LibraryView() {
         return true;
     });
     registerAction("catalog/update"_i18n, BUTTON_START, [this](View*) {
-        load(true);
+        refreshAll();
         return true;
     });
     registerAction("catalog/shots/see"_i18n, BUTTON_LSB, [this](View*) {
@@ -578,11 +600,7 @@ void LibraryView::load(bool refresh) {
                 Application::notify(first || games == 0 ? (games == 1 ? "library/list/count_one"_i18n
                                                                       : brls::getStr("library/list/count_many", games))
                                                         : brls::getStr("catalog/updated", games, added));
-            byId.clear();
-            byId.reserve(games);
-            for (size_t i = 0; i < games; i++)
-                byId[library::entryKey(loaded.catalog.entries[i])] = i;
-            detailsId.clear();
+            listFileGames();
             // The pictures on the card were just trimmed: each is looked for again.
             forgetImages();
             remark(true);
@@ -601,6 +619,7 @@ void LibraryView::readConsole() {
         std::set<uint64_t> ids;
         if (const auto list = switchgames::list())
             ids.insert(list->begin(), list->end());
+        const library::InstalledVersions versions = switchgames::installedVersions();
         const std::string stamp = library::Store().cardStamp();
         library::Space free;
         bool known = readInstallSpace(free);
@@ -610,10 +629,11 @@ void LibraryView::readConsole() {
             known = !ec;
             free.card = known ? static_cast<uint64_t>(disk.available) : 0;
         }
-        brls::sync([this, token, ticket, ids = std::move(ids), free, known, stamp] {
+        brls::sync([this, token, ticket, ids = std::move(ids), versions, free, known, stamp] {
             if (!*token || ticket != consoleTicket)
                 return;
             installed = ids;
+            installedVersions = versions;
             space = free;
             spaceKnown = known;
             stale = consoleRead = true;
@@ -661,7 +681,7 @@ void LibraryView::remark(bool force) {
             if (queued.count(loaded.catalog.entries[onPage(at)].id))
                 grid->refresh(at);
     if (changed) {
-        if (done.all || library::readsMarks({search, prefs.sort, prefs.fitsOnly, prefs.hideFew}))
+        if (done.all || library::readsMarks(queryOf()))
             arrange(true);
         fill();
     } else if (!gridShown) {
@@ -684,6 +704,8 @@ void LibraryView::arrange(bool spare) {
         const library::Badge badge = marker.marked().badges[i];
         marks[i] = {badge == library::Badge::Installed, marker.marked().fits[i].fit};
         marks[i].queued = badge != library::Badge::None && badge != library::Badge::Installed;
+        marks[i].update = library::updateAvailable(loaded.catalog.entries[i], installed.count(loaded.catalog.entries[i].titleId) > 0,
+                                                   installedVersions);
         if (loaded.catalog.entries[i].seeders >= 0)
             marks[i].seeders = loaded.catalog.entries[i].seeders;
         else if (const auto found = sources.find(loaded.catalog.entries[i].id); found != sources.end()) {
@@ -691,6 +713,8 @@ void LibraryView::arrange(bool spare) {
             marks[i].peers = found->second.peers;
         }
     }
+    for (size_t i = 0; i < marks.size(); i++)
+        marks[i].sourced = fileMatches.has(loaded.catalog.entries[i].titleId);
     // The page on the screen and the game selected do not change under the user:
     // nor do the pages before it, whose games would pull this page's up.
     if (spare && !arranged.order.empty()) {
@@ -700,7 +724,12 @@ void LibraryView::arrange(bool spare) {
         if (const size_t index = indexOf(selectedId); index < marks.size())
             marks[index].spared = true;
     }
-    arranged = library::arrange(loaded.catalog, marks, {search, prefs.sort, prefs.fitsOnly, prefs.hideFew});
+    arranged = library::arrange(loaded.catalog, marks, queryOf());
+}
+
+library::Query LibraryView::queryOf() const {
+    // The order of the fields: search, sort, fitsOnly, hideFew, onlySourced, updatesOnly.
+    return {search, prefs.sort, prefs.fitsOnly, prefs.hideFew, onlySourced(), prefs.updatesOnly};
 }
 
 // MARK: Looking things up
@@ -759,7 +788,7 @@ std::string LibraryView::topLine() const {
     if (all == 0)
         return line;
     add(line, pageText());
-    if (search.empty() && !prefs.fitsOnly && arranged.fewHidden == 0)
+    if (search.empty() && !prefs.fitsOnly && !prefs.updatesOnly && arranged.fewHidden == 0)
         add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", all));
     else
         add(line, brls::getStr("library/list/count_filtered", count, all));
@@ -767,6 +796,8 @@ std::string LibraryView::topLine() const {
         add(line, brls::getStr("catalog/top/search", search));
     if (prefs.fitsOnly)
         add(line, "catalog/top/fits"_i18n);
+    if (prefs.updatesOnly)
+        add(line, "catalog/top/updates"_i18n);
     if (arranged.noSize > 0)
         add(line, brls::getStr("catalog/top/no_size", arranged.noSize));
     if (arranged.fewHidden > 0)
@@ -792,10 +823,23 @@ std::string LibraryView::footLine() const {
     return line;
 }
 
+bool LibraryView::updateAt(size_t index) const {
+    const library::Entry* entry = entryAt(index);
+    if (!entry || index >= marker.marked().badges.size())
+        return false;
+    // Only where nothing is downloading the game: a download's own badge stays.
+    const library::Badge badge = marker.marked().badges[index];
+    if (badge != library::Badge::None && badge != library::Badge::Installed && badge != library::Badge::Finished)
+        return false;
+    return library::updateAvailable(*entry, installed.count(entry->titleId) > 0, installedVersions);
+}
+
 std::string LibraryView::badgeText(size_t index, bool brief) const {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return "";
+    if (updateAt(index))
+        return "catalog/badge/update"_i18n;
     switch (marker.marked().badges[index]) {
     case library::Badge::None:
         return "";
@@ -867,7 +911,13 @@ std::string LibraryView::fitText(size_t index) const {
 
 library::Act LibraryView::actAt(size_t index) const {
     const library::Entry* entry = entryAt(index);
-    return entry ? library::actOf(*entry, marker.marked().badges[index], installed, torrentOf(*entry)) : library::Act::Download;
+    if (!entry)
+        return library::Act::Download;
+    const library::Act act = library::actOf(*entry, marker.marked().badges[index], installed, torrentOf(*entry));
+    // A game a file source lists is got from there, with no torrent behind it.
+    if (act == library::Act::None && fileMatches.has(entry->titleId))
+        return library::Act::Download;
+    return act;
 }
 
 std::string LibraryView::actionHint(size_t index) const {
@@ -915,21 +965,52 @@ RoomInfo LibraryView::infoOf(size_t index, bool sheet) const {
         if (!value.empty())
             info.text += (info.text.empty() ? "" : "\n") + name + ": " + value;
     };
+    // What the console has of the update: its version, or none; empty when the game is not installed.
+    std::string installedVersion;
+    if (entry->latestVersion > 0 && installed.count(entry->titleId)) {
+        const auto found = installedVersions.find(entry->titleId | library::kUpdateBit);
+        installedVersion = found == installedVersions.end() ? "catalog/about/no_update"_i18n
+                                                            : std::to_string(found->second);
+    }
     const auto about = [&] {
+        if (entry->latestVersion > 0) {
+            line("catalog/about/latest_version"_i18n, std::to_string(entry->latestVersion));
+            line("catalog/about/installed_version"_i18n, installedVersion);
+        }
         line("catalog/about/size"_i18n, entry->size);
         line("catalog/about/interface"_i18n, join(more.interfaceLang, ", "));
         line("catalog/about/voice"_i18n, join(more.voiceLang, ", "));
         line("catalog/about/performance"_i18n, more.performance);
         line("catalog/about/sources"_i18n, sourcesText(*entry, false));
     };
+    // Each DLC, and whether the console has it: the first ones, the rest counted.
+    const auto dlcs = [&] {
+        constexpr size_t kShownDlcs = 40;
+        if (more.dlcs.empty())
+            return;
+        std::string list = "catalog/about/dlcs"_i18n;
+        for (size_t i = 0; i < more.dlcs.size() && i < kShownDlcs; i++) {
+            const library::Dlc& dlc = more.dlcs[i];
+            list += "\n- " + (dlc.name.empty() ? "catalog/about/dlc"_i18n : dlc.name);
+            if (installedVersions.count(dlc.titleId))
+                list += " (" + "catalog/about/dlc_installed"_i18n + ")";
+        }
+        if (more.dlcs.size() > kShownDlcs)
+            list += "\n" + brls::getStr("catalog/about/more_dlcs", static_cast<int>(more.dlcs.size() - kShownDlcs));
+        info.text += (info.text.empty() ? "" : "\n") + list;
+    };
     info.text = fitText(index);
     // In the sheet the facts come first; in the list, the description.
-    if (sheet)
+    if (sheet) {
         about();
+        dlcs();
+    }
     if (!more.description.empty())
         info.text += (info.text.empty() ? "" : "\n\n") + more.description + (sheet ? "" : "\n");
-    if (!sheet)
+    if (!sheet) {
         about();
+        dlcs();
+    }
     if (!sheet)
         info.note = joined(badgeText(index, false), loadingText(*entry));
     return info;
@@ -948,10 +1029,11 @@ GridCard LibraryView::cardOf(size_t index) const {
     // Only what does not fit is marked: the ones that do stay clean.
     const library::Fit fit = marker.marked().fits[index].fit;
     const bool downloaded = marker.marked().badges[index] == library::Badge::Finished;
-    if (spaceKnown && marker.marked().badges[index] == library::Badge::None && fit == library::Fit::No) {
+    const bool updating = updateAt(index);
+    if (!updating && spaceKnown && marker.marked().badges[index] == library::Badge::None && fit == library::Fit::No) {
         card.dim = true;
         card.badge = "catalog/card/no_fit"_i18n;
-    } else if (spaceKnown && fit == library::Fit::DownloadOnly &&
+    } else if (!updating && spaceKnown && fit == library::Fit::DownloadOnly &&
                (downloaded || marker.marked().badges[index] == library::Badge::None)) {
         card.dim = !downloaded;
         card.badge = "catalog/card/no_install"_i18n;
@@ -1136,7 +1218,7 @@ void LibraryView::want(const std::string& url, long timeout, library::ImagePrior
             if (found == images.end() || found->second.stop != stop)
                 return;
             found->second.state = here ? Image::Here : Image::Failed;
-            gridShown ? grid->refresh() : menu->refresh();
+            coverArrived(url);
         });
     };
     const auto download = [this, url, timeout, path, stop, note, done](library::ImagePriority at) {
@@ -1421,6 +1503,7 @@ void LibraryView::forgetImages() {
     focusedId.clear();
     waiting = false;
     grid->refresh();
+    grid->forgetKept();
 }
 
 // MARK: Rows
@@ -1432,8 +1515,23 @@ void LibraryView::showGrid(bool on) {
     gridShown = on;
     menu->setVisibility(on ? Visibility::GONE : Visibility::VISIBLE);
     grid->setVisibility(on ? Visibility::VISIBLE : Visibility::GONE);
+    // Hidden, the textures kept for a page back are not needed: their memory goes.
+    if (!on)
+        grid->forgetKept();
     if (focused)
         Application::giveFocus(getDefaultFocus());
+}
+
+void LibraryView::coverArrived(const std::string& url) {
+    if (!gridShown) {
+        // The list is asked again once, in the next frame, however many covers came.
+        menuStale = true;
+        return;
+    }
+    // Only the cards of the page that show this file are asked again.
+    for (size_t i = 0; i < shown.count; i++)
+        if (const library::Entry* entry = entryAt(onPage(i)); entry && entry->cover == url)
+            grid->refresh(i);
 }
 
 size_t LibraryView::perPage() const { return prefs.grid ? kGridPage : kListPage; }
@@ -1526,20 +1624,22 @@ void LibraryView::fill(bool reset) {
         const std::string why =
             problemText(loaded.problem) + "\n\n" +
             (loaded.source == library::Source::Url ? url : store.userFile());
-        rows.push_back({"retry", {"catalog/retry"_i18n}, "", [this] { load(true); }, nullptr,
+        rows.push_back({"retry", {"catalog/retry"_i18n}, "", [this] { refreshAll(); }, nullptr,
                         words(why, "catalog/problem/title"_i18n)});
         urlRow(ways);
     } else if (entries.empty()) {
         const std::string none =
             loaded.catalog.ignored > 0 ? brls::getStr("catalog/no_games_ignored", loaded.catalog.ignored)
                                        : "catalog/no_games_body"_i18n;
-        rows.push_back({"refresh", {"catalog/refresh"_i18n}, "", [this] { load(true); }, nullptr,
-                        words(none, "catalog/no_games"_i18n)});
+        rows.push_back({"refresh", {"catalog/refresh"_i18n}, "",
+                        [this] { refreshAll(); },
+                        nullptr, words(none, "catalog/no_games"_i18n)});
         urlRow(ways);
     } else {
         // The search or the filter left nothing.
         const std::string none = !search.empty() ? brls::getStr("library/list/none", search)
                                  : prefs.fitsOnly ? "catalog/nothing_fits"_i18n
+                                 : prefs.updatesOnly ? "catalog/nothing_updates"_i18n
                                                   : brls::getStr("catalog/nothing_few", prefs.hideFew);
         rows.push_back({"nothing", {"catalog/nothing"_i18n, "", "", true}, "", nullptr, nullptr, words(none)});
         if (!search.empty())
@@ -1548,9 +1648,10 @@ void LibraryView::fill(bool reset) {
                                 arrange();
                                 fill(true);
                             }, nullptr, words(none)});
-        if (prefs.fitsOnly)
+        if (prefs.fitsOnly || prefs.updatesOnly)
             rows.push_back({"all", {"catalog/show_all"_i18n}, "", [this] {
                                 prefs.fitsOnly = false;
+                                prefs.updatesOnly = false;
                                 savePrefs();
                                 arrange();
                                 fill(true);
@@ -1625,6 +1726,16 @@ void LibraryView::download(size_t index) {
     const library::Entry* entry = entryAt(index);
     if (!entry)
         return;
+    // A file of a file source: read from its address, no torrent in the way.
+    if (entry->titleId && !torrentOf(*entry)) {
+        const std::vector<const library::files::IndexFile*> files = fileMatches.of(entry->titleId);
+        if (files.size() == 1)
+            queueFile(*files[0]);
+        else if (!files.empty())
+            openFileChoice(entry->title, files);
+        if (!files.empty())
+            return;
+    }
     // Only details: no link to download, and nothing to read again for one.
     if (entry->id.empty())
         return;
@@ -1775,6 +1886,14 @@ void LibraryView::openOptions() {
                          fill(true);
                      },
                      prefs.fitsOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
+    items.push_back({"catalog/updates_only"_i18n,
+                     [this] {
+                         prefs.updatesOnly = !prefs.updatesOnly;
+                         savePrefs();
+                         arrange();
+                         fill(true);
+                     },
+                     prefs.updatesOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
     items.push_back({"catalog/hide_few"_i18n, [this] { openHideFew(); },
                      prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n, !any});
     if (!search.empty())
@@ -1790,13 +1909,18 @@ void LibraryView::openOptions() {
                                                                 : "";
     if (loaded.readAt > 0)
         add(from, brls::getStr("catalog/read_at", ageText(loaded.readAt)));
-    items.push_back({"catalog/refresh"_i18n, [this] { load(true); }, updating ? "catalog/updating"_i18n : from,
-                     updating});
+    items.push_back({"catalog/refresh"_i18n,
+                     [this] { refreshAll(); },
+                     updating ? "catalog/updating"_i18n : from, updating});
     const std::string url = store.url();
     items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
     const std::string statsUrl = store.statsUrl();
     items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
                      statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
+    items.push_back({"catalog/file_sources"_i18n, [this] { openFileSources(); },
+                     fileSources.urls.empty() ? "catalog/url_unset"_i18n
+                                              : brls::getStr("catalog/file_sources_count",
+                                                             std::to_string(fileSources.urls.size()))});
     items.push_back({"catalog/clear_images"_i18n,
                      [this] {
                          std::shared_ptr<bool> token = alive;
@@ -1921,6 +2045,157 @@ void LibraryView::askStatsUrl() {
         "catalog/stats_url"_i18n, "catalog/stats_url_hint"_i18n, library::kMaxUrl, store.statsUrl(), 0);
 }
 
+// The files of every source, read on a thread of its own (LibraryFiles.hpp collect): each index
+// from the server when `fetch`, else from the last good copy. Only the newest read is shown.
+void LibraryView::readFileSources(bool fetch) {
+    std::shared_ptr<bool> token = alive;
+    std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+    if (fileStop)
+        fileStop->store(true);
+    fileStop = stop;
+    fileBusy = fetch && !fileSources.urls.empty();
+    const std::vector<std::string> urls = fileSources.urls;
+    const std::string folder = library::folder();
+    brls::async([this, token, stop, urls, folder, fetch] {
+        // The time shown is the read only when every index answered; a copy kept is not a read.
+        bool allRead = true;
+        const library::files::Matches matches = library::files::collect(
+            urls, [&folder, fetch, &stop, &allRead](const std::string& url, std::string& json) {
+                bool fresh = false;
+                const bool ok = library::files::loadIndex(folder, url, fetch, stop.get(), json, &fresh);
+                allRead = allRead && fresh;
+                return ok;
+            });
+        const bool read = fetch && allRead && !urls.empty();
+        brls::sync([this, token, stop, matches, read] {
+            if (!*token || stop != fileStop)
+                return;
+            fileMatches = matches;
+            fileBusy = false;
+            if (read)
+                fileReadAt = std::time(nullptr);
+            listFileGames();
+            remark(true);
+            arrange(true);
+            fill();
+        });
+    });
+}
+
+// Every update the user starts goes through here, so none of them is left reading the old copy.
+void LibraryView::refreshAll() {
+    readFileSources(true);
+    load(true);
+}
+
+bool LibraryView::saveFileSources() {
+    std::error_code ignored;
+    std::filesystem::create_directories(library::folder() + "/cache", ignored);
+    // Pending counts as saved: the new list is in the copy, and the next read takes it.
+    if (library::files::saveSources(library::folder() + "/cache/file_sources.json", fileSources) !=
+        library::files::SaveResult::Unchanged)
+        return true;
+    Application::notify("catalog/file_not_saved"_i18n);
+    return false;
+}
+
+// The games that only a file source lists are entries of the catalog, so the grid, the search
+// and "Show every game" meet them as the rest. Their keys are made again here.
+void LibraryView::listFileGames() {
+    library::addFileGames(loaded.catalog, library::files::gamesOf(fileMatches));
+    byId.clear();
+    byId.reserve(loaded.catalog.entries.size());
+    for (size_t i = 0; i < loaded.catalog.entries.size(); i++)
+        byId[library::entryKey(loaded.catalog.entries[i])] = i;
+    detailsId.clear();
+}
+
+// The sheet of the sources: add one, show every game or only the ones with a file, read them again,
+// and tap an address to take it out.
+void LibraryView::openFileSources() {
+    std::vector<OptionsSheet::Item> items;
+    items.push_back({"catalog/file_add"_i18n, [this] { askFileSource(); }, ""});
+    items.push_back({"catalog/file_show_all"_i18n,
+                     [this] {
+                         fileSources.showAll = !fileSources.showAll;
+                         saveFileSources();
+                         arrange(true);
+                         fill(true);
+                     },
+                     fileSources.showAll ? "catalog/on"_i18n : "catalog/off"_i18n, fileSources.urls.empty()});
+    items.push_back({"catalog/file_refresh"_i18n,
+                     [this] { refreshAll(); },
+                     fileBusy ? "catalog/updating"_i18n
+                              : fileReadAt > 0 ? brls::getStr("catalog/read_at", ageText(fileReadAt))
+                                               : "",
+                     fileSources.urls.empty()});
+    for (size_t i = 0; i < fileSources.urls.size(); i++)
+        items.push_back({library::files::redact(fileSources.urls[i]),
+                         [this, i] {
+                             if (i >= fileSources.urls.size())
+                                 return;
+                             const std::string gone = fileSources.urls[i];
+                             fileSources.urls.erase(fileSources.urls.begin() + static_cast<std::ptrdiff_t>(i));
+                             if (!saveFileSources()) {
+                                 // Not removed: it is still on the card, and the list says so.
+                                 fileSources.urls.insert(fileSources.urls.begin() + static_cast<std::ptrdiff_t>(i), gone);
+                                 return;
+                             }
+                             readFileSources(false);
+                             Application::notify("catalog/file_removed"_i18n);
+                         },
+                         "catalog/file_remove"_i18n});
+    OptionsSheet::open("catalog/file_sources"_i18n, std::move(items));
+}
+
+void LibraryView::askFileSource() {
+    std::shared_ptr<bool> token = alive;
+    Application::getImeManager()->openForText(
+        [this, token](const std::string& text) {
+            if (!*token)
+                return;
+            std::string url;
+            if (!library::typedUrl(text, url)) {
+                say("catalog/url_invalid"_i18n);
+                return;
+            }
+            if (fileSources.urls.size() >= library::files::kMaxSourceUrls) {
+                say(brls::getStr("catalog/file_limit", std::to_string(library::files::kMaxSourceUrls)));
+                return;
+            }
+            if (std::find(fileSources.urls.begin(), fileSources.urls.end(), url) != fileSources.urls.end()) {
+                say("catalog/file_duplicate"_i18n);
+                return;
+            }
+            fileSources.urls.push_back(url);
+            if (!saveFileSources()) {
+                fileSources.urls.pop_back();  // the list stays what the card has
+                return;
+            }
+            readFileSources(true);
+        },
+        "catalog/file_add"_i18n, "catalog/file_add_hint"_i18n, library::kMaxUrl, "", 0);
+}
+
+// Queued the way the other downloads are: DownloadService runs it, waits its turn, and
+// the Downloads room shows it.
+void LibraryView::queueFile(const library::files::IndexFile& file) {
+    if (DownloadService::instance().submit(library::files::task(file)))
+        Application::notify(brls::getStr("catalog/file_queued", file.name));
+    else
+        Application::notify("catalog/file_not_queued"_i18n);
+}
+
+// Several files of one game (versions, formats): the user picks one, newest first.
+void LibraryView::openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files) {
+    std::vector<OptionsSheet::Item> items;
+    for (const library::files::IndexFile* file : files) {
+        const library::files::IndexFile copy = *file;  // the matches may be read again
+        items.push_back({copy.name, [this, copy] { queueFile(copy); }, torrentSizeText(copy.size)});
+    }
+    OptionsSheet::open(title + "  ·  " + "catalog/file_choose"_i18n, std::move(items));
+}
+
 void LibraryView::toggleView() {
     prefs.grid = !prefs.grid;
     savePrefs();
@@ -1941,19 +2216,22 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     const Clock::time_point now = Clock::now();
     // An address saved from the browser while a sheet was open: the focus is
     // back in the room. After this frame, not in the middle of drawing it.
-    if ((urlPending >= 0 || fewPending) && isInside(Application::getCurrentFocus(), this)) {
+    if ((urlPending >= 0 || fewPending || fileSourcesPending) && isInside(Application::getCurrentFocus(), this)) {
         const int url = urlPending;
         const bool few = fewPending;
+        const bool files = fileSourcesPending;
         urlPending = -1;
         fewPending = false;
+        fileSourcesPending = false;
         std::shared_ptr<bool> token = alive;
-        brls::sync([this, token, url, few] {
+        brls::sync([this, token, url, few, files] {
             if (!*token)
                 return;
             // A sheet opened in the frame between: pending again.
             if (!isInside(Application::getCurrentFocus(), this)) {
                 urlPending = std::max(urlPending, url);
                 fewPending = fewPending || few;
+                fileSourcesPending = fileSourcesPending || files;
                 return;
             }
             // A new catalog is listed with the new limit already.
@@ -1961,12 +2239,18 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
                 applyUrl(url == 1);
             if (few && url != 1)
                 applyFew();
+            if (files)
+                applyFileSources();
         });
     }
     if (consoleStale && now - lastConsole >= kConsoleEvery)
         readConsole();
     if (stale && now - lastRead >= kRefreshEvery)
         remark(false);
+    if (menuStale) {
+        menuStale = false;
+        menu->refresh();
+    }
     if (waiting)
         waitForCovers();
     // The sheet closed: the next page's covers go on.

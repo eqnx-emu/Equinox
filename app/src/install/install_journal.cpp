@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -352,8 +354,29 @@ bool loadInstallJournal(const std::string& path, InstallJournal& journal) {
     return readBlob(path, blob) && journal.load(blob.data(), blob.size());
 }
 
-bool removeInstallJournal(const std::string& path) {
-    return std::remove(path.c_str()) == 0 || errno == ENOENT;
+namespace {
+
+// Still there, so it is to be reported. A path that cannot be checked counts as still there:
+// the install must not go on past a journal it could not confirm gone.
+bool journalStays(const std::string& path) {
+    std::error_code ec;
+    const bool there = std::filesystem::exists(path, ec);
+    return ec || there;
+}
+
+} // namespace
+
+bool removeInstallJournal(const std::string& path, std::string* error) {
+    if (std::remove(path.c_str()) == 0)
+        return true;
+    // errno is read before anything else runs: a missing journal is gone, whatever errno says.
+    const int code = errno;
+    if (code == ENOENT || !journalStays(path))
+        return true;
+    if (error)
+        *error = "Unable to remove the saved install journal '" + path + "' (errno " +
+                 std::to_string(code) + ": " + strerror(code) + ").";
+    return false;
 }
 
 } // namespace pkg

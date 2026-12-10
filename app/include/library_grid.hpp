@@ -5,7 +5,7 @@
 //  The library room as covers: six to a row, the title under each and what is
 //  known about it over the cover. One focusable view that draws only the rows
 //  on the screen, so it takes any number of games; it keeps the textures of
-//  the covers near the screen and drops the others.
+//  the covers near the screen, those of one page back, and drops the others.
 //
 
 #pragma once
@@ -15,7 +15,9 @@
 #include <borealis.hpp>
 #include <borealis/core/thread_pool.hpp>
 
+#include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <string>
@@ -34,6 +36,11 @@ struct GridCard {
 class LibraryGrid : public brls::Box {
   public:
     static constexpr size_t kColumns = 6;
+    // The textures of the covers that left the screen, kept for a page back:
+    // one page of the library. About 0.3 MB each at the docked scale (about 14 MB).
+    static constexpr size_t kKeptCovers = 8 * kColumns;
+    // Textures created per frame: a page of decoded covers comes in a few frames, not in one.
+    static constexpr size_t kUploadsPerFrame = 4;
 
     LibraryGrid();
     ~LibraryGrid() override;
@@ -60,6 +67,9 @@ class LibraryGrid : public brls::Box {
     void refresh() { cards.clear(); }
     // Only the card at `index`.
     void refresh(size_t index) { cards.erase(index); }
+    // Frees the textures kept for a page back, and the decoded covers not yet uploaded (the grid is
+    // hidden, or the images are forgotten).
+    void forgetKept();
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -89,8 +99,23 @@ class LibraryGrid : public brls::Box {
     brls::Time lastFrame = 0;
     // Touched by the UI thread only.
     std::map<std::string, Cover> covers;
+    // A cover that left the screen with its texture: oldest first, at most kKeptCovers.
+    struct Kept {
+        std::string key;
+        Cover cover;
+    };
+    std::list<Kept> kept;
+    // A decoded picture waiting for its texture, which is made in draw().
+    struct Upload {
+        std::string key;
+        ImageTicket ticket;
+        unsigned wanted;
+        DecodedImage image;
+    };
+    std::deque<Upload> uploads;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-    brls::ThreadPool reader{1};
+    // Two: a page of covers decodes in half the time of one.
+    brls::ThreadPool reader{2};
 
     bool step(int columns, int rows);
     float lastScroll() const;
@@ -99,5 +124,9 @@ class LibraryGrid : public brls::Box {
     void drag(const brls::PanGestureStatus& status);
     void read(const std::string& key, Cover& cover);
     void drop(Cover& cover);
+    // The cover of a card: its kept texture when it has one and the path is the same.
+    Cover& coverOf(const GridCard& shown);
+    // A cover that left the screen: its texture is kept, or dropped when it has none.
+    void keep(const std::string& key, Cover& cover);
     Shown& shownAt(size_t index);
 };

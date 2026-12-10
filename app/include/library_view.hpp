@@ -14,6 +14,7 @@
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryFetch.hpp"
+#include "LibraryFiles.hpp"
 #include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
@@ -91,6 +92,9 @@ class LibraryView : public brls::Box {
     // "Hide games with up to N sources" was saved elsewhere (the browser
     // page): an open library lists again, as when it is chosen here. UI thread.
     static void hideFewChanged(int hideFew);
+    // The file sources were saved elsewhere (the browser page): an open library
+    // reads them again, as when they are changed here. UI thread.
+    static void fileSourcesChanged();
 
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -111,6 +115,8 @@ class LibraryView : public brls::Box {
     RoomMenu* menu = nullptr;
     LibraryGrid* grid = nullptr;
     bool gridShown = false;
+    // A cover came to the list: its rows are asked again once, in the next frame.
+    bool menuStale = false;
     float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
     // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
     std::string topDrawn, footDrawn;
@@ -133,6 +139,8 @@ class LibraryView : public brls::Box {
     // What the console and the queue say, read off the UI thread or from the
     // services' snapshots.
     std::set<uint64_t> installed;
+    // Of the console, with installed: the version of each game's update and of its DLC.
+    library::InstalledVersions installedVersions;
     library::Space space;
     bool spaceKnown = false;
     std::vector<TorrentStatus> torrents;
@@ -174,8 +182,29 @@ class LibraryView : public brls::Box {
     int urlPending = -1;
     void applyUrl(bool catalog);
     bool fewPending = false;  // hideFewChanged() so, likewise
+    bool fileSourcesPending = false;  // fileSourcesChanged() so, likewise
+    void applyFileSources();
     void applyFew();
     unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
+
+    // File sources (LibraryFiles.hpp): the index addresses the user keeps, and the files
+    // they list by TitleID. Read on a thread of its own; fileStop ends a read that is older.
+    library::files::Sources fileSources;
+    library::files::Matches fileMatches;
+    std::shared_ptr<std::atomic<bool>> fileStop;
+    bool fileBusy = false;
+    std::time_t fileReadAt = 0;  // when every index was last read from its address; 0 until then
+    // Only the games a source lists, once there is one and the user has not asked for every game.
+    bool onlySourced() const { return !fileSources.urls.empty() && !fileSources.showAll; }
+    void readFileSources(bool fetch);
+    // The update the user asks for: the file sources are read again, then the catalog.
+    void refreshAll();
+    bool saveFileSources();  // false, with a notice, when the old list is still the one on the card
+    void listFileGames();
+    void openFileSources();
+    void askFileSource();
+    void queueFile(const library::files::IndexFile& file);
+    void openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files);
 
     void load(bool refresh);
     // Another catalog address, or none: what was shown is not its catalog.
@@ -197,6 +226,8 @@ class LibraryView : public brls::Box {
     bool turnPage(int direction, bool back);
     void forgetImages();
     void showGrid(bool on);
+    // A cover came or failed: only the cards and rows that show it are asked again.
+    void coverArrived(const std::string& url);
     void applyActions();
 
     const library::Entry* entryAt(size_t index) const;
@@ -209,6 +240,9 @@ class LibraryView : public brls::Box {
     std::string topLine() const;
     std::string footLine() const;
     std::string badgeText(size_t index, bool brief) const;
+    // An update to install, on a game that is not being downloaded: its badge says so.
+    bool updateAt(size_t index) const;
+    library::Query queryOf() const;
     std::string fitText(size_t index) const;
     std::string actionHint(size_t index) const;
     RoomInfo infoOf(size_t index, bool sheet) const;

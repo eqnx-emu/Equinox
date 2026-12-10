@@ -95,6 +95,49 @@ uint64_t titleIdOf(const std::string& hex) {
     return std::stoull(hex, nullptr, 16);
 }
 
+// A version as the catalog writes it: a whole number that fits 32 bits. 0 when
+// absent or not one.
+uint32_t versionOf(const json_t* object, const char* key) {
+    const json_t* value = json_object_get(object, key);
+    if (!json_is_integer(value)) return 0;
+    const json_int_t n = json_integer_value(value);
+    return n > 0 && n <= UINT32_MAX ? static_cast<uint32_t>(n) : 0;
+}
+
+// "updates": the ones with a version, newest first, at most kMaxUpdates.
+std::vector<Update> updatesOf(const json_t* object) {
+    std::vector<Update> out;
+    const json_t* value = json_object_get(object, "updates");
+    size_t index;
+    json_t* item;
+    json_array_foreach(value, index, item) {
+        if (out.size() >= kMaxUpdates) break;
+        if (!json_is_object(item)) continue;
+        const uint32_t version = versionOf(item, "version");
+        if (version == 0) continue;
+        std::string date = text(item, "date", 10);
+        if (date.size() != 10) date.clear();
+        out.push_back({version, date});
+    }
+    return out;
+}
+
+// "dlcs": the ones with a title id, at most kMaxDlcs.
+std::vector<Dlc> dlcsOf(const json_t* object) {
+    std::vector<Dlc> out;
+    const json_t* value = json_object_get(object, "dlcs");
+    size_t index;
+    json_t* item;
+    json_array_foreach(value, index, item) {
+        if (out.size() >= kMaxDlcs) break;
+        if (!json_is_object(item)) continue;
+        const uint64_t titleId = titleIdOf(text(item, "title_id", 32));
+        if (titleId == 0) continue;
+        out.push_back({titleId, text(item, "name", kMaxTitle), versionOf(item, "version")});
+    }
+    return out;
+}
+
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -251,7 +294,9 @@ std::string cleanTitle(const std::string& title) {
 
 // "No magnet" entries are told apart by where they sit: their id is empty.
 std::string entryKey(const Entry& entry) {
-    return entry.id.empty() ? "#" + std::to_string(entry.offset) : entry.id;
+    if (!entry.id.empty()) return entry.id;
+    // A file-only game has no line in the catalog: its TitleID is its key.
+    return entry.fileOnly ? "@" + std::to_string(entry.titleId) : "#" + std::to_string(entry.offset);
 }
 
 namespace {
@@ -334,6 +379,7 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     entry.seeders = countOf(item, {"seeders", "seeds"});
     if (entry.seeders < 0) entry.seeders = countOf(item, {"peers", "peer_count"});
     entry.leechers = countOf(item, {"leechers", "leeches"});
+    entry.latestVersion = versionOf(item, "latest_version");
     // Leechers alone say nothing of the sources: not shown as a count.
     if (entry.seeders < 0) entry.leechers = -1;
     const std::vector<std::string> genre = list(item, "genre", kMaxListItems, 64);
@@ -350,6 +396,8 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
     details->performance = text(item, "performance", kMaxField);
     details->description = text(item, "description", kMaxDescription, true);
     details->screenshots = list(item, "screenshots", kMaxScreenshots, kMaxUrl + 1, true);
+    details->updates = updatesOf(item);
+    details->dlcs = dlcsOf(item);
     // Its info dictionary is only the magnet's: checked against its info hash.
     if (hasMagnet) readInfoDict(item, link, *details);
     return true;
@@ -358,6 +406,24 @@ bool readEntry(const json_t* item, magnet_t* link, Entry& entry, Details* detail
 // The title an entry is ordered by: the first line of its key.
 std::string_view titleKey(const Entry& entry) {
     return std::string_view(entry.key).substr(0, entry.key.find('\n'));
+}
+
+// Puts the entries in title order, equal titles sharing one rank.
+void rankByTitle(std::vector<Entry>& entries) {
+    std::vector<uint32_t> order(entries.size());
+    for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&entries](uint32_t a, uint32_t b) {
+        return titleKey(entries[a]) < titleKey(entries[b]);
+    });
+    std::vector<Entry> sorted;
+    sorted.reserve(order.size());
+    for (uint32_t i : order) {
+        Entry& entry = entries[i];
+        entry.rank = sorted.empty() ? 0
+                     : sorted.back().rank + (titleKey(sorted.back()) == titleKey(entry) ? 0 : 1);
+        sorted.push_back(std::move(entry));
+    }
+    entries = std::move(sorted);
 }
 
 // Reads a JSON list a piece at a time. It finds where each element ends (a
@@ -441,20 +507,7 @@ class Scanner {
         if (problem_ != Problem::None) return problem_;
         // The list did not close: the file was cut.
         if (state_ != State::After) return fail(Problem::NotJson), problem_;
-        std::vector<uint32_t> order(out_.entries.size());
-        for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
-        std::stable_sort(order.begin(), order.end(), [this](uint32_t a, uint32_t b) {
-            return titleKey(out_.entries[a]) < titleKey(out_.entries[b]);
-        });
-        std::vector<Entry> sorted;
-        sorted.reserve(order.size());
-        for (uint32_t i : order) {
-            Entry& entry = out_.entries[i];
-            entry.rank = sorted.empty() ? 0
-                         : sorted.back().rank + (titleKey(sorted.back()) == titleKey(entry) ? 0 : 1);
-            sorted.push_back(std::move(entry));
-        }
-        out_.entries = std::move(sorted);
+        rankByTitle(out_.entries);
         return Problem::None;
     }
 
@@ -676,6 +729,7 @@ Prefs Store::prefs() const {
     for (size_t i = 0; json_is_string(sort) && i < std::size(kSorts); i++)
         if (strcmp(json_string_value(sort), kSorts[i]) == 0) prefs.sort = static_cast<Sort>(i);
     prefs.fitsOnly = json_is_true(json_object_get(root, "fits_only"));
+    prefs.updatesOnly = json_is_true(json_object_get(root, "updates_only"));
     const json_t* few = json_object_get(root, "hide_few");
     if (json_is_integer(few) && json_integer_value(few) >= 0 && json_integer_value(few) <= kMaxHideFew)
         prefs.hideFew = static_cast<int>(json_integer_value(few));
@@ -683,11 +737,19 @@ Prefs Store::prefs() const {
     return prefs;
 }
 
+bool updateAvailable(const Entry& entry, bool installed, const InstalledVersions& versions) {
+    if (!installed || entry.titleId == 0 || entry.latestVersion == 0) return false;
+    const auto found = versions.find(entry.titleId | kUpdateBit);
+    const uint32_t current = found == versions.end() ? 0 : found->second;
+    return current < entry.latestVersion;
+}
+
 bool Store::setPrefs(const Prefs& prefs) {
     json_t* root = readSettings(folder_ + "/settings.json");
     json_object_set_new(root, "view", json_string(prefs.grid ? "grid" : "list"));
     json_object_set_new(root, "sort", json_string(kSorts[static_cast<size_t>(prefs.sort)]));
     json_object_set_new(root, "fits_only", json_boolean(prefs.fitsOnly));
+    json_object_set_new(root, "updates_only", json_boolean(prefs.updatesOnly));
     json_object_set_new(root, "hide_few", json_integer(std::clamp(prefs.hideFew, 0, kMaxHideFew)));
     return writeSettings(folder_ + "/settings.json", root);
 }
@@ -824,6 +886,39 @@ SourcesById Store::sources() const {
     }
     json_decref(root);
     return out;
+}
+
+size_t addFileGames(Catalog& catalog, const std::vector<std::pair<uint64_t, std::string>>& games) {
+    std::vector<Entry>& entries = catalog.entries;
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& e) { return e.fileOnly; }),
+                  entries.end());
+    // The bases the catalog has, as library::files::baseOf gives them: a base, an update
+    // (low bits 0x800) and a DLC (low bits 0x001..0x7FF) of one.
+    std::unordered_set<uint64_t> known;
+    for (const Entry& entry : entries) {
+        const uint64_t low = entry.titleId & 0xFFF;
+        if (low == 0)
+            known.insert(entry.titleId);
+        else if (low == 0x800)
+            known.insert(entry.titleId & ~0xFFFull);
+        else if (low < 0x800)
+            known.insert((entry.titleId & ~0xFFFull) ^ 0x1000ull);
+    }
+    size_t added = 0;
+    for (const auto& [base, title] : games) {
+        if (base == 0 || known.count(base) || entries.size() >= kMaxEntries) continue;
+        Entry entry;
+        entry.fileOnly = true;
+        entry.titleId = base;
+        entry.title = cleanTitle(title);
+        if (entry.title.empty()) entry.title = title;
+        entry.key = searchKey(entry.title, "", "", {});
+        known.insert(base);
+        entries.push_back(std::move(entry));
+        added++;
+    }
+    rankByTitle(entries);
+    return added;
 }
 
 bool Store::setSources(const SourcesById& all) const {

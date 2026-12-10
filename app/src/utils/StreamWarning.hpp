@@ -32,7 +32,8 @@ inline Active activeTransfers(const emu::DlOverview& overview, const std::vector
     Active active;
     for (const emu::DlGroup& group : overview.groups) {
         const bool large = group.kind == emu::DlKind::Runner || group.kind == emu::DlKind::Port ||
-                           group.kind == emu::DlKind::AppUpdate || group.kind == emu::DlKind::PcFile;
+                           group.kind == emu::DlKind::AppUpdate || group.kind == emu::DlKind::PcFile ||
+                           group.kind == emu::DlKind::LibraryFile;
         if (large && group.running > 0) active.downloads++;
     }
     for (const TorrentStatus& torrent : torrents)

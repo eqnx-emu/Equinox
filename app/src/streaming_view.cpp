@@ -399,7 +399,7 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
         return;
 
     if (session->is_terminated()) {
-        terminate(false);
+        reportTermination();
         return;
     }
 
@@ -411,16 +411,6 @@ void StreamingView::draw(NVGcontext* vg, float x, float y, float width,
 
     if (Settings::instance().frames_queue_size() <= 1)
         latchBeforeVsync();
-
-    // A Native stream takes the screen's resolution at connect time, so a dock
-    // change mid-stream can only take effect on the next connection.
-    const int handheldMode = Settings::is_handheld() ? 1 : 0;
-    if (lastHandheldMode != -1 && handheldMode != lastHandheldMode &&
-        session->stream_choice().resolution == -1 &&
-        (handheldMode == 1) != session->started_handheld()) {
-        brls::Application::notify("streaming/profile_reconnect_hint"_i18n);
-    }
-    lastHandheldMode = handheldMode;
 
     session->draw(vg, (int) width, (int) height);
     if (!shown && session->has_shown()) {
@@ -695,6 +685,19 @@ void StreamingView::removeKeyboard() {
     keyboard->removeFromSuperView();
     keyboard = nullptr;
     Application::giveFocus(this);
+}
+
+void StreamingView::reportTermination() {
+    if (terminationReported)
+        return;
+    terminationReported = true;
+
+    if (session->termination_error() != ML_ERROR_NO_VIDEO_TRAFFIC) {
+        terminate(false);
+        return;
+    }
+
+    showError("error/no_video"_i18n, [this]() { terminate(false); });
 }
 
 void StreamingView::terminate(bool terminateApp) {

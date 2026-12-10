@@ -316,6 +316,7 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
     brls::Application::setSwapHalfJoyconStickToDpad(Settings::instance().swap_joycon_stick_to_dpad());
     brls::Application::getPlatform()->getInputManager()->updateControllerState(
         &rawController, controllerNum);
+    holdBackHeldWhileDisabled(controllerNum, rawController);
     controller = mapController(rawController);
 
     // Use axis or button if axis is not available (equals 0)
@@ -373,6 +374,13 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
         ? (gamepadState.buttonFlags |= LIMELIGHT_KEY)                          \
         : (gamepadState.buttonFlags &= ~LIMELIGHT_KEY);
 
+    // A real D-pad can't press opposite directions together, so don't send
+    // them to the host.
+    if (controller.buttons[brls::BUTTON_UP] && controller.buttons[brls::BUTTON_DOWN])
+        controller.buttons[brls::BUTTON_UP] = controller.buttons[brls::BUTTON_DOWN] = false;
+    if (controller.buttons[brls::BUTTON_LEFT] && controller.buttons[brls::BUTTON_RIGHT])
+        controller.buttons[brls::BUTTON_LEFT] = controller.buttons[brls::BUTTON_RIGHT] = false;
+
     SET_GAME_PAD_STATE(UP_FLAG, brls::BUTTON_UP);
     SET_GAME_PAD_STATE(DOWN_FLAG, brls::BUTTON_DOWN);
     SET_GAME_PAD_STATE(LEFT_FLAG, brls::BUTTON_LEFT);
@@ -411,6 +419,33 @@ GamepadState MoonlightInputManager::getControllerState(int controllerNum,
 static brls::SwitchInputManager* switchInputManager() {
     return static_cast<brls::SwitchInputManager*>(
         brls::Application::getPlatform()->getInputManager());
+}
+
+void MoonlightInputManager::setInputEnabled(bool enabled) {
+    // Same lock that guards heldWhileDisabled in holdBackHeldWhileDisabled,
+    // so the poll thread never reads the array mid-reset.
+    std::lock_guard<std::mutex> controllersLock(controllersMutex);
+    if (inputEnabled && !enabled) {
+        for (auto& held : heldWhileDisabled)
+            held = ~0U;
+    }
+    inputEnabled = enabled;
+}
+
+// A button still down from the overlay, like the A that closed it, reaches
+// the host only after it is let go and pressed again.
+void MoonlightInputManager::holdBackHeldWhileDisabled(
+    int controllerNum, brls::ControllerState& controller) {
+    if (controllerNum < 0 || controllerNum >= GAMEPADS_MAX)
+        return;
+
+    uint32_t& held = heldWhileDisabled[controllerNum];
+    for (int i = 0; i < brls::_BUTTON_MAX; i++) {
+        if (!controller.buttons[i])
+            held &= ~(1U << i);
+        else if (held & (1U << i))
+            controller.buttons[i] = false;
+    }
 }
 
 void MoonlightInputManager::startControllerPolling() {

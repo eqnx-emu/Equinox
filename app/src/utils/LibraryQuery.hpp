@@ -125,6 +125,8 @@ struct Mark {
     int peers = -1;    // without seeders: the peers an announce gave; 0 says the torrent looks dead
     bool queued = false;  // fetching, in the queue, downloaded or installing: never hidden
     bool spared = false;  // on the screen when its number came: hidden only at the next page or load
+    bool sourced = false;  // a file of one of the user's file sources matches it (LibraryFiles.hpp)
+    bool update = false;  // installed on the console, with a newer update to install (updateAvailable)
 };
 
 // Hidden by Query::hideFew (0: never): the seeders known and at most `limit`,
@@ -138,11 +140,15 @@ struct Query {
     Sort sort = Sort::TitleAz;
     bool fitsOnly = false;
     int hideFew = 0;
+    // Only the games a file source has a file of (installed and queued ones stay).
+    bool onlySourced = false;
+    bool updatesOnly = false;  // only the games with an update to install
 };
 
 // Whether the order or the filter read the marks.
 inline bool readsMarks(const Query& query) {
-    return query.fitsOnly || query.hideFew > 0 || query.sort == Sort::InstalledFirst ||
+    return query.fitsOnly || query.updatesOnly || query.hideFew > 0 || query.onlySourced ||
+           query.sort == Sort::InstalledFirst ||
            query.sort == Sort::InstalledLast || query.sort == Sort::FitsFirst;
 }
 

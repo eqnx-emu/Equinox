@@ -83,6 +83,19 @@ class Backend {
     // rest stays. False: `error` says why ("busy" when the console did not answer).
     virtual bool setLibrary(const LibraryChange& change, std::string& error) = 0;
 
+    // "My library": the file sources, the Tinfoil-style index addresses the
+    // library reads. `id` is library::files::sourceIdOf of the address; the API
+    // redacts the address. False: the console did not answer.
+    struct FileSource {
+        std::string id, address;
+    };
+    virtual bool fileSources(std::vector<FileSource>& now) = 0;
+    // `url` is already checked (library::typedUrl). `error`: "limit", "duplicate",
+    // "not_saved" or "busy".
+    virtual bool addFileSource(const std::string& url, std::string& error) = 0;
+    // `error`: "not_found", "not_saved" or "busy".
+    virtual bool removeFileSource(const std::string& id, std::string& error) = 0;
+
     // For the console screen: what was done last.
     virtual void did(const std::string& action) = 0;
 };
@@ -132,6 +145,7 @@ class WebApi : public HttpHandler {
     HttpReply cancel(const std::string& id);
     HttpReply uploads();
     HttpReply library(const HttpRequest& request);
+    HttpReply libraryFiles(const HttpRequest& request);
     std::string folderOf(const std::string& id) const;
     // Checks on the way in. Empty: go on.
     std::optional<HttpReply> gate(const HttpRequest& request, bool& authorized);

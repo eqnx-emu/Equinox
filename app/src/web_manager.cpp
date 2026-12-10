@@ -7,6 +7,7 @@
 
 #include "DebugMode.hpp"
 #include "LibraryCatalog.hpp"
+#include "LibraryFiles.hpp"
 #include "Settings.hpp"
 #include "SwitchGames.hpp"
 #include "download_service.hpp"
@@ -802,6 +803,81 @@ class Manager : public web::Backend {
         if (!error.empty())
             error += ": not_saved";
         return error.empty();
+    }
+
+    // On the UI thread, as the library room reads and writes the same file.
+    bool fileSources(std::vector<FileSource>& now) override {
+        const auto read = onUi([] {
+            std::vector<FileSource> list;
+            library::files::Sources sources;
+            library::files::loadSources(fileSourcesPath(), sources);
+            for (const std::string& url : sources.urls)
+                list.push_back({library::files::sourceIdOf(url), url});
+            return list;
+        });
+        if (!read)
+            return false;
+        now = *read;
+        return true;
+    }
+
+    bool addFileSource(const std::string& url, std::string& error) override {
+        const auto done = onUi([url]() -> std::string {
+            library::files::Sources sources;
+            library::files::loadSources(fileSourcesPath(), sources);
+            if (sources.urls.size() >= library::files::kMaxSourceUrls)
+                return "limit";
+            if (std::find(sources.urls.begin(), sources.urls.end(), url) != sources.urls.end())
+                return "duplicate";
+            sources.urls.push_back(url);
+            if (!saveFileSources(sources))
+                return "not_saved";
+            emu::liblog::write("web: file source added");
+            return "";
+        });
+        if (!done) {
+            error = "busy";
+            return false;
+        }
+        error = *done;
+        return error.empty();
+    }
+
+    bool removeFileSource(const std::string& id, std::string& error) override {
+        const auto done = onUi([id]() -> std::string {
+            library::files::Sources sources;
+            library::files::loadSources(fileSourcesPath(), sources);
+            const auto found = std::find_if(sources.urls.begin(), sources.urls.end(), [&id](const std::string& url) {
+                return library::files::sourceIdOf(url) == id;
+            });
+            if (found == sources.urls.end())
+                return "not_found";
+            sources.urls.erase(found);
+            if (!saveFileSources(sources))
+                return "not_saved";
+            emu::liblog::write("web: file source removed");
+            return "";
+        });
+        if (!done) {
+            error = "busy";
+            return false;
+        }
+        error = *done;
+        return error.empty();
+    }
+
+    static std::string fileSourcesPath() { return library::folder() + "/cache/file_sources.json"; }
+
+    // Saved, then an open library reads them again (UI thread).
+    static bool saveFileSources(const library::files::Sources& sources) {
+        std::error_code ignored;
+        std::filesystem::create_directories(library::folder() + "/cache", ignored);
+        if (library::files::saveSources(fileSourcesPath(), sources) == library::files::SaveResult::Unchanged)
+            return false;
+#if defined(EQX_EMU_UI)
+        LibraryView::fileSourcesChanged();
+#endif
+        return true;
     }
 
     void did(const std::string& action) override {
