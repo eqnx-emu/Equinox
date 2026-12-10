@@ -11,6 +11,7 @@
 #include "web/ZipStream.hpp"
 #include "emu/PathUtf8.hpp"
 #include "install/parted_file.hpp"
+#include "LibraryFiles.hpp"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -763,6 +764,47 @@ class FakeBackend : public Backend {
             hideFew = *change.hideFew;
         return true;
     }
+    std::vector<FileSource> fileSourceList;  // as the console keeps them
+    int fileSaves = 0;
+    bool fileBusy = false;
+    bool fileSources(std::vector<FileSource>& now) override {
+        if (fileBusy)
+            return false;
+        now = fileSourceList;
+        return true;
+    }
+    bool addFileSource(const std::string& url, std::string& error) override {
+        if (fileBusy) {
+            error = "busy";
+            return false;
+        }
+        if (fileSourceList.size() >= library::files::kMaxSourceUrls) {
+            error = "limit";
+            return false;
+        }
+        for (const FileSource& source : fileSourceList)
+            if (source.address == url) {
+                error = "duplicate";
+                return false;
+            }
+        fileSourceList.push_back({library::files::sourceIdOf(url), url});
+        fileSaves++;
+        return true;
+    }
+    bool removeFileSource(const std::string& id, std::string& error) override {
+        if (fileBusy) {
+            error = "busy";
+            return false;
+        }
+        for (auto it = fileSourceList.begin(); it != fileSourceList.end(); ++it)
+            if (it->id == id) {
+                fileSourceList.erase(it);
+                fileSaves++;
+                return true;
+            }
+        error = "not_found";
+        return false;
+    }
     void did(const std::string& action) override { actions.push_back(action); }
 };
 
@@ -940,6 +982,74 @@ TEST_CASE("routes: the library's two addresses, read and saved as the console's 
     CHECK(c.ask("GET", "/api/library", "", session).status == 503);
     CHECK(c.ask("PUT", "/api/library", R"({"values":{"url":""},"confirm":true})", session).status == 503);
     CHECK(run.backend.librarySaves == 2);
+}
+
+TEST_CASE("routes: the file sources, shown without user and password, added and removed as the console checks them") {
+    Running run;
+    Client c(run.server.port());
+    CHECK(c.ask("GET", "/api/library/files").status == 401);
+    const std::string session = run.login(c);
+    run.backend.fileSourceList = {
+        {library::files::sourceIdOf("https://u:secret@h.example/a.json"), "https://u:secret@h.example/a.json"}};
+    const std::string first = run.backend.fileSourceList[0].id;
+
+    Response now = c.ask("GET", "/api/library/files", "", session);
+    CHECK(now.status == 200);
+    CHECK(now.body.find("secret") == std::string::npos);
+    CHECK(now.body == "{\"sources\":[{\"id\":\"" + first + "\",\"address\":\"https://h.example/a.json\"}],\"max\":8}");
+
+    // Refused: nothing saved; the field named, or the reason.
+    CHECK(c.ask("POST", "/api/library/files", R"({"add":"https://a.example/b.json"})", session).status == 409);
+    CHECK(c.ask("POST", "/api/library/files", R"({"add":"https://a.example/b.json","remove":"ab","confirm":true})", session).status == 400);
+    CHECK(c.ask("POST", "/api/library/files", R"({"confirm":true})", session).status == 400);
+    CHECK(c.ask("POST", "/api/library/files", "not json", session).status == 400);
+    CHECK(c.ask("PUT", "/api/library/files", "{}", session).status == 405);
+    Response bad = c.ask("POST", "/api/library/files", R"({"add":"ftp://files.example/a.json","confirm":true})", session);
+    CHECK(bad.status == 422);
+    CHECK(bad.body == R"({"error":"invalid","field":"add"})");
+    CHECK(c.ask("POST", "/api/library/files", R"({"add":42,"confirm":true})", session).status == 422);
+    CHECK(c.ask("POST", "/api/library/files", R"({"remove":"../x","confirm":true})", session).status == 400);
+    CHECK(run.backend.fileSaves == 0);
+
+    // Valid: added, and the list comes back with the address without its password.
+    Response added = c.ask("POST", "/api/library/files",
+                           R"({"add":"https://v:pw@b.example/b.json","confirm":true})", session);
+    CHECK(added.status == 200);
+    CHECK(added.body.find("pw") == std::string::npos);
+    CHECK(added.body.find("\"address\":\"https://b.example/b.json\"") != std::string::npos);
+    CHECK(run.backend.fileSaves == 1);
+    CHECK(run.backend.actions.back() == "library");
+    const std::string second = run.backend.fileSourceList[1].id;
+
+    // Duplicate, as kept.
+    Response dup = c.ask("POST", "/api/library/files",
+                         R"({"add":"https://u:secret@h.example/a.json","confirm":true})", session);
+    CHECK(dup.status == 422);
+    CHECK(dup.body == R"({"error":"duplicate"})");
+
+    // The limit: 8 in all, then one more is refused.
+    for (int i = 0; i < 6; i++) {
+        Response r = c.ask("POST", "/api/library/files",
+                           "{\"add\":\"https://c" + std::to_string(i) + ".example/x.json\",\"confirm\":true}", session);
+        CHECK(r.status == 200);
+    }
+    CHECK(run.backend.fileSourceList.size() == 8);
+    Response full = c.ask("POST", "/api/library/files", R"({"add":"https://d.example/x.json","confirm":true})", session);
+    CHECK(full.status == 422);
+    CHECK(full.body == R"({"error":"limit"})");
+
+    // Removed by id; an id not kept, or one that is not an id, is refused.
+    CHECK(c.ask("POST", "/api/library/files", R"({"remove":"0123456789abcdef","confirm":true})", session).status == 404);
+    CHECK(c.ask("POST", "/api/library/files", "{\"remove\":\"" + second + "\",\"confirm\":true}", session).status == 200);
+    CHECK(run.backend.fileSourceList.size() == 7);
+    CHECK(run.backend.fileSaves == 8);
+
+    // The console busy: nothing answered.
+    run.backend.fileBusy = true;
+    CHECK(c.ask("GET", "/api/library/files", "", session).status == 503);
+    CHECK(c.ask("POST", "/api/library/files", R"({"add":"https://e.example/x.json","confirm":true})", session).status == 503);
+    CHECK(c.ask("POST", "/api/library/files", "{\"remove\":\"" + first + "\",\"confirm\":true}", session).status == 503);
+    CHECK(run.backend.fileSaves == 8);
 }
 
 TEST_CASE("routes: the library's limit of sources, a whole number from 0 (off)") {

@@ -1253,6 +1253,17 @@
         "library_stats_url": "Statistics URL",
         "library_url_info": "http:// or https://. With none, the console reads library.json from the card.",
         "library_stats_url_info": "Seeds and leeches by topic_id. With none, the console reads library_stats.json from the card, if there is one.",
+        "library_files_title": "File sources",
+        "library_files_info": "Index addresses in the Tinfoil format. The library shows the games with a file in them and installs from there. Shown here without user and password.",
+        "library_files_empty": "No sources: the library shows every game.",
+        "library_files_url": "Index address",
+        "library_files_add": "Add source",
+        "library_files_remove": "Remove",
+        "library_files_confirm_add": "Add this file source?",
+        "library_files_confirm_remove": "Remove this file source?",
+        "library_files_limit": "The limit of sources is reached: remove one first.",
+        "library_files_duplicate": "That source is already saved.",
+        "library_files_gone": "That source was already removed.",
         "library_hide_few": "Hide games with up to N sources",
         "library_hide_few_info": "0 shows them all. Games a tracker says have 0 peers are hidden too. Games without a number, downloading, queued or installed never go."
     }

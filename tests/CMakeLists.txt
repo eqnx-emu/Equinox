@@ -507,6 +507,7 @@ if(CURL_LIB)
         "${MOONLIGHT_ROOT}/app/src/web/WebText.cpp"
         "${MOONLIGHT_ROOT}/app/src/web/ZipStream.cpp"
         "${MOONLIGHT_ROOT}/app/src/utils/LibraryUrl.cpp"
+        "${MOONLIGHT_ROOT}/app/src/utils/LibraryFiles.cpp"
         "${MOONLIGHT_ROOT}/extern/picohttpparser/picohttpparser.c")
     target_include_directories(test_web PRIVATE
         "${MOONLIGHT_ROOT}/app/src"

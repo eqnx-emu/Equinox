@@ -92,6 +92,9 @@ class LibraryView : public brls::Box {
     // "Hide games with up to N sources" was saved elsewhere (the browser
     // page): an open library lists again, as when it is chosen here. UI thread.
     static void hideFewChanged(int hideFew);
+    // The file sources were saved elsewhere (the browser page): an open library
+    // reads them again, as when they are changed here. UI thread.
+    static void fileSourcesChanged();
 
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -175,6 +178,8 @@ class LibraryView : public brls::Box {
     int urlPending = -1;
     void applyUrl(bool catalog);
     bool fewPending = false;  // hideFewChanged() so, likewise
+    bool fileSourcesPending = false;  // fileSourcesChanged() so, likewise
+    void applyFileSources();
     void applyFew();
     unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
 

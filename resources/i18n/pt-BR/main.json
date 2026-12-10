@@ -1253,6 +1253,17 @@
         "library_stats_url": "URL das estatísticas",
         "library_url_info": "http:// ou https://. Sem endereço, o console lê o library.json do cartão.",
         "library_stats_url_info": "Seeds e leeches por topic_id. Sem endereço, o console lê o library_stats.json do cartão, se houver.",
+        "library_files_title": "Fontes de arquivos",
+        "library_files_info": "Endereços de índices no formato Tinfoil. A biblioteca mostra os jogos que têm arquivo neles e instala a partir deles. Aqui aparecem sem usuário e senha.",
+        "library_files_empty": "Sem fontes: a biblioteca mostra todos os jogos.",
+        "library_files_url": "Endereço do índice",
+        "library_files_add": "Adicionar fonte",
+        "library_files_remove": "Remover",
+        "library_files_confirm_add": "Adicionar esta fonte de arquivos?",
+        "library_files_confirm_remove": "Remover esta fonte de arquivos?",
+        "library_files_limit": "O limite de fontes foi atingido: remova uma antes.",
+        "library_files_duplicate": "Essa fonte já está salva.",
+        "library_files_gone": "Essa fonte já tinha sido removida.",
         "library_hide_few": "Esconder jogos com até N fontes",
         "library_hide_few_info": "0 mostra todos. Esconde também os que o tracker disse ter 0 pares. Jogos sem número, baixando, na fila ou instalados nunca somem."
     }

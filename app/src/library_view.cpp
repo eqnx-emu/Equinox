@@ -371,6 +371,22 @@ void LibraryView::applyFew() {
     fill();  // the selected game stays selected when it is still listed
 }
 
+void LibraryView::fileSourcesChanged() {
+    const std::string path = library::folder() + "/cache/file_sources.json";
+    for (LibraryView* view : std::vector<LibraryView*>(views)) {
+        // At once in memory: a saveFileSources() of this room must not write the old list back.
+        library::files::loadSources(path, view->fileSources);
+        if (isInside(Application::getCurrentFocus(), view))
+            view->applyFileSources();
+        else
+            view->fileSourcesPending = true;
+    }
+}
+
+void LibraryView::applyFileSources() {
+    readFileSources(true);  // the games with a file are listed again, from the sources as they are now
+}
+
 LibraryView::LibraryView() {
     views.push_back(this);
     prefs = store.prefs();
@@ -2082,19 +2098,22 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     const Clock::time_point now = Clock::now();
     // An address saved from the browser while a sheet was open: the focus is
     // back in the room. After this frame, not in the middle of drawing it.
-    if ((urlPending >= 0 || fewPending) && isInside(Application::getCurrentFocus(), this)) {
+    if ((urlPending >= 0 || fewPending || fileSourcesPending) && isInside(Application::getCurrentFocus(), this)) {
         const int url = urlPending;
         const bool few = fewPending;
+        const bool files = fileSourcesPending;
         urlPending = -1;
         fewPending = false;
+        fileSourcesPending = false;
         std::shared_ptr<bool> token = alive;
-        brls::sync([this, token, url, few] {
+        brls::sync([this, token, url, few, files] {
             if (!*token)
                 return;
             // A sheet opened in the frame between: pending again.
             if (!isInside(Application::getCurrentFocus(), this)) {
                 urlPending = std::max(urlPending, url);
                 fewPending = fewPending || few;
+                fileSourcesPending = fileSourcesPending || files;
                 return;
             }
             // A new catalog is listed with the new limit already.
@@ -2102,6 +2121,8 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
                 applyUrl(url == 1);
             if (few && url != 1)
                 applyFew();
+            if (files)
+                applyFileSources();
         });
     }
     if (consoleStale && now - lastConsole >= kConsoleEvery)

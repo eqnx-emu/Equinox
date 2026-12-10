@@ -7,6 +7,7 @@
 #include "WebText.hpp"
 
 #include "LibraryCatalog.hpp"
+#include "LibraryFiles.hpp"
 #include "LibraryUrl.hpp"
 #include "Multipart.hpp"
 #include "emu/PathUtf8.hpp"
@@ -273,6 +274,8 @@ HttpReply WebApi::route(const HttpRequest& request) {
     }
     if (n == 2 && at(1) == "library")
         return library(request);
+    if (n == 3 && at(1) == "library" && at(2) == "files")
+        return libraryFiles(request);
     if (n == 2 && at(1) == "games" && m == "GET") {
         std::string games = backend_.games();
         return games.empty() ? HttpReply::error(503, "console") : HttpReply::json(200, games);
@@ -420,6 +423,67 @@ HttpReply WebApi::library(const HttpRequest& request) {
     if (!backend_.setLibrary(change, error))
         return error == "busy" ? HttpReply::error(503, "console")
                                : HttpReply::json(500, "{\"error\":" + jsonString(error) + "}");
+    backend_.did("library");
+    return current();
+}
+
+// MARK: - File sources
+
+// GET: {"sources":[{"id":…, "address":…}], "max":…}: the addresses without their
+// user and password. POST {"add":"<address>", "confirm":true} or
+// {"remove":"<id>", "confirm":true}: an address checked as the console's keyboard
+// checks it (library::typedUrl); an id as the GET named it. Answers with the list.
+// Nothing is saved when one is refused.
+HttpReply WebApi::libraryFiles(const HttpRequest& request) {
+    const auto current = [this]() {
+        std::vector<Backend::FileSource> now;
+        if (!backend_.fileSources(now))
+            return HttpReply::error(503, "console");
+        std::string out = "{\"sources\":[";
+        for (size_t i = 0; i < now.size(); i++)
+            out += std::string(i ? "," : "") + "{\"id\":" + jsonString(now[i].id) +
+                   ",\"address\":" + jsonString(library::files::redact(now[i].address)) + "}";
+        return HttpReply::json(200, out + "],\"max\":" + std::to_string(library::files::kMaxSourceUrls) + "}");
+    };
+    const auto failed = [](const std::string& error) {
+        if (error == "busy")
+            return HttpReply::error(503, "console");
+        if (error == "not_found")
+            return HttpReply::error(404, "not_found");
+        if (error == "limit" || error == "duplicate")
+            return HttpReply::json(422, "{\"error\":" + jsonString(error) + "}");
+        return HttpReply::json(500, "{\"error\":" + jsonString(error) + "}");
+    };
+    const auto sourceId = [](const std::string& id) {
+        return !id.empty() && id.size() <= 32 &&
+               std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    };
+    if (request.method == "GET")
+        return current();
+    if (request.method != "POST")
+        return HttpReply::error(405, "method");
+    Json body = parse(request.body);
+    const json_t* add = body ? json_object_get(body.get(), "add") : nullptr;
+    const json_t* remove = body ? json_object_get(body.get(), "remove") : nullptr;
+    if ((add == nullptr) == (remove == nullptr))
+        return HttpReply::error(400, "values");
+    if (!json_is_true(json_object_get(body.get(), "confirm")))
+        return HttpReply::error(409, "confirm");
+    std::string error;
+    if (add) {
+        std::string typed;
+        if (!json_is_string(add) ||
+            !library::typedUrl(std::string(json_string_value(add), json_string_length(add)), typed))
+            return HttpReply::json(422, "{\"error\":\"invalid\",\"field\":\"add\"}");
+        if (!backend_.addFileSource(typed, error))
+            return failed(error);
+    } else {
+        const std::string id = json_is_string(remove) ? json_string_value(remove) : "";
+        if (!json_is_string(remove) || !sourceId(id))
+            return HttpReply::error(400, "id");
+        if (!backend_.removeFileSource(id, error))
+            return failed(error);
+    }
     backend_.did("library");
     return current();
 }
