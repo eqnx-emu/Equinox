@@ -14,6 +14,8 @@ using namespace brls::literals;
 
 namespace {
 constexpr float kPanelWidth = 590, kTopHeight = 92;
+// More rows than this do not all fit under the rows' fade and the footer from the normal anchor.
+constexpr size_t kRowsAtAnchor = 4;
 
 // A second tap while the sheet fades would pop it twice.
 bool closing = false;
@@ -46,6 +48,9 @@ OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, 
     list->updateActionHint(BUTTON_A, "hints/ok"_i18n);
     list->setCount(items.size());
     list->select(selected, false);
+    // A long sheet starts its rows higher, so the ones below the selected row clear the footer.
+    if (items.size() > kRowsAtAnchor)
+        list->raise(kTopHeight);
     addView(list);
 
     auto* outside = new Box();

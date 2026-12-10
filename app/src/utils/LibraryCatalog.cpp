@@ -294,7 +294,9 @@ std::string cleanTitle(const std::string& title) {
 
 // "No magnet" entries are told apart by where they sit: their id is empty.
 std::string entryKey(const Entry& entry) {
-    return entry.id.empty() ? "#" + std::to_string(entry.offset) : entry.id;
+    if (!entry.id.empty()) return entry.id;
+    // A file-only game has no line in the catalog: its TitleID is its key.
+    return entry.fileOnly ? "@" + std::to_string(entry.titleId) : "#" + std::to_string(entry.offset);
 }
 
 namespace {
@@ -406,6 +408,24 @@ std::string_view titleKey(const Entry& entry) {
     return std::string_view(entry.key).substr(0, entry.key.find('\n'));
 }
 
+// Puts the entries in title order, equal titles sharing one rank.
+void rankByTitle(std::vector<Entry>& entries) {
+    std::vector<uint32_t> order(entries.size());
+    for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&entries](uint32_t a, uint32_t b) {
+        return titleKey(entries[a]) < titleKey(entries[b]);
+    });
+    std::vector<Entry> sorted;
+    sorted.reserve(order.size());
+    for (uint32_t i : order) {
+        Entry& entry = entries[i];
+        entry.rank = sorted.empty() ? 0
+                     : sorted.back().rank + (titleKey(sorted.back()) == titleKey(entry) ? 0 : 1);
+        sorted.push_back(std::move(entry));
+    }
+    entries = std::move(sorted);
+}
+
 // Reads a JSON list a piece at a time. It finds where each element ends (a
 // comma or the closing bracket outside any text or nested value) and gives the
 // element alone to the JSON parser: one entry in memory at a time.
@@ -487,20 +507,7 @@ class Scanner {
         if (problem_ != Problem::None) return problem_;
         // The list did not close: the file was cut.
         if (state_ != State::After) return fail(Problem::NotJson), problem_;
-        std::vector<uint32_t> order(out_.entries.size());
-        for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
-        std::stable_sort(order.begin(), order.end(), [this](uint32_t a, uint32_t b) {
-            return titleKey(out_.entries[a]) < titleKey(out_.entries[b]);
-        });
-        std::vector<Entry> sorted;
-        sorted.reserve(order.size());
-        for (uint32_t i : order) {
-            Entry& entry = out_.entries[i];
-            entry.rank = sorted.empty() ? 0
-                         : sorted.back().rank + (titleKey(sorted.back()) == titleKey(entry) ? 0 : 1);
-            sorted.push_back(std::move(entry));
-        }
-        out_.entries = std::move(sorted);
+        rankByTitle(out_.entries);
         return Problem::None;
     }
 
@@ -879,6 +886,39 @@ SourcesById Store::sources() const {
     }
     json_decref(root);
     return out;
+}
+
+size_t addFileGames(Catalog& catalog, const std::vector<std::pair<uint64_t, std::string>>& games) {
+    std::vector<Entry>& entries = catalog.entries;
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& e) { return e.fileOnly; }),
+                  entries.end());
+    // The bases the catalog has, as library::files::baseOf gives them: a base, an update
+    // (low bits 0x800) and a DLC (low bits 0x001..0x7FF) of one.
+    std::unordered_set<uint64_t> known;
+    for (const Entry& entry : entries) {
+        const uint64_t low = entry.titleId & 0xFFF;
+        if (low == 0)
+            known.insert(entry.titleId);
+        else if (low == 0x800)
+            known.insert(entry.titleId & ~0xFFFull);
+        else if (low < 0x800)
+            known.insert((entry.titleId & ~0xFFFull) ^ 0x1000ull);
+    }
+    size_t added = 0;
+    for (const auto& [base, title] : games) {
+        if (base == 0 || known.count(base) || entries.size() >= kMaxEntries) continue;
+        Entry entry;
+        entry.fileOnly = true;
+        entry.titleId = base;
+        entry.title = cleanTitle(title);
+        if (entry.title.empty()) entry.title = title;
+        entry.key = searchKey(entry.title, "", "", {});
+        known.insert(base);
+        entries.push_back(std::move(entry));
+        added++;
+    }
+    rankByTitle(entries);
+    return added;
 }
 
 bool Store::setSources(const SourcesById& all) const {

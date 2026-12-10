@@ -14,6 +14,7 @@
 #include "LibraryBadge.hpp"
 #include "LibraryCatalog.hpp"
 #include "LibraryFetch.hpp"
+#include "LibraryFiles.hpp"
 #include "LibraryImages.hpp"
 #include "LibraryQuery.hpp"
 #include "LibrarySources.hpp"
@@ -91,6 +92,9 @@ class LibraryView : public brls::Box {
     // "Hide games with up to N sources" was saved elsewhere (the browser
     // page): an open library lists again, as when it is chosen here. UI thread.
     static void hideFewChanged(int hideFew);
+    // The file sources were saved elsewhere (the browser page): an open library
+    // reads them again, as when they are changed here. UI thread.
+    static void fileSourcesChanged();
 
     brls::View* getDefaultFocus() override;
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
@@ -178,8 +182,29 @@ class LibraryView : public brls::Box {
     int urlPending = -1;
     void applyUrl(bool catalog);
     bool fewPending = false;  // hideFewChanged() so, likewise
+    bool fileSourcesPending = false;  // fileSourcesChanged() so, likewise
+    void applyFileSources();
     void applyFew();
     unsigned sourcesArranged = 0;  // SourceFinder::version() at the last arrange()
+
+    // File sources (LibraryFiles.hpp): the index addresses the user keeps, and the files
+    // they list by TitleID. Read on a thread of its own; fileStop ends a read that is older.
+    library::files::Sources fileSources;
+    library::files::Matches fileMatches;
+    std::shared_ptr<std::atomic<bool>> fileStop;
+    bool fileBusy = false;
+    std::time_t fileReadAt = 0;  // when every index was last read from its address; 0 until then
+    // Only the games a source lists, once there is one and the user has not asked for every game.
+    bool onlySourced() const { return !fileSources.urls.empty() && !fileSources.showAll; }
+    void readFileSources(bool fetch);
+    // The update the user asks for: the file sources are read again, then the catalog.
+    void refreshAll();
+    bool saveFileSources();  // false, with a notice, when the old list is still the one on the card
+    void listFileGames();
+    void openFileSources();
+    void askFileSource();
+    void queueFile(const library::files::IndexFile& file);
+    void openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files);
 
     void load(bool refresh);
     // Another catalog address, or none: what was shown is not its catalog.

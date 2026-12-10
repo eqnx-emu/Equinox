@@ -501,6 +501,7 @@ async function loadLibrary() {
   }
   $('library-hide-few').max = library.hide_few_max;
   libraryChanges();
+  loadLibraryFiles();
 }
 
 async function saveLibrary(event) {
@@ -520,6 +521,61 @@ async function saveLibrary(event) {
   }
 }
 
+// MARK: - File sources
+
+// The sources as the console keeps them: the addresses without user and password.
+async function loadLibraryFiles() {
+  put($('library-files-state'), '');
+  try { renderLibraryFiles(await api('GET', '/api/library/files')); } catch (e) { put($('library-files-state'), libraryFilesProblem(e)); }
+}
+
+function renderLibraryFiles(data) {
+  const list = $('library-files');
+  if (!data.sources.length) { put(list, t('library_files_empty')); return; }
+  list.replaceChildren(...data.sources.map((s) => {
+    const remove = el('button', { type: 'button', class: 'danger' }, t('library_files_remove'));
+    remove.addEventListener('click', () => removeLibraryFile(s.id, s.address));
+    return el('div', { class: 'row' }, el('span', {}, s.address), remove);
+  }));
+}
+
+async function addLibraryFile(event) {
+  event.preventDefault();
+  const input = $('library-files-url');
+  const url = input.value.trim();
+  if (!url) return;
+  if (!await ask(t('library_files_confirm_add'), [])) return;
+  put($('library-files-state'), '');
+  try {
+    renderLibraryFiles(await api('POST', '/api/library/files', { add: url, confirm: true }));
+    input.value = '';
+    toast(t('saved'));
+  } catch (e) {
+    put($('library-files-state'), libraryFilesProblem(e));
+  }
+}
+
+async function removeLibraryFile(id, address) {
+  if (!await ask(t('library_files_confirm_remove'), [address])) return;
+  put($('library-files-state'), '');
+  try {
+    renderLibraryFiles(await api('POST', '/api/library/files', { remove: id, confirm: true }));
+    toast(t('saved'));
+  } catch (e) {
+    put($('library-files-state'), libraryFilesProblem(e));
+    if (e.body && e.body.error === 'not_found') loadLibraryFiles();
+  }
+}
+
+function libraryFilesProblem(e) {
+  const error = e.body && e.body.error;
+  if (error === 'limit') return t('library_files_limit');
+  if (error === 'duplicate') return t('library_files_duplicate');
+  if (error === 'not_found') return t('library_files_gone');
+  if (error === 'invalid' && e.body.field === 'add') return t('invalid', { field: t('library_files_url') });
+  return problem(e);
+}
+
 // MARK: - Start
 
 async function boot() {
@@ -536,6 +592,7 @@ async function boot() {
   $('saves-all').addEventListener('click', backupAll);
   $('settings-save').addEventListener('click', saveSettings);
   $('library-form').addEventListener('submit', saveLibrary);
+  $('library-files-add').addEventListener('submit', addLibraryFile);
   for (const id of Object.values(libraryFields)) $(id).addEventListener('input', () => { $('library-save').disabled = !Object.keys(libraryChanges()).length; });
   $('send').addEventListener('click', send);
   $('clear').addEventListener('click', clearChosen);

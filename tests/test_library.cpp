@@ -3024,6 +3024,35 @@ TEST_CASE("catalog: an info_dict over the cap is refused; the entry stays") {
     CHECK(d.infoDictRefused);
 }
 
+TEST_CASE("file games: a game only a file lists is an entry, once, in title order; a source that is gone leaves none") {
+    library::Catalog catalog;
+    REQUIRE(library::parse(R"([{"title": "Zeta", "title_id": "0100AAA000000000"},
+                               {"title": "Alpha", "title_id": "0100BBB000001001"}])",
+                           catalog) == library::Problem::None);
+    const std::vector<std::pair<uint64_t, std::string>> games = {
+        {0x0100AAA000000000ull, "Zeta [0100AAA000000000][v0]"},  // in the catalog
+        {0x0100BBB000000000ull, "Beta [0100BBB000000000][v0]"},  // its DLC is in the catalog
+        {0x0100CCC000000000ull, "[NSP] Mid [0100CCC000000000][v0]"},
+    };
+    CHECK(library::addFileGames(catalog, games) == 1);
+    REQUIRE(catalog.entries.size() == 3);
+    CHECK(catalog.entries[0].title == "Alpha");
+    CHECK(catalog.entries[1].title == "Mid");  // the tags are taken out
+    CHECK(catalog.entries[2].title == "Zeta");
+    CHECK(catalog.entries[1].fileOnly);
+    CHECK(catalog.entries[1].titleId == 0x0100CCC000000000ull);
+    CHECK(catalog.entries[1].id.empty());
+    CHECK(library::entryKey(catalog.entries[1]) == "@" + std::to_string(0x0100CCC000000000ull));
+    CHECK(catalog.entries[0].rank < catalog.entries[1].rank);
+    CHECK_FALSE(catalog.entries[0].fileOnly);
+
+    // Again: the same game is not added twice; without the source it is gone.
+    CHECK(library::addFileGames(catalog, games) == 1);
+    CHECK(catalog.entries.size() == 3);
+    CHECK(library::addFileGames(catalog, {}) == 0);
+    CHECK(catalog.entries.size() == 2);
+}
+
 TEST_CASE("catalog: latest_version, updates and dlcs are read; a catalog without them still loads") {
     // Versions are titledb's raw numbers: 196608 is 3 * 65536.
     const std::string text = "[" +

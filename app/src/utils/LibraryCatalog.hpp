@@ -17,6 +17,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace library {
@@ -66,6 +67,9 @@ struct Entry {
     // "topic_id": the game's number where the catalog comes from, which the
     // statistics are kept by (LibraryStats.hpp). 0 without one.
     uint64_t topic = 0;
+    // Only a file source lists it (addFileGames): no line of the catalog, no magnet,
+    // no cover. It is keyed by its TitleID.
+    bool fileOnly = false;
     // "latest_version": the newest version of its update that the catalog
     // knows (titledb's raw number, as the console keeps it). 0: none known.
     uint32_t latestVersion = 0;
@@ -151,6 +155,13 @@ std::string cleanTitle(const std::string& title);
 // What the room calls an entry: its id, or, without a magnet, a key of its
 // own made from where it sits in the file, so two of them never share one.
 std::string entryKey(const Entry& entry);
+
+// The games that only a file source lists, as entries of `catalog` (its games
+// with a file, from library::files::gamesOf): one each, no cover, in title order.
+// Those an earlier call added are taken out first, so a source that is gone
+// leaves no game; a game the catalog has is not added again. Returns how many
+// were added.
+size_t addFileGames(Catalog& catalog, const std::vector<std::pair<uint64_t, std::string>>& games);
 
 // Lower case and without accents, for comparing and searching: Latin and
 // Cyrillic letters; everything else as it is.
