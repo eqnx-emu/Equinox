@@ -259,7 +259,6 @@
         "metrics_loss": "パケットロス",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "デバッグ情報",
         "disconnect": "切断する",
         "esc": "エスケープボタン",

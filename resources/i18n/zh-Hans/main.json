@@ -259,7 +259,6 @@
         "metrics_loss": "丢包",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "调试信息",
         "disconnect": "断开连接",
         "esc": "ESC按键",

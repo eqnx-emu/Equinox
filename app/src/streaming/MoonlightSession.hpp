@@ -51,7 +51,7 @@ class MoonlightSession {
         m_config_override = config;
     }
 
-    void restart();
+    void restart(bool from_display = false);
 
     void draw(NVGcontext* vg, int width, int height);
 
@@ -98,7 +98,6 @@ class MoonlightSession {
         if (m_bitrate)
             m_bitrate->second(lossPct, rttMs);
     }
-    bool started_handheld() const { return m_started_handheld; }
     // The resolution, FPS and bitrate this PC streams with (its own or the
     // global ones), as of the last start().
     const StreamChoice& stream_choice() const { return m_choice; }

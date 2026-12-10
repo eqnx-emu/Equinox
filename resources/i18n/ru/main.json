@@ -259,7 +259,6 @@
         "metrics_loss": "потери",
         "bad_connection": "Bad connection...",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "debug_info": "Отладочная информация",
         "disconnect": "Отключиться",
         "esc": "Кнопка ESC",

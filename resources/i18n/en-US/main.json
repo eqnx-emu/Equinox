@@ -502,7 +502,6 @@
         "intro_failed": "Couldn't open {}",
         "bad_connection": "Bad connection: lower the bitrate",
         "decoder_overloaded": "Decoder overloaded...",
-        "profile_reconnect_hint": "Dock mode changed: reconnect to stream at the screen's resolution",
         "metrics_loss": "loss",
         "debug_info": "Debug info",
         "disconnect": "Disconnect",

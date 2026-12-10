@@ -311,6 +311,7 @@ void MoonlightSession::handle_connection_terminated(int error_code) {
         m_termination_error = error_code;
         m_is_active = false;
         m_is_terminated = true;
+        release_downloads();
         return;
     }
 
@@ -792,7 +793,7 @@ void MoonlightSession::interrupt() {
     LiInterruptConnection();
 }
 
-void MoonlightSession::restart() {
+void MoonlightSession::restart(bool from_display) {
     // Queued from the decoder thread with brls::sync; the user may have
     // stopped the stream before it ran. Don't bring it back.
     if (m_stop_requested || m_is_terminated)
@@ -811,8 +812,10 @@ void MoonlightSession::restart() {
         return;
     }
 
-    log_stream("decoder");
-    DebugMode::instance().event("error", "decoder");
+    log_stream(from_display ? "display" : "decoder");
+    // A dock change is not a fault, so it stays out of the error log.
+    if (!from_display)
+        DebugMode::instance().event("error", "decoder");
     LiStopConnection();
 
     start([](const GSResult<bool>& result) {
@@ -833,7 +836,8 @@ void MoonlightSession::follow_display_size() {
     // With the Native resolution the stream follows the display, so docking
     // or undocking reconnects at the new size once it has settled. A capacity
     // test keeps its own size.
-    if (m_choice.resolution != -1 || m_config_override)
+    // Not while a start is in progress: restart() would only queue it again.
+    if (m_choice.resolution != -1 || m_config_override || m_pending > 0 || m_restart_due)
         return;
 
     const auto [width, height] = stream_size_for(m_choice.resolution, Application::windowWidth,
@@ -852,7 +856,7 @@ void MoonlightSession::follow_display_size() {
 
     brls::Logger::info("MoonlightSession: display changed from {}x{} to {}x{}, reconnecting",
                        m_config.width, m_config.height, width, height);
-    restart();
+    restart(true);
 }
 
 void MoonlightSession::set_suspended(bool suspended) {
