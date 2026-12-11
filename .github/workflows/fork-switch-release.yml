@@ -48,6 +48,38 @@ jobs:
             echo "Publishing v${version}."
           fi
 
+      - name: Require a version newer than the latest release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # releases/latest skips drafts and prereleases, which is what the updater reads.
+          if latest_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>err.txt)"; then
+            latest="$(printf '%s' "$latest_json" | jq -r '.tag_name' | sed 's/^v//')"
+          elif grep -q 'HTTP 404' err.txt; then
+            echo "No published release yet; v${VERSION} is the first."
+            exit 0
+          else
+            cat err.txt
+            exit 1
+          fi
+          # sort -V compares dotted numbers part by part (1.9.2 < 1.22.0).
+          highest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n1)"
+          if [ "$VERSION" = "$latest" ] || [ "$highest" != "$VERSION" ]; then
+            echo "::error::Version ${VERSION} is not newer than the latest release v${latest}. Bump VERSION_* in CMakeLists.txt."
+            exit 1
+          fi
+          echo "Version ${VERSION} is newer than v${latest}."
+
+  test:
+    name: PC tests
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   build:
     name: Build NRO
     needs: version
@@ -57,7 +89,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [version, build]
+    needs: [version, test, build]
     if: needs.version.outputs.exists == 'false'
     runs-on: ubuntu-latest
     permissions:
