@@ -120,7 +120,7 @@ class LibraryView : public brls::Box {
     bool menuStale = false;
     float pageLeft = 0, pageWidth = 0; // "ZL ‹ Page 2 of 9 › ZR" as drawn: a touch turns the page
     // The top and bottom lines as drawn: made again when what they say changed, and once a second for the age.
-    std::string topDrawn, footDrawn;
+    std::string topDrawn, updateDrawn, footDrawn;
     bool linesStale = true;
     Clock::time_point linesAt{};
 

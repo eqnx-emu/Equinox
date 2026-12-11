@@ -2,8 +2,8 @@
 //  library_grid.hpp
 //  Equinox
 //
-//  The library room as covers: six to a row, the title under each and what is
-//  known about it over the cover. One focusable view that draws only the rows
+//  The library room as covers: six to a row, what is known about each over the
+//  cover (no title under it: the art has it). One focusable view that draws only the rows
 //  on the screen, so it takes any number of games; it keeps the textures of
 //  the covers near the screen, those of one page back, and drops the others.
 //
@@ -86,7 +86,7 @@ class LibraryGrid : public brls::Box {
     struct Shown {
         GridCard card;
         bool measured = false;
-        std::string title, titleOn, badge, sources;
+        std::string badge, sources;
         float badgeWidth = 0, sourcesWidth = 0;
         std::vector<std::string> lines;  // of the title, over a card without a cover
     };

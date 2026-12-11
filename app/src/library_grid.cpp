@@ -18,11 +18,15 @@ using namespace brls;
 
 namespace {
 // In the room's 1280x720 space.
-constexpr float kLeft = 64, kTop = 128, kBottom = look::kFloor - 4;
+// The grid ends above the name of the selected game, which LibraryView draws on the wall.
+constexpr float kLeft = 64, kTop = 128, kBottom = look::kFloor - 46;
 constexpr float kGap = 16;
 constexpr float kCardWidth = (look::kWidth - 2 * kLeft - (LibraryGrid::kColumns - 1) * kGap) / LibraryGrid::kColumns;
-constexpr float kCoverHeight = kCardWidth, kTitleHeight = 30;
-constexpr float kRowHeight = kCoverHeight + kTitleHeight + 12;
+// No title under a cover: the art has its name. A row is a cover and the gap.
+constexpr float kCoverHeight = kCardWidth;
+constexpr float kRowHeight = kCoverHeight + kGap;
+// The floor of the text on a cover: a badge or a count there is read from the couch.
+constexpr float kBadgeSize = 20;
 constexpr float kEdge = 8;  // around the selected card, inside the view
 // A page of the library has eight rows: none of its covers is decoded while the D-pad moves.
 constexpr size_t kRowsAround = 8;
@@ -340,15 +344,13 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
         const bool on = i == at;
         if (!words.measured) {
             words.measured = true;
-            words.title = look::elided(vg, shown.title, 16, look::textFont(), kCardWidth);
-            words.titleOn = look::elided(vg, shown.title, 16, look::boldFont(), kCardWidth);
             if (!shown.badge.empty()) {
-                words.badge = look::elided(vg, shown.badge, 15, look::boldFont(), kCardWidth - 28);
-                words.badgeWidth = look::measure(vg, words.badge, 15, look::boldFont()) + 16;
+                words.badge = look::elided(vg, shown.badge, kBadgeSize, look::boldFont(), kCardWidth - 28);
+                words.badgeWidth = look::measure(vg, words.badge, kBadgeSize, look::boldFont()) + 18;
             }
             if (!shown.sources.empty()) {
-                words.sources = look::elided(vg, shown.sources, 14, look::textFont(), kCardWidth - 28);
-                words.sourcesWidth = look::measure(vg, words.sources, 14, look::textFont()) + 12;
+                words.sources = look::elided(vg, shown.sources, kBadgeSize, look::textFont(), kCardWidth - 28);
+                words.sourcesWidth = look::measure(vg, words.sources, kBadgeSize, look::textFont()) + 14;
             }
         }
         if (on)
@@ -369,18 +371,16 @@ void LibraryGrid::draw(NVGcontext* vg, float x, float y, float width, float heig
         }
         if (shown.dim)
             look::rect(vg, cx, cy, kCardWidth, kCoverHeight, a(look::fade(colors.wall, 0.62f)));
+        // The badge is the small mark of the state, in the corner of the cover: the name is not under it.
         if (!words.badge.empty()) {
-            look::rect(vg, cx + 6, cy + 6, words.badgeWidth, 24, a(colors.ink));
-            look::text(vg, words.badge, cx + 14, cy + 23, 15, look::boldFont(), a(colors.wall));
+            look::rect(vg, cx + 6, cy + 6, words.badgeWidth, 30, a(colors.ink));
+            look::text(vg, words.badge, cx + 15, cy + 28, kBadgeSize, look::boldFont(), a(colors.wall));
         }
         if (!words.sources.empty()) {
-            const float sx = cx + kCardWidth - 6 - words.sourcesWidth, sy = cy + kCoverHeight - 26;
-            look::rect(vg, sx, sy, words.sourcesWidth, 20, a(look::fade(colors.wall, 0.85f)));
-            look::text(vg, words.sources, sx + 6, sy + 15, 14, look::textFont(), a(colors.ink));
+            const float sx = cx + kCardWidth - 6 - words.sourcesWidth, sy = cy + kCoverHeight - 34;
+            look::rect(vg, sx, sy, words.sourcesWidth, 28, a(look::fade(colors.wall, 0.85f)));
+            look::text(vg, words.sources, sx + 7, sy + 21, kBadgeSize, look::textFont(), a(colors.ink));
         }
-        look::text(vg, on ? words.titleOn : words.title, cx, cy + kCoverHeight + 22, 16,
-                   on ? look::boldFont() : look::textFont(),
-                   a(look::fade(colors.ink, on ? 1 : 0.85f)));
     }
     nvgRestore(vg);
 
