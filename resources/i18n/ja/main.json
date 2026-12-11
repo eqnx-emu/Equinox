@@ -621,7 +621,7 @@
         "tinfoil_sources": "Tinfoilソース",
         "torrent_sources": "torrentソース",
         "refresh_all": "すべて更新",
-        "hide_few_seeds": "シードが少ないゲームを非表示",
+        "hide_few_seeds": "少シードを非表示",
         "catalog_url": "カタログのURL",
         "stats_on": "統計 オン",
         "stats_off": "統計 オフ",

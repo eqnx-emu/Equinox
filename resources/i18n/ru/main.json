@@ -621,7 +621,7 @@
         "tinfoil_sources": "Источники Tinfoil",
         "torrent_sources": "Торрент-источники",
         "refresh_all": "Обновить всё",
-        "hide_few_seeds": "Скрыть с малым числом сидов",
+        "hide_few_seeds": "Скрыть мало сидов",
         "catalog_url": "URL каталога",
         "stats_on": "статистика вкл.",
         "stats_off": "статистика выкл.",
