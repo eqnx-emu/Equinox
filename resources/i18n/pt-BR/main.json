@@ -702,6 +702,7 @@
         "empty_covers": "As capas aparecem sozinhas.",
         "not_installed": "Emulador não instalado",
         "rom_missing": "Este jogo não está mais no cartão SD.",
+        "ps1_no_bios": "Nenhum arquivo de BIOS de PS1 encontrado em sdmc:/equinox/bios/. Os jogos continuam rodando com a BIOS embutida. Para usar a original, coloque um arquivo scph*.bin nessa pasta.",
         "cannot_launch": "Não deu para abrir o jogo daqui. Abra o Equinox pelo Homebrew Menu e tente de novo.",
         "opening": "Abrindo o jogo…",
         "try_again": "Tente de novo em instantes.",
