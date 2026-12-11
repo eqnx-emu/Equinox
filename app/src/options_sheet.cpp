@@ -30,13 +30,15 @@ void closeThen(std::function<void()> action) {
 }
 } // namespace
 
-void OptionsSheet::open(const std::string& title, std::vector<Item> items, size_t selected) {
-    Application::pushActivity(new Activity(new OptionsSheet(title, std::move(items), selected)),
+void OptionsSheet::open(const std::string& title, std::vector<Item> items, size_t selected,
+                        std::function<void()> onBack) {
+    Application::pushActivity(new Activity(new OptionsSheet(title, std::move(items), selected, std::move(onBack))),
                               TransitionAnimation::FADE);
 }
 
-OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, size_t selected)
-    : Box(Axis::ROW), title(title), items(std::move(options)) {
+OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, size_t selected,
+                           std::function<void()> back)
+    : Box(Axis::ROW), title(title), items(std::move(options)), onBack(std::move(back)) {
     closing = false;
     setWidth(Application::contentWidth);
     setHeight(Application::contentHeight);
@@ -64,8 +66,9 @@ OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, 
     addView(outside);
     addView(new RoomHints());
 
-    registerAction("hints/back"_i18n, BUTTON_B, [](View*) {
-        closeThen(nullptr);
+    // B closes this sheet and goes back to the one it came from; with none, it closes everything.
+    registerAction("hints/back"_i18n, BUTTON_B, [this](View*) {
+        closeThen(onBack);
         return true;
     }, false, false, SOUND_BACK);
 }
