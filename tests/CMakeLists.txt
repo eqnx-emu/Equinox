@@ -161,6 +161,17 @@ add_executable(test_emu_launch
 target_include_directories(test_emu_launch PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
+# The launch lines shared with the runners (tests/fixtures/launch_contract_v1.tsv).
+target_compile_definitions(test_emu_launch PRIVATE
+    EQX_LAUNCH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/launch_contract_v1.tsv")
+
+# BIOS folder and the PS1 BIOS file check, in a temp folder.
+add_executable(test_emu_bios
+    test_emu_bios.cpp
+    "${MOONLIGHT_ROOT}/app/src/utils/emu/Bios.cpp")
+target_include_directories(test_emu_bios PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")
 
 # RunnerInstaller with a fake transport defined in the test (no curl).
 add_executable(test_emu_installer
@@ -339,6 +350,11 @@ target_include_directories(test_switch_favorites PRIVATE
 target_link_libraries(test_switch_favorites PRIVATE ${JANSSON_LIB})
 
 find_library(CURL_LIB curl)
+# Without libcurl the tests below would be skipped with no message, and the
+# CI loop over test_*.exe would still pass. Fail the configure instead.
+if(NOT CURL_LIB)
+    message(FATAL_ERROR "libcurl not found (needed by 11 tests: http_resumable, torrent_*, install, library, ports, web, ...)")
+endif()
 if(CURL_LIB)
     add_executable(test_http_resumable
         test_http_resumable.cpp

@@ -10,6 +10,7 @@
 #include "Settings.hpp"
 #include "download_service.hpp"
 #include "transfers.hpp"
+#include "emu/Bios.hpp"
 #include "emu/CoverName.hpp"
 #include "emu/CoverStore.hpp"
 #include "emu/EmuLauncher.hpp"
@@ -681,6 +682,21 @@ void ConsoleShelfView::createDataQueue() {
     };
 }
 
+namespace {
+
+// Once, on the PS1 shelf that has games: they run without a BIOS file, so say where to put one.
+// Not shown at launch: the launch closes Equinox at once, so the notice would never be seen.
+void noticePsxBios(const emu::Console& console, size_t games) {
+    if (console.slug != "ps1" || games == 0) return;
+    Settings& settings = Settings::instance();
+    if (settings.ps1_bios_notice_ack() || emu::hasPsxBios(emu::biosDir(emu::kDataRoot))) return;
+    settings.set_ps1_bios_notice_ack(true);
+    settings.save();
+    Application::notify("emu/ps1_no_bios"_i18n);
+}
+
+}  // namespace
+
 void ConsoleShelfView::showGames(Scan& scan) {
     generation++;
     coverRows.clear();
@@ -692,6 +708,7 @@ void ConsoleShelfView::showGames(Scan& scan) {
         announceScan = false;
         Application::notify(emuScanNotice(scan.games.size()));
     }
+    noticePsxBios(consoleRef, scan.games.size());
     // The downloads go on: the queue follows the games by file name.
     dataStep.reset();
     failure.reset();

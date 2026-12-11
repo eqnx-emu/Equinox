@@ -6,9 +6,10 @@
 //  its own, nor turn its screen off: a sleeping console stops both. Only what
 //  the system does by itself is held back; the power button still puts the
 //  console to sleep. While a game installs, the processor also runs faster
-//  (the boost of loading screens): unpacking it is what takes the time. No
-//  I/O here: the console's calls come in through Applet, so that the PC tests
-//  can play the console.
+//  (the boost of loading screens): unpacking it is what takes the time. While
+//  a stream plays in front, the console is told media plays (the screen stays
+//  on, no sleep by itself). No I/O here: the console's calls come in through
+//  Applet, so that the PC tests can play the console.
 //
 
 #pragma once
@@ -71,6 +72,13 @@ inline size_t tasks(const streamwarn::Active& active, const std::vector<InstallS
     return count;
 }
 
+// A stream plays on the screen, and the app is in front: the console keeps the
+// screen on while it is shown. Not in the background (HOME): the console then
+// decides as usual.
+inline bool playing(bool streaming, bool inFront) {
+    return streaming && inFront;
+}
+
 // The console's calls. False: the call failed.
 class Applet {
   public:
@@ -80,6 +88,9 @@ class Applet {
     virtual bool reportUserActive() = 0;
     // The processor's boost (FastLoad) on, or back to normal.
     virtual bool setCpuBoost(bool on) = 0;
+    // Media plays (on) or stopped: the console keeps the screen on and does not
+    // sleep by itself while it plays.
+    virtual bool setMediaPlaying(bool on) = 0;
 };
 
 // Unavailable: auto-sleep could not be turned off (before 5.0.0, or the call
@@ -88,7 +99,7 @@ class Applet {
 enum class Change { None, On, Off, Unavailable };
 
 // Holds the console awake while it is wanted and puts back what it had after;
-// the same for the processor's boost.
+// the same for the processor's boost and for the media state.
 // One thread: the UI thread.
 class Guard {
   public:
@@ -103,6 +114,7 @@ class Guard {
     ~Guard() {
         release();
         releaseBoost();
+        releaseMedia();
     }
 
     // Now and then. On: auto-sleep was turned off now. Off: what the console
@@ -193,6 +205,44 @@ class Guard {
 
     bool boosted() const { return boosted_; }
 
+    // On: media is told to play now. Off: told it stopped. Held, it is said
+    // again every kActivityEveryMs, in case the system dropped it (HOME, sleep).
+    // Unavailable: the call failed; said once until it works or is no longer
+    // wanted, and tried again at each call meanwhile.
+    Change media(bool want, int64_t nowMs) {
+        if (!want) {
+            mediaUnavailableSaid_ = false;
+            return releaseMedia();
+        }
+        if (mediaOn_) {
+            if (nowMs < lastMediaMs_ || nowMs - lastMediaMs_ >= kActivityEveryMs) {
+                lastMediaMs_ = nowMs;
+                applet_.setMediaPlaying(true);
+            }
+            return Change::None;
+        }
+        if (!applet_.setMediaPlaying(true)) {
+            if (mediaUnavailableSaid_)
+                return Change::None;
+            mediaUnavailableSaid_ = true;
+            return Change::Unavailable;
+        }
+        mediaOn_ = true;
+        mediaUnavailableSaid_ = false;
+        lastMediaMs_ = nowMs;
+        return Change::On;
+    }
+
+    // Media stopped: when no stream plays in front, and at the exit.
+    Change releaseMedia() {
+        if (!mediaOn_ || !applet_.setMediaPlaying(false))
+            return Change::None;
+        mediaOn_ = false;
+        return Change::Off;
+    }
+
+    bool mediaOn() const { return mediaOn_; }
+
   private:
     Applet& applet_;
     bool held_ = false;
@@ -203,6 +253,9 @@ class Guard {
     bool before_ = false;  // auto-sleep was off already, before us
     bool unavailableSaid_ = false;
     int64_t lastActivityMs_ = -1;
+    bool mediaOn_ = false;
+    bool mediaUnavailableSaid_ = false;
+    int64_t lastMediaMs_ = 0;
 };
 
 }  // namespace keepawake
