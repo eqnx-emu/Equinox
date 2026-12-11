@@ -2157,7 +2157,7 @@ void LibraryView::openFileSources() {
     OptionsSheet::open("catalog/tinfoil_sources"_i18n, std::move(items));
 }
 
-// The torrent sources: the catalog and its statistics, how few seeds hide a game, and the update.
+// The torrent sources: the catalog and its statistics, and how few seeds hide a game.
 void LibraryView::openTorrentSources() {
     std::vector<OptionsSheet::Item> items;
     const std::string url = store.url();
@@ -2167,7 +2167,6 @@ void LibraryView::openTorrentSources() {
                      statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
     items.push_back({"catalog/hide_few_seeds"_i18n, [this] { openHideFew(); },
                      prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n});
-    items.push_back({"catalog/refresh"_i18n, [this] { refreshAll(); }, updating ? "catalog/updating"_i18n : "", updating});
     OptionsSheet::open("catalog/torrent_sources"_i18n, std::move(items));
 }
 
