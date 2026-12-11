@@ -1861,8 +1861,16 @@ void LibraryView::openShots() {
     });
 }
 
-void LibraryView::openOptions() {
+void LibraryView::openOptions(size_t selected) {
     std::vector<OptionsSheet::Item> items;
+    // A submenu gives back to this sheet, with the cursor on the row that opened it.
+    std::shared_ptr<bool> token = alive;
+    auto backTo = [this, token](size_t row) {
+        return std::function<void()>([this, token, row] {
+            if (*token)
+                openOptions(row);
+        });
+    };
     const bool any = !loaded.catalog.entries.empty();
     // A plays an installed game: its download and its place among the favorites are here.
     const size_t index = indexOf(selectedId);
@@ -1877,7 +1885,11 @@ void LibraryView::openOptions() {
                                                                               : "app_list/star"_i18n,
                          [favorite] { Settings::instance().toggle_switch_favorite(favorite); }, entry->title});
     }
-    items.push_back({"catalog/sort/title"_i18n, [this] { openSort(); }, brls::getStr(sortKey(prefs.sort)), !any});
+    // What is shown: the order, the filters, and the search to clear.
+    items.push_back(OptionsSheet::Item::heading("catalog/group_show"_i18n));
+    const size_t sortRow = items.size();
+    items.push_back({"catalog/sort/title"_i18n, [this, sortRow, backTo] { openSort(backTo(sortRow)); },
+                     brls::getStr(sortKey(prefs.sort)), !any});
     items.push_back({"catalog/fits_only"_i18n,
                      [this] {
                          prefs.fitsOnly = !prefs.fitsOnly;
@@ -1894,8 +1906,6 @@ void LibraryView::openOptions() {
                          fill(true);
                      },
                      prefs.updatesOnly ? "catalog/on"_i18n : "catalog/off"_i18n, !any});
-    items.push_back({"catalog/hide_few"_i18n, [this] { openHideFew(); },
-                     prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n, !any});
     if (!search.empty())
         items.push_back({"catalog/clear_search"_i18n,
                          [this] {
@@ -1904,23 +1914,29 @@ void LibraryView::openOptions() {
                              fill(true);
                          },
                          search});
-    std::string from = loaded.source == library::Source::Url    ? "catalog/from/url"_i18n
-                       : loaded.source == library::Source::Card ? "catalog/from/card"_i18n
-                                                                : "";
-    if (loaded.readAt > 0)
-        add(from, brls::getStr("catalog/read_at", ageText(loaded.readAt)));
-    items.push_back({"catalog/refresh"_i18n,
-                     [this] { refreshAll(); },
-                     updating ? "catalog/updating"_i18n : from, updating});
-    const std::string url = store.url();
-    items.push_back({"catalog/url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
-    const std::string statsUrl = store.statsUrl();
-    items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
-                     statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
-    items.push_back({"catalog/file_sources"_i18n, [this] { openFileSources(); },
-                     fileSources.urls.empty() ? "catalog/url_unset"_i18n
-                                              : brls::getStr("catalog/file_sources_count",
-                                                             std::to_string(fileSources.urls.size()))});
+
+    // The two kinds of source, and the update of both: Tinfoil reads files, torrent reads the catalog.
+    items.push_back(OptionsSheet::Item::heading("catalog/group_sources"_i18n));
+    std::string tinfoil = fileSources.urls.empty()
+                              ? "catalog/url_unset"_i18n
+                              : brls::getStr("catalog/file_sources_count", std::to_string(fileSources.urls.size()));
+    if (!fileSources.urls.empty() && fileReadAt > 0)
+        tinfoil += " · " + brls::getStr("catalog/read_at", ageText(fileReadAt));
+    const size_t tinfoilRow = items.size();
+    items.push_back({"catalog/tinfoil_sources"_i18n,
+                     [this, tinfoilRow, backTo] { openFileSources(backTo(tinfoilRow)); }, tinfoil});
+    const std::string from = loaded.source == library::Source::Url    ? "catalog/from/url"_i18n
+                             : loaded.source == library::Source::Card ? "catalog/from/card"_i18n
+                                                                      : "";
+    const std::string stats = store.statsUrl().empty() ? "catalog/stats_off"_i18n : "catalog/stats_on"_i18n;
+    const size_t torrentRow = items.size();
+    items.push_back({"catalog/torrent_sources"_i18n,
+                     [this, torrentRow, backTo] { openTorrentSources(backTo(torrentRow)); },
+                     from.empty() ? stats : from + " · " + stats});
+    items.push_back({"catalog/refresh_all"_i18n, [this] { refreshAll(); },
+                     updating ? "catalog/updating"_i18n : "", updating});
+
+    items.push_back(OptionsSheet::Item::heading("catalog/group_maintenance"_i18n));
     items.push_back({"catalog/clear_images"_i18n,
                      [this] {
                          std::shared_ptr<bool> token = alive;
@@ -1938,10 +1954,10 @@ void LibraryView::openOptions() {
                          });
                      },
                      brls::getStr("catalog/clear_images_sub", torrentSizeText(library::kMaxImageCache))});
-    OptionsSheet::open("catalog/options"_i18n, std::move(items));
+    OptionsSheet::open("catalog/options"_i18n, std::move(items), selected);
 }
 
-void LibraryView::openSort() {
+void LibraryView::openSort(std::function<void()> onBack) {
     std::vector<OptionsSheet::Item> items;
     for (int i = 0; i <= static_cast<int>(library::Sort::SourcesMost); i++) {
         const library::Sort sort = static_cast<library::Sort>(i);
@@ -1952,11 +1968,12 @@ void LibraryView::openSort() {
                              fill(true);
                          }});
     }
-    OptionsSheet::open("catalog/sort/title"_i18n, std::move(items), static_cast<size_t>(prefs.sort));
+    OptionsSheet::open("catalog/sort/title"_i18n, std::move(items), static_cast<size_t>(prefs.sort),
+                       std::move(onBack));
 }
 
 // Off, or a few limits; one set from the browser that is none of them is offered too.
-void LibraryView::openHideFew() {
+void LibraryView::openHideFew(std::function<void()> onBack) {
     std::vector<int> limits = {0, 1, 2, 3, 5, 10};
     if (std::find(limits.begin(), limits.end(), prefs.hideFew) == limits.end()) {
         limits.push_back(prefs.hideFew);
@@ -1976,7 +1993,7 @@ void LibraryView::openHideFew() {
                              fill(true);
                          }});
     }
-    OptionsSheet::open("catalog/hide_few"_i18n, std::move(items), selected);
+    OptionsSheet::open("catalog/hide_few_seeds"_i18n, std::move(items), selected, std::move(onBack));
 }
 
 void LibraryView::openSearch() {
@@ -2110,11 +2127,12 @@ void LibraryView::listFileGames() {
     detailsId.clear();
 }
 
-// The sheet of the sources: add one, show every game or only the ones with a file, read them again,
-// and tap an address to take it out.
-void LibraryView::openFileSources() {
+// The Tinfoil sources: add an index, show only the games with a file, read the indexes again, and tap
+// an address to take it out. Each address tells how many files it has.
+void LibraryView::openFileSources(std::function<void()> onBack) {
     std::vector<OptionsSheet::Item> items;
     items.push_back({"catalog/file_add"_i18n, [this] { askFileSource(); }, ""});
+    // On means only the games with a file: the opposite of showAll, so the label reads true.
     items.push_back({"catalog/file_show_all"_i18n,
                      [this] {
                          fileSources.showAll = !fileSources.showAll;
@@ -2122,14 +2140,19 @@ void LibraryView::openFileSources() {
                          arrange(true);
                          fill(true);
                      },
-                     fileSources.showAll ? "catalog/on"_i18n : "catalog/off"_i18n, fileSources.urls.empty()});
+                     fileSources.showAll ? "catalog/off"_i18n : "catalog/on"_i18n, fileSources.urls.empty()});
     items.push_back({"catalog/file_refresh"_i18n,
                      [this] { refreshAll(); },
                      fileBusy ? "catalog/updating"_i18n
                               : fileReadAt > 0 ? brls::getStr("catalog/read_at", ageText(fileReadAt))
                                                : "",
                      fileSources.urls.empty()});
-    for (size_t i = 0; i < fileSources.urls.size(); i++)
+    for (size_t i = 0; i < fileSources.urls.size(); i++) {
+        const std::string id = library::files::sourceIdOf(fileSources.urls[i]);
+        size_t found = 0;
+        for (const library::files::IndexFile& file : fileMatches.all())
+            if (file.source == id)
+                found++;
         items.push_back({library::files::redact(fileSources.urls[i]),
                          [this, i] {
                              if (i >= fileSources.urls.size())
@@ -2144,8 +2167,31 @@ void LibraryView::openFileSources() {
                              readFileSources(false);
                              Application::notify("catalog/file_removed"_i18n);
                          },
-                         "catalog/file_remove"_i18n});
-    OptionsSheet::open("catalog/file_sources"_i18n, std::move(items));
+                         brls::getStr("catalog/file_source_sub", std::to_string(found))});
+    }
+    OptionsSheet::open("catalog/tinfoil_sources"_i18n, std::move(items), 0, std::move(onBack));
+}
+
+// The torrent sources: the catalog and its statistics, and how few seeds hide a game.
+// B goes back to onBack; when hide-few returns here, the cursor is on its row again.
+void LibraryView::openTorrentSources(std::function<void()> onBack, size_t selected) {
+    std::vector<OptionsSheet::Item> items;
+    std::shared_ptr<bool> token = alive;
+    const std::string url = store.url();
+    items.push_back({"catalog/catalog_url"_i18n, [this] { askUrl(); }, url.empty() ? "catalog/url_unset"_i18n : url});
+    const std::string statsUrl = store.statsUrl();
+    items.push_back({"catalog/stats_url"_i18n, [this] { askStatsUrl(); },
+                     statsUrl.empty() ? "catalog/url_unset"_i18n : statsUrl});
+    const size_t hideRow = items.size();
+    items.push_back({"catalog/hide_few_seeds"_i18n,
+                     [this, hideRow, token, onBack] {
+                         openHideFew([this, hideRow, token, onBack] {
+                             if (*token)
+                                 openTorrentSources(onBack, hideRow);
+                         });
+                     },
+                     prefs.hideFew > 0 ? std::to_string(prefs.hideFew) : "catalog/off"_i18n});
+    OptionsSheet::open("catalog/torrent_sources"_i18n, std::move(items), selected, std::move(onBack));
 }
 
 void LibraryView::askFileSource() {

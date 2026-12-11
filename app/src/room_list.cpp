@@ -6,6 +6,7 @@
 #include "room_list.hpp"
 
 #include "look.hpp"
+#include "RowCursor.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -112,13 +113,13 @@ void RoomList::pan(float by) {
     // At either end there is nothing left to go.
     if (next == (rows < 0 ? 0 : last))
         panned = coast = 0;
-    moveTo(next, true);
+    moveTo(list_cursor::nearestRow(total, next, rows < 0 ? -1 : 1, titles()), true);
 }
 
 void RoomList::setCount(size_t count) {
     panned = coast = 0;
     total = count;
-    const size_t next = count == 0 ? 0 : std::min(at, count - 1);
+    const size_t next = count == 0 ? 0 : list_cursor::nearestRow(count, std::min(at, count - 1), 1, titles());
     if (next != at) {
         at = next;
         position = (float)at;
@@ -147,7 +148,7 @@ bool RoomList::turnPage(int direction) {
 
 void RoomList::select(size_t index, bool animate) {
     panned = coast = 0;
-    moveTo(index, animate);
+    moveTo(list_cursor::nearestRow(total, index, index < at ? -1 : 1, titles()), animate);
 }
 
 void RoomList::moveTo(size_t index, bool animate) {
@@ -169,8 +170,15 @@ void RoomList::moveTo(size_t index, bool animate) {
 bool RoomList::step(int direction) {
     if (total == 0 || (direction < 0 ? at == 0 : at + 1 >= total))
         return false;
-    moveTo(at + direction, true);
+    const size_t next = list_cursor::nearestRow(total, direction < 0 ? at - 1 : at + 1, direction, titles());
+    if (next == at)
+        return false;  // only group titles are left that way
+    moveTo(next, true);
     return true;
+}
+
+std::function<bool(size_t)> RoomList::titles() const {
+    return [this](size_t i) { return row && row(i).header; };
 }
 
 float RoomList::rowY(float d, bool value) const {
@@ -193,6 +201,8 @@ void RoomList::tap(float x, float y) {
         if (local < base - (i == at ? 60 : 34) || local > base + (i == at ? 44 : 12))
             continue;
         const RoomRow item = row ? row(i) : RoomRow{};
+        if (item.header)
+            return;  // a group's title takes no tap
         if (i != at)
             select(i);
         else if (!item.value.empty() && !item.fixed && !item.off && onSide && local > base + 8)
@@ -247,6 +257,12 @@ void RoomList::draw(NVGcontext* vg, float x, float y, float width, float height,
         const float base = y + down;
         // The rows end before the line on top and the floor.
         const float room = clamp01((down - middle + kAbove) / 34) * clamp01((middle + kBelow - down) / 34);
+        if (item.header) {
+            // A group's title: small and grey, with the rows of the group under it.
+            look::text(vg, look::elided(vg, item.title, 22, look::textFont(), textWidth), x + kLeft + 2, base, 22,
+                       look::textFont(), a(look::fade(ink, 0.5f * room * clamp01(reach - far))));
+            continue;
+        }
         const float alpha = look::mix(item.off ? 0.45f : 0.74f, item.off ? 0.6f : 1, big) * clamp01(reach - far) * room;
         const float small = compact ? kCompactSmall : kSmall, large = compact ? kCompactBig : kBig;
 

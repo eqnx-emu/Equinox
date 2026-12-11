@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -201,7 +202,9 @@ class LibraryView : public brls::Box {
     void refreshAll();
     bool saveFileSources();  // false, with a notice, when the old list is still the one on the card
     void listFileGames();
-    void openFileSources();
+    // The submenus: B in one returns to onBack, the sheet it was opened from.
+    void openFileSources(std::function<void()> onBack = nullptr);
+    void openTorrentSources(std::function<void()> onBack = nullptr, size_t selected = 0);
     void askFileSource();
     void queueFile(const library::files::IndexFile& file);
     void openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files);
@@ -296,9 +299,9 @@ class LibraryView : public brls::Box {
     void wantTorrents();
     // The screenshots of the selected game, full screen.
     void openShots();
-    void openOptions();
-    void openSort();
-    void openHideFew();
+    void openOptions(size_t selected = 0);
+    void openSort(std::function<void()> onBack = nullptr);
+    void openHideFew(std::function<void()> onBack = nullptr);
     void openSearch();
     void askUrl();
     void askStatsUrl();

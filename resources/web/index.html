@@ -74,6 +74,18 @@
   <section id="library" class="tab" hidden>
     <h1 data-t="library_title"></h1>
     <p data-t="library_text"></p>
+    <h2 data-t="library_files_title"></h2>
+    <p data-t="library_files_info"></p>
+    <div id="library-files" class="files"></div>
+    <p id="library-files-state" class="error" role="alert"></p>
+    <form id="library-files-add" autocomplete="off" novalidate>
+      <div class="field wide">
+        <label for="library-files-url" data-t="library_files_url"></label>
+        <input id="library-files-url" name="url" type="url" inputmode="url" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="https://">
+      </div>
+      <div class="row"><button type="submit" class="primary" data-t="library_files_add"></button></div>
+    </form>
+    <h2 data-t="library_torrent_title"></h2>
     <form id="library-form" autocomplete="off" novalidate>
       <fieldset>
         <div class="field wide">
@@ -94,17 +106,6 @@
       </fieldset>
       <p id="library-state" class="error" role="alert"></p>
       <div class="row"><button id="library-save" type="submit" class="primary" data-t="save" disabled></button></div>
-    </form>
-    <h2 data-t="library_files_title"></h2>
-    <p data-t="library_files_info"></p>
-    <div id="library-files" class="files"></div>
-    <p id="library-files-state" class="error" role="alert"></p>
-    <form id="library-files-add" autocomplete="off" novalidate>
-      <div class="field wide">
-        <label for="library-files-url" data-t="library_files_url"></label>
-        <input id="library-files-url" name="url" type="url" inputmode="url" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="https://">
-      </div>
-      <div class="row"><button type="submit" class="primary" data-t="library_files_add"></button></div>
     </form>
   </section>
 

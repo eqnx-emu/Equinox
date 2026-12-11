@@ -515,3 +515,8 @@ if(CURL_LIB)
     target_link_libraries(test_library_files PRIVATE ${JANSSON_LIB})
     target_compile_definitions(test_library_files PRIVATE MOONLIGHT_ROOT="${MOONLIGHT_ROOT}")
 endif()
+
+add_executable(test_row_cursor test_row_cursor.cpp)
+target_include_directories(test_row_cursor PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/utils"
+    "${MOONLIGHT_ROOT}/extern")

@@ -614,7 +614,18 @@
             "installed_first": "已安装的在前",
             "fits_first": "放得下的在前",
             "sources_most": "来源最多"
-        }
+        },
+        "group_show": "显示",
+        "group_sources": "来源",
+        "group_maintenance": "维护",
+        "tinfoil_sources": "Tinfoil 来源",
+        "torrent_sources": "种子来源",
+        "refresh_all": "全部刷新",
+        "hide_few_seeds": "隐藏种子数少的游戏",
+        "catalog_url": "目录 URL",
+        "stats_on": "统计已开启",
+        "stats_off": "统计已关闭",
+        "file_source_sub": "{} 个文件 · 点按移除"
     },
     "web": {
         "tab_games": "游戏",

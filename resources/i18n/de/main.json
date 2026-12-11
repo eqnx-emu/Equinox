@@ -615,7 +615,18 @@
             "installed_first": "Installierte zuerst",
             "fits_first": "Was passt zuerst",
             "sources_most": "Meiste Quellen"
-        }
+        },
+        "group_show": "ANZEIGEN",
+        "group_sources": "QUELLEN",
+        "group_maintenance": "WARTUNG",
+        "tinfoil_sources": "Tinfoil-Quellen",
+        "torrent_sources": "Torrent-Quellen",
+        "refresh_all": "Alles aktualisieren",
+        "hide_few_seeds": "Wenige Seeds ausblenden",
+        "catalog_url": "Katalog-URL",
+        "stats_on": "Statistiken an",
+        "stats_off": "Statistiken aus",
+        "file_source_sub": "{} Dateien · Zum Entfernen tippen"
     },
     "web": {
         "tab_games": "Spiele",
