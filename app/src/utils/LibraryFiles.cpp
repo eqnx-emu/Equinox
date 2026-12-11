@@ -217,14 +217,23 @@ bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& ou
     json_t* root = json_loadb(json.data(), json.size(), 0, &error);
     if (!root)
         return false;
-    const json_t* list = json_is_object(root) ? json_object_get(root, "files") : nullptr;
-    if (!json_is_array(list)) {
+    if (!json_is_object(root)) {
         json_decref(root);
         return false;
     }
+    // Tinfoil indexes may leave "files" out when they only list more indexes,
+    // so a missing "files" is an empty list. Whatever is there must be a list,
+    // and an index with neither list is refused.
+    const json_t* list = json_object_get(root, "files");
+    const json_t* dirs = json_object_get(root, "directories");
+    if ((list && !json_is_array(list)) || (!json_is_array(list) && !json_is_array(dirs))) {
+        json_decref(root);
+        return false;
+    }
+    const size_t count = json_is_array(list) ? json_array_size(list) : 0;
     Parsed parsed;
     const std::string shown = redact(indexUrl);
-    for (size_t i = 0; i < json_array_size(list); ++i) {
+    for (size_t i = 0; i < count; ++i) {
         if (parsed.files.size() >= kMaxIndexFiles) {
             parsed.truncated = true;
             break;
@@ -257,7 +266,6 @@ bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& ou
         file.index = shown;
         parsed.files.push_back(std::move(file));
     }
-    const json_t* dirs = json_object_get(root, "directories");
     for (size_t i = 0; json_is_array(dirs) && i < json_array_size(dirs); ++i) {
         if (parsed.directories.size() >= kMaxDirectories)
             break;

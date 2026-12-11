@@ -84,7 +84,8 @@ struct Parsed {
 };
 
 // The index as the JSON text it was downloaded as. False when it is not a
-// JSON object with a "files" list.
+// JSON object with a "files" or a "directories" list. A missing "files" is an
+// empty list.
 bool parseIndex(const std::string& json, const std::string& indexUrl, Parsed& out);
 
 // What the user keeps: the addresses of the indexes, and whether the room

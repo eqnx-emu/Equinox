@@ -153,13 +153,33 @@ TEST_CASE("a file with no title id in its name is left out whole") {
     CHECK(parsed.files.size() == 1);
 }
 
+TEST_CASE("an index with only directories is read, with no files") {
+    Parsed parsed;
+    REQUIRE(parseIndex(R"({"success":"Open NX Shops status list","directories":["https://files.example.invalid/shop/more/index.json","other/index.json"]})",
+                       kIndex, parsed));
+    CHECK(parsed.files.empty());
+    CHECK(parsed.skipped == 0);
+    CHECK_FALSE(parsed.truncated);
+    REQUIRE(parsed.directories.size() == 2);
+    CHECK(parsed.directories[0] == "https://files.example.invalid/shop/more/index.json");
+    CHECK(parsed.directories[1] == "https://files.example.invalid/shop/other/index.json");
+}
+
+TEST_CASE("an empty files list with no directories is an empty index") {
+    Parsed parsed;
+    REQUIRE(parseIndex(R"({"files":[]})", kIndex, parsed));
+    CHECK(parsed.files.empty());
+    CHECK(parsed.directories.empty());
+}
+
 TEST_CASE("text that is not an index is refused") {
     Parsed parsed;
     CHECK_FALSE(parseIndex("not json", kIndex, parsed));
     CHECK_FALSE(parseIndex("[]", kIndex, parsed));
     CHECK_FALSE(parseIndex(R"({"success":"no list"})", kIndex, parsed));
-    REQUIRE(parseIndex(R"({"files":[]})", kIndex, parsed));
-    CHECK(parsed.files.empty());
+    CHECK_FALSE(parseIndex("{}", kIndex, parsed));
+    CHECK_FALSE(parseIndex(R"({"directories":"not a list"})", kIndex, parsed));
+    CHECK_FALSE(parseIndex(R"({"files":"not a list","directories":["more/index.json"]})", kIndex, parsed));
 }
 
 TEST_CASE("the sample index in tools parses") {
