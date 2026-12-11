@@ -43,7 +43,9 @@ OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, 
 
     auto* list = new RoomList();
     list->setWidth(kPanelWidth);
-    list->row = [this](size_t i) { return RoomRow{items[i].label, items[i].sub, "", items[i].off}; };
+    list->row = [this](size_t i) {
+        return RoomRow{items[i].label, items[i].sub, "", items[i].off, false, items[i].header};
+    };
     list->onPick = [this](size_t i) { closeThen(items[i].action); };
     list->updateActionHint(BUTTON_A, "hints/ok"_i18n);
     list->setCount(items.size());

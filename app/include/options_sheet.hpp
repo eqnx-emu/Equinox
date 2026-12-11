@@ -22,6 +22,10 @@ class OptionsSheet : public brls::Box {
         std::function<void()> action;
         std::string sub;
         bool off = false; // shown, but not to be picked
+        bool header = false; // a group's title: grey and small, and the cursor passes it over
+
+        // A group's title, the row above the rows it groups.
+        static Item heading(const std::string& label) { return Item{label, nullptr, "", true, true}; }
     };
 
     static void open(const std::string& title, std::vector<Item> items, size_t selected = 0);

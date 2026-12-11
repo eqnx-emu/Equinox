@@ -202,6 +202,7 @@ class LibraryView : public brls::Box {
     bool saveFileSources();  // false, with a notice, when the old list is still the one on the card
     void listFileGames();
     void openFileSources();
+    void openTorrentSources();
     void askFileSource();
     void queueFile(const library::files::IndexFile& file);
     void openFileChoice(const std::string& title, const std::vector<const library::files::IndexFile*>& files);

@@ -614,7 +614,18 @@
             "installed_first": "Установленные в начале",
             "fits_first": "Сначала то, что поместится",
             "sources_most": "Больше источников"
-        }
+        },
+        "group_show": "ПОКАЗАТЬ",
+        "group_sources": "ИСТОЧНИКИ",
+        "group_maintenance": "ОБСЛУЖИВАНИЕ",
+        "tinfoil_sources": "Источники Tinfoil",
+        "torrent_sources": "Торрент-источники",
+        "refresh_all": "Обновить всё",
+        "hide_few_seeds": "Скрыть с малым числом сидов",
+        "catalog_url": "URL каталога",
+        "stats_on": "статистика вкл.",
+        "stats_off": "статистика выкл.",
+        "file_source_sub": "Файлы: {} · Нажмите, чтобы убрать"
     },
     "web": {
         "tab_games": "Игры",

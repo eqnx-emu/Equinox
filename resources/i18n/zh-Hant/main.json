@@ -614,7 +614,18 @@
             "installed_first": "已安裝的在前",
             "fits_first": "放得下的在前",
             "sources_most": "來源最多"
-        }
+        },
+        "group_show": "顯示",
+        "group_sources": "來源",
+        "group_maintenance": "維護",
+        "tinfoil_sources": "Tinfoil 來源",
+        "torrent_sources": "種子來源",
+        "refresh_all": "全部重新整理",
+        "hide_few_seeds": "隱藏種子數少的遊戲",
+        "catalog_url": "目錄 URL",
+        "stats_on": "統計已開啟",
+        "stats_off": "統計已關閉",
+        "file_source_sub": "{} 個檔案 · 點按移除"
     },
     "web": {
         "tab_games": "遊戲",

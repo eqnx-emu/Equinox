@@ -614,7 +614,18 @@
             "installed_first": "설치된 항목을 먼저",
             "fits_first": "들어가는 것 먼저",
             "sources_most": "소스 많은 순"
-        }
+        },
+        "group_show": "표시",
+        "group_sources": "소스",
+        "group_maintenance": "관리",
+        "tinfoil_sources": "Tinfoil 소스",
+        "torrent_sources": "토렌트 소스",
+        "refresh_all": "모두 새로 고침",
+        "hide_few_seeds": "시드가 적은 게임 숨기기",
+        "catalog_url": "카탈로그 URL",
+        "stats_on": "통계 켜짐",
+        "stats_off": "통계 꺼짐",
+        "file_source_sub": "파일 {}개 · 탭하여 제거"
     },
     "web": {
         "tab_games": "게임",

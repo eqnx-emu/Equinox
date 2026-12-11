@@ -20,6 +20,7 @@ struct RoomRow {
     std::string value;    // a setting's value: under the title, between arrows
     bool off = false;     // cannot be picked
     bool fixed = false;   // the value changes only by picking it
+    bool header = false;  // a group's title: small and grey, and the cursor passes it over
 };
 
 // The listener of a page action (D-pad left or right): it always takes the
@@ -79,6 +80,8 @@ class RoomList : public brls::Box {
     brls::Time lastFrame = 0;
 
     bool step(int direction);
+    // The rows whose title is a group's title: the cursor passes over them.
+    std::function<bool(size_t)> titles() const;
     void moveTo(size_t index, bool animate);
     void pan(float by);
     void tap(float x, float y);

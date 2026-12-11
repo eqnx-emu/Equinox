@@ -614,7 +614,18 @@
             "installed_first": "インストール済みを最初に",
             "fits_first": "入るものを最初に",
             "sources_most": "ソースが多い順"
-        }
+        },
+        "group_show": "表示",
+        "group_sources": "ソース",
+        "group_maintenance": "メンテナンス",
+        "tinfoil_sources": "Tinfoilソース",
+        "torrent_sources": "torrentソース",
+        "refresh_all": "すべて更新",
+        "hide_few_seeds": "シードが少ないゲームを非表示",
+        "catalog_url": "カタログのURL",
+        "stats_on": "統計 オン",
+        "stats_off": "統計 オフ",
+        "file_source_sub": "{} 件のファイル · タップで削除"
     },
     "web": {
         "tab_games": "ゲーム",
