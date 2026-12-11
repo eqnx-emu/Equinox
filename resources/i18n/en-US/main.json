@@ -702,6 +702,7 @@
         "empty_covers": "Covers show up on their own.",
         "not_installed": "Emulator not installed",
         "rom_missing": "This game is no longer on the SD card.",
+        "ps1_no_bios": "No PS1 BIOS file found in sdmc:/equinox/bios/. Games still run with the built-in BIOS. For the original, put a scph*.bin file in that folder.",
         "cannot_launch": "Could not open the game from here. Open Equinox from the Homebrew Menu and try again.",
         "opening": "Opening the game…",
         "try_again": "Try again in a moment.",

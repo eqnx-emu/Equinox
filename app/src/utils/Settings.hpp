@@ -175,6 +175,9 @@ class Settings : public Singleton<Settings> {
     void set_live_seeding(bool on) { m_live_seeding = on; }
     [[nodiscard]] bool seeding_notice_ack() const { return m_seeding_notice_ack; }
     void set_seeding_notice_ack(bool seen) { m_seeding_notice_ack = seen; }
+    // The PS1 "no BIOS file" notice was shown once.
+    [[nodiscard]] bool ps1_bios_notice_ack() const { return m_ps1_bios_notice_ack; }
+    void set_ps1_bios_notice_ack(bool seen) { m_ps1_bios_notice_ack = seen; }
     // The port torrents listen on: 0, one the system picks, or 1024-65535.
     [[nodiscard]] int listen_port() const { return m_listen_port; }
     void set_listen_port(int port) { m_listen_port = seeding::cleanPort(port); }
@@ -464,6 +467,7 @@ class Settings : public Singleton<Settings> {
     bool m_install_while_downloading = false;
     bool m_live_seeding = true;
     bool m_seeding_notice_ack = false;
+    bool m_ps1_bios_notice_ack = false;
     int m_listen_port = seeding::kDefaultPort;
     int m_seed_cache_mb = 0;
     bool m_away_from_home = false;

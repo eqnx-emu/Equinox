@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
 
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -193,5 +194,62 @@ TEST_CASE("a shortcut brings the name of the game whole") {
         REQUIRE(token);
         CHECK(token->console == "snes");
         CHECK(token->romFile == file);
+    }
+}
+
+// The launch lines the runners read too (tests/fixtures/launch_contract_v1.tsv).
+// Each row is: name, console, rom file, title, cover, video, token, expected args.
+static std::vector<std::vector<std::string>> readLaunchFixtures(const char* path) {
+    std::ifstream in(path);
+    std::vector<std::vector<std::string>> rows;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        std::vector<std::string> cols;
+        size_t start = 0;
+        for (;;) {
+            size_t tab = line.find('\t', start);
+            cols.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+            if (tab == std::string::npos) break;
+            start = tab + 1;
+        }
+        rows.push_back(cols);
+    }
+    return rows;
+}
+
+TEST_CASE("launch contract fixtures match runnerArgs and launchLine") {
+    const auto rows = readLaunchFixtures(EQX_LAUNCH_FIXTURES);
+    REQUIRE(rows.size() == 7);
+    for (const auto& row : rows) {
+        REQUIRE(row.size() == 8);
+        const std::string& name = row[0];
+        const std::string& consoleSlug = row[1];
+        const std::string& romFile = row[2];
+        const std::string& title = row[3];
+        const std::string& cover = row[4];
+        const std::string& video = row[5];
+        const std::string& token = row[6];
+        const std::string& expected = row[7];
+        CAPTURE(name);
+
+        const Console* console = findConsole(consoleSlug);
+        REQUIRE(console != nullptr);
+        ConsolePaths p = pathsFor(*console, "sdmc:/equinox");
+        RomEntry rom{p.roms + "/" + romFile, romFile, title};
+        const std::string returnTo = "sdmc:/switch/Equinox.nro";
+
+        CHECK(runnerArgs(*console, p, rom, returnTo, token, cover, video) == expected);
+
+        auto decoded = decodeToken(token);
+        REQUIRE(decoded.has_value());
+        CHECK(decoded->console == consoleSlug);
+        CHECK(decoded->romFile == romFile);
+
+        const std::string runner = "sdmc:/switch/equinox-" + consoleSlug + ".nro";
+        auto line = launchLine(runner, *console, p, rom, returnTo, token, cover, video);
+        REQUIRE(line.has_value());
+        CHECK(*line == "\"" + runner + "\" " + expected);
     }
 }

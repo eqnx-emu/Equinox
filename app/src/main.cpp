@@ -34,6 +34,8 @@
 
 #include "downloads_view.hpp"
 #include "torrent_rows.hpp"
+#include "emu/Bios.hpp"
+#include "emu/DataRoot.hpp"
 #include "emu/EmuLauncher.hpp"
 #include "emu/LaunchLine.hpp"
 #include "Played.hpp"
@@ -207,6 +209,8 @@ int main(int argc, char* argv[]) {
     DebugMode::instance().apply(Settings::instance().debug_mode());
 
     perflog::start();
+    // The folder for PS1 BIOS files, so the user can see where to put one.
+    emu::ensureBiosFolder(emu::kDataRoot);
     DownloadService::instance().start();
     TorrentService::instance().setNotes(emu::liblog::write);
     // The trackers asked for a file list say the swarm too: the game's sources, with no scrape.
