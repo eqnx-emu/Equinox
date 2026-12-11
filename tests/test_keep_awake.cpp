@@ -55,7 +55,8 @@ struct FakeApplet : keepawake::Applet {
     bool failRead = false, failSet = false;
     bool failBoost = false;
     bool boost = false;
-    int reads = 0, sets = 0, reports = 0, boosts = 0;
+    bool media = false, failMedia = false;
+    int reads = 0, sets = 0, reports = 0, boosts = 0, mediaCalls = 0;
     std::vector<bool> setTo;
 
     bool autoSleepDisabled(bool& out) override {
@@ -82,6 +83,13 @@ struct FakeApplet : keepawake::Applet {
         if (failBoost)
             return false;
         boost = on;
+        return true;
+    }
+    bool setMediaPlaying(bool on) override {
+        mediaCalls++;
+        if (failMedia)
+            return false;
+        media = on;
         return true;
     }
 };
@@ -361,4 +369,56 @@ TEST_CASE("keep awake: the tasks under way, for the log at the end of each") {
     // The download ends, its install goes on: one fewer.
     active.downloads = 1;
     CHECK(keepawake::tasks(active, installs) == 3);
+}
+
+TEST_CASE("keep awake: the media plays only while a stream is in front") {
+    CHECK(keepawake::playing(true, true));
+    CHECK_FALSE(keepawake::playing(true, false));
+    CHECK_FALSE(keepawake::playing(false, true));
+    CHECK_FALSE(keepawake::playing(false, false));
+}
+
+TEST_CASE("keep awake: the media is set on, again every 15 s, and off at the end") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+    CHECK(guard.media(true, 1000) == Change::On);
+    CHECK(applet.media);
+    CHECK(applet.mediaCalls == 1);
+    applet.media = false;  // the system put it back
+    CHECK(guard.media(true, 15999) == Change::None);
+    CHECK(applet.mediaCalls == 1);
+    CHECK(guard.media(true, 16000) == Change::None);
+    CHECK(applet.mediaCalls == 2);
+    CHECK(applet.media);
+    CHECK(guard.media(false, 17000) == Change::Off);
+    CHECK_FALSE(applet.media);
+    CHECK(applet.mediaCalls == 3);
+    // Already off: nothing to say, nothing to call.
+    CHECK(guard.media(false, 18000) == Change::None);
+    CHECK(applet.mediaCalls == 3);
+}
+
+TEST_CASE("keep awake: a media failure is said once, and recovery is said") {
+    FakeApplet applet;
+    keepawake::Guard guard(applet);
+    applet.failMedia = true;
+    CHECK(guard.media(true, 1000) == Change::Unavailable);
+    CHECK(guard.media(true, 2000) == Change::None);
+    CHECK_FALSE(guard.mediaOn());
+    CHECK(guard.media(false, 3000) == Change::None);
+    CHECK(guard.media(true, 4000) == Change::Unavailable);
+    applet.failMedia = false;
+    CHECK(guard.media(true, 5000) == Change::On);
+    CHECK(applet.media);
+    CHECK(guard.mediaOn());
+}
+
+TEST_CASE("keep awake: the media goes off when the guard goes, as at the exit") {
+    FakeApplet applet;
+    {
+        keepawake::Guard guard(applet);
+        CHECK(guard.media(true, 1000) == Change::On);
+        CHECK(applet.media);
+    }
+    CHECK_FALSE(applet.media);
 }
