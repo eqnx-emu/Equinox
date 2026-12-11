@@ -4,6 +4,7 @@
 //
 
 #include "look.hpp"
+#include "look_palette.hpp"
 
 #include "Settings.hpp"
 #include "emu/Console.hpp"
@@ -36,29 +37,10 @@ int fontTitle = 0, fontTitleThin = 0, fontText = 0, fontBold = 0;
 
 NVGcolor hex(unsigned rgb) { return nvgRGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
-struct Palette {
-    const char* room;
-    unsigned wall, letters, floor, ink;
-};
-constexpr Palette kPalettes[] = {
-    {"pc", 0xd63a22, 0xe04e36, 0xb02c17, 0xffffff},
-    {"switch", 0x3fd6a3, 0x5cdfb3, 0x22b584, 0x00261a},
-    {"hosts", 0xff9d42, 0xffad60, 0xe58125, 0x2d1100},
-    {"emulators", 0x7a2e8e, 0x8a3d9e, 0x5f206f, 0xffffff},
-    {"ports", 0xb6d94c, 0xc3e163, 0x9cc033, 0x1c2600},
-    {"snes", 0x4350d6, 0x525fe2, 0x323db3, 0xffffff},
-    {"gba", 0xffc22b, 0xffcd50, 0xeba80c, 0x2a1a00},
-    {"gbc", 0xff7aa8, 0xff8cb5, 0xee5f92, 0x33061a},
-    {"nes", 0xb8b6b0, 0xc6c4be, 0x9e9c96, 0x1c1b19},
-    {"ps1", 0x0b7f63, 0x17906f, 0x06634c, 0xffffff},
-    {"md", 0x24242c, 0x34343e, 0x18181e, 0xffffff},
-    {"sms", 0x1f66d1, 0x3a7ade, 0x1550ad, 0xffffff},
-    {"gg", 0x8c8e99, 0x9b9da7, 0x72747f, 0x14151a},
-    {"home", 0xf4f0e6, 0xe6e0d0, 0xd9d1bd, 0x1d1a14},
-    {"downloads", 0x1cb0cc, 0x38bdd6, 0x1192ab, 0x00212a},
-    {"library", 0x8a2846, 0x9a3856, 0x6e1d36, 0xffffff},
-    {"settings", 0xb9a5f3, 0xc7b7f7, 0x9d87e2, 0x1b0e44},
-};
+NVGcolor toNvg(palette::Rgb c) {
+    auto byte = [](float v) { return (unsigned char)std::lround(std::clamp(v, 0.0f, 255.0f)); };
+    return nvgRGB(byte(c.r), byte(c.g), byte(c.b));
+}
 
 // White text with its coverage as alpha; left and top are from the pen.
 struct Bitmap {
@@ -307,17 +289,17 @@ std::string capitals(std::string s) {
 } // namespace
 
 Colors colorsOf(const std::string& id) {
-    const Palette* found = &kPalettes[0];
-    for (const Palette& palette : kPalettes)
-        if (id == palette.room)
-            found = &palette;
-    Colors colors{hex(found->wall), hex(found->letters), hex(found->floor), hex(found->ink)};
+    const palette::Room& found = palette::roomOf(id);
+    Colors colors{hex(found.wall), hex(found.letters), hex(found.floor), hex(found.ink)};
     if (Settings::instance().dark_rooms()) {
+        // One neutral wall for every room; the room's colour is on its name and
+        // on a stripe along the top (see look_palette.hpp).
         const NVGcolor night = nvgRGB(10, 9, 16);
-        colors.wall = nvgLerpRGBA(colors.wall, night, 0.72f);
-        colors.letters = nvgLerpRGBA(colors.letters, night, 0.62f);
+        colors.wall = toNvg(palette::kDarkWall);
+        colors.letters = toNvg(palette::accentOnDark(found.wall));
         colors.floor = nvgLerpRGBA(colors.floor, night, 0.80f);
-        colors.ink = nvgRGB(245, 243, 250);
+        colors.ink = toNvg(palette::kDarkInk);
+        colors.stripe = true;
     }
     return colors;
 }
@@ -535,6 +517,9 @@ void shape(NVGcontext* vg, const std::string& s, float x, float y, float size, N
 void drawRoom(NVGcontext* vg, const std::string& id, float x, float y, float shift) {
     const Colors c = colorsOf(id);
     rect(vg, x, y, kWidth + 1, kHeight, c.wall);
+    // Dark rooms share the wall: the stripe along the top is the room's colour.
+    if (c.stripe)
+        rect(vg, x, y, kWidth + 1, 6, c.letters);
     const std::string name = wallName(id);
     // Home has the games instead.
     if (const float at100 = id == "home" ? 0 : wallLetters().width(name, 100); at100 > 0) {

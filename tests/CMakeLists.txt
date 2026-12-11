@@ -520,3 +520,8 @@ add_executable(test_row_cursor test_row_cursor.cpp)
 target_include_directories(test_row_cursor PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
+
+add_executable(test_look_palette test_look_palette.cpp)
+target_include_directories(test_look_palette PRIVATE
+    "${MOONLIGHT_ROOT}/app/include"
+    "${MOONLIGHT_ROOT}/extern")
