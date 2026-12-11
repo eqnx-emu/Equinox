@@ -162,6 +162,8 @@ class LibraryView : public brls::Box {
     // The covers of a page come behind it: since when. "Loading covers 12 of 48"
     // says so in a corner a while, never over a page whose covers were here.
     bool waiting = false;
+    // The empty library: its text is drawn under the two actions.
+    bool emptyNote = false;
     Clock::time_point waitSince{};
     library::ImageQueue fetcher{4};  // pictures downloaded at once, the game focused first
     // Looked for on the card first, on a thread of its own: a picture kept there never waits for a
@@ -277,6 +279,7 @@ class LibraryView : public brls::Box {
     Covers coversProgress() const;
     void waitForCovers();
     void drawCoversNote(NVGcontext* vg, float x, float y);
+    void drawEmptyNote(NVGcontext* vg, float x, float y);
     // The trackers of the page shown, when it is another page.
     void wantSources();
     std::string sourcesText(const library::Entry& entry, bool brief) const;
