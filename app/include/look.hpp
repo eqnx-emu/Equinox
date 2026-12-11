@@ -24,6 +24,8 @@ struct Colors {
     // Dark rooms: the wall is shared, and the room's colour (letters) is drawn
     // as a stripe along its top.
     bool stripe = false;
+    // The alpha of an inactive tab's name (see look_palette.hpp).
+    float inactive = 1.0f;
 };
 
 // room: "home", "pc", "switch", "hosts", "emulators", a console's slug, "ports",

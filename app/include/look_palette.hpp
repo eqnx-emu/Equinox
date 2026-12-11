@@ -84,6 +84,13 @@ inline float contrast(Rgb a, Rgb b) {
 inline constexpr Rgb kDarkWall{20, 19, 26};
 inline constexpr Rgb kDarkInk{245, 243, 250};
 
+// An inactive tab is its room's ink at this alpha over the wall; the active tab
+// is full ink with its bar. The alpha keeps the two apart. Dark: 55% of white on
+// the dark wall is 5.7:1. Light: 80% is 3.5:1 or more in every room (large text,
+// 3:1), and 4.5:1 in 13 of 17 rooms.
+inline constexpr float kDarkInactiveTab = 0.55f;
+inline constexpr float kLightInactiveTab = 0.80f;
+
 // The room's colour on the dark wall: the name and the stripe. A dark room
 // colour is lifted towards white until the name is 3:1 on the wall, and the
 // hue stays otherwise.

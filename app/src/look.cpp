@@ -291,6 +291,7 @@ std::string capitals(std::string s) {
 Colors colorsOf(const std::string& id) {
     const palette::Room& found = palette::roomOf(id);
     Colors colors{hex(found.wall), hex(found.letters), hex(found.floor), hex(found.ink)};
+    colors.inactive = palette::kLightInactiveTab;
     if (Settings::instance().dark_rooms()) {
         // One neutral wall for every room; the room's colour is on its name and
         // on a stripe along the top (see look_palette.hpp).
@@ -300,6 +301,7 @@ Colors colorsOf(const std::string& id) {
         colors.floor = nvgLerpRGBA(colors.floor, night, 0.80f);
         colors.ink = toNvg(palette::kDarkInk);
         colors.stripe = true;
+        colors.inactive = palette::kDarkInactiveTab;
     }
     return colors;
 }
