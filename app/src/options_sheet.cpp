@@ -14,6 +14,10 @@ using namespace brls::literals;
 
 namespace {
 constexpr float kPanelWidth = 590, kTopHeight = 92;
+// The panel's right corners.
+constexpr float kPanelRadius = 24;
+// Black over the room behind: at 45% its text stays at 5.3:1 on the wall, at 65% under 3:1.
+constexpr float kVeil = 0.65f;
 // More rows than this do not all fit under the rows' fade and the footer from the normal anchor.
 constexpr size_t kRowsAtAnchor = 4;
 
@@ -75,18 +79,21 @@ OptionsSheet::OptionsSheet(const std::string& title, std::vector<Item> options, 
 
 void OptionsSheet::draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
                         FrameContext* ctx) {
-    // The room again, over its own list, its tabs and its hints.
-    const Rect parts[] = {{x, y, kPanelWidth, height},
-                          {x, y, width, kTopHeight},
-                          {x, y + look::kFloor, width, height - look::kFloor}};
-    for (const Rect& part : parts) {
-        nvgSave(vg);
-        nvgIntersectScissor(vg, part.getMinX(), part.getMinY(), part.getWidth(), part.getHeight());
-        nvgGlobalAlpha(vg, getAlpha());
-        look::drawRoom(vg, look::current(), x, y);
-        nvgRestore(vg);
-    }
-    look::text(vg, look::elided(vg, title, 36, look::titleFont(), 900), x + 64, y + 66, 36, look::titleFont(),
-               a(look::colorsOf(look::current()).ink));
+    // The room behind dims under a veil; the panel is its own surface, the room's floor colour, down to the floor.
+    nvgSave(vg);
+    nvgGlobalAlpha(vg, getAlpha());
+    look::rect(vg, x, y, width, look::kFloor, nvgRGBAf(0, 0, 0, kVeil));
+    // The footer is the room's own, so the library's hints under it stay covered, as on the other sheets.
+    nvgSave(vg);
+    nvgIntersectScissor(vg, x, y + look::kFloor, width, height - look::kFloor);
+    look::drawRoom(vg, look::current(), x, y);
+    nvgRestore(vg);
+    nvgBeginPath(vg);
+    nvgRoundedRectVarying(vg, x, y, kPanelWidth, look::kFloor, 0, kPanelRadius, kPanelRadius, 0);
+    nvgFillColor(vg, look::colorsOf(look::current()).floor);
+    nvgFill(vg);
+    nvgRestore(vg);
+    look::text(vg, look::elided(vg, title, 36, look::titleFont(), kPanelWidth - 128), x + 64, y + 66, 36,
+               look::titleFont(), a(look::colorsOf(look::current()).ink));
     Box::draw(vg, x, y, width, height, style, ctx);
 }

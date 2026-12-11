@@ -415,7 +415,7 @@ void HomeView::drawTabs(NVGcontext* vg, Floor& floor, float x, float base, float
     for (size_t i = 0; i < floor.rooms.size(); i++) {
         const bool on = i == floor.at();
         const float w = look::text(vg, names[i], tx, base, kTabSize * scale, look::titleFont(),
-                                   a(look::fade(ink, on ? 1 : 0.55f)));
+                                   a(look::fade(ink, on ? 1 : colors.inactive)));
         if (on)
             look::rect(vg, tx, base + 9, w, 5, a(ink));
         if (floor.rooms[i].id == "downloads" && downloadsProgress >= 0) {

@@ -162,6 +162,8 @@ int main(int argc, char* argv[]) {
     brls::getStyle().addMetric("about/padding_top_bottom", 50);
     brls::getStyle().addMetric("about/padding_sides", 75);
     brls::getStyle().addMetric("about/description_margin", 50);
+    // Toasts stack above the room hints: they sit 40 px up and are 60 px tall, with 16 px to spare.
+    brls::getStyle().addMetric("brls/notification/bottom", 116);
 
     // Back from a console game, the runner passes a resume token; a shortcut to
     // one passes the same. The home screen opens straight on the console's
