@@ -60,6 +60,7 @@ constexpr auto kConsoleEvery = std::chrono::seconds(2);
 const std::string kBetween = "  ·  ";
 constexpr float kLeft = 64, kTopLine = 112, kFootLine = 706;
 constexpr float kListTopWidth = 536;  // up to the details
+constexpr float kStatusGap = 24;      // between the count and the updating status at the end of its line
 // Games to a page: eight rows of the grid, fifty of the list.
 constexpr size_t kGridPage = 8 * LibraryGrid::kColumns, kListPage = 50;
 
@@ -779,19 +780,34 @@ std::string LibraryView::pageText() const {
     return text;
 }
 
-// "Page 2 of 9  ·  42 games", then what narrows the list.
+// The count with the thousands separator of the language: 19.390 in pt-BR, 19,390 in en-US.
+static std::string groupedCount(size_t n) {
+    const std::string locale = brls::Application::getLocale();
+    const auto is = [&locale](const char* language) { return locale.rfind(language, 0) == 0; };
+    const char separator = is("pt") || is("de") || is("es") || is("it") ? '.' : is("fr") || is("ru") ? ' ' : ',';
+    const std::string digits = std::to_string(n);
+    std::string out;
+    for (size_t i = 0; i < digits.size(); i++) {
+        if (i > 0 && (digits.size() - i) % 3 == 0)
+            out += separator;
+        out += digits[i];
+    }
+    return out;
+}
+
+// "Page 2 of 9  ·  42 games", then what narrows the list. The page is named only when there are
+// more than one. The updating status is not here: it has its own place, see draw().
 std::string LibraryView::topLine() const {
     const size_t all = loaded.catalog.entries.size(), count = arranged.order.size();
     std::string line;
-    if (updating)
-        add(line, "catalog/updating"_i18n);
     if (all == 0)
         return line;
-    add(line, pageText());
+    if (shown.pages > 1)
+        add(line, pageText());
     if (search.empty() && !prefs.fitsOnly && !prefs.updatesOnly && arranged.fewHidden == 0)
-        add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", all));
+        add(line, all == 1 ? "library/list/count_one"_i18n : brls::getStr("library/list/count_many", groupedCount(all)));
     else
-        add(line, brls::getStr("library/list/count_filtered", count, all));
+        add(line, brls::getStr("library/list/count_filtered", groupedCount(count), groupedCount(all)));
     if (!search.empty())
         add(line, brls::getStr("catalog/top/search", search));
     if (prefs.fitsOnly)
@@ -2322,20 +2338,39 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
         linesStale = false;
         linesAt = now;
         const std::string top = topLine(), page = pageText();
-        topDrawn = top.empty() ? ""
-                               : look::elided(vg, top, 20, look::textFont(),
-                                              gridShown ? look::kWidth - 2 * kLeft : kListTopWidth);
+        // The updating status has its place at the right end of the line, kept whether it shows or
+        // not: the count is cut short of it, and does not move when it comes.
+        const float lineWidth = gridShown ? look::kWidth - 2 * kLeft : kListTopWidth;
+        const std::string status = "catalog/updating"_i18n;
+        const float room = lineWidth - look::measure(vg, status, 20, look::textFont()) - kStatusGap;
+        topDrawn = top.empty() ? "" : look::elided(vg, top, 20, look::textFont(), room);
+        updateDrawn = updating ? status : "";
         const size_t at = loaded.catalog.entries.empty() ? std::string::npos : top.find(page);
         pageLeft = at == std::string::npos ? 0 : look::measure(vg, top.substr(0, at), 20, look::textFont());
         pageWidth = at == std::string::npos ? 0 : look::measure(vg, page, 20, look::textFont());
         const std::string foot = footLine();
-        footDrawn = foot.empty() ? "" : look::elided(vg, foot, 16, look::textFont(), look::kWidth - 2 * kLeft);
+        footDrawn = foot.empty() ? "" : look::elided(vg, foot, 20, look::textFont(), look::kWidth - 2 * kLeft);
     }
     const NVGcolor ink = look::colorsOf(look::current()).ink;
     if (!topDrawn.empty())
         look::text(vg, topDrawn, x + kLeft, y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
+    if (!updateDrawn.empty()) {
+        const float lineWidth = gridShown ? look::kWidth - 2 * kLeft : kListTopWidth;
+        look::text(vg, updateDrawn, x + kLeft + lineWidth - look::measure(vg, updateDrawn, 20, look::textFont()),
+                   y + kTopLine, 20, look::textFont(), a(look::fade(ink, 0.85f)));
+    }
     if (!footDrawn.empty())
-        look::text(vg, footDrawn, x + kLeft, y + kFootLine, 16, look::textFont(), a(look::fade(ink, 0.8f)));
+        look::text(vg, footDrawn, x + kLeft, y + kFootLine, 20, look::textFont(), a(look::fade(ink, 0.8f)));
+    // The name of the game selected, whole: it sits on the wall under the grid. Smaller only when
+    // the name would not fit at 24px; a name too long for that is cut at the edge.
+    if (gridShown && grid->index() < shown.count) {
+        if (const library::Entry* entry = entryAt(onPage(grid->index()))) {
+            const float wide = look::kWidth - 2 * kLeft;
+            const float size = look::measure(vg, entry->title, 24, look::boldFont()) <= wide ? 24 : 20;
+            look::text(vg, look::elided(vg, entry->title, size, look::boldFont(), wide), x + kLeft,
+                       y + look::kFloor - 14, size, look::boldFont(), a(ink));
+        }
+    }
     drawCoversNote(vg, x, y);
 }
 
