@@ -61,6 +61,9 @@ const std::string kBetween = "  ·  ";
 constexpr float kLeft = 64, kTopLine = 112, kFootLine = 706;
 constexpr float kListTopWidth = 536;  // up to the details
 constexpr float kStatusGap = 24;      // between the count and the updating status at the end of its line
+// The empty library: its first action sits at 190 (the list's middle is 372), and its text starts
+// 136 down, under the second action, 27 a line, 560 wide.
+constexpr float kEmptyRaise = 182, kNoteTop = 326, kNoteLine = 27, kNoteWidth = 560;
 // Games to a page: eight rows of the grid, fifty of the list.
 constexpr size_t kGridPage = 8 * LibraryGrid::kColumns, kListPage = 50;
 
@@ -1507,6 +1510,32 @@ void LibraryView::drawCoversNote(NVGcontext* vg, float x, float y) {
     look::text(vg, text, left + padX, top + 26, size, look::textFont(), a(colors.wall));
 }
 
+// The two ways to bring a catalog, under the two actions of the empty library: the paragraph
+// of the catalog's text, wrapped to 560 px, a blank line between its paragraphs.
+void LibraryView::drawEmptyNote(NVGcontext* vg, float x, float y) {
+    if (!emptyNote)
+        return;
+    const look::Colors colors = look::colorsOf(look::current());
+    const std::string text = brls::getStr("catalog/empty_body", store.userFile());
+    float baseline = y + kNoteTop;
+    size_t from = 0;
+    while (from <= text.size()) {
+        size_t end = text.find('\n', from);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string paragraph = text.substr(from, end - from);
+        if (paragraph.empty()) {
+            baseline += kNoteLine;
+        } else {
+            for (const std::string& line : look::wrapped(vg, paragraph, 18, look::textFont(), kNoteWidth, 12)) {
+                look::text(vg, line, x + kLeft, baseline, 18, look::textFont(), a(look::fade(colors.ink, 0.85f)));
+                baseline += kNoteLine;
+            }
+        }
+        from = end + 1;
+    }
+}
+
 void LibraryView::forgetImages() {
     cards.clear();
     fetcher.clear();
@@ -1603,6 +1632,7 @@ void LibraryView::fill(bool reset) {
     }
 
     showGrid(false);
+    emptyNote = false;
     std::vector<RoomItem> rows;
     const auto words = [](const std::string& text, const std::string& placeholder = "") {
         return [text, placeholder] {
@@ -1633,9 +1663,12 @@ void LibraryView::fill(bool reset) {
     } else if (loading && entries.empty()) {
         rows.push_back({"loading", {"catalog/loading"_i18n, "", "", true}, "", nullptr, nullptr, words("")});
     } else if (loaded.source == library::Source::None) {
-        // Nothing yet: both ways to bring a catalog, and the field for one of them.
-        // No card with a title: the text needs the whole column for the path to show.
-        urlRow(ways);
+        // Nothing yet: the two ways to bring a catalog are the rows; the text of both comes under them.
+        rows.push_back({"paste", {"catalog/paste_url"_i18n}, "catalog/url_type"_i18n,
+                        [this] { askUrl(); }, nullptr, nullptr});
+        rows.push_back({"card", {"catalog/use_card"_i18n}, "hints/ok"_i18n,
+                        [this] { say(brls::getStr("catalog/card_path", store.userFile())); }, nullptr, nullptr});
+        emptyNote = true;
     } else if (entries.empty() && loaded.problem != library::Problem::None) {
         const std::string why =
             problemText(loaded.problem) + "\n\n" +
@@ -1684,6 +1717,9 @@ void LibraryView::fill(bool reset) {
     // New rows put the list on its first one, and it says so: the game to stand on is kept aside.
     const std::string wanted = selectedId;
     menu->setItems(std::move(rows));
+    menu->raise(emptyNote ? kEmptyRaise : 0);
+    if (emptyNote)
+        menu->select("paste");
     if (any) {
         menu->select(wanted);
         selectedId = wanted;
@@ -1935,7 +1971,9 @@ void LibraryView::openOptions(size_t selected) {
     items.push_back(OptionsSheet::Item::heading("catalog/group_sources"_i18n));
     std::string tinfoil = fileSources.urls.empty()
                               ? "catalog/url_unset"_i18n
-                              : brls::getStr("catalog/file_sources_count", std::to_string(fileSources.urls.size()));
+                              : fileSources.urls.size() == 1
+                                  ? "catalog/file_sources_one"_i18n
+                                  : brls::getStr("catalog/file_sources_count", std::to_string(fileSources.urls.size()));
     if (!fileSources.urls.empty() && fileReadAt > 0)
         tinfoil += " · " + brls::getStr("catalog/read_at", ageText(fileReadAt));
     const size_t tinfoilRow = items.size();
@@ -2361,6 +2399,7 @@ void LibraryView::draw(NVGcontext* vg, float x, float y, float width, float heig
     }
     if (!footDrawn.empty())
         look::text(vg, footDrawn, x + kLeft, y + kFootLine, 20, look::textFont(), a(look::fade(ink, 0.8f)));
+    drawEmptyNote(vg, x, y);
     // The name of the game selected, whole: it sits on the wall under the grid. Smaller only when
     // the name would not fit at 24px; a name too long for that is cut at the edge.
     if (gridShown && grid->index() < shown.count) {
