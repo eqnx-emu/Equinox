@@ -339,6 +339,11 @@ target_include_directories(test_switch_favorites PRIVATE
 target_link_libraries(test_switch_favorites PRIVATE ${JANSSON_LIB})
 
 find_library(CURL_LIB curl)
+# Without libcurl the tests below would be skipped with no message, and the
+# CI loop over test_*.exe would still pass. Fail the configure instead.
+if(NOT CURL_LIB)
+    message(FATAL_ERROR "libcurl not found (needed by 11 tests: http_resumable, torrent_*, install, library, ports, web, ...)")
+endif()
 if(CURL_LIB)
     add_executable(test_http_resumable
         test_http_resumable.cpp
