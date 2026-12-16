@@ -7,9 +7,9 @@
 // The start the renderer runs. A marker file on the SD card picks one, so the
 // same build can be compared with itself.
 enum class AudioMode {
-    Legacy,       // as origin/master: start on the first packet, no fade
-    FadeOnly,     // the same start, with the crossfade and the fade-in
-    FadeReserve,  // the fade, and a 10 ms reserve before start and after a dry queue
+    Legacy,       // as origin/master: start on the first packet, no fade, no pump
+    FadeOnly,     // the default: no reserve, the crossfade and the fade-in, audren pumped
+    FadeReserve,  // FadeOnly, and a 10 ms reserve before start and after a dry queue
 };
 
 // Counters for one stream, written to stream.log.
@@ -22,6 +22,8 @@ struct AudioJitterStats {
     int minQueuedMs = -1;      // lowest queue after playback started, -1 before that
     uint32_t queuedCount = 0;  // packets that gave a queue level after playback started
     uint64_t queuedSumMs = 0;  // for the average
+    int maxGapMs = -1;         // longest time between two audio packets, -1 before two
+    uint32_t gapsOver20 = 0;   // gaps longer than GAP_ALERT_MS
 };
 
 // 1.5 ms at 48 kHz: the length of the crossfade and of the fade-in.
@@ -33,14 +35,21 @@ class AudioJitter {
   public:
     // Held before playback starts, and again after the queue runs dry.
     static constexpr int RESERVE_MS = 10;
-    // Waiting in moonlight-common-c, and waiting in audren. Same as origin/master.
+    // Waiting in moonlight-common-c. Same as origin/master.
     static constexpr int MAX_PENDING_MS = 30;
+    // Waiting in audren. Legacy keeps origin/master's 40 ms; the pumped modes take
+    // 50 ms so a burst of about 10 packets fits.
     static constexpr int MAX_QUEUED_MS = 40;
+    static constexpr int MAX_QUEUED_PUMP_MS = 50;
+    // A gap between audio packets longer than this is counted in the stats.
+    static constexpr int GAP_ALERT_MS = 20;
 
     struct Config {
         AudioMode mode;
-        int reserveMs;  // 0 never pauses the voice
-        bool fade;      // crossfade after a drop, fade-in after a dry queue
+        int reserveMs;         // 0 never pauses the voice
+        bool fade;             // crossfade after a drop, fade-in after a dry queue
+        bool pump;             // audrvUpdate runs on its own thread every 5 ms
+        int queueCeilingMs;    // a packet is dropped when audren holds more than this
     };
     static Config configFor(AudioMode mode);
 
@@ -78,6 +87,7 @@ class AudioJitter {
     bool m_underrunPending = false;  // the queue ran dry since the last packet kept
     // When the audio handed to audren stops playing, from the arrival clock. -1 while paused.
     int64_t m_playEndMs = -1;
+    int64_t m_lastArrivalMs = -1;    // arrival of the previous packet, -1 before the first
 };
 
 // Ramps the first `rampFrames` frames up from silence.

@@ -19,8 +19,11 @@ static const uint8_t m_sink_channels[] = {0, 1};
 
 namespace {
 
+// The pump period: audren takes queued buffers at least this often.
+constexpr s64 AUDIO_PUMP_PERIOD_NS = 5000000;
+
 // Marker files on the SD card pick the start to compare on one build. They are
-// read at init only. With no marker the candidate runs: fade and a 10 ms reserve.
+// read at init only. With no marker the default runs: fade-only, pumped, no reserve.
 AudioMode audioModeFromMarkers() {
     auto exists = [](const char* name) {
         const std::string path = std::string(emu::kDataRoot) + "/debug/" + name;
@@ -32,9 +35,10 @@ AudioMode audioModeFromMarkers() {
     };
     if (exists("audio-legacy"))
         return AudioMode::Legacy;
-    if (exists("audio-fade-only"))
-        return AudioMode::FadeOnly;
-    return AudioMode::FadeReserve;
+    if (exists("audio-fade-reserve"))
+        return AudioMode::FadeReserve;
+    // audio-fade-only is the default now; the marker still works and changes nothing.
+    return AudioMode::FadeOnly;
 }
 
 void applyVolume(s16* buffer, size_t sampleCount, int volume) {
@@ -149,6 +153,11 @@ int AudrenAudioRenderer::init(int audio_configuration,
 
     m_inited_driver = true;
 
+    if (m_jitter.config().pump) {
+        m_pump_stop = false;
+        m_pump = std::thread(&AudrenAudioRenderer::pump_loop, this);
+    }
+
     brls::Logger::info("Audren: Init done!");
 
     return DR_OK;
@@ -158,8 +167,14 @@ void AudrenAudioRenderer::cleanup() {
     brls::Logger::info("Audren: Cleanup... dropped {} late packets",
                        m_jitter.stats().dropped);
 
+    // The pump stops first: it must not touch the driver once it is closed.
+    m_pump_stop = true;
+    if (m_pump.joinable())
+        m_pump.join();
+
     // Stop and close the driver before freeing the memory pool it still uses.
     if (m_inited_driver) {
+        std::lock_guard<std::mutex> lock(m_driver_mutex);
         m_inited_driver = false;
         audrvVoiceStop(&m_driver, 0);
         audrvClose(&m_driver);
@@ -212,6 +227,9 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
     if (decoded <= 0)
         return;
 
+    // Everything below touches the driver and the wave buffers, which the pump also uses.
+    std::lock_guard<std::mutex> lock(m_driver_mutex);
+
     // Refresh the wave buffer states once per packet.
     audrvUpdate(&m_driver);
 
@@ -258,6 +276,16 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
 
 int AudrenAudioRenderer::capabilities() {
     return 0;
+}
+
+void AudrenAudioRenderer::pump_loop() {
+    while (!m_pump_stop.load()) {
+        {
+            std::lock_guard<std::mutex> lock(m_driver_mutex);
+            audrvUpdate(&m_driver);
+        }
+        svcSleepThread(AUDIO_PUMP_PERIOD_NS);
+    }
 }
 
 ssize_t AudrenAudioRenderer::free_wavebuf_index() {
