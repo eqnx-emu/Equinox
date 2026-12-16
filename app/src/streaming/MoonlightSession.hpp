@@ -109,6 +109,10 @@ class MoonlightSession {
         return (SessionStats*)&m_session_stats;
     }
 
+    // Audio counters of this connection, zero without an audio renderer. The
+    // audio thread writes them without a lock: a read may be slightly stale.
+    AudioJitterStats audio_stats() const;
+
   private:
     void release_downloads();
     std::string debug_video() const;

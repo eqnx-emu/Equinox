@@ -187,6 +187,11 @@ MoonlightSession::MoonlightSession(const std::string& address, int app_id) {
     m_audio_renderer = m_provider->audio_renderer();
 }
 
+AudioJitterStats MoonlightSession::audio_stats() const {
+    return m_audio_renderer ? m_audio_renderer->jitter_stats()
+                            : AudioJitterStats{};
+}
+
 MoonlightSession::~MoonlightSession() {
     release_downloads();
     if (m_debug_started)

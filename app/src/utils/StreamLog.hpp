@@ -34,6 +34,20 @@ struct StreamSummary {
 
 std::string formatStreamSummary(const StreamSummary& s);
 
+// One line per connection-test stage in capacity-audio.log, kept apart from
+// stream.log. The counts are the measured window of the stage; sessionTotal is
+// formatAudioJitter() of the whole stream, warm-up included.
+struct CapacityAudioLine {
+    std::string date;
+    int stage = 0, stages = 0, bitrateKbps = 0;
+    uint32_t packets = 0, expected = 0, underruns = 0, dropped = 0;
+    uint32_t emptyArrivals = 0, concealed = 0;
+    std::string sound;         // "ok", "failed", "inconclusive", or "none" (stage ended in warm-up)
+    std::string sessionTotal;  // formatAudioJitter(), empty when no packet arrived
+};
+
+std::string formatCapacityAudio(const CapacityAudioLine& line);
+
 // What moonlight-common-c only tells through its log. Written by its threads.
 struct StreamEvents {
     std::atomic<uint32_t> idr_requests{0}, rfi_requests{0}, rfi_recoveries{0},
