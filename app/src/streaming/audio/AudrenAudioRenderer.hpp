@@ -3,6 +3,7 @@
 #include "IAudioRenderer.hpp"
 #include <opus/opus_multistream.h>
 #include <switch.h>
+#include <vector>
 #pragma once
 
 // One wave buffer holds exactly one Opus packet (5 ms at Sunshine's default),
@@ -20,6 +21,7 @@ class AudrenAudioRenderer : public IAudioRenderer {
     void cleanup() override;
     void decode_and_play_sample(char* sample_data, int sample_length) override;
     int capabilities() override;
+    AudioJitterStats jitter_stats() const override { return m_jitter.stats(); }
 
   private:
     ssize_t free_wavebuf_index();
@@ -37,7 +39,9 @@ class AudrenAudioRenderer : public IAudioRenderer {
     int m_sample_rate = 0;
     int m_frame_samples = 0;  // samples per channel in one Opus packet
     int m_buffer_size = 0;    // bytes in one wave buffer
-    size_t m_dropped_packets = 0;
+    AudioJitter m_jitter;
+    std::vector<s16> m_fade;  // the start of the packet dropped last, for the next crossfade
+    size_t m_fade_frames = 0;
 };
 
 #endif // __SWITCH__

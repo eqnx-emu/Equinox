@@ -120,3 +120,18 @@ TEST_CASE("a full log drops its oldest lines, whole, and keeps the new one") {
 TEST_CASE("a log that cannot be opened is reported") {
     CHECK_FALSE(appendCapped((fs::temp_directory_path() / "no_such_dir" / "x.log").string(), "a\n", 100));
 }
+
+TEST_CASE("the audio counters follow the latency on the line, and a stream without audio has none") {
+    StreamSummary bare;
+    CHECK(formatStreamSummary(bare).find("audio ") == std::string::npos);
+
+    StreamSummary s;
+    s.input_latency = "cmd_to_screen_floor(mean/median/p95 ms, n=3): total=30.0/29.0/35.0";
+    s.audio = "audio underruns=1 dropped=0 concealed=0 queue_min=0ms queue_avg=12.5ms";
+    const std::string line = formatStreamSummary(s);
+    CHECK(line.ends_with(" " + s.input_latency + " " + s.audio + "\n"));
+
+    StreamSummary audioOnly;
+    audioOnly.audio = s.audio;
+    CHECK(formatStreamSummary(audioOnly).ends_with(" " + s.audio + "\n"));
+}

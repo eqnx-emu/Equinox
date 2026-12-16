@@ -1,4 +1,5 @@
 #include <Limelight.h>
+#include "AudioJitter.hpp"
 #pragma once
 
 class IAudioRenderer {
@@ -13,4 +14,6 @@ class IAudioRenderer {
     virtual void decode_and_play_sample(char* sample_data,
                                         int sample_length) = 0;
     virtual int capabilities() = 0;
+    // Counters for stream.log. Renderers without a jitter policy report none.
+    virtual AudioJitterStats jitter_stats() const { return {}; }
 };
