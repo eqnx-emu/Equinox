@@ -33,14 +33,17 @@ struct StageSample {
     bool poor_connection;
 };
 
-// Audio over one stage, from the audio renderer's counters. Shown next to the
-// video result; it does not change pass / fail.
+// Sound of one stage, shown next to the video result. It does not change pass / fail.
+enum class SoundVerdict { None, Ok, Failed, Inconclusive };
+
+// Audio over one stage, from the audio renderer's counters.
 struct StageAudio {
-    bool present = false;    // at least one packet reached the renderer
+    bool present = false;        // the window was measured (warm-up ended in the stage)
     uint32_t packets = 0;
-    uint32_t underruns = 0;  // silence after playback started
-    uint32_t dropped = 0;    // packets thrown away by the buffer limits
+    uint32_t underruns = 0;      // silence after playback started
+    uint32_t dropped = 0;       // packets thrown away by the buffer limits
     uint32_t emptyArrivals = 0;  // packets that found nothing queued, an upper bound on silent cuts
+    uint32_t concealed = 0;      // packets the network lost, decoded with concealment
 };
 
 struct StageResult {
@@ -50,6 +53,7 @@ struct StageResult {
     bool disconnected;
     bool passed;
     StageAudio audio;
+    SoundVerdict sound = SoundVerdict::None;
 };
 
 // min, min*1.5, ... rounded to 500 kbps; at most 6 values, all <= max_kbps.
@@ -61,10 +65,19 @@ StageResult evaluate_stage(const StageConfig& config,
                            const std::vector<StageSample>& samples,
                            bool disconnected);
 
-// No silence after playback started, and at most 0.1% of the packets cut:
-// dropped plus emptyArrivals, over packets, at most 1/1000. A stage without
-// audio counters counts as ok.
-bool audio_ok(const StageAudio& audio);
+// Packets a window of `windowS` seconds carries: one Opus packet every 5 ms
+// (Sunshine's default, AudrenAudioRenderer.hpp:12).
+uint32_t expected_audio_packets(double windowS);
+
+// Ok: no underrun, at most 0.1% of the window's packets dropped, dropped plus
+// emptyArrivals at most 0.1%, and at least 90% of the expected packets.
+// Failed: an underrun, or more than 0.1% dropped. Inconclusive: no packet in the
+// window, fewer than 90% of the expected packets, or dropped plus emptyArrivals
+// above 0.1% (emptyArrivals is only an upper bound on cuts). None: the stage
+// ended during warm-up.
+SoundVerdict audio_verdict(const StageAudio& audio, uint32_t expectedPackets);
+
+const char* sound_name(SoundVerdict verdict);
 
 // What the stage added to the audio counters after warm-up. `warmup` is the
 // snapshot taken when warm-up ended, `stageEnd` the counters when the stage

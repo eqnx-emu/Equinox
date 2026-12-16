@@ -161,13 +161,36 @@ StageResult evaluate_stage(const StageConfig& config,
     return r;
 }
 
-bool audio_ok(const StageAudio& audio) {
+// One Opus packet: 5 ms at Sunshine's default (AudrenAudioRenderer.hpp:12).
+constexpr double kAudioPacketMs = 5.0;
+
+uint32_t expected_audio_packets(double windowS) {
+    return static_cast<uint32_t>(windowS * 1000.0 / kAudioPacketMs);
+}
+
+SoundVerdict audio_verdict(const StageAudio& audio, uint32_t expectedPackets) {
     if (!audio.present)
-        return true;
-    if (audio.underruns > 0)
-        return false;
-    return (static_cast<uint64_t>(audio.dropped) + audio.emptyArrivals) * 1000 <=
-           audio.packets;
+        return SoundVerdict::None;
+    if (audio.packets == 0)
+        return SoundVerdict::Inconclusive;
+    const uint64_t packets = audio.packets;
+    if (audio.underruns > 0 || static_cast<uint64_t>(audio.dropped) * 1000 > packets)
+        return SoundVerdict::Failed;
+    if ((static_cast<uint64_t>(audio.dropped) + audio.emptyArrivals) * 1000 > packets)
+        return SoundVerdict::Inconclusive;
+    if (packets * 10 < static_cast<uint64_t>(expectedPackets) * 9)
+        return SoundVerdict::Inconclusive;
+    return SoundVerdict::Ok;
+}
+
+const char* sound_name(SoundVerdict verdict) {
+    switch (verdict) {
+    case SoundVerdict::Ok: return "ok";
+    case SoundVerdict::Failed: return "failed";
+    case SoundVerdict::Inconclusive: return "inconclusive";
+    case SoundVerdict::None: break;
+    }
+    return "none";
 }
 
 StageAudio audio_window(const std::optional<StageAudio>& warmup,
@@ -182,7 +205,8 @@ StageAudio audio_window(const std::optional<StageAudio>& warmup,
     window.underruns = since(stageEnd.underruns, warmup->underruns);
     window.dropped = since(stageEnd.dropped, warmup->dropped);
     window.emptyArrivals = since(stageEnd.emptyArrivals, warmup->emptyArrivals);
-    window.present = window.packets > 0;
+    window.concealed = since(stageEnd.concealed, warmup->concealed);
+    window.present = true;
     return window;
 }
 

@@ -40,8 +40,9 @@ std::string formatStreamSummary(const StreamSummary& s);
 struct CapacityAudioLine {
     std::string date;
     int stage = 0, stages = 0, bitrateKbps = 0;
-    uint32_t packets = 0, underruns = 0, dropped = 0, emptyArrivals = 0;
-    std::string sound;         // "ok", "bad", or "none" when no packet was in the window
+    uint32_t packets = 0, expected = 0, underruns = 0, dropped = 0;
+    uint32_t emptyArrivals = 0, concealed = 0;
+    std::string sound;         // "ok", "failed", "inconclusive", or "none" (stage ended in warm-up)
     std::string sessionTotal;  // formatAudioJitter(), empty when no packet arrived
 };
 

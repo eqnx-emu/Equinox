@@ -38,13 +38,14 @@ std::string formatStreamSummary(const StreamSummary& s) {
 std::string formatCapacityAudio(const CapacityAudioLine& l) {
     const double cutPct =
         l.packets ? 100.0 * (static_cast<uint64_t>(l.dropped) + l.emptyArrivals) / l.packets : 0.0;
-    char head[320];
+    char head[400];
     std::snprintf(head, sizeof head,
-                  "%s stage=%d/%d bitrate=%dkbps window: packets=%u underruns=%u dropped=%u "
-                  "empty_arrivals=%u cut_pct=%.2f sound=%s session_total: ",
+                  "%s stage=%d/%d bitrate=%dkbps window: packets=%u expected=%u underruns=%u "
+                  "dropped=%u empty_arrivals=%u concealed=%u cut_pct=%.2f sound=%s session_total: ",
                   l.date.c_str(), l.stage, l.stages, l.bitrateKbps, static_cast<unsigned>(l.packets),
-                  static_cast<unsigned>(l.underruns), static_cast<unsigned>(l.dropped),
-                  static_cast<unsigned>(l.emptyArrivals), cutPct, l.sound.c_str());
+                  static_cast<unsigned>(l.expected), static_cast<unsigned>(l.underruns),
+                  static_cast<unsigned>(l.dropped), static_cast<unsigned>(l.emptyArrivals),
+                  static_cast<unsigned>(l.concealed), cutPct, l.sound.c_str());
     return head + (l.sessionTotal.empty() ? std::string("audio=none") : l.sessionTotal) + "\n";
 }
 

@@ -326,57 +326,81 @@ TEST_CASE("Recommend.ResolutionFromDowngradeThenSpeedSuggestion") {
           std::optional<int>(720));
 }
 
-TEST_CASE("audio_ok") {
-    StageAudio a{};
-    CHECK(audio_ok(a)); // no counters: not a failure
-    a.present = true;
-    a.packets = 10000;
-    CHECK(audio_ok(a));
-    a.dropped = 10; // exactly 0.1%
-    CHECK(audio_ok(a));
-    a.dropped = 11; // 0.11%
-    CHECK_FALSE(audio_ok(a));
-    a.dropped = 0;
-    a.underruns = 1; // any silence fails
-    CHECK_FALSE(audio_ok(a));
-    // The failing build on the console: 557 drops in 326 s, about 0.85%.
-    a = StageAudio{true, 65200, 0, 557};
-    CHECK_FALSE(audio_ok(a));
+TEST_CASE("expected_audio_packets: one packet every 5 ms") {
+    CHECK(expected_audio_packets(1.0) == 200);
+    CHECK(expected_audio_packets(326.0) == 65200);
 }
 
-TEST_CASE("audio_ok counts empty arrivals with the drops") {
-    StageAudio a{true, 10000, 0, 0, 10}; // empty arrivals at the 0.1% limit
-    CHECK(audio_ok(a));
-    a.emptyArrivals = 11; // only empty arrivals, above the limit
-    CHECK_FALSE(audio_ok(a));
-    a = StageAudio{true, 10000, 0, 5, 5}; // 5 + 5 at the limit
-    CHECK(audio_ok(a));
-    a.dropped = 6; // 6 + 5 above the limit
-    CHECK_FALSE(audio_ok(a));
+TEST_CASE("audio_verdict: no snapshot is no data, no packet is inconclusive") {
+    CHECK(audio_verdict(StageAudio{}, 0) == SoundVerdict::None);
+    CHECK(audio_verdict(StageAudio{true, 0, 0, 0, 0, 0}, 200) == SoundVerdict::Inconclusive);
+}
+
+TEST_CASE("audio_verdict: an underrun or more than 0.1% dropped fails") {
+    StageAudio a{true, 10000, 0, 0, 0, 0};
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Ok);
+    a.dropped = 10; // exactly 0.1%
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Ok);
+    a.dropped = 11; // 0.11%
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Failed);
+    a.dropped = 0;
+    a.underruns = 1; // any silence fails
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Failed);
+    // The failing build on the console: 557 drops in 326 s, about 0.85%.
+    CHECK(audio_verdict(StageAudio{true, 65200, 0, 557, 0, 0}, 65200) == SoundVerdict::Failed);
+}
+
+TEST_CASE("audio_verdict: empty arrivals alone are only inconclusive") {
+    StageAudio a{true, 10000, 0, 0, 10, 0}; // exactly 0.1%
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Ok);
+    a.emptyArrivals = 11;
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Inconclusive);
+    a = StageAudio{true, 10000, 0, 5, 5, 0}; // 5 + 5 at the limit
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Ok);
+    a.dropped = 6; // 6 + 5 above the limit, and 6 alone is not
+    CHECK(audio_verdict(a, 10000) == SoundVerdict::Inconclusive);
+}
+
+TEST_CASE("audio_verdict: more than 10% of the expected packets missing is inconclusive") {
+    StageAudio a{true, 900, 0, 0, 0, 0};
+    CHECK(audio_verdict(a, 1000) == SoundVerdict::Ok); // exactly 90%
+    a.packets = 899;
+    CHECK(audio_verdict(a, 1000) == SoundVerdict::Inconclusive);
+    a = StageAudio{true, 500, 1, 0, 0, 0}; // half the packets, and an underrun
+    CHECK(audio_verdict(a, 1000) == SoundVerdict::Failed);
+}
+
+TEST_CASE("sound_name") {
+    CHECK(std::string(sound_name(SoundVerdict::None)) == "none");
+    CHECK(std::string(sound_name(SoundVerdict::Ok)) == "ok");
+    CHECK(std::string(sound_name(SoundVerdict::Failed)) == "failed");
+    CHECK(std::string(sound_name(SoundVerdict::Inconclusive)) == "inconclusive");
 }
 
 TEST_CASE("audio_window counts only what came after warm-up") {
-    const StageAudio warmup{true, 400, 2, 3, 1};
-    const StageAudio end{true, 2000, 5, 40, 9};
+    const StageAudio warmup{true, 400, 2, 3, 1, 2};
+    const StageAudio end{true, 2000, 5, 40, 9, 7};
     const StageAudio w = audio_window(warmup, end);
     CHECK(w.present);
     CHECK(w.packets == 1600);
     CHECK(w.underruns == 3);
     CHECK(w.dropped == 37);
     CHECK(w.emptyArrivals == 8);
+    CHECK(w.concealed == 5);
 }
 
 TEST_CASE("audio_window is empty when the stage ended during warm-up") {
-    const StageAudio end{true, 2000, 5, 40, 9};
+    const StageAudio end{true, 2000, 5, 40, 9, 7};
     const StageAudio w = audio_window(std::nullopt, end);
     CHECK_FALSE(w.present);
-    CHECK(w.packets == 0);
-    CHECK(audio_ok(w));
+    CHECK(audio_verdict(w, 200) == SoundVerdict::None);
 }
 
-TEST_CASE("audio_window without packets after warm-up is not present") {
-    const StageAudio warmup{true, 400, 0, 0, 0};
-    CHECK_FALSE(audio_window(warmup, warmup).present);
+TEST_CASE("audio_window without packets after warm-up is present and inconclusive") {
+    const StageAudio warmup{true, 400, 0, 0, 0, 0};
+    const StageAudio w = audio_window(warmup, warmup);
+    CHECK(w.present);
+    CHECK(audio_verdict(w, 200) == SoundVerdict::Inconclusive);
 }
 
 TEST_CASE("Recommend.NothingWhenNoStagePassed") {

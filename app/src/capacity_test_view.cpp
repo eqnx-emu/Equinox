@@ -875,11 +875,11 @@ void CapacityTestView::draw(NVGcontext* vg, float x, float y, float width,
 namespace {
 StageAudio to_stage_audio(const AudioJitterStats& stats) {
     StageAudio audio;
-    audio.present = stats.packets > 0;
     audio.packets = stats.packets;
     audio.underruns = stats.underruns;
     audio.dropped = stats.dropped;
     audio.emptyArrivals = stats.emptyArrivals;
+    audio.concealed = stats.concealed;
     return audio;
 }
 
@@ -912,8 +912,10 @@ void CapacityTestView::tickStage() {
     const double elapsed = duration<double>(now - stageStart).count();
     if (elapsed < kStageWarmupS)
         return;
-    if (!audioAtWarmup)
+    if (!audioAtWarmup) {
         audioAtWarmup = to_stage_audio(session->audio_stats());
+        audioWarmupAt = now;
+    }
 
     if (samples.empty() || now - lastSample >= kSampleInterval) {
         lastSample = now;
@@ -980,6 +982,13 @@ void CapacityTestView::finishStage(bool disconnected) {
     const AudioJitterStats sessionAudio =
         session ? session->audio_stats() : AudioJitterStats{};
     result.audio = audio_window(audioAtWarmup, to_stage_audio(sessionAudio));
+    uint32_t expectedPackets = 0;
+    if (audioAtWarmup) {
+        const auto windowS = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - audioWarmupAt).count();
+        expectedPackets = expected_audio_packets(windowS);
+    }
+    result.sound = audio_verdict(result.audio, expectedPackets);
     results.push_back(result);
 
     CapacityAudioLine line;
@@ -991,7 +1000,9 @@ void CapacityTestView::finishStage(bool disconnected) {
     line.underruns = result.audio.underruns;
     line.dropped = result.audio.dropped;
     line.emptyArrivals = result.audio.emptyArrivals;
-    line.sound = !result.audio.present ? "none" : audio_ok(result.audio) ? "ok" : "bad";
+    line.concealed = result.audio.concealed;
+    line.expected = expectedPackets;
+    line.sound = sound_name(result.sound);
     line.sessionTotal = formatAudioJitter(sessionAudio);
     write_capacity_audio(line);
     refreshTable();
@@ -1052,14 +1063,10 @@ void CapacityTestView::refreshTable() {
                 hasData ? dec(r.avg_latency_ms) + " ms"
                         : "capacity/pending"_i18n,
                 dec(r.drop_pct) + "%",
-                !r.audio.present ? "capacity/pending"_i18n
-                : audio_ok(r.audio)
-                    ? "capacity/sound_ok"_i18n
-                    : brls::getStr("capacity/sound_bad", r.audio.underruns,
-                                   dec(r.audio.packets > 0
-                                           ? (r.audio.dropped + r.audio.emptyArrivals) * 100.0 /
-                                                 r.audio.packets
-                                           : 0.0, 2)),
+                r.sound == SoundVerdict::None ? "capacity/sound_no_data"_i18n
+                : r.sound == SoundVerdict::Ok ? "capacity/sound_ok"_i18n
+                : r.sound == SoundVerdict::Failed ? "capacity/sound_failed"_i18n
+                : "capacity/sound_inconclusive"_i18n,
                 // Material icons: check / close.
                 r.passed ? "" : ""},
                text, r.passed ? text : dim);
@@ -1117,20 +1124,22 @@ void CapacityTestView::finish() {
                                     requested.fps,
                                     *verdict->suggested_resolution);
     }
-    // Sound next to the video verdict: stages with audio cuts or lost packets.
-    int soundMeasured = 0, soundBad = 0;
+    // Sound next to the video verdict: failed stages, and inconclusive ones.
+    int soundMeasured = 0, soundFailed = 0, soundInconclusive = 0;
     for (const auto& r : results) {
-        if (!r.audio.present)
+        if (r.sound == SoundVerdict::None)
             continue;
         soundMeasured++;
-        if (!audio_ok(r.audio))
-            soundBad++;
+        if (r.sound == SoundVerdict::Failed)
+            soundFailed++;
+        else if (r.sound == SoundVerdict::Inconclusive)
+            soundInconclusive++;
     }
     if (soundMeasured > 0) {
-        text += "\n" + (soundBad == 0
+        text += "\n" + (soundFailed + soundInconclusive == 0
                             ? brls::getStr("capacity/sound_none", soundMeasured)
-                            : brls::getStr("capacity/sound_summary", soundBad,
-                                           soundMeasured));
+                            : brls::getStr("capacity/sound_summary", soundFailed,
+                                           soundInconclusive, soundMeasured));
     }
     verdictLabel->setText(text);
     verdictLabel->setVisibility(Visibility::VISIBLE);

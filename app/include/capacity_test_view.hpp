@@ -101,6 +101,7 @@ class CapacityTestView : public brls::Box {
     uint32_t lastFrames = 0;
     // Audio counters when warm-up ended: the window is what came after.
     std::optional<StageAudio> audioAtWarmup;
+    std::chrono::steady_clock::time_point audioWarmupAt{};
     std::optional<CapacityVerdict> verdict;
     // Phase 3 not run (close-app confirmation declined or host error).
     bool stagesSkipped = false;

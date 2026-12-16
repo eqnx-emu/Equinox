@@ -146,12 +146,15 @@ TEST_CASE("the capacity audio line gives the window, then the whole stream marke
     line.underruns = 3;
     line.dropped = 37;
     line.emptyArrivals = 3;
-    line.sound = "bad";
+    line.expected = 1600;
+    line.concealed = 4;
+    line.sound = "failed";
     line.sessionTotal = "audio mode=fade-only underruns=5 dropped=40 concealed=0 queue_min=0ms "
                         "queue_avg=30.0ms gap_max=24ms gap_over20=2";
     CHECK(formatCapacityAudio(line) ==
-          "2026-12-16 13:00:00 stage=2/4 bitrate=8000kbps window: packets=1600 underruns=3 "
-          "dropped=37 empty_arrivals=3 cut_pct=2.50 sound=bad session_total: " + line.sessionTotal + "\n");
+          "2026-12-16 13:00:00 stage=2/4 bitrate=8000kbps window: packets=1600 expected=1600 "
+          "underruns=3 dropped=37 empty_arrivals=3 concealed=4 cut_pct=2.50 sound=failed "
+          "session_total: " + line.sessionTotal + "\n");
 
     CapacityAudioLine none;
     none.date = line.date;
@@ -160,6 +163,7 @@ TEST_CASE("the capacity audio line gives the window, then the whole stream marke
     none.bitrateKbps = 2000;
     none.sound = "none";
     CHECK(formatCapacityAudio(none) ==
-          "2026-12-16 13:00:00 stage=1/4 bitrate=2000kbps window: packets=0 underruns=0 "
-          "dropped=0 empty_arrivals=0 cut_pct=0.00 sound=none session_total: audio=none\n");
+          "2026-12-16 13:00:00 stage=1/4 bitrate=2000kbps window: packets=0 expected=0 "
+          "underruns=0 dropped=0 empty_arrivals=0 concealed=0 cut_pct=0.00 sound=none "
+          "session_total: audio=none\n");
 }
