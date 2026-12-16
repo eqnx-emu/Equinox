@@ -326,6 +326,21 @@ TEST_CASE("Recommend.ResolutionFromDowngradeThenSpeedSuggestion") {
           std::optional<int>(720));
 }
 
+TEST_CASE("audio_ok") {
+    StageAudio a{};
+    CHECK(audio_ok(a)); // no counters: not a failure
+    a.present = true;
+    a.packets = 1000;
+    CHECK(audio_ok(a));
+    a.dropped = 10; // exactly 1%
+    CHECK(audio_ok(a));
+    a.dropped = 11; // 1.1%
+    CHECK_FALSE(audio_ok(a));
+    a.dropped = 0;
+    a.underruns = 1; // any silence fails
+    CHECK_FALSE(audio_ok(a));
+}
+
 TEST_CASE("Recommend.NothingWhenNoStagePassed") {
     auto r = recommend_settings(verdict_with(lat(2, 0.3f), 0), std::nullopt);
     CHECK(r.bitrate_kbps == 0);

@@ -161,6 +161,15 @@ StageResult evaluate_stage(const StageConfig& config,
     return r;
 }
 
+bool audio_ok(const StageAudio& audio) {
+    if (!audio.present)
+        return true;
+    if (audio.underruns > 0)
+        return false;
+    return static_cast<double>(audio.dropped) * 100.0 <=
+           static_cast<double>(audio.packets);
+}
+
 LatencyResult
 summarize_latency(const std::vector<std::optional<float>>& samples_ms) {
     LatencyResult r{};

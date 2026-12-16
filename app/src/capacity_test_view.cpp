@@ -36,7 +36,7 @@ constexpr double kStageMeasureS = 8.0;
 constexpr auto kSampleInterval = std::chrono::milliseconds(250);
 // No new frame for this long during the measured window = connection lost.
 constexpr auto kStallLimit = std::chrono::seconds(2);
-constexpr float kColumnWidth = 104;
+constexpr float kColumnWidth = 88;
 // Left column of the body (progress and results); the preview takes the rest.
 constexpr float kLogColumnWidth = 540;
 
@@ -935,12 +935,25 @@ void CapacityTestView::requestStageEnd(bool disconnected) {
     });
 }
 
+namespace {
+StageAudio to_stage_audio(const AudioJitterStats& stats) {
+    StageAudio audio;
+    audio.present = stats.packets > 0;
+    audio.packets = stats.packets;
+    audio.underruns = stats.underruns;
+    audio.dropped = stats.dropped;
+    return audio;
+}
+} // namespace
+
 void CapacityTestView::finishStage(bool disconnected) {
     if (closing)
         return;
     sessionStreaming = false;
-    const StageResult result =
-        evaluate_stage(stageConfig, samples, disconnected);
+    StageResult result = evaluate_stage(stageConfig, samples, disconnected);
+    // Read before closeSession() drops the session and its audio renderer.
+    if (session)
+        result.audio = to_stage_audio(session->audio_stats());
     results.push_back(result);
     refreshTable();
 
@@ -991,7 +1004,7 @@ void CapacityTestView::refreshTable() {
 
     addRow({"capacity/col_bitrate"_i18n, "capacity/col_rtt"_i18n,
             "capacity/col_latency"_i18n, "capacity/col_loss"_i18n,
-            "capacity/col_result"_i18n},
+            "capacity/col_sound"_i18n, "capacity/col_result"_i18n},
            dim);
     for (const auto& r : results) {
         const bool hasData = r.avg_rtt_ms > 0 || r.avg_latency_ms > 0;
@@ -1000,6 +1013,14 @@ void CapacityTestView::refreshTable() {
                 hasData ? dec(r.avg_latency_ms) + " ms"
                         : "capacity/pending"_i18n,
                 dec(r.drop_pct) + "%",
+                !r.audio.present ? "capacity/pending"_i18n
+                : audio_ok(r.audio)
+                    ? "capacity/sound_ok"_i18n
+                    : brls::getStr("capacity/sound_bad", r.audio.underruns,
+                                   dec(r.audio.packets > 0
+                                           ? r.audio.dropped * 100.0 /
+                                                 r.audio.packets
+                                           : 0.0)),
                 // Material icons: check / close.
                 r.passed ? "" : ""},
                text, r.passed ? text : dim);
@@ -1056,6 +1077,21 @@ void CapacityTestView::finish() {
         text += "\n" + brls::getStr("capacity/suggest_result", originalHeight,
                                     requested.fps,
                                     *verdict->suggested_resolution);
+    }
+    // Sound next to the video verdict: stages with audio cuts or lost packets.
+    int soundMeasured = 0, soundBad = 0;
+    for (const auto& r : results) {
+        if (!r.audio.present)
+            continue;
+        soundMeasured++;
+        if (!audio_ok(r.audio))
+            soundBad++;
+    }
+    if (soundMeasured > 0) {
+        text += "\n" + (soundBad == 0
+                            ? brls::getStr("capacity/sound_none", soundMeasured)
+                            : brls::getStr("capacity/sound_summary", soundBad,
+                                           soundMeasured));
     }
     verdictLabel->setText(text);
     verdictLabel->setVisibility(Visibility::VISIBLE);
