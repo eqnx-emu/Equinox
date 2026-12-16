@@ -22,8 +22,12 @@ struct AudioJitterStats {
     int minQueuedMs = -1;      // lowest queue after playback started, -1 before that
     uint32_t queuedCount = 0;  // packets that gave a queue level after playback started
     uint64_t queuedSumMs = 0;  // for the average
-    int maxGapMs = -1;         // longest time between two audio packets, -1 before two
-    uint32_t gapsOver20 = 0;   // gaps longer than GAP_ALERT_MS
+    // Longest time between two packets as they reach the decode thread
+    // (moonlight's AudioDec), not as they arrive from the network. A gap here
+    // can come from the decode thread running late, so it does not show Wi-Fi
+    // loss. -1 before two packets.
+    int maxGapMs = -1;
+    uint32_t gapsOver20 = 0;   // gaps longer than GAP_ALERT_MS, same clock as maxGapMs
 };
 
 // 1.5 ms at 48 kHz: the length of the crossfade and of the fade-in.

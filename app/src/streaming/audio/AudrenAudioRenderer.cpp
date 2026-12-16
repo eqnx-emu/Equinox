@@ -279,6 +279,34 @@ int AudrenAudioRenderer::capabilities() {
 }
 
 void AudrenAudioRenderer::pump_loop() {
+    // libnx starts a std::thread at 0x3B, the lowest priority, so the UI could
+    // delay the pump. Lower runs first: 0x1F puts it above the UI (0x20, main.cpp)
+    // and in the same tier as moonlight-common-c's AudioRecv and AudioDec
+    // (PlatformStuff.c:122). The input poll (0x1E) stays above it.
+    if (R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE, 0x1F))) {
+        brls::Logger::error("Audren: pump priority 0x1F not set");
+    }
+
+    // Core 1 when four cores are allowed: moonlight puts the UI on core 0 (main.cpp
+    // preferSwitchCore), the audio decode on core 2 and the video decode on core 3,
+    // and core 1 only runs VideoRecv and InputSend, which block on the network.
+    s32 preferredCore = -1;
+    u64 affinityMask = 0;
+    if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask, CUR_THREAD_HANDLE))) {
+        int ordinal = __builtin_popcountll(affinityMask) >= 3 ? 1 : 0;
+        s32 targetCore = -1;
+        for (s32 core = 0; core < 4 && targetCore < 0; core++) {
+            if (((affinityMask & (1ULL << core)) != 0) && ordinal-- == 0) {
+                targetCore = core;
+            }
+        }
+        if (targetCore >= 0 && targetCore != preferredCore) {
+            if (R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, targetCore, static_cast<u32>(affinityMask)))) {
+                brls::Logger::error("Audren: pump core {} not set", targetCore);
+            }
+        }
+    }
+
     while (!m_pump_stop.load()) {
         {
             std::lock_guard<std::mutex> lock(m_driver_mutex);
