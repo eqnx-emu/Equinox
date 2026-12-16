@@ -60,9 +60,17 @@ StageResult evaluate_stage(const StageConfig& config,
                            const std::vector<StageSample>& samples,
                            bool disconnected);
 
-// No silence after playback started, and at most 1% of the packets thrown
-// away. A stage without audio counters counts as ok.
+// No silence after playback started, and at most 0.1% of the packets thrown
+// away (dropped / packets <= 1/1000). A stage without audio counters counts as
+// ok.
 bool audio_ok(const StageAudio& audio);
+
+// What the stage added to the audio counters after warm-up. `warmup` is the
+// snapshot taken when warm-up ended, `stageEnd` the counters when the stage
+// ended. Without a snapshot (the stage ended during warm-up) the window is
+// empty: present is false.
+StageAudio audio_window(const std::optional<StageAudio>& warmup,
+                        const StageAudio& stageEnd);
 
 struct LatencyResult {
     float min_ms, avg_ms, max_ms, jitter_ms, loss_pct;

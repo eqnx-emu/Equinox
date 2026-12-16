@@ -330,15 +330,41 @@ TEST_CASE("audio_ok") {
     StageAudio a{};
     CHECK(audio_ok(a)); // no counters: not a failure
     a.present = true;
-    a.packets = 1000;
+    a.packets = 10000;
     CHECK(audio_ok(a));
-    a.dropped = 10; // exactly 1%
+    a.dropped = 10; // exactly 0.1%
     CHECK(audio_ok(a));
-    a.dropped = 11; // 1.1%
+    a.dropped = 11; // 0.11%
     CHECK_FALSE(audio_ok(a));
     a.dropped = 0;
     a.underruns = 1; // any silence fails
     CHECK_FALSE(audio_ok(a));
+    // The failing build on the console: 557 drops in 326 s, about 0.85%.
+    a = StageAudio{true, 65200, 0, 557};
+    CHECK_FALSE(audio_ok(a));
+}
+
+TEST_CASE("audio_window counts only what came after warm-up") {
+    const StageAudio warmup{true, 400, 2, 3};
+    const StageAudio end{true, 2000, 5, 40};
+    const StageAudio w = audio_window(warmup, end);
+    CHECK(w.present);
+    CHECK(w.packets == 1600);
+    CHECK(w.underruns == 3);
+    CHECK(w.dropped == 37);
+}
+
+TEST_CASE("audio_window is empty when the stage ended during warm-up") {
+    const StageAudio end{true, 2000, 5, 40};
+    const StageAudio w = audio_window(std::nullopt, end);
+    CHECK_FALSE(w.present);
+    CHECK(w.packets == 0);
+    CHECK(audio_ok(w));
+}
+
+TEST_CASE("audio_window without packets after warm-up is not present") {
+    const StageAudio warmup{true, 400, 0, 0};
+    CHECK_FALSE(audio_window(warmup, warmup).present);
 }
 
 TEST_CASE("Recommend.NothingWhenNoStagePassed") {

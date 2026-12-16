@@ -17,9 +17,13 @@
 #include "StageRetry.hpp"
 #include "helper.hpp"
 #include "room_frame.hpp"
+#include "AudioJitter.hpp"
+#include "StreamLog.hpp"
+#include "emu/DataRoot.hpp"
 #include <Limelight.h>
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 
 using namespace brls;
@@ -773,6 +777,7 @@ void CapacityTestView::startStage() {
     sessionStreaming = false;
     stageEnding = false;
     samples.clear();
+    audioAtWarmup.reset();
 
     auto token = alive;
     // Called back on the main thread; the token covers a closed view.
@@ -867,6 +872,34 @@ void CapacityTestView::draw(NVGcontext* vg, float x, float y, float width,
     }
 }
 
+namespace {
+StageAudio to_stage_audio(const AudioJitterStats& stats) {
+    StageAudio audio;
+    audio.present = stats.packets > 0;
+    audio.packets = stats.packets;
+    audio.underruns = stats.underruns;
+    audio.dropped = stats.dropped;
+    return audio;
+}
+
+std::string stamp_now() {
+    char date[32] = "";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* local = std::localtime(&now))
+        std::strftime(date, sizeof date, "%Y-%m-%d %H:%M:%S", local);
+    return date;
+}
+
+void write_capacity_audio(const CapacityAudioLine& line) {
+    brls::async([text = formatCapacityAudio(line)] {
+        static std::mutex fileLock;
+        std::lock_guard<std::mutex> guard(fileLock);
+        if (!appendCapped(std::string(emu::kDataRoot) + "/capacity-audio.log", text, 128 * 1024))
+            brls::Logger::warning("CapacityTestView: could not write capacity-audio.log");
+    });
+}
+} // namespace
+
 void CapacityTestView::tickStage() {
     using namespace std::chrono;
     if (session->is_terminated()) {
@@ -878,6 +911,8 @@ void CapacityTestView::tickStage() {
     const double elapsed = duration<double>(now - stageStart).count();
     if (elapsed < kStageWarmupS)
         return;
+    if (!audioAtWarmup)
+        audioAtWarmup = to_stage_audio(session->audio_stats());
 
     if (samples.empty() || now - lastSample >= kSampleInterval) {
         lastSample = now;
@@ -935,26 +970,28 @@ void CapacityTestView::requestStageEnd(bool disconnected) {
     });
 }
 
-namespace {
-StageAudio to_stage_audio(const AudioJitterStats& stats) {
-    StageAudio audio;
-    audio.present = stats.packets > 0;
-    audio.packets = stats.packets;
-    audio.underruns = stats.underruns;
-    audio.dropped = stats.dropped;
-    return audio;
-}
-} // namespace
-
 void CapacityTestView::finishStage(bool disconnected) {
     if (closing)
         return;
     sessionStreaming = false;
     StageResult result = evaluate_stage(stageConfig, samples, disconnected);
     // Read before closeSession() drops the session and its audio renderer.
-    if (session)
-        result.audio = to_stage_audio(session->audio_stats());
+    const AudioJitterStats sessionAudio =
+        session ? session->audio_stats() : AudioJitterStats{};
+    result.audio = audio_window(audioAtWarmup, to_stage_audio(sessionAudio));
     results.push_back(result);
+
+    CapacityAudioLine line;
+    line.date = stamp_now();
+    line.stage = (int)stageIndex + 1;
+    line.stages = (int)plan.size();
+    line.bitrateKbps = stageConfig.bitrate_kbps;
+    line.packets = result.audio.packets;
+    line.underruns = result.audio.underruns;
+    line.dropped = result.audio.dropped;
+    line.sound = !result.audio.present ? "none" : audio_ok(result.audio) ? "ok" : "bad";
+    line.sessionTotal = formatAudioJitter(sessionAudio);
+    write_capacity_audio(line);
     refreshTable();
 
     const bool next = result.passed && stageIndex + 1 < plan.size();
@@ -1020,7 +1057,7 @@ void CapacityTestView::refreshTable() {
                                    dec(r.audio.packets > 0
                                            ? r.audio.dropped * 100.0 /
                                                  r.audio.packets
-                                           : 0.0)),
+                                           : 0.0, 2)),
                 // Material icons: check / close.
                 r.passed ? "" : ""},
                text, r.passed ? text : dim);

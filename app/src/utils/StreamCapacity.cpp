@@ -166,8 +166,22 @@ bool audio_ok(const StageAudio& audio) {
         return true;
     if (audio.underruns > 0)
         return false;
-    return static_cast<double>(audio.dropped) * 100.0 <=
-           static_cast<double>(audio.packets);
+    return static_cast<uint64_t>(audio.dropped) * 1000 <= audio.packets;
+}
+
+StageAudio audio_window(const std::optional<StageAudio>& warmup,
+                        const StageAudio& stageEnd) {
+    StageAudio window{};
+    if (!warmup)
+        return window;
+    auto since = [](uint32_t end, uint32_t start) {
+        return end > start ? end - start : 0u;
+    };
+    window.packets = since(stageEnd.packets, warmup->packets);
+    window.underruns = since(stageEnd.underruns, warmup->underruns);
+    window.dropped = since(stageEnd.dropped, warmup->dropped);
+    window.present = window.packets > 0;
+    return window;
 }
 
 LatencyResult

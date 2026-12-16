@@ -35,6 +35,18 @@ std::string formatStreamSummary(const StreamSummary& s) {
     return withTail;
 }
 
+std::string formatCapacityAudio(const CapacityAudioLine& l) {
+    const double droppedPct = l.packets ? 100.0 * l.dropped / l.packets : 0.0;
+    char head[256];
+    std::snprintf(head, sizeof head,
+                  "%s stage=%d/%d bitrate=%dkbps window: packets=%u underruns=%u dropped=%u "
+                  "dropped_pct=%.2f sound=%s session_total: ",
+                  l.date.c_str(), l.stage, l.stages, l.bitrateKbps, static_cast<unsigned>(l.packets),
+                  static_cast<unsigned>(l.underruns), static_cast<unsigned>(l.dropped), droppedPct,
+                  l.sound.c_str());
+    return head + (l.sessionTotal.empty() ? std::string("audio=none") : l.sessionTotal) + "\n";
+}
+
 void StreamEvents::note(std::string_view message) {
     constexpr std::string_view kBuffer = "Actual receive buffer size: ";
     if (message.starts_with("IDR frame request sent"))
