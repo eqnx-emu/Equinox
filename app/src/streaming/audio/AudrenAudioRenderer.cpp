@@ -19,8 +19,11 @@ static const uint8_t m_sink_channels[] = {0, 1};
 
 namespace {
 
+// The pump period: audren takes queued buffers at least this often.
+constexpr s64 AUDIO_PUMP_PERIOD_NS = 5000000;
+
 // Marker files on the SD card pick the start to compare on one build. They are
-// read at init only. With no marker the candidate runs: fade and a 10 ms reserve.
+// read at init only. With no marker the default runs: fade-only, pumped, no reserve.
 AudioMode audioModeFromMarkers() {
     auto exists = [](const char* name) {
         const std::string path = std::string(emu::kDataRoot) + "/debug/" + name;
@@ -32,9 +35,10 @@ AudioMode audioModeFromMarkers() {
     };
     if (exists("audio-legacy"))
         return AudioMode::Legacy;
-    if (exists("audio-fade-only"))
-        return AudioMode::FadeOnly;
-    return AudioMode::FadeReserve;
+    if (exists("audio-fade-reserve"))
+        return AudioMode::FadeReserve;
+    // audio-fade-only is the default now; the marker still works and changes nothing.
+    return AudioMode::FadeOnly;
 }
 
 void applyVolume(s16* buffer, size_t sampleCount, int volume) {
@@ -149,6 +153,19 @@ int AudrenAudioRenderer::init(int audio_configuration,
 
     m_inited_driver = true;
 
+    if (m_jitter.config().pump) {
+        m_pump_stop = false;
+        // An exception must not cross moonlight-common-c's C code, so a failed
+        // thread makes init() return an error, and cleanup() closes the driver.
+        try {
+            m_pump = std::thread(&AudrenAudioRenderer::pump_loop, this);
+        } catch (...) {
+            brls::Logger::error("Audren: pump thread not created");
+            cleanup();
+            return -1;
+        }
+    }
+
     brls::Logger::info("Audren: Init done!");
 
     return DR_OK;
@@ -158,8 +175,14 @@ void AudrenAudioRenderer::cleanup() {
     brls::Logger::info("Audren: Cleanup... dropped {} late packets",
                        m_jitter.stats().dropped);
 
+    // The pump stops first: it must not touch the driver once it is closed.
+    m_pump_stop = true;
+    if (m_pump.joinable())
+        m_pump.join();
+
     // Stop and close the driver before freeing the memory pool it still uses.
     if (m_inited_driver) {
+        std::lock_guard<std::mutex> lock(m_driver_mutex);
         m_inited_driver = false;
         audrvVoiceStop(&m_driver, 0);
         audrvClose(&m_driver);
@@ -212,6 +235,9 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
     if (decoded <= 0)
         return;
 
+    // Everything below touches the driver and the wave buffers, which the pump also uses.
+    std::lock_guard<std::mutex> lock(m_driver_mutex);
+
     // Refresh the wave buffer states once per packet.
     audrvUpdate(&m_driver);
 
@@ -258,6 +284,46 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
 
 int AudrenAudioRenderer::capabilities() {
     return 0;
+}
+
+void AudrenAudioRenderer::pump_loop() {
+    // libnx starts a std::thread at 0x3B, the lowest priority, so the UI could
+    // delay the pump. Lower runs first: 0x1F puts it above the UI (0x20, main.cpp)
+    // and in the same tier as moonlight-common-c's AudioRecv and AudioDec
+    // (PlatformStuff.c:122). The input poll (0x1E) stays above it.
+    if (R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE, 0x1F))) {
+        brls::Logger::error("Audren: pump priority 0x1F not set");
+    }
+
+    // Core 1 when three or four cores are allowed. The UI stays on core 0
+    // (main.cpp preferSwitchCore). moonlight puts VideoRecv and InputSend on
+    // core 1; they block on the network. With four cores the audio decode is on
+    // core 2 and the video decode on core 3. With three, the audio decode is on
+    // core 1 as well, so the pump shares that core with it; the pump's work is short.
+    s32 preferredCore = -1;
+    u64 affinityMask = 0;
+    if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask, CUR_THREAD_HANDLE))) {
+        int ordinal = __builtin_popcountll(affinityMask) >= 3 ? 1 : 0;
+        s32 targetCore = -1;
+        for (s32 core = 0; core < 4 && targetCore < 0; core++) {
+            if (((affinityMask & (1ULL << core)) != 0) && ordinal-- == 0) {
+                targetCore = core;
+            }
+        }
+        if (targetCore >= 0 && targetCore != preferredCore) {
+            if (R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, targetCore, static_cast<u32>(affinityMask)))) {
+                brls::Logger::error("Audren: pump core {} not set", targetCore);
+            }
+        }
+    }
+
+    while (!m_pump_stop.load()) {
+        {
+            std::lock_guard<std::mutex> lock(m_driver_mutex);
+            audrvUpdate(&m_driver);
+        }
+        svcSleepThread(AUDIO_PUMP_PERIOD_NS);
+    }
 }
 
 ssize_t AudrenAudioRenderer::free_wavebuf_index() {

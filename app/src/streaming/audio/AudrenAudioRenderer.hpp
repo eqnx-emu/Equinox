@@ -3,6 +3,9 @@
 #include "IAudioRenderer.hpp"
 #include <opus/opus_multistream.h>
 #include <switch.h>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <vector>
 #pragma once
 
@@ -26,6 +29,9 @@ class AudrenAudioRenderer : public IAudioRenderer {
   private:
     ssize_t free_wavebuf_index();
     int queued_ms();
+    // Runs audrvUpdate every 5 ms, so audren takes queued buffers without waiting
+    // for the next packet. Started in init() for the pumped modes only.
+    void pump_loop();
 
     OpusMSDecoder* m_decoder = nullptr;
     s16* m_decoded_buffer = nullptr;
@@ -33,6 +39,10 @@ class AudrenAudioRenderer : public IAudioRenderer {
 
     AudioDriver m_driver;
     AudioDriverWaveBuf m_wavebufs[BUFFER_COUNT];
+    // Held for every access to m_driver and m_wavebufs, by the decode path and the pump.
+    std::mutex m_driver_mutex;
+    std::thread m_pump;
+    std::atomic<bool> m_pump_stop{false};
 
     bool m_inited_driver = false;
     int m_channel_count = 0;

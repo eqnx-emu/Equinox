@@ -31,19 +31,27 @@ void prime(Feeder& f, int packetMs = 5) {
 
 } // namespace
 
-TEST_CASE("the modes map to the three starts") {
+TEST_CASE("the modes map to the three starts, and the pump and ceiling follow the mode") {
     const auto legacy = AudioJitter::configFor(AudioMode::Legacy);
     CHECK(legacy.reserveMs == 0);
     CHECK_FALSE(legacy.fade);
+    CHECK_FALSE(legacy.pump);
+    CHECK(legacy.queueCeilingMs == 40);
 
     const auto fadeOnly = AudioJitter::configFor(AudioMode::FadeOnly);
     CHECK(fadeOnly.reserveMs == 0);
     CHECK(fadeOnly.fade);
+    CHECK(fadeOnly.pump);
+    CHECK(fadeOnly.queueCeilingMs == 40);
 
     const auto reserve = AudioJitter::configFor(AudioMode::FadeReserve);
     CHECK(reserve.reserveMs == 10);
     CHECK(reserve.fade);
+    CHECK(reserve.pump);
+    CHECK(reserve.queueCeilingMs == 40);
     CHECK(AudioJitter::RESERVE_MS == 10);
+    CHECK(AudioJitter::MAX_QUEUED_MS == 40);
+    CHECK(AudioJitter::MAX_QUEUED_PUMP_MS == 40);
 }
 
 TEST_CASE("the 10 ms reserve waits for 10 ms before the start") {
@@ -86,6 +94,18 @@ TEST_CASE("a packet 10 ms after the last one, with the queue at zero, is not sil
     CHECK(jitter.stats().underruns == 0);
 }
 
+TEST_CASE("empty arrivals count a 5 ms cut that the underrun rule lets through") {
+    AudioJitter jitter;
+    Feeder f{jitter};
+    prime(f);
+    f.feed(5);
+    // Audio ends 10 ms after the packet at 5 ms; this one arrives 5 ms later. That is
+    // within the one-packet tolerance, so no underrun, but the queue was empty.
+    CHECK(f.feed(0, 5, 0, true, false, 15).play);
+    CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().emptyArrivals == 1);
+}
+
 TEST_CASE("a stall past the queue and one cycle drains the reserve: one underrun, a pause, and a fade on the restart") {
     AudioJitter jitter;
     Feeder f{jitter};
@@ -122,6 +142,7 @@ TEST_CASE("the start is not an underrun, even with an empty queue at the first p
     f.feed(0);
     f.feed(0);
     CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().emptyArrivals == 0);
 }
 
 TEST_CASE("a burst that fits the queue is kept whole") {
@@ -133,7 +154,7 @@ TEST_CASE("a burst that fits the queue is kept whole") {
     CHECK(jitter.stats().dropped == 0);
 }
 
-TEST_CASE("the queue ceiling drops only what would grow past 40 ms") {
+TEST_CASE("the pumped queue ceiling drops only what would grow past 40 ms") {
     AudioJitter jitter;
     Feeder f{jitter};
     prime(f);
@@ -141,6 +162,15 @@ TEST_CASE("the queue ceiling drops only what would grow past 40 ms") {
     CHECK(f.feed(45).drop);
     CHECK(f.feed(50).drop);
     CHECK(jitter.stats().dropped == 2);
+}
+
+TEST_CASE("legacy keeps origin/master's 40 ms ceiling") {
+    AudioJitter jitter(AudioJitter::configFor(AudioMode::Legacy));
+    Feeder f{jitter};
+    f.feed(0);
+    CHECK_FALSE(f.feed(40).drop);
+    CHECK(f.feed(45).drop);
+    CHECK(jitter.stats().dropped == 1);
 }
 
 TEST_CASE("a queue that stays above the ceiling drops every packet and keeps the voice playing") {
@@ -176,11 +206,11 @@ TEST_CASE("the first drop of a run is saved, and the next kept packet crossfades
     Feeder f{jitter};
     prime(f);
 
-    const auto first = f.feed(45);
+    const auto first = f.feed(55);
     CHECK(first.drop);
     CHECK(first.saveStart);
 
-    const auto second = f.feed(45);
+    const auto second = f.feed(55);
     CHECK(second.drop);
     CHECK_FALSE(second.saveStart);
 
@@ -193,12 +223,12 @@ TEST_CASE("the first drop of a run is saved, and the next kept packet crossfades
 }
 
 TEST_CASE("a saved start is not crossfaded into audio that came after a dry queue") {
-    // The drop keeps the 45 ms queue playing until 60 ms; the queue is dry by 66 ms.
+    // The drop keeps the 55 ms queue playing until 70 ms; the queue is dry by 76 ms.
     AudioJitter jitter;
     Feeder f{jitter};
     prime(f);
-    f.feed(45);
-    const auto kept = f.feed(0, 5, 0, true, false, 51);
+    f.feed(55);
+    const auto kept = f.feed(0, 5, 0, true, false, 61);
     CHECK_FALSE(kept.crossfade);
     CHECK(kept.fadeIn);
     CHECK(jitter.stats().underruns == 1);
@@ -283,7 +313,25 @@ TEST_CASE("the counters track arrivals, lost packets and the queue level after t
     CHECK(s.underruns == 0);
 }
 
-TEST_CASE("reset clears the counters and the reserve") {
+TEST_CASE("the gap stats keep the longest gap between audio packets and count those over 20 ms") {
+    AudioJitter jitter;
+    Feeder f{jitter};
+    f.feed(0);
+    // One packet has no gap yet.
+    CHECK(jitter.stats().maxGapMs == -1);
+    CHECK(jitter.stats().gapsOver20 == 0);
+
+    f.feed(0, 5, 0, true, false, 10);
+    CHECK(jitter.stats().maxGapMs == 10);
+    CHECK(jitter.stats().gapsOver20 == 0);
+
+    f.feed(0, 5, 0, true, false, 21);
+    f.feed(0, 5, 0, true, false, 20);  // exactly 20 ms is not over the alert
+    CHECK(jitter.stats().maxGapMs == 21);
+    CHECK(jitter.stats().gapsOver20 == 1);
+}
+
+TEST_CASE("reset clears the counters, the gap stats and the reserve") {
     AudioJitter jitter;
     Feeder f{jitter};
     prime(f);
@@ -291,6 +339,9 @@ TEST_CASE("reset clears the counters and the reserve") {
     jitter.reset();
     CHECK(jitter.stats().packets == 0);
     CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().maxGapMs == -1);
+    CHECK(jitter.stats().gapsOver20 == 0);
+    CHECK(jitter.stats().emptyArrivals == 0);
     CHECK_FALSE(f.feed(0).play);
 }
 
@@ -337,7 +388,7 @@ TEST_CASE("equal audio passes the crossfade unchanged, and the extremes do not w
     CHECK(same);
 }
 
-TEST_CASE("the stream line gets the mode and the audio counters, or nothing without audio") {
+TEST_CASE("the stream line gets the mode, the audio counters and the gaps, or nothing without audio") {
     AudioJitterStats none;
     CHECK(formatAudioJitter(none).empty());
 
@@ -349,11 +400,23 @@ TEST_CASE("the stream line gets the mode and the audio counters, or nothing with
     CHECK(line.find("mode=fade-reserve") != std::string::npos);
     CHECK(line.find("underruns=1") != std::string::npos);
     CHECK(line.find("queue_min=0ms") != std::string::npos);
+    // The prime gap is 5 ms and the stall before the last packet is 16 ms.
+    CHECK(line.find("gap_max=16ms") != std::string::npos);
+    CHECK(line.find("gap_over20=0") != std::string::npos);
+    CHECK(line.find("empty_arrivals=1") != std::string::npos);
 }
 
-TEST_CASE("a burst of six packets ends at 20 ms, so a packet at 30 ms is an underrun") {
-    // libnx takes at most 4 buffers (20 ms) per update, so the last 5 ms of the burst is not played yet.
+TEST_CASE("the default mode line reads fade-only") {
     AudioJitter jitter(AudioJitter::configFor(AudioMode::FadeOnly));
+    Feeder f{jitter};
+    f.feed(0);
+    f.feed(0);
+    CHECK(formatAudioJitter(jitter.stats()).find("mode=fade-only") != std::string::npos);
+}
+
+TEST_CASE("legacy: a burst of six packets ends at 20 ms, so a packet at 30 ms is an underrun") {
+    // Legacy has the 4-slot cap: audren holds at most 4 buffers (20 ms) of the burst.
+    AudioJitter jitter(AudioJitter::configFor(AudioMode::Legacy));
     Feeder f{jitter};
     for (int queued = 0; queued <= 25; queued += 5)
         f.feed(queued, 5, 0, true, false, 0);
@@ -361,7 +424,28 @@ TEST_CASE("a burst of six packets ends at 20 ms, so a packet at 30 ms is an unde
 
     const auto late = f.feed(0, 5, 0, true, false, 30);
     CHECK(late.play);
-    CHECK(late.fadeIn);
+    CHECK_FALSE(late.fadeIn);
+    CHECK(jitter.stats().underruns == 1);
+}
+
+TEST_CASE("pumped: a burst of six packets plays out to 30 ms, so a packet at 30 ms is on time") {
+    // The pump refills every slot, so the whole 25 ms queue plus its packet counts.
+    AudioJitter jitter(AudioJitter::configFor(AudioMode::FadeOnly));
+    Feeder f{jitter};
+    for (int queued = 0; queued <= 25; queued += 5)
+        f.feed(queued, 5, 0, true, false, 0);
+    CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().dropped == 0);
+
+    const auto late = f.feed(0, 5, 0, true, false, 30);
+    CHECK(late.play);
+    CHECK_FALSE(late.fadeIn);
+    CHECK(jitter.stats().underruns == 0);
+
+    // The late packet's audio ends at 35 ms, so one at 41 ms is 6 ms past it.
+    const auto gap = f.feed(0, 5, 0, true, false, 11);
+    CHECK(gap.play);
+    CHECK(gap.fadeIn);
     CHECK(jitter.stats().underruns == 1);
 }
 
