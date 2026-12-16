@@ -42,16 +42,16 @@ TEST_CASE("the modes map to the three starts, and the pump and ceiling follow th
     CHECK(fadeOnly.reserveMs == 0);
     CHECK(fadeOnly.fade);
     CHECK(fadeOnly.pump);
-    CHECK(fadeOnly.queueCeilingMs == 50);
+    CHECK(fadeOnly.queueCeilingMs == 40);
 
     const auto reserve = AudioJitter::configFor(AudioMode::FadeReserve);
     CHECK(reserve.reserveMs == 10);
     CHECK(reserve.fade);
     CHECK(reserve.pump);
-    CHECK(reserve.queueCeilingMs == 50);
+    CHECK(reserve.queueCeilingMs == 40);
     CHECK(AudioJitter::RESERVE_MS == 10);
     CHECK(AudioJitter::MAX_QUEUED_MS == 40);
-    CHECK(AudioJitter::MAX_QUEUED_PUMP_MS == 50);
+    CHECK(AudioJitter::MAX_QUEUED_PUMP_MS == 40);
 }
 
 TEST_CASE("the 10 ms reserve waits for 10 ms before the start") {
@@ -94,6 +94,18 @@ TEST_CASE("a packet 10 ms after the last one, with the queue at zero, is not sil
     CHECK(jitter.stats().underruns == 0);
 }
 
+TEST_CASE("empty arrivals count a 5 ms cut that the underrun rule lets through") {
+    AudioJitter jitter;
+    Feeder f{jitter};
+    prime(f);
+    f.feed(5);
+    // Audio ends 10 ms after the packet at 5 ms; this one arrives 5 ms later. That is
+    // within the one-packet tolerance, so no underrun, but the queue was empty.
+    CHECK(f.feed(0, 5, 0, true, false, 15).play);
+    CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().emptyArrivals == 1);
+}
+
 TEST_CASE("a stall past the queue and one cycle drains the reserve: one underrun, a pause, and a fade on the restart") {
     AudioJitter jitter;
     Feeder f{jitter};
@@ -130,6 +142,7 @@ TEST_CASE("the start is not an underrun, even with an empty queue at the first p
     f.feed(0);
     f.feed(0);
     CHECK(jitter.stats().underruns == 0);
+    CHECK(jitter.stats().emptyArrivals == 0);
 }
 
 TEST_CASE("a burst that fits the queue is kept whole") {
@@ -141,13 +154,13 @@ TEST_CASE("a burst that fits the queue is kept whole") {
     CHECK(jitter.stats().dropped == 0);
 }
 
-TEST_CASE("the pumped queue ceiling drops only what would grow past 50 ms") {
+TEST_CASE("the pumped queue ceiling drops only what would grow past 40 ms") {
     AudioJitter jitter;
     Feeder f{jitter};
     prime(f);
-    CHECK_FALSE(f.feed(50).drop);
-    CHECK(f.feed(55).drop);
-    CHECK(f.feed(60).drop);
+    CHECK_FALSE(f.feed(40).drop);
+    CHECK(f.feed(45).drop);
+    CHECK(f.feed(50).drop);
     CHECK(jitter.stats().dropped == 2);
 }
 
@@ -165,7 +178,7 @@ TEST_CASE("a queue that stays above the ceiling drops every packet and keeps the
     Feeder f{jitter};
     prime(f);
     for (int i = 0; i < 100; i++) {
-        const auto d = f.feed(51);
+        const auto d = f.feed(41);
         CHECK(d.drop);
         CHECK(d.play);
     }
@@ -328,6 +341,7 @@ TEST_CASE("reset clears the counters, the gap stats and the reserve") {
     CHECK(jitter.stats().underruns == 0);
     CHECK(jitter.stats().maxGapMs == -1);
     CHECK(jitter.stats().gapsOver20 == 0);
+    CHECK(jitter.stats().emptyArrivals == 0);
     CHECK_FALSE(f.feed(0).play);
 }
 
@@ -389,6 +403,7 @@ TEST_CASE("the stream line gets the mode, the audio counters and the gaps, or no
     // The prime gap is 5 ms and the stall before the last packet is 16 ms.
     CHECK(line.find("gap_max=16ms") != std::string::npos);
     CHECK(line.find("gap_over20=0") != std::string::npos);
+    CHECK(line.find("empty_arrivals=1") != std::string::npos);
 }
 
 TEST_CASE("the default mode line reads fade-only") {

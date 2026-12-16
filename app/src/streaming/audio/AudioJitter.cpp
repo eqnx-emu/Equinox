@@ -78,6 +78,8 @@ AudioJitter::Decision AudioJitter::onPacket(const Packet& packet) {
     if (m_started) {
         m_stats.queuedCount++;
         m_stats.queuedSumMs += packet.queuedMs;
+        if (packet.queuedMs == 0)
+            m_stats.emptyArrivals++;
         m_stats.minQueuedMs = m_stats.minQueuedMs < 0
                                   ? packet.queuedMs
                                   : std::min(m_stats.minQueuedMs, packet.queuedMs);
@@ -145,8 +147,9 @@ std::string formatAudioJitter(const AudioJitterStats& stats) {
     char line[240];
     std::snprintf(line, sizeof line,
                   "audio mode=%s underruns=%u dropped=%u concealed=%u queue_min=%dms "
-                  "queue_avg=%.1fms gap_max=%dms gap_over20=%u",
+                  "queue_avg=%.1fms gap_max=%dms gap_over20=%u empty_arrivals=%u",
                   modeName(stats.mode), stats.underruns, stats.dropped, stats.concealed,
-                  stats.minQueuedMs, avg, stats.maxGapMs, stats.gapsOver20);
+                  stats.minQueuedMs, avg, stats.maxGapMs, stats.gapsOver20,
+                  stats.emptyArrivals);
     return line;
 }

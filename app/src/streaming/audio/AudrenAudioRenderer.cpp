@@ -155,7 +155,15 @@ int AudrenAudioRenderer::init(int audio_configuration,
 
     if (m_jitter.config().pump) {
         m_pump_stop = false;
-        m_pump = std::thread(&AudrenAudioRenderer::pump_loop, this);
+        // An exception must not cross moonlight-common-c's C code, so a failed
+        // thread makes init() return an error, and cleanup() closes the driver.
+        try {
+            m_pump = std::thread(&AudrenAudioRenderer::pump_loop, this);
+        } catch (...) {
+            brls::Logger::error("Audren: pump thread not created");
+            cleanup();
+            return -1;
+        }
     }
 
     brls::Logger::info("Audren: Init done!");
@@ -287,9 +295,11 @@ void AudrenAudioRenderer::pump_loop() {
         brls::Logger::error("Audren: pump priority 0x1F not set");
     }
 
-    // Core 1 when four cores are allowed: moonlight puts the UI on core 0 (main.cpp
-    // preferSwitchCore), the audio decode on core 2 and the video decode on core 3,
-    // and core 1 only runs VideoRecv and InputSend, which block on the network.
+    // Core 1 when three or four cores are allowed. The UI stays on core 0
+    // (main.cpp preferSwitchCore). moonlight puts VideoRecv and InputSend on
+    // core 1; they block on the network. With four cores the audio decode is on
+    // core 2 and the video decode on core 3. With three, the audio decode is on
+    // core 1 as well, so the pump shares that core with it; the pump's work is short.
     s32 preferredCore = -1;
     u64 affinityMask = 0;
     if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask, CUR_THREAD_HANDLE))) {

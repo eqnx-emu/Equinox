@@ -22,6 +22,11 @@ struct AudioJitterStats {
     int minQueuedMs = -1;      // lowest queue after playback started, -1 before that
     uint32_t queuedCount = 0;  // packets that gave a queue level after playback started
     uint64_t queuedSumMs = 0;  // for the average
+    // Packets that found nothing queued after playback started. An upper bound on
+    // the silent cuts, not their exact count: a cut counts once for each packet
+    // that finds the queue empty, and a packet that arrives on the very end of the
+    // audio counts although nothing was missing.
+    uint32_t emptyArrivals = 0;
     // Longest time between two packets as they reach the decode thread
     // (moonlight's AudioDec), not as they arrive from the network. A gap here
     // can come from the decode thread running late, so it does not show Wi-Fi
@@ -41,10 +46,11 @@ class AudioJitter {
     static constexpr int RESERVE_MS = 10;
     // Waiting in moonlight-common-c. Same as origin/master.
     static constexpr int MAX_PENDING_MS = 30;
-    // Waiting in audren. Legacy keeps origin/master's 40 ms; the pumped modes take
-    // 50 ms so a burst of about 10 packets fits.
+    // Waiting in audren: 40 ms in every mode, as origin/master. A higher ceiling
+    // leaves the queue 10 ms deeper after one spike, until the next pause. Raise it
+    // only if the console's gap_max shows that it is needed.
     static constexpr int MAX_QUEUED_MS = 40;
-    static constexpr int MAX_QUEUED_PUMP_MS = 50;
+    static constexpr int MAX_QUEUED_PUMP_MS = 40;
     // A gap between audio packets longer than this is counted in the stats.
     static constexpr int GAP_ALERT_MS = 20;
 
