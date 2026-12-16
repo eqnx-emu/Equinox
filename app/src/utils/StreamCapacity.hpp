@@ -40,6 +40,7 @@ struct StageAudio {
     uint32_t packets = 0;
     uint32_t underruns = 0;  // silence after playback started
     uint32_t dropped = 0;    // packets thrown away by the buffer limits
+    uint32_t emptyArrivals = 0;  // packets that found nothing queued, an upper bound on silent cuts
 };
 
 struct StageResult {
@@ -60,9 +61,9 @@ StageResult evaluate_stage(const StageConfig& config,
                            const std::vector<StageSample>& samples,
                            bool disconnected);
 
-// No silence after playback started, and at most 0.1% of the packets thrown
-// away (dropped / packets <= 1/1000). A stage without audio counters counts as
-// ok.
+// No silence after playback started, and at most 0.1% of the packets cut:
+// dropped plus emptyArrivals, over packets, at most 1/1000. A stage without
+// audio counters counts as ok.
 bool audio_ok(const StageAudio& audio);
 
 // What the stage added to the audio counters after warm-up. `warmup` is the

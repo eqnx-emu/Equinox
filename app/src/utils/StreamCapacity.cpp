@@ -166,7 +166,8 @@ bool audio_ok(const StageAudio& audio) {
         return true;
     if (audio.underruns > 0)
         return false;
-    return static_cast<uint64_t>(audio.dropped) * 1000 <= audio.packets;
+    return (static_cast<uint64_t>(audio.dropped) + audio.emptyArrivals) * 1000 <=
+           audio.packets;
 }
 
 StageAudio audio_window(const std::optional<StageAudio>& warmup,
@@ -180,6 +181,7 @@ StageAudio audio_window(const std::optional<StageAudio>& warmup,
     window.packets = since(stageEnd.packets, warmup->packets);
     window.underruns = since(stageEnd.underruns, warmup->underruns);
     window.dropped = since(stageEnd.dropped, warmup->dropped);
+    window.emptyArrivals = since(stageEnd.emptyArrivals, warmup->emptyArrivals);
     window.present = window.packets > 0;
     return window;
 }

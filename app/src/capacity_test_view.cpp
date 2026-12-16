@@ -879,6 +879,7 @@ StageAudio to_stage_audio(const AudioJitterStats& stats) {
     audio.packets = stats.packets;
     audio.underruns = stats.underruns;
     audio.dropped = stats.dropped;
+    audio.emptyArrivals = stats.emptyArrivals;
     return audio;
 }
 
@@ -989,6 +990,7 @@ void CapacityTestView::finishStage(bool disconnected) {
     line.packets = result.audio.packets;
     line.underruns = result.audio.underruns;
     line.dropped = result.audio.dropped;
+    line.emptyArrivals = result.audio.emptyArrivals;
     line.sound = !result.audio.present ? "none" : audio_ok(result.audio) ? "ok" : "bad";
     line.sessionTotal = formatAudioJitter(sessionAudio);
     write_capacity_audio(line);
@@ -1055,7 +1057,7 @@ void CapacityTestView::refreshTable() {
                     ? "capacity/sound_ok"_i18n
                     : brls::getStr("capacity/sound_bad", r.audio.underruns,
                                    dec(r.audio.packets > 0
-                                           ? r.audio.dropped * 100.0 /
+                                           ? (r.audio.dropped + r.audio.emptyArrivals) * 100.0 /
                                                  r.audio.packets
                                            : 0.0, 2)),
                 // Material icons: check / close.

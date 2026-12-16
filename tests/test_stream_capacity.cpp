@@ -344,18 +344,30 @@ TEST_CASE("audio_ok") {
     CHECK_FALSE(audio_ok(a));
 }
 
+TEST_CASE("audio_ok counts empty arrivals with the drops") {
+    StageAudio a{true, 10000, 0, 0, 10}; // empty arrivals at the 0.1% limit
+    CHECK(audio_ok(a));
+    a.emptyArrivals = 11; // only empty arrivals, above the limit
+    CHECK_FALSE(audio_ok(a));
+    a = StageAudio{true, 10000, 0, 5, 5}; // 5 + 5 at the limit
+    CHECK(audio_ok(a));
+    a.dropped = 6; // 6 + 5 above the limit
+    CHECK_FALSE(audio_ok(a));
+}
+
 TEST_CASE("audio_window counts only what came after warm-up") {
-    const StageAudio warmup{true, 400, 2, 3};
-    const StageAudio end{true, 2000, 5, 40};
+    const StageAudio warmup{true, 400, 2, 3, 1};
+    const StageAudio end{true, 2000, 5, 40, 9};
     const StageAudio w = audio_window(warmup, end);
     CHECK(w.present);
     CHECK(w.packets == 1600);
     CHECK(w.underruns == 3);
     CHECK(w.dropped == 37);
+    CHECK(w.emptyArrivals == 8);
 }
 
 TEST_CASE("audio_window is empty when the stage ended during warm-up") {
-    const StageAudio end{true, 2000, 5, 40};
+    const StageAudio end{true, 2000, 5, 40, 9};
     const StageAudio w = audio_window(std::nullopt, end);
     CHECK_FALSE(w.present);
     CHECK(w.packets == 0);
@@ -363,7 +375,7 @@ TEST_CASE("audio_window is empty when the stage ended during warm-up") {
 }
 
 TEST_CASE("audio_window without packets after warm-up is not present") {
-    const StageAudio warmup{true, 400, 0, 0};
+    const StageAudio warmup{true, 400, 0, 0, 0};
     CHECK_FALSE(audio_window(warmup, warmup).present);
 }
 
