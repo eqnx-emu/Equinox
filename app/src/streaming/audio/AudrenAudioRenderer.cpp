@@ -10,16 +10,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
+#include <string>
+#include "emu/DataRoot.hpp"
+#include "AudioCrossfade.hpp"
 
 static const uint8_t m_sink_channels[] = {0, 1};
 
 namespace {
 
-// Audio waiting in moonlight-common-c or in audren beyond these limits is
-// dropped, so a Wi-Fi stall cannot leave a permanent delay behind it. The
-// pending limit matches the desktop Moonlight clients.
-constexpr int MAX_PENDING_MS = 30;
-constexpr int MAX_QUEUED_MS = 40;
+// Marker files on the SD card pick the start to compare on one build. They are
+// read at init only. With no marker the candidate runs: fade and a 10 ms reserve.
+AudioMode audioModeFromMarkers() {
+    auto exists = [](const char* name) {
+        const std::string path = std::string(emu::kDataRoot) + "/debug/" + name;
+        if (FILE* f = fopen(path.c_str(), "rb")) {
+            fclose(f);
+            return true;
+        }
+        return false;
+    };
+    if (exists("audio-legacy"))
+        return AudioMode::Legacy;
+    if (exists("audio-fade-only"))
+        return AudioMode::FadeOnly;
+    return AudioMode::FadeReserve;
+}
 
 void applyVolume(s16* buffer, size_t sampleCount, int volume) {
     if (volume == 100)
@@ -51,7 +67,9 @@ int AudrenAudioRenderer::init(int audio_configuration,
                           ? opus_config->samplesPerFrame
                           : AUDREN_SAMPLES_PER_FRAME_48KHZ;
     m_buffer_size = m_frame_samples * m_channel_count * sizeof(s16);
-    m_dropped_packets = 0;
+    m_jitter = AudioJitter(AudioJitter::configFor(audioModeFromMarkers()));
+    m_fade.assign(FADE_FRAMES * static_cast<size_t>(m_channel_count), 0);
+    m_fade_frames = 0;
 
     brls::Logger::info("Audren: Init with channels: {}, sample rate: {}, frame: {} samples",
                        m_channel_count, m_sample_rate, m_frame_samples);
@@ -125,6 +143,9 @@ int AudrenAudioRenderer::init(int audio_configuration,
     }
 
     audrvVoiceStart(&m_driver, 0);
+    // A reserve holds the voice paused until the decoder has enough audio.
+    if (m_jitter.config().reserveMs > 0)
+        audrvVoiceSetPaused(&m_driver, 0, true);
 
     m_inited_driver = true;
 
@@ -135,7 +156,7 @@ int AudrenAudioRenderer::init(int audio_configuration,
 
 void AudrenAudioRenderer::cleanup() {
     brls::Logger::info("Audren: Cleanup... dropped {} late packets",
-                       m_dropped_packets);
+                       m_jitter.stats().dropped);
 
     // Stop and close the driver before freeing the memory pool it still uses.
     if (m_inited_driver) {
@@ -194,14 +215,26 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
     // Refresh the wave buffer states once per packet.
     audrvUpdate(&m_driver);
 
-    ssize_t index = -1;
-    if (LiGetPendingAudioDuration() > MAX_PENDING_MS ||
-        queued_ms() > MAX_QUEUED_MS ||
-        (index = free_wavebuf_index()) < 0) {
-        m_dropped_packets++;
-        return;
-    }
+    const ssize_t index = free_wavebuf_index();
+    const int64_t nowMs = static_cast<int64_t>(armTicksToNs(armGetSystemTick()) / 1000000);
+    const AudioJitter::Decision verdict = m_jitter.onPacket(
+        {static_cast<int>(LiGetPendingAudioDuration()), queued_ms(), index >= 0,
+         decoded * 1000 / m_sample_rate, data == nullptr, nowMs});
 
+    // The start of a dropped packet is kept, so the next packet kept can crossfade from it.
+    if (verdict.saveStart) {
+        m_fade_frames = std::min(static_cast<size_t>(decoded), FADE_FRAMES);
+        memcpy(m_fade.data(), m_decoded_buffer,
+               m_fade_frames * static_cast<size_t>(m_channel_count) * sizeof(s16));
+    }
+    if (verdict.drop)
+        return;
+
+    if (verdict.crossfade)
+        crossfadeAudio(m_fade.data(), m_decoded_buffer,
+                       std::min(static_cast<size_t>(decoded), m_fade_frames), m_channel_count);
+    if (verdict.fadeIn)
+        applyFadeIn(m_decoded_buffer, static_cast<size_t>(decoded), m_channel_count, FADE_FRAMES);
     applyVolume(m_decoded_buffer, static_cast<size_t>(decoded) * m_channel_count,
                 Settings::instance().get_volume());
 
@@ -212,9 +245,13 @@ void AudrenAudioRenderer::decode_and_play_sample(char* data, int length) {
     armDCacheFlush(dst, bytes);
 
     wavebuf->end_sample_offset = wavebuf->start_sample_offset + decoded;
-
     audrvVoiceAddWaveBuf(&m_driver, 0, wavebuf);
-    if (!audrvVoiceIsPlaying(&m_driver, 0))
+
+    // While the reserve rebuilds the voice stays paused and the buffers wait in audren.
+    // The restart check stays from before: it covers a voice that stopped itself.
+    if (m_jitter.config().reserveMs > 0)
+        audrvVoiceSetPaused(&m_driver, 0, !verdict.play);
+    if (verdict.play && !audrvVoiceIsPlaying(&m_driver, 0))
         audrvVoiceStart(&m_driver, 0);
     audrvUpdate(&m_driver);
 }

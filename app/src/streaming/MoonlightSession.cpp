@@ -7,6 +7,7 @@
 #include "DebugMode.hpp"
 #include "Settings.hpp"
 #include "StreamCapacity.hpp"
+#include "AudioJitter.hpp"
 #include "StreamLog.hpp"
 #include "borealis.hpp"
 #include "download_service.hpp"
@@ -113,6 +114,8 @@ void MoonlightSession::log_stream(const std::string& end) {
     }
     s.upscaling = m_session_stats.video_render_stats.upscaled_frames > 0;
     s.receive_buffer = s_stream_events.receive_buffer;
+    if (m_audio_renderer)
+        s.audio = formatAudioJitter(m_audio_renderer->jitter_stats());
 
     brls::async([line = formatStreamSummary(s)] {
         static std::mutex fileLock;

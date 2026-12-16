@@ -29,6 +29,7 @@ struct StreamSummary {
     bool upscaling = false;
     int receive_buffer = 0;  // SO_RCVBUF of the video socket, 0 when unknown
     std::string input_latency;  // formatInputLatency(), empty without Solstice's marks
+    std::string audio;          // formatAudioJitter(), empty when no audio was played
 };
 
 std::string formatStreamSummary(const StreamSummary& s);

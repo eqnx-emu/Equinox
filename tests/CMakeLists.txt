@@ -35,6 +35,13 @@ target_include_directories(test_stream_log PRIVATE
     "${MOONLIGHT_ROOT}/app/src/utils"
     "${MOONLIGHT_ROOT}/extern")
 
+add_executable(test_audio_jitter
+    test_audio_jitter.cpp
+    "${MOONLIGHT_ROOT}/app/src/streaming/audio/AudioJitter.cpp")
+target_include_directories(test_audio_jitter PRIVATE
+    "${MOONLIGHT_ROOT}/app/src/streaming/audio"
+    "${MOONLIGHT_ROOT}/extern")
+
 add_executable(test_input_latency
     test_input_latency.cpp
     "${MOONLIGHT_ROOT}/app/src/utils/InputLatency.cpp")
